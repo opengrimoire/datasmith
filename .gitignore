@@ -33,13 +33,6 @@ playwright-report/
 *.xlsx
 *.ods
 
-# R session files
-.Rproj.user/
-*.Rproj
-.Rhistory
-.RData
-.Renviron
-
 # Editors, systems and local tools
 .idea/
 .vscode/

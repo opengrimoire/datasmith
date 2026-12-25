@@ -2,7 +2,7 @@
 
 DataSmith is a desktop app that turns messy files into a sound database, makes protected copies that can be shared, and repeats the work when new files arrive. It is for people who know their data but not data engineering. It is free, open source (Apache 2.0) and local.
 
-There is no app yet. This file holds the direction for the first prototype.
+The first prototype is in development. This file holds its direction.
 
 ## How to read this file
 
@@ -27,9 +27,6 @@ A person who only knows spreadsheets must be able to finish the complete path. A
 - Clean, transform and intelligently anonymize raw data into databases that are ready for production, for developers and end users.
 - The result can run without the app, as a script or an API, for people with little or no knowledge of data engineering.
 - Desktop only. No phones, and no sync between devices.
-
-**Proposed:**
-
 - The first systems are Linux and Windows.
 - It is not another canvas of nodes for data engineers. Good free ones exist. The person always sees their own table and a list of steps.
 - The app proposes tables, types, keys and relations, each with a plain sentence, its evidence and its exceptions. The person decides.
@@ -41,10 +38,9 @@ A person who only knows spreadsheets must be able to finish the complete path. A
 
 ## Architecture
 
-**Decided:** Tauri v2, Svelte 5 and Rust.
+**Decided:**
 
-**Proposed:**
-
+- Tauri v2, Svelte 5 and Rust.
 - Rules of the domain live in Rust crates that do not depend on Tauri. The interface shows their state and sends typed commands.
 - DuckDB is the engine, inside the process and in one crate, so that the other crates and their tests do not compile it. It never downloads an extension. Excel, SQLite and Postgres use Rust crates.
 - A project is a recipe: a versioned file of typed steps that becomes SQL. It never contains SQL, scripts, keys or passwords, so a recipe of another person is safe to open.
@@ -55,7 +51,7 @@ A person who only knows spreadsheets must be able to finish the complete path. A
 
 ## Protection of personal data
 
-**Proposed.** These rules are easy to break with good intentions.
+**Decided.** These rules are easy to break with good intentions.
 
 - Never call a result "anonymous" or "compliant". Say what risk remains, for whom, and what a file alone cannot show.
 - Measure risk for each person, not for each row.
