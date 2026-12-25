@@ -826,6 +826,7 @@ pub(crate) mod tests {
             id: ProjectId(7),
             name: "Orders".to_owned(),
             next_id: 100,
+            destination: None,
             sources: vec![Source {
                 id: SourceId(1),
                 name: "orders".to_owned(),

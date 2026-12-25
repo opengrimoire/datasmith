@@ -32,6 +32,34 @@ pub struct Recipe {
     /// The relations between them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub relations: Vec<Relation>,
+    /// Where the tables go, or `None` when nobody saved them yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination: Option<Destination>,
+}
+
+/// A place that gets the tables. Its path is in the private part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Destination {
+    /// A database in one file.
+    Sqlite {
+        /// What happens with the rows that are there.
+        way: Way,
+    },
+}
+
+/// What a run does with the rows that a destination has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Way {
+    /// The new tables replace the old ones.
+    #[default]
+    Replace,
 }
 
 /// A file, or a folder with files of the same shape. Its path is in the private part.
@@ -551,6 +579,7 @@ impl Recipe {
             sources: Vec::new(),
             tables: Vec::new(),
             relations: Vec::new(),
+            destination: None,
         }
     }
 

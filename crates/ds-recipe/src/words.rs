@@ -52,7 +52,8 @@ pub fn plain(text: &str) -> String {
 #[must_use]
 pub fn words(name: &str) -> Vec<String> {
     let mut separated = String::with_capacity(name.len() + 4);
-    let letters: Vec<char> = name.chars().collect();
+    // An accent that is a character of its own would look like a space.
+    let letters: Vec<char> = name.nfc().collect();
     for (place, &letter) in letters.iter().enumerate() {
         let before = place.checked_sub(1).and_then(|place| letters.get(place));
         let next = letters.get(place + 1);
@@ -91,6 +92,7 @@ mod tests {
     fn names_have_words() {
         assert_eq!(words("No. empleado"), ["no", "empleado"]);
         assert_eq!(words("OrderID"), ["order", "id"]);
+        assert_eq!(words("Tele\u{301}fono móvil"), ["telefono", "movil"]);
         assert_eq!(
             words("CLABEInterbancaria_2"),
             ["clabe", "interbancaria", "2"]

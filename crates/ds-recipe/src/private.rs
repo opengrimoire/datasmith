@@ -19,6 +19,8 @@ pub struct Private {
     pub places: BTreeMap<SourceId, PathBuf>,
     /// What each table of a file looked like in the last run.
     pub shapes: BTreeMap<AreaId, Shape>,
+    /// Where the tables go.
+    pub destination: Option<PathBuf>,
 }
 
 /// It says how much there is, and never what.
@@ -29,6 +31,7 @@ impl Debug for Private {
             .field("values", &self.values.len())
             .field("places", &self.places.len())
             .field("shapes", &self.shapes.len())
+            .field("destination", &self.destination.is_some())
             .finish()
     }
 }
@@ -153,6 +156,7 @@ mod tests {
             }]),
         );
         private.places.insert(SourceId(2), "/planted".into());
+        private.destination = Some("/planted".into());
         let values: Vec<&Value> = private.values.values().collect();
         let text = format!("{private:?} {values:?} {:?}", Value::Text("planted".into()));
         assert!(!text.contains("planted"), "{text}");

@@ -4,7 +4,7 @@
 
 use crate::ids::{AreaId, ColumnId, StepId, TableId, ValueId};
 use crate::recipe::{
-    Action, Area, AreaDoubt, Misfits, Recipe, RowChoice, RowChoices, Step, Table, TypeChoice,
+    Action, Area, AreaDoubt, Key, Misfits, Recipe, RowChoice, RowChoices, Step, Table, TypeChoice,
 };
 
 /// The table, the column or the step of a change is not in the recipe.
@@ -152,6 +152,28 @@ impl Recipe {
         let mut areas = self.sources.iter_mut().flat_map(|source| &mut source.areas);
         let area = areas.find(|known| known.id == area).ok_or(NotThere)?;
         area.answer(doubt, rows);
+        Ok(())
+    }
+
+    /// Chooses the columns that name each row, or a number that the app gives. A row without its name cannot be saved,
+    /// so the columns of the key must have a value.
+    ///
+    /// # Errors
+    ///
+    /// When the recipe does not have the table.
+    pub fn set_key(&mut self, table: TableId, key: Option<Key>) -> Result<(), NotThere> {
+        let table = self.table_mut(table)?;
+        let before = std::mem::replace(&mut table.key, key);
+        if let Some(Key::Columns { columns }) = before {
+            table.required.retain(|column| !columns.contains(column));
+        }
+        if let Some(Key::Columns { columns }) = &table.key {
+            for column in columns {
+                if !table.required.contains(column) {
+                    table.required.push(*column);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -387,5 +409,23 @@ mod tests {
         assert_eq!(recipe, before);
         recipe.accept(TABLE, StepId(10)).unwrap();
         assert_eq!(steps(&recipe), [(10, false, missing(1))]);
+    }
+
+    #[test]
+    fn the_columns_of_a_key_are_required_and_the_old_ones_are_not_anymore() {
+        let mut recipe = recipe(Vec::new());
+        let key = |column| {
+            Some(Key::Columns {
+                columns: vec![ColumnId(column)],
+            })
+        };
+        recipe.tables[0].required = vec![ColumnId(7)];
+        recipe.set_key(TABLE, key(2)).unwrap();
+        assert_eq!(recipe.tables[0].required, [ColumnId(7), ColumnId(2)]);
+        recipe.set_key(TABLE, key(3)).unwrap();
+        assert_eq!(recipe.tables[0].required, [ColumnId(7), ColumnId(3)]);
+        recipe.set_key(TABLE, None).unwrap();
+        assert_eq!(recipe.tables[0].required, [ColumnId(7)]);
+        assert_eq!(recipe.set_key(TableId(9), None), Err(NotThere));
     }
 }

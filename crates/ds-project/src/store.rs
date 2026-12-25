@@ -323,6 +323,8 @@ impl Store {
             private.keep_only(&ds_recipe::check::used_values(&recipe));
             let sources: Vec<SourceId> = recipe.sources.iter().map(|source| source.id).collect();
             private.places.retain(|id, _| sources.contains(id));
+            // Two projects that write to the same place would remove the tables of each other.
+            private.destination = None;
         }
         self.add(recipe, private, Some(path), now)
     }
@@ -339,7 +341,9 @@ impl Store {
         let (mut recipe, _) = file::read(&content)?;
         recipe.id = ProjectId(random()?);
         name.trim().clone_into(&mut recipe.name);
-        self.add(recipe, self.private(key)?, None, now)
+        let mut private = self.private(key)?;
+        private.destination = None;
+        self.add(recipe, private, None, now)
     }
 
     /// Takes a project out of the list, and removes its working data. It can come back for 30 days. A recipe in a

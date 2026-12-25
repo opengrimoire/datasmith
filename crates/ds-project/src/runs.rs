@@ -1,0 +1,278 @@
+//! What happened in the runs of a project: times, counts, versions and decisions, and never a value.
+//!
+//! Each run has a file. It is written before the run changes anything, so a run that a crash ended can be put in order
+//! the next time.
+
+use crate::files::{self, Readers};
+use crate::project::ProjectError;
+use crate::store::storage;
+use ds_recipe::ids::TableId;
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+
+const FORMAT: u32 = 1;
+const ENDING: &str = ".json";
+/// Runs that a project remembers.
+const KEPT: usize = 200;
+/// Bytes of a record. It has one line for each table.
+const LARGEST: usize = 16 * 1024 * 1024;
+
+/// How a run ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Outcome {
+    /// It did not end yet, or a crash ended it.
+    Started,
+    /// The destination has the new tables.
+    Saved,
+    /// It waits for an answer. The destination did not change.
+    NeedsDecision,
+    /// Something is wrong. The destination did not change.
+    Failed,
+    /// A person stopped it. The destination did not change.
+    Cancelled,
+}
+
+/// What a run needs or what was wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Cause {
+    /// Questions are open.
+    Questions,
+    /// A file is not there or cannot be read.
+    File,
+    /// A file does not look like the one before.
+    Shape,
+    /// Values do not fit, and a step says that the run must stop then.
+    Misfits,
+    /// Rows have the same key.
+    Key,
+    /// The destination has something that this project did not write.
+    Destination,
+    /// The destination cannot be written.
+    Write,
+    /// A step has no values on this computer, or a value that does not fit.
+    Step,
+    /// The program, its working data or the computer.
+    Program,
+}
+
+/// Where the rows of a table ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableCount {
+    /// The table.
+    pub table: TableId,
+    /// Its name then.
+    pub name: String,
+    /// All rows of the files.
+    pub read: u64,
+    /// Rows of the files that are in the database.
+    pub saved: u64,
+    /// Rows that became one with another row.
+    pub joined: u64,
+    /// Rows that wait for a person.
+    pub set_aside: u64,
+    /// Rows that a step or a decision removed.
+    pub removed: u64,
+    /// Rows of the database. One row of a file can become several, and several can become one.
+    pub rows: u64,
+}
+
+/// One run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Record {
+    format: u32,
+    /// When it started.
+    pub started: Timestamp,
+    /// When it ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<Timestamp>,
+    /// How it ended.
+    pub outcome: Outcome,
+    /// Why it did not save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Cause>,
+    /// The version of the program.
+    pub version: String,
+    /// The place of the database.
+    pub destination: PathBuf,
+    /// The unfinished file. A crash leaves it there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temporary: Option<PathBuf>,
+    /// What says that a database is the one of this run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
+    /// The tables, when they were counted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tables: Vec<TableCount>,
+}
+
+impl Record {
+    /// A run that starts now.
+    #[must_use]
+    pub fn new(started: Timestamp, destination: PathBuf) -> Self {
+        Self {
+            format: FORMAT,
+            started,
+            ended: None,
+            outcome: Outcome::Started,
+            cause: None,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            destination,
+            temporary: None,
+            mark: None,
+            tables: Vec::new(),
+        }
+    }
+}
+
+/// The name of the file of a run. The names have the order of the runs.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RunId(String);
+
+/// The runs of a project.
+#[derive(Clone, Debug)]
+pub struct Runs {
+    folder: PathBuf,
+}
+
+impl Runs {
+    /// The runs that have their records in this folder.
+    #[must_use]
+    pub const fn new(folder: PathBuf) -> Self {
+        Self { folder }
+    }
+
+    /// The names of all runs, with the oldest first.
+    fn names(&self) -> Result<Vec<RunId>, ProjectError> {
+        let entries = match fs::read_dir(&self.folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(_) => return Err(ProjectError::Storage),
+        };
+        let mut names: Vec<RunId> = entries
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| name.ends_with(ENDING) && !name.starts_with('.'))
+            .map(RunId)
+            .collect();
+        names.sort_unstable();
+        Ok(names)
+    }
+
+    fn read(&self, id: &RunId) -> Option<Record> {
+        let content = files::read(&self.folder.join(&id.0), LARGEST).ok()?;
+        let record: Record = serde_json::from_slice(&content).ok()?;
+        (record.format == FORMAT).then_some(record)
+    }
+
+    /// The last runs, with the newest first. A record that cannot be read is left out.
+    ///
+    /// # Errors
+    ///
+    /// When the folder cannot be read.
+    pub fn last(&self, most: usize) -> Result<Vec<(RunId, Record)>, ProjectError> {
+        let names = self.names()?.into_iter().rev();
+        Ok(names
+            .filter_map(|id| {
+                let record = self.read(&id)?;
+                Some((id, record))
+            })
+            .take(most)
+            .collect())
+    }
+
+    /// Writes the record of a new run, and forgets the oldest ones.
+    ///
+    /// # Errors
+    ///
+    /// When the disk cannot be written.
+    pub fn start(&self, record: &Record) -> Result<RunId, ProjectError> {
+        files::private_folder(&self.folder).map_err(storage)?;
+        let number = getrandom::u32().map_err(|_| ProjectError::Storage)?;
+        // The clock of the computer can go back, but the order of the runs cannot.
+        let mut moment = record.started.as_millisecond().max(0);
+        let names = self.names()?;
+        let last = names.last().and_then(|id| id.0.split('-').next());
+        if let Some(last) = last.and_then(|text| text.parse::<i64>().ok()) {
+            moment = moment.max(last.saturating_add(1));
+        }
+        let id = RunId(format!("{moment:015}-{number:08x}{ENDING}"));
+        self.write(&id, record)?;
+        let old = (names.len() + 1).saturating_sub(KEPT);
+        for id in names.iter().take(old) {
+            // It is tried again in the next run.
+            let _ = fs::remove_file(self.folder.join(&id.0));
+        }
+        Ok(id)
+    }
+
+    /// Changes the record of a run.
+    ///
+    /// # Errors
+    ///
+    /// When the disk cannot be written.
+    pub fn write(&self, id: &RunId, record: &Record) -> Result<(), ProjectError> {
+        let content = serde_json::to_vec_pretty(record).map_err(|_| ProjectError::Storage)?;
+        files::replace(&self.folder.join(&id.0), &content, Readers::Owner).map_err(storage)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{KEPT, Outcome, Record, Runs};
+    use jiff::Timestamp;
+
+    #[test]
+    fn the_last_runs_come_first_also_when_the_clock_goes_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let runs = Runs::new(folder.path().join("runs"));
+        assert!(runs.last(5).unwrap().is_empty());
+        for second in [100, 200, 50] {
+            let started = Timestamp::from_second(second).unwrap();
+            runs.start(&Record::new(started, "/a.sqlite".into()))
+                .unwrap();
+        }
+        let last = runs.last(2).unwrap();
+        let seconds = last.iter().map(|(_, run)| run.started.as_second());
+        assert_eq!(seconds.collect::<Vec<_>>(), [50, 200]);
+        let (id, mut record) = last.into_iter().next().unwrap();
+        record.outcome = Outcome::Saved;
+        runs.write(&id, &record).unwrap();
+        assert_eq!(runs.last(1).unwrap(), [(id, record)]);
+    }
+
+    #[test]
+    fn old_and_damaged_runs_do_not_stay_in_the_way() {
+        let folder = tempfile::tempdir().unwrap();
+        let runs = Runs::new(folder.path().join("runs"));
+        for second in 0..=KEPT {
+            let started = Timestamp::from_second(second.try_into().unwrap()).unwrap();
+            runs.start(&Record::new(started, "/a.sqlite".into()))
+                .unwrap();
+        }
+        let last = runs.last(KEPT * 2).unwrap();
+        assert_eq!(last.len(), KEPT);
+        assert_eq!(last.last().unwrap().1.started.as_second(), 1);
+        std::fs::write(folder.path().join("runs/999999999999999-0.json"), "{").unwrap();
+        assert_eq!(runs.last(1).unwrap(), last[..1]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_owner_can_read_a_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let runs = Runs::new(folder.path().join("runs"));
+        runs.start(&Record::new(Timestamp::UNIX_EPOCH, "/a.sqlite".into()))
+            .unwrap();
+        for entry in std::fs::read_dir(folder.path().join("runs")).unwrap() {
+            let mode = entry.unwrap().metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0);
+        }
+    }
+}

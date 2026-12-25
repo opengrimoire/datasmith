@@ -3,4 +3,5 @@
 pub mod files;
 pub mod history;
 pub mod project;
+pub mod runs;
 pub mod store;

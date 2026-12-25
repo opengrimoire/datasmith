@@ -2,6 +2,7 @@
 
 use crate::files::{self, Readers};
 use crate::history::History;
+use crate::runs::Runs;
 use crate::store::{self, Card, Key, Store};
 use ds_recipe::check::{Checked, Fault, check, used_values};
 use ds_recipe::file::{self, OpenError};
@@ -101,6 +102,12 @@ impl Project {
     #[must_use]
     pub fn working(&self) -> PathBuf {
         self.store.working(&self.key)
+    }
+
+    /// What happened in its runs.
+    #[must_use]
+    pub fn runs(&self) -> Runs {
+        Runs::new(self.store.folder(&self.key).join("runs"))
     }
 
     /// Where its recipe is.
