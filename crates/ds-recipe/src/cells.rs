@@ -333,7 +333,7 @@ fn without_accents(text: &str) -> String {
 }
 
 /// A capital at the start of each word, and small letters after it.
-fn in_words(text: &str) -> String {
+pub(crate) fn in_words(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
     let mut inside = false;
     for letter in text.chars() {

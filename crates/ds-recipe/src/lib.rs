@@ -6,6 +6,7 @@ pub mod cells;
 pub mod check;
 pub mod edit;
 pub mod file;
+pub mod formula;
 pub mod ids;
 pub mod names;
 pub mod private;
