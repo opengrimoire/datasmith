@@ -1,0 +1,12 @@
+//! Proposes types, tables, keys and relations from what the values of a file show.
+//!
+//! This crate has no input or output. Every proposal has its evidence, and doubt becomes a question.
+
+pub mod checks;
+pub mod guess;
+pub mod names;
+pub mod profile;
+pub mod structure;
+
+pub use guess::{ColumnGuess, ColumnQuestion, ColumnWarning, guess_columns};
+pub use profile::ColumnProfile;

@@ -1,0 +1,527 @@
+//! Proposes keys, tables and relations.
+//!
+//! The rules ask for counts through [`Evidence`]. The engine answers with queries, and tests answer from memory. So
+//! no value comes here, only how many there are.
+
+use crate::names::{Hint, hint};
+use ds_recipe::reading::Reading;
+use ds_recipe::words::{plain, words};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// What the rules know about a column before they ask for counts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ColumnFacts {
+    /// The header.
+    pub header: String,
+    /// How its values are read.
+    pub reading: Reading,
+    /// Letters of the longest value.
+    pub longest: usize,
+    /// True when every value has a digit, as codes and numbers of things do.
+    pub has_digits: bool,
+}
+
+/// What the rules know about a table before they ask for counts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableFacts {
+    /// Rows of the table.
+    pub rows: u64,
+    /// The columns.
+    pub columns: Vec<ColumnFacts>,
+}
+
+/// Columns of a table: the place of the table, and the places of its columns.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Place {
+    /// The table.
+    pub table: usize,
+    /// The columns, at least one.
+    pub columns: Vec<usize>,
+}
+
+/// The different values of some columns together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Spread {
+    /// Rows where no column is empty.
+    pub filled: u64,
+    /// Different values in these rows.
+    pub different: u64,
+}
+
+/// How well one column decides another one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Repetition {
+    /// Rows after the first one of each value of the deciding column.
+    pub repeated: u64,
+    /// Rows whose second value is not the most common one for their first value.
+    pub exceptions: u64,
+    /// Exceptions that a column without any connection would have, more or less.
+    pub by_chance: u64,
+}
+
+/// How many values of one place exist in another one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Overlap {
+    /// Different values, without the empty ones.
+    pub different: u64,
+    /// Different values that the other place does not have.
+    pub without_partner: u64,
+    /// Rows with such a value.
+    pub rows_without_partner: u64,
+}
+
+/// Counts that the rules need. Every answer is about converted values, where a missing value is empty.
+pub trait Evidence {
+    /// Why a count could not be made.
+    type Error;
+
+    /// Counts the different values of a place.
+    ///
+    /// # Errors
+    ///
+    /// When the count cannot be made.
+    fn spread(&mut self, place: &Place) -> Result<Spread, Self::Error>;
+
+    /// Counts how often `decided` changes while `by` stays the same.
+    ///
+    /// # Errors
+    ///
+    /// When the count cannot be made.
+    fn repetition(
+        &mut self,
+        table: usize,
+        by: usize,
+        decided: usize,
+    ) -> Result<Repetition, Self::Error>;
+
+    /// Looks for the values of a place in another one.
+    ///
+    /// # Errors
+    ///
+    /// When the count cannot be made.
+    fn overlap(&mut self, from: &Place, to: &Place) -> Result<Overlap, Self::Error>;
+}
+
+/// The columns that name each row of a table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Key {
+    /// The columns.
+    pub columns: Vec<usize>,
+    /// Rows that have the name of an earlier row. They need a decision before the key can be used.
+    pub repeated: u64,
+}
+
+/// Columns that repeat together and can be their own table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Split {
+    /// The table with the columns now.
+    pub table: usize,
+    /// The column that names each thing. It stays in the old table too.
+    pub key: usize,
+    /// Columns that move, with the rows that do not agree.
+    pub columns: Vec<(usize, u64)>,
+    /// Different things, which are the rows of the new table.
+    pub things: u64,
+}
+
+/// Values of a place that exist in the key of another table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Relation {
+    /// The columns with the values.
+    pub from: Place,
+    /// The key, in the same order.
+    pub to: Place,
+    /// The counts, with the values that have no partner.
+    pub overlap: Overlap,
+}
+
+/// Columns that a key can have, at most.
+const LONGEST_KEY: usize = 3;
+/// Columns that are tried together. More would ask for thousands of counts.
+const MOST_TRIED: usize = 8;
+
+/// Finds tables with the same columns, such as the files of three months. Each group has two tables or more.
+#[must_use]
+pub fn same_tables(tables: &[TableFacts]) -> Vec<Vec<usize>> {
+    let mut groups: BTreeMap<BTreeSet<String>, Vec<usize>> = BTreeMap::new();
+    for (place, table) in tables.iter().enumerate() {
+        let headers: BTreeSet<String> = table
+            .columns
+            .iter()
+            .map(|column| plain(&column.header))
+            .collect();
+        if headers.len() > 1 && headers.len() == table.columns.len() {
+            groups.entry(headers).or_default().push(place);
+        }
+    }
+    let mut groups: Vec<Vec<usize>> = groups
+        .into_values()
+        .filter(|group| group.len() > 1)
+        .collect();
+    groups.sort();
+    groups
+}
+
+/// True for a column that can name something. Amounts, dates and long notes cannot.
+fn can_name(column: &ColumnFacts) -> bool {
+    let hint = hint(&column.header);
+    let kind = matches!(column.reading, Reading::Text)
+        || (matches!(column.reading, Reading::Integer { .. }) && hint != Hint::Year);
+    kind && !matches!(hint, Hint::Quantity | Hint::Date) && column.longest <= 64
+}
+
+/// How good a column is as the name of a thing. A smaller number is better.
+fn rank(place: usize, column: &ColumnFacts) -> (bool, bool, usize) {
+    let named = hint(&column.header) == Hint::Identifier || column.has_digits;
+    // Phones and mails change, and two people can have the same one.
+    let words = words(&column.header);
+    let contact = [
+        "phone",
+        "telefono",
+        "tel",
+        "celular",
+        "movil",
+        "mobile",
+        "fax",
+        "whatsapp",
+        "mail",
+        "email",
+        "correo",
+        "cp",
+        "zip",
+        "postcode",
+        "postal",
+        "ext",
+        "extension",
+    ];
+    let changes = words.iter().any(|word| contact.contains(&word.as_str()));
+    (changes, !named, place)
+}
+
+/// Proposes the key of a table: one column if possible, and three at most.
+///
+/// # Errors
+///
+/// When a count cannot be made.
+pub fn key<E: Evidence>(
+    table_place: usize,
+    table: &TableFacts,
+    evidence: &mut E,
+) -> Result<Option<Key>, E::Error> {
+    if table.rows < 2 {
+        return Ok(None);
+    }
+    let mut candidates = Vec::new();
+    for (place, column) in table.columns.iter().enumerate() {
+        if !can_name(column) {
+            continue;
+        }
+        let spread = evidence.spread(&Place {
+            table: table_place,
+            columns: vec![place],
+        })?;
+        if spread.filled == table.rows && spread.different > 1 {
+            candidates.push((rank(place, column), place, spread.different));
+        }
+    }
+    candidates.sort_unstable();
+    let single = candidates
+        .iter()
+        .find(|(_, _, different)| *different == table.rows)
+        .or_else(|| {
+            // The best name with a few repeated rows: the same thing is there two times.
+            let best = candidates.first();
+            best.filter(|((changes, unnamed, _), _, different)| {
+                !changes && !unnamed && different * 10 >= table.rows * 9
+            })
+        })
+        .map(|&(_, place, different)| Key {
+            columns: vec![place],
+            repeated: table.rows - different,
+        });
+    if single.is_some() {
+        return Ok(single);
+    }
+    // A free text or a contact never helps to name a row.
+    let parts: Vec<(usize, u64)> = candidates
+        .iter()
+        .filter(|((changes, unnamed, _), place, _)| {
+            let short = table
+                .columns
+                .get(*place)
+                .is_some_and(|column| column.longest <= 24);
+            !changes && (!unnamed || short)
+        })
+        .map(|&(_, place, different)| (place, different))
+        .take(MOST_TRIED)
+        .collect();
+    for size in 2..=LONGEST_KEY {
+        for mut columns in combinations(&parts, size, table.rows) {
+            columns.sort_unstable();
+            let spread = evidence.spread(&Place {
+                table: table_place,
+                columns: columns.clone(),
+            })?;
+            if spread.different == table.rows {
+                return Ok(Some(Key {
+                    columns,
+                    repeated: 0,
+                }));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Groups of columns that have enough different values to name every row.
+fn combinations(parts: &[(usize, u64)], size: usize, rows: u64) -> Vec<Vec<usize>> {
+    let mut groups: Vec<(usize, u64, Vec<usize>)> = vec![(0, 1, Vec::new())];
+    for _ in 0..size {
+        groups = groups
+            .iter()
+            .flat_map(|(next, product, columns)| {
+                parts
+                    .iter()
+                    .enumerate()
+                    .skip(*next)
+                    .map(move |(index, (place, different))| {
+                        let mut columns = columns.clone();
+                        columns.push(*place);
+                        (index + 1, product.saturating_mul(*different), columns)
+                    })
+            })
+            .collect();
+    }
+    groups
+        .into_iter()
+        .filter(|(_, product, _)| *product >= rows)
+        .map(|(_, _, columns)| columns)
+        .collect()
+}
+
+/// Exceptions that still allow a proposal: one of fifty rows, and always one.
+const fn few(exceptions: u64, rows: u64) -> bool {
+    exceptions * 50 <= rows || (exceptions == 1 && rows >= 10)
+}
+
+/// Proposes tables to take out of a table, because their columns repeat together.
+///
+/// # Errors
+///
+/// When a count cannot be made.
+pub fn splits<E: Evidence>(
+    table_place: usize,
+    table: &TableFacts,
+    evidence: &mut E,
+) -> Result<Vec<Split>, E::Error> {
+    // For each column that repeats: the columns that it decides.
+    let mut deciding: Vec<(usize, u64, BTreeMap<usize, u64>)> = Vec::new();
+    for (by, column) in table.columns.iter().enumerate() {
+        if !can_name(column) {
+            continue;
+        }
+        let spread = evidence.spread(&Place {
+            table: table_place,
+            columns: vec![by],
+        })?;
+        // Few things that repeat often enough. Otherwise nothing is saved.
+        if spread.different < 3 || spread.filled * 10 < spread.different * 13 {
+            continue;
+        }
+        let mut decided = BTreeMap::new();
+        for (other, _) in table.columns.iter().enumerate() {
+            if other == by {
+                continue;
+            }
+            let found = evidence.repetition(table_place, by, other)?;
+            let surprising = found.by_chance >= 8 && found.exceptions * 10 <= found.by_chance;
+            if surprising && few(found.exceptions, found.repeated) {
+                decided.insert(other, found.exceptions);
+            }
+        }
+        if !decided.is_empty() {
+            deciding.push((by, spread.different, decided));
+        }
+    }
+    // Two columns that decide each other are two names of the same thing. The better name stays.
+    let better = |one: usize, other: usize| {
+        let rank = |place: usize| table.columns.get(place).map(|column| rank(place, column));
+        rank(one) < rank(other)
+    };
+    let names: Vec<usize> = deciding
+        .iter()
+        .filter(|(by, _, decided)| {
+            !deciding.iter().any(|(other, _, back)| {
+                decided.contains_key(other) && back.contains_key(by) && better(*other, *by)
+            })
+        })
+        .map(|(by, _, _)| *by)
+        .collect();
+    deciding.retain(|(by, _, _)| names.contains(by));
+    // The nearest thing owns a column: the customer owns its city, and not each order of the customer.
+    deciding.sort_by_key(|(by, things, _)| (*things, *by));
+    let mut owned = BTreeSet::new();
+    let mut splits = Vec::new();
+    for (by, things, decided) in deciding {
+        let columns: Vec<(usize, u64)> = decided
+            .into_iter()
+            .filter(|(column, _)| !owned.contains(column))
+            .collect();
+        let named = table
+            .columns
+            .get(by)
+            .is_some_and(|column| hint(&column.header) == Hint::Identifier);
+        // One date or one amount can repeat by chance, and it is not a thing of its own.
+        let describes = columns.iter().any(|(column, _)| {
+            let reading = table.columns.get(*column).map(|column| &column.reading);
+            reading == Some(&Reading::Text)
+        });
+        if columns.is_empty() || (columns.len() < 2 && !(named && describes)) {
+            continue;
+        }
+        owned.extend(columns.iter().map(|(column, _)| *column));
+        splits.push(Split {
+            table: table_place,
+            key: by,
+            columns,
+            things,
+        });
+    }
+    Ok(splits)
+}
+
+/// Words that say that a column names something, and not what it names.
+const EMPTY_WORDS: [&str; 18] = [
+    "id", "no", "num", "numero", "number", "nro", "clave", "codigo", "code", "key", "folio", "ref",
+    "de", "del", "of", "the", "el", "la",
+];
+
+/// True when two headers name the same thing: `Cliente` and `No. de cliente`.
+fn same_thing(one: &str, other: &str) -> bool {
+    if plain(one) == plain(other) {
+        return true;
+    }
+    let things = |header: &str| -> BTreeSet<String> {
+        words(header)
+            .into_iter()
+            .filter(|word| !EMPTY_WORDS.contains(&word.as_str()))
+            .map(|word| word.trim_end_matches('s').to_owned())
+            .collect()
+    };
+    let (one, other) = (things(one), things(other));
+    !one.is_empty() && one == other
+}
+
+/// Proposes relations between tables with these keys.
+///
+/// # Errors
+///
+/// When a count cannot be made.
+pub fn relations<E: Evidence>(
+    tables: &[TableFacts],
+    keys: &[Option<Key>],
+    evidence: &mut E,
+) -> Result<Vec<Relation>, E::Error> {
+    let mut found: Vec<Relation> = Vec::new();
+    for (to_table, key) in keys.iter().enumerate() {
+        let (Some(key), Some(target)) = (key, tables.get(to_table)) else {
+            continue;
+        };
+        let to = Place {
+            table: to_table,
+            columns: key.columns.clone(),
+        };
+        for (from_table, table) in tables.iter().enumerate() {
+            if from_table == to_table {
+                continue;
+            }
+            for columns in partners(table, target, &key.columns) {
+                let from = Place {
+                    table: from_table,
+                    columns,
+                };
+                let overlap = evidence.overlap(&from, &to)?;
+                let named = is_named(table, target, &from.columns, &key.columns);
+                if is_relation(table, &from.columns, overlap, named) {
+                    found.push(Relation {
+                        from,
+                        to: to.clone(),
+                        overlap,
+                    });
+                }
+            }
+        }
+    }
+    // Two tables with the same key: the one with more things is the target, and never in both directions.
+    let both_ways: Vec<Relation> = found
+        .iter()
+        .filter(|one| {
+            found.iter().any(|other| {
+                other.from == one.to && other.to == one.from && {
+                    let size = |place: &Place| tables.get(place.table).map(|table| table.rows);
+                    (size(&one.to), one.to.table) < (size(&other.to), other.to.table)
+                }
+            })
+        })
+        .cloned()
+        .collect();
+    found.retain(|relation| !both_ways.contains(relation));
+    Ok(found)
+}
+
+fn is_named(table: &TableFacts, target: &TableFacts, from: &[usize], key: &[usize]) -> bool {
+    from.iter().zip(key).all(|(&from, &to)| {
+        match (table.columns.get(from), target.columns.get(to)) {
+            (Some(from), Some(to)) => same_thing(&from.header, &to.header),
+            _ => false,
+        }
+    })
+}
+
+/// Columns of a table that can have the values of a key of another one.
+fn partners(table: &TableFacts, target: &TableFacts, key: &[usize]) -> Vec<Vec<usize>> {
+    let fits = |from: &ColumnFacts, to: &ColumnFacts| {
+        can_name(from)
+            && std::mem::discriminant(&from.reading) == std::mem::discriminant(&to.reading)
+    };
+    if let [key] = key {
+        let Some(to) = target.columns.get(*key) else {
+            return Vec::new();
+        };
+        return (0..table.columns.len())
+            .filter(|&from| table.columns.get(from).is_some_and(|from| fits(from, to)))
+            .map(|from| vec![from])
+            .collect();
+    }
+    // With several columns, only the names can say which one belongs to which.
+    let columns: Option<Vec<usize>> = key
+        .iter()
+        .map(|&key| {
+            let to = target.columns.get(key)?;
+            table
+                .columns
+                .iter()
+                .position(|from| fits(from, to) && same_thing(&from.header, &to.header))
+        })
+        .collect();
+    columns.into_iter().collect()
+}
+
+/// Decides with the values first. A name alone is never enough, and neither are small numbers alone.
+fn is_relation(table: &TableFacts, from: &[usize], overlap: Overlap, named: bool) -> bool {
+    let partners = overlap.different - overlap.without_partner.min(overlap.different);
+    if partners == 0 {
+        return false;
+    }
+    if named {
+        return partners * 2 >= overlap.different;
+    }
+    // Short whole numbers are everywhere.
+    let special = from.iter().any(|&place| {
+        table
+            .columns
+            .get(place)
+            .is_some_and(|column| matches!(column.reading, Reading::Text) && column.longest >= 4)
+    });
+    special && partners >= 5 && partners * 10 >= overlap.different * 9
+}
