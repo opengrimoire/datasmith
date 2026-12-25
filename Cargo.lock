@@ -1027,16 +1027,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ds-recipe"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "unicode-normalization",
-]
-
-[[package]]
-name = "ds-run"
+name = "ds-project"
 version = "0.1.0"
 dependencies = [
  "ds-recipe",
@@ -1046,6 +1037,15 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.24",
+]
+
+[[package]]
+name = "ds-recipe"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "unicode-normalization",
 ]
 
 [[package]]
