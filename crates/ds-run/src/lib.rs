@@ -5,6 +5,7 @@ pub mod error;
 pub mod evidence;
 pub mod files;
 pub mod join;
+pub mod made;
 pub mod prepare;
 pub mod propose;
 pub mod run;

@@ -441,6 +441,7 @@ export const es: Catalog = {
     disk_full: "El disco está lleno. Libera espacio e inténtalo de nuevo.",
     folder: "No se pudo usar la carpeta. Revisa que puedas escribir en ella.",
     does_not_fit: "Este cambio no es compatible con los otros pasos, así que nada cambió.",
+    name_taken: "Ya hay otra columna con este nombre.",
     needs_header: "Primero indica qué fila tiene los nombres de las columnas.",
     unclear_table: "Más de una tabla del archivo puede ser esta. Lee el archivo de nuevo para elegir una.",
     needs_values:

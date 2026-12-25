@@ -7,21 +7,23 @@ use crate::Problem;
 use crate::session::{
     Current, DraftJob, KeyLook, Listed, SaveRequest, Shared, SheetChoice, State, Subject, lock,
 };
+use crate::steps::{MadeStudies, TryStepInput, attempt, changes_in_place};
 use crate::view::{Taker, View};
 use ds_engine::Work;
-use ds_engine::fit::with_state;
+use ds_engine::fit::{changed, with_state};
 use ds_engine::rows::{Rows, order, taken};
 use ds_import::Limits;
-use ds_recipe::ids::{AreaId, TableId};
+use ds_recipe::ids::{AreaId, ColumnId, StepId, TableId};
 use ds_recipe::reading::text::TextFormat;
-use ds_run::RunError;
+use ds_recipe::recipe::Step;
 use ds_run::evidence::{Keys, keys};
 use ds_run::files::{FoundArea, Opened, RawRow};
 use ds_run::prepare::{Context, Ready, Snapshot, prepare};
 use ds_run::propose::{Draft, DraftTable};
 use ds_run::run::Run;
 use ds_run::save::{End, Target, save};
-use ds_run::tables::{Areas, plan};
+use ds_run::tables::{Areas, Count, count, plan};
+use ds_run::{RunError, made};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
@@ -48,6 +50,7 @@ enum Task {
         areas: Areas,
     },
     Save(Box<SaveRequest>),
+    Trial(Box<TrialTask>),
     Keys {
         revision: u64,
         snapshot: Snapshot,
@@ -61,6 +64,20 @@ enum Task {
         areas: Arc<Areas>,
         rows: Arc<Rows>,
     },
+}
+
+/// A step to try, with everything that it needs.
+struct TrialTask {
+    number: u64,
+    input: Arc<TryStepInput>,
+    /// The present decisions.
+    base: Snapshot,
+    /// The decisions with the step.
+    with: Snapshot,
+    step: StepId,
+    areas: Arc<Areas>,
+    /// What happens to the rows with the present decisions, when it is known.
+    rows: Option<Arc<Rows>>,
 }
 
 /// Works until the project closes.
@@ -99,6 +116,10 @@ pub(crate) fn run(shared: &Shared, base: &Work) {
                 let saved = |run: &Run| save(run, &work, &request.snapshot, context(), target);
                 let result = run.work(saved);
                 finish_save(shared, &request, result);
+            }
+            Task::Trial(task) => {
+                let result = run.work(|_| try_step(shared, &work, &task));
+                finish_trial(shared, task.number, result);
             }
             Task::Keys {
                 revision,
@@ -152,6 +173,7 @@ fn next(shared: &Shared, base: &Work) -> Option<(Task, Work, Arc<Run>)> {
                     about: match &task {
                         Task::Draft { id, .. } => Subject::Draft(*id),
                         Task::Save(_) => Subject::Save,
+                        Task::Trial(_) => Subject::Trial,
                         Task::Prepare { .. } | Task::Keys { .. } | Task::View { .. } => {
                             Subject::Tables
                         }
@@ -167,6 +189,11 @@ fn next(shared: &Shared, base: &Work) -> Option<(Task, Work, Arc<Run>)> {
                     }
                 }
                 Task::Save(_) => state.save_problem = Some(error.into()),
+                Task::Trial(_) => {
+                    if let Some(trial) = &mut state.trial {
+                        trial.problem = Some(error.into());
+                    }
+                }
                 Task::Prepare { .. } => state.problem = Some(error.into()),
                 Task::Keys { .. } => {
                     state.keys = KeyLook::Failed;
@@ -196,6 +223,9 @@ fn pick(state: &mut State) -> Option<Task> {
     }
     if let Some(request) = state.save.take() {
         return Some(Task::Save(Box::new(request)));
+    }
+    if let Some(task) = pick_trial(state) {
+        return Some(task);
     }
     if state.prepare {
         state.prepare = false;
@@ -227,6 +257,45 @@ fn pick(state: &mut State) -> Option<Task> {
         }
     }
     None
+}
+
+/// The step that a person tries. It goes before the tables, but it needs their files.
+fn pick_trial(state: &mut State) -> Option<Task> {
+    let table = state
+        .trial
+        .as_ref()
+        .filter(|trial| trial.waits)?
+        .input
+        .table;
+    let has_files = state.has_files(table);
+    if !has_files && state.prepare {
+        return None;
+    }
+    let areas = Arc::clone(&state.areas);
+    let base = state.snapshot.clone();
+    let counted = state
+        .tables
+        .get(&table)
+        .and_then(|table| table.counted.as_ref());
+    let rows = counted.map(|(rows, _)| Arc::clone(rows));
+    let missing = state.area_problems.values().next().copied();
+    let trial = state.trial.as_mut()?;
+    trial.waits = false;
+    if !has_files {
+        trial.problem = missing.or(state.problem).or(Some(Problem::Stale));
+        state.changes += 1;
+        return None;
+    }
+    trial.problem = None;
+    Some(Task::Trial(Box::new(TrialTask {
+        number: trial.number,
+        input: Arc::clone(&trial.input),
+        base,
+        with: trial.snapshot.clone(),
+        step: trial.step,
+        areas,
+        rows,
+    })))
 }
 
 /// What the work for a draft gives.
@@ -408,6 +477,9 @@ fn see(shared: &Shared, revision: u64, snapshot: &Snapshot, ready: Ready) {
         Ready::Studied(id, columns) => {
             state.studies.insert(id, columns);
         }
+        Ready::Made(id, columns) => {
+            state.made.insert(id, columns.into_iter().collect());
+        }
         Ready::NoTable(id, error) => {
             state.tables.entry(id).or_default().problem = Some(error.into());
         }
@@ -429,6 +501,129 @@ fn finish_tables(shared: &Shared, revision: u64, result: Result<(), RunError>) {
         // Something else went first, so it continues later. What was ready is in the working data.
         Err(error) if error.is_stopped() && !by_person => state.prepare = true,
         Err(error) => state.problem = Some(error.into()),
+    }
+}
+
+/// Something that a trial found out.
+enum Tried {
+    Rows(Listed),
+    Made(MadeStudies, Snapshot),
+    Count(Count),
+    Changed(Vec<(ColumnId, u64)>, Listed),
+}
+
+/// Finds out what a step does, first what a person sees first.
+fn try_step(shared: &Shared, work: &Work, task: &TrialTask) -> Result<(), RunError> {
+    let table = task.input.table;
+    let show = |tried| show(shared, task.number, tried);
+    let of = |snapshot: &Snapshot| {
+        let mut tables = snapshot.recipe.tables.iter();
+        let table = tables.find(|known| known.id == table);
+        table.map(|table| table.steps.clone())
+    };
+    let (Some(before), Some(steps)) = (of(&task.base), of(&task.with)) else {
+        return Err(RunError::Unknown);
+    };
+    let place = steps.iter().position(|step| step.id == task.step);
+    let place = place.ok_or(RunError::Unknown)?;
+    let base = plan(
+        &task.base.recipe,
+        &task.base.checked,
+        &task.base.private,
+        &task.areas,
+        table,
+    )?;
+    // The steps before this one are the same in both, besides types of text, which take no row.
+    let earlier = steps.iter().take(place);
+    let is_known = |step: &&Step| before.iter().any(|known| known.id == step.id);
+    let earlier = earlier.filter(is_known).count();
+    if let Some(rows) = &task.rows {
+        show(Tried::Rows(Listed::new(
+            order(work, &base, rows, earlier)?,
+            &base,
+        )));
+    }
+    let year = context().this_year;
+    let mut with = task.with.clone();
+    let made = {
+        let plan = plan(
+            &with.recipe,
+            &with.checked,
+            &with.private,
+            &task.areas,
+            table,
+        )?;
+        made::study(work, &plan, place, year)?
+    };
+    if !made.is_empty() {
+        let studies = MadeStudies {
+            before: match task.input.step {
+                Some(_) => made::study(work, &base, earlier, year)?,
+                None => Vec::new(),
+            },
+            now: made,
+        };
+        let (snapshot, _) =
+            attempt(&task.base, &task.input, Some(&studies)).map_err(|_| RunError::Unknown)?;
+        with = snapshot;
+        show(Tried::Made(studies, with.clone()));
+    }
+    let plan = plan(
+        &with.recipe,
+        &with.checked,
+        &with.private,
+        &task.areas,
+        table,
+    )?;
+    let (rows, count) = count(work, &plan)?;
+    if task.rows.is_none() {
+        let order = order(work, &plan, &rows, place)?;
+        show(Tried::Rows(Listed::new(order, &plan)));
+    }
+    show(Tried::Count(count));
+    let columns = steps.get(place).map(|step| changes_in_place(&step.action));
+    let columns = columns.unwrap_or_default();
+    if !columns.is_empty() {
+        let (cells, order) = changed(work, &plan, &rows, place, &columns)?;
+        show(Tried::Changed(cells, Listed::new(order, &plan)));
+    }
+    Ok(())
+}
+
+/// Keeps something that a trial found out, when a person still tries this step.
+fn show(shared: &Shared, number: u64, tried: Tried) {
+    let mut state = lock(&shared.state);
+    let trial = state.trial.as_mut();
+    let Some(trial) = trial.filter(|trial| trial.number == number) else {
+        return;
+    };
+    match tried {
+        Tried::Rows(rows) => trial.rows = Some(rows),
+        Tried::Made(studies, snapshot) => {
+            trial.studies = Some(studies);
+            trial.snapshot = snapshot;
+        }
+        Tried::Count(count) => trial.count = Some(count),
+        Tried::Changed(cells, rows) => trial.changed = Some((cells, rows)),
+    }
+    state.changes += 1;
+}
+
+fn finish_trial(shared: &Shared, number: u64, result: Result<(), RunError>) {
+    let mut state = lock(&shared.state);
+    let by_person = state
+        .current
+        .take()
+        .is_some_and(|current| current.by_person);
+    state.changes += 1;
+    let trial = state.trial.as_mut();
+    let Some(trial) = trial.filter(|trial| trial.number == number) else {
+        return;
+    };
+    match result {
+        Ok(()) => {}
+        Err(error) if error.is_stopped() && !by_person => trial.waits = true,
+        Err(error) => trial.problem = Some(error.into()),
     }
 }
 
@@ -503,6 +698,8 @@ fn look(
             }
         }
         View::Cells { column, kind } => with_state(work, &plan, rows, column, kind.states())?,
+        // The rows of a trial are in the trial.
+        View::Trial { .. } => return Ok(None),
     };
     Ok(Some(Listed::new(found, &plan)))
 }

@@ -10,6 +10,7 @@ use crate::projects::{
     CopyInput, Done, ExampleInput, FilePath, Nothing, ProjectCard, ProjectKey, ProjectName,
 };
 use crate::saving::{SaveInput, SavingView};
+use crate::steps::{StepInput, StepPlace, TrialNumber, TryStepInput};
 use crate::table::{ColumnHead, CopyCellsInput, PageCell, TablePage, TablePageInput, ViewInput};
 use crate::view::{ProjectView, Status};
 use crate::{App, Problem};
@@ -90,6 +91,14 @@ commands! {
     repair(RepairInput) -> ProjectView;
     /// Says what a text becomes in a column, before it replaces a cell.
     try_text(TryTextInput) -> PageCell;
+    /// Gives a step as a person writes it, to change it.
+    step(StepPlace) -> StepInput;
+    /// Shows what a step would do, before it is a decision.
+    try_step(TryStepInput) -> ProjectView;
+    /// Forgets the step that a person tries.
+    drop_trial(TrialNumber) -> ProjectView;
+    /// Makes the tried step a decision.
+    accept_trial(TrialNumber) -> ProjectView;
     /// Takes the last decision back.
     undo(Nothing) -> ProjectView;
     /// Makes the decision again that was taken back.

@@ -46,6 +46,9 @@ pub enum Problem {
     /// The change does not fit with the other steps, for example because a later one needs the column.
     #[error("the change does not fit with the other steps")]
     DoesNotFit,
+    /// Another column has this name already.
+    #[error("another column has this name")]
+    NameTaken,
     /// A person has to say which rows are the header.
     #[error("the table needs an answer about its header")]
     NeedsHeader,

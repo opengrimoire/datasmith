@@ -1,11 +1,11 @@
 //! Commands for the rows of a table.
 
 use crate::session::{Listed, Session, State, lock};
-use crate::view::{CellState, ColumnKind, Taker, View};
+use crate::steps::{Trial, changes_in_place};
+use crate::view::{CellState, ColumnChange, ColumnKind, Taker, View};
 use crate::{App, Problem};
 use ds_engine::pages::LIMITS;
 use ds_engine::preview;
-use ds_engine::table::Plan;
 use ds_recipe::check::Column;
 use ds_recipe::ids::{ColumnId, TableId};
 use ds_recipe::recipe::Table;
@@ -73,6 +73,18 @@ pub struct PageCell {
     pub text: Option<String>,
     /// What it is, or nothing while the app still calculates it.
     pub state: Option<CellState>,
+    /// What it was before the step that a person tries, when the step changes it.
+    pub before: Option<CellBefore>,
+}
+
+/// A cell before a step.
+#[derive(PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CellBefore {
+    /// The value, or the text that does not fit.
+    pub text: Option<String>,
+    /// What it was.
+    pub state: CellState,
 }
 
 /// It never says the text.
@@ -116,6 +128,8 @@ pub struct ColumnHead {
     pub name: String,
     /// Its type.
     pub kind: ColumnKind,
+    /// What the step that a person tries does with it.
+    pub change: Option<ColumnChange>,
 }
 
 /// The table with this id.
@@ -143,7 +157,69 @@ pub(crate) fn steps_of(table: &Table, view: View) -> Result<usize, Problem> {
         | View::Taken {
             by: Taker::Required { .. },
         } => Ok(table.steps.len()),
+        View::Trial { .. } => Err(Problem::Request),
     }
+}
+
+/// Where the cells of a view are read.
+#[derive(Clone, Copy)]
+enum Place {
+    /// After this number of steps.
+    After(usize),
+    /// Before and after the step that a person tries, which has this place, from 0.
+    Trial(usize),
+}
+
+/// A column of a view, and where its cells are read.
+struct Head {
+    column: Column,
+    /// The number of steps that already happened to its cells.
+    steps: usize,
+    change: Option<ColumnChange>,
+}
+
+/// All columns of a view. For a trial they are the ones before and after the step together.
+fn heads(snapshot: &Snapshot, table: TableId, place: Place) -> Result<Vec<Head>, Problem> {
+    let mut tables = snapshot.recipe.tables.iter();
+    let table = tables.find(|known| known.id == table);
+    let table = table.ok_or(Problem::NotThere)?;
+    let states = snapshot.checked.tables.get(&table.id);
+    let states = states.ok_or(Problem::NotThere)?;
+    let head = |steps, change| {
+        move |column| Head {
+            column,
+            steps,
+            change,
+        }
+    };
+    let step = match place {
+        Place::After(steps) => {
+            let columns = states.after(table, steps).into_owned().into_iter();
+            return Ok(columns.map(head(steps, None)).collect());
+        }
+        Place::Trial(step) => step,
+    };
+    let action = &table.steps.get(step).ok_or(Problem::NotThere)?.action;
+    let touched = changes_in_place(action);
+    let before = states.after(table, step).into_owned();
+    let is_new = |column: &Column| !before.iter().any(|known| known.id == column.id);
+    let after = states.after(table, step + 1).into_owned();
+    let mut after = after.into_iter().peekable();
+    let mut heads = Vec::with_capacity(before.len() + after.len());
+    for column in &before {
+        while let Some(new) = after.next_if(is_new) {
+            heads.push(head(step + 1, Some(ColumnChange::New))(new));
+        }
+        heads.push(match after.next_if(|next| next.id == column.id) {
+            Some(same) => {
+                let is_touched = touched.contains(&same.id);
+                head(step + 1, is_touched.then_some(ColumnChange::Touched))(same)
+            }
+            None => head(step, Some(ColumnChange::Gone))(column.clone()),
+        });
+    }
+    heads.extend(after.map(head(step + 1, Some(ColumnChange::New))));
+    Ok(heads)
 }
 
 /// Rows that are ready.
@@ -192,7 +268,7 @@ struct Ready {
     areas: Arc<Areas>,
     listed: Listed,
     settled: bool,
-    steps: usize,
+    place: Place,
 }
 
 /// What is there of a view.
@@ -208,6 +284,9 @@ enum Seen {
 fn see(session: &Session, input: &TablePageInput) -> Result<Seen, Problem> {
     let mut state = session.state();
     state.is_current(input.revision)?;
+    if let View::Trial { number, touched } = input.view {
+        return see_trial(&state, input.table, number, touched);
+    }
     let steps = steps_of(table_of(&state, input.table)?, input.view)?;
     let found = find(&mut state, input.table, input.view)?;
     Ok(match found {
@@ -216,7 +295,7 @@ fn see(session: &Session, input: &TablePageInput) -> Result<Seen, Problem> {
             areas: Arc::clone(&state.areas),
             listed,
             settled,
-            steps,
+            place: Place::After(steps),
         })),
         Found::None => Seen::Empty,
         Found::Later => {
@@ -226,11 +305,40 @@ fn see(session: &Session, input: &TablePageInput) -> Result<Seen, Problem> {
     })
 }
 
-/// The columns of a view that were asked, with their names.
-fn heads(plan: &Plan<'_>, steps: usize, input: &TablePageInput) -> Vec<(ColumnId, String)> {
-    let columns = plan.columns(steps);
-    let columns = columns.iter().skip(input.column).take(input.columns);
-    columns.map(|one| (one.id, one.name.clone())).collect()
+/// The trial with this number, and the place of its step.
+fn trial_of(state: &State, table: TableId, number: u64) -> Result<(&Trial, Place), Problem> {
+    let trial = state.trial.as_ref();
+    let trial = trial.filter(|trial| trial.number == number && trial.input.table == table);
+    let trial = trial.ok_or(Problem::Stale)?;
+    let place = trial.place().ok_or(Problem::NotThere)?;
+    Ok((trial, Place::Trial(place)))
+}
+
+/// Finds the rows that reach a tried step, or only the ones that it changes.
+fn see_trial(state: &State, table: TableId, number: u64, touched: bool) -> Result<Seen, Problem> {
+    let (trial, place) = trial_of(state, table, number)?;
+    let listed = if touched {
+        trial.changed.as_ref().map(|(_, rows)| rows)
+    } else {
+        trial.rows.as_ref()
+    };
+    match (listed, trial.problem) {
+        (Some(listed), _) => Ok(Seen::Ready(Box::new(Ready {
+            snapshot: trial.snapshot.clone(),
+            areas: Arc::clone(&state.areas),
+            listed: listed.clone(),
+            settled: true,
+            place,
+        }))),
+        (None, Some(problem)) => Err(problem),
+        (None, None) => Ok(Seen::Later),
+    }
+}
+
+/// The columns of a view that were asked.
+fn asked(ready: &Ready, input: &TablePageInput) -> Result<Vec<Head>, Problem> {
+    let heads = heads(&ready.snapshot, input.table, ready.place)?.into_iter();
+    Ok(heads.skip(input.column).take(input.columns).collect())
 }
 
 /// Adds a cell as spreadsheets do: with quotes when it has a tab, a new line or a quote.
@@ -275,7 +383,7 @@ fn copy(session: &Session, input: &CopyCellsInput) -> Result<String, Problem> {
     if !ready.listed.fits(&plan) {
         return Err(Problem::Stale);
     }
-    let heads = heads(&plan, ready.steps, input);
+    let heads = asked(&ready, input)?;
     let end = input
         .row
         .saturating_add(input.rows)
@@ -286,18 +394,28 @@ fn copy(session: &Session, input: &CopyCellsInput) -> Result<String, Problem> {
     }
     let mut text = String::new();
     if *names {
-        put_row(&mut text, heads.iter().map(|(_, name)| name.as_str()));
+        put_row(
+            &mut text,
+            heads.iter().map(|head| head.column.name.as_str()),
+        );
     }
-    let columns: Vec<ColumnId> = heads.iter().map(|(id, _)| *id).collect();
+    let same_place = heads.chunk_by(|one, other| one.steps == other.steps);
+    let pieces: Vec<(usize, Vec<ColumnId>)> = same_place
+        .flat_map(|heads| heads.chunks(LIMITS.columns))
+        .filter_map(|heads| {
+            let columns = heads.iter().map(|head| head.column.id).collect();
+            Some((heads.first()?.steps, columns))
+        })
+        .collect();
     let mut row = input.row;
     while row < end {
         let next = end.min(row + LIMITS.rows);
         let mut block =
-            vec![Vec::with_capacity(columns.len()); usize::try_from(next - row).unwrap_or(0)];
-        for columns in columns.chunks(LIMITS.columns) {
+            vec![Vec::with_capacity(heads.len()); usize::try_from(next - row).unwrap_or(0)];
+        for (steps, columns) in &pieces {
             let desk = lock(&session.desk);
             let order = &ready.listed.order;
-            let found = preview::whole(&desk, &plan, order, ready.steps, row..next, columns)?;
+            let found = preview::whole(&desk, &plan, order, *steps, row..next, columns)?;
             drop(desk);
             for (all, some) in block.iter_mut().zip(found) {
                 all.extend(some);
@@ -327,16 +445,20 @@ impl App {
     pub(crate) fn columns(&self, input: ViewInput) -> Result<Vec<ColumnHead>, Problem> {
         self.with(|session| {
             let state = session.state();
-            let table = table_of(&state, input.table)?;
-            let steps = steps_of(table, input.view)?;
-            let states = state.snapshot.checked.tables.get(&table.id);
-            let columns = states.ok_or(Problem::NotThere)?.after(table, steps);
-            let head = |column: &Column| ColumnHead {
-                id: column.id,
-                name: column.name.clone(),
-                kind: column.kind.into(),
+            let heads = if let View::Trial { number, .. } = input.view {
+                let (trial, place) = trial_of(&state, input.table, number)?;
+                heads(&trial.snapshot, input.table, place)?
+            } else {
+                let steps = steps_of(table_of(&state, input.table)?, input.view)?;
+                heads(&state.snapshot, input.table, Place::After(steps))?
             };
-            Ok(columns.iter().map(head).collect())
+            let head = |head: Head| ColumnHead {
+                id: head.column.id,
+                name: head.column.name,
+                kind: head.column.kind.into(),
+                change: head.change,
+            };
+            Ok(heads.into_iter().map(head).collect())
         })
     }
 
@@ -347,14 +469,8 @@ impl App {
                 settled: false,
                 rows: Vec::new(),
             };
-            let Ready {
-                snapshot,
-                areas,
-                listed,
-                settled,
-                steps,
-            } = match see(session, &input)? {
-                Seen::Ready(ready) => *ready,
+            let ready = match see(session, &input)? {
+                Seen::Ready(ready) => ready,
                 Seen::Later => return Ok(later),
                 Seen::Empty => {
                     return Ok(TablePage {
@@ -365,46 +481,112 @@ impl App {
                 }
             };
             let plan = plan(
-                &snapshot.recipe,
-                &snapshot.checked,
-                &snapshot.private,
-                &areas,
+                &ready.snapshot.recipe,
+                &ready.snapshot.checked,
+                &ready.snapshot.private,
+                &ready.areas,
                 input.table,
             );
             // The file of an old table can be away, or read in another way.
             let Ok(plan) = plan else { return Ok(later) };
-            if !listed.fits(&plan) {
+            let order = &ready.listed.order;
+            if !ready.listed.fits(&plan) {
                 return Ok(later);
             }
-            let heads = heads(&plan, steps, &input);
-            let columns: Vec<ColumnId> = heads.into_iter().map(|(id, _)| id).collect();
+            let heads = asked(&ready, &input)?;
             let rows = input.row..input.row.saturating_add(input.rows);
             let desk = lock(&session.desk);
-            let page = preview::page(&desk, &plan, &listed.order, steps, rows, &columns)?;
-            let is_ready = page
-                .iter()
-                .all(|row| row.cells.iter().all(|cell| cell.state.is_some()));
+            let page = |steps: usize, columns: &[ColumnId]| {
+                preview::page(&desk, &plan, order, steps, rows.clone(), columns)
+            };
+            let page = match ready.place {
+                Place::After(steps) => {
+                    let columns: Vec<ColumnId> = heads.iter().map(|head| head.column.id).collect();
+                    page(steps, &columns)?.into_iter().map(as_read).collect()
+                }
+                Place::Trial(step) => {
+                    let read = |of: &dyn Fn(&Head) -> bool| -> Vec<ColumnId> {
+                        let heads = heads.iter().filter(|head| of(head));
+                        heads.map(|head| head.column.id).collect()
+                    };
+                    let after = page(step + 1, &read(&|head| head.steps > step))?;
+                    let before = read(&|head| head.steps == step || head.is_touched());
+                    let before = if before.is_empty() {
+                        Vec::new()
+                    } else {
+                        page(step, &before)?
+                    };
+                    compare(&heads, after, before)
+                }
+            };
+            let mut cells = page.iter().flat_map(|row: &PageRow| &row.cells);
+            let is_ready = cells.all(|cell| cell.state.is_some());
             Ok(TablePage {
-                total: Some(listed.order.rows),
-                settled: settled && is_ready,
-                rows: page.into_iter().map(Into::into).collect(),
+                total: Some(order.rows),
+                settled: ready.settled && is_ready,
+                rows: page,
             })
         })
     }
 }
 
-impl From<preview::PageRow> for PageRow {
-    fn from(row: preview::PageRow) -> Self {
-        let cells = row.cells.into_iter();
+impl Head {
+    fn is_touched(&self) -> bool {
+        self.change == Some(ColumnChange::Touched)
+    }
+}
+
+impl PageCell {
+    fn read(cell: preview::PageCell) -> Self {
         Self {
-            part: row.part,
-            line: row.line,
-            cells: cells
-                .map(|cell| PageCell {
-                    text: cell.text,
-                    state: cell.state.map(Into::into),
-                })
-                .collect(),
+            text: cell.text,
+            state: cell.state.map(Into::into),
+            before: None,
         }
     }
+}
+
+fn as_read(row: preview::PageRow) -> PageRow {
+    PageRow {
+        part: row.part,
+        line: row.line,
+        cells: row.cells.into_iter().map(PageCell::read).collect(),
+    }
+}
+
+/// Puts the cells before and after a step together. Each side has its cells in the order of the columns.
+fn compare(
+    heads: &[Head],
+    after: Vec<preview::PageRow>,
+    before: Vec<preview::PageRow>,
+) -> Vec<PageRow> {
+    let mut before = before.into_iter();
+    let row = |row: preview::PageRow| {
+        let mut old = before.next().map(|row| row.cells).unwrap_or_default();
+        let mut old = old.drain(..).map(PageCell::read);
+        let mut new = row.cells.into_iter().map(PageCell::read);
+        let cells = heads.iter().filter_map(|head| {
+            if head.change == Some(ColumnChange::Gone) {
+                return old.next();
+            }
+            let mut cell = new.next()?;
+            if head.is_touched()
+                && let Some(PageCell {
+                    text,
+                    state: Some(state),
+                    ..
+                }) = old.next()
+                && (&text, Some(state)) != (&cell.text, cell.state)
+            {
+                cell.before = Some(CellBefore { text, state });
+            }
+            Some(cell)
+        });
+        PageRow {
+            part: row.part,
+            line: row.line,
+            cells: cells.collect(),
+        }
+    };
+    after.into_iter().map(row).collect()
 }

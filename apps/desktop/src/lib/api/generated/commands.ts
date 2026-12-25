@@ -53,6 +53,19 @@ problem: Problem | null, };
 export type Case = "lower" | "upper" | "words";
 
 /**
+ * A cell before a step.
+ */
+export type CellBefore = { 
+/**
+ * The value, or the text that does not fit.
+ */
+text: string | null, 
+/**
+ * What it was.
+ */
+state: CellState, };
+
+/**
  * A cell that a person opens to change it.
  */
 export type CellInput = { 
@@ -186,7 +199,19 @@ table: string,
 /**
  * The step.
  */
-step: string, } | { "type": "setKey", 
+step: string, } | { "type": "moveStep", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The step.
+ */
+step: string, 
+/**
+ * Its new place, from 0.
+ */
+to: number, } | { "type": "setKey", 
 /**
  * The table.
  */
@@ -208,6 +233,19 @@ revision: number,
  * The decision.
  */
 change: Change, };
+
+/**
+ * The cells of a column that a tried step changes.
+ */
+export type ChangedColumn = { 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * How many.
+ */
+cells: number, };
 
 /**
  * A table that enters the project.
@@ -246,6 +284,11 @@ rows: number, } | { "type": "percentages" } | { "type": "serialDates" } | { "typ
  * How many.
  */
 rows: number, } | { "type": "currencies" };
+
+/**
+ * What a step that a person tries does with a column.
+ */
+export type ColumnChange = "new" | "gone" | "touched";
 
 /**
  * A column with its type, and with what its values show.
@@ -291,7 +334,11 @@ name: string,
 /**
  * Its type.
  */
-kind: ColumnKind, };
+kind: ColumnKind, 
+/**
+ * What the step that a person tries does with it.
+ */
+change: ColumnChange | null, };
 
 /**
  * A column of a table.
@@ -907,6 +954,27 @@ name: string | null, };
 export type Language = "en" | "es";
 
 /**
+ * A column that a tried step makes.
+ */
+export type MadeColumn = { 
+/**
+ * The column.
+ */
+id: string, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * The type that the app proposes.
+ */
+to: Reading, 
+/**
+ * True when the app is not sure and will ask.
+ */
+open: boolean, };
+
+/**
  * The mark between a number and its decimals.
  */
 export type Mark = "point" | "comma";
@@ -966,7 +1034,11 @@ text: string | null,
 /**
  * What it is, or nothing while the app still calculates it.
  */
-state: CellState | null, };
+state: CellState | null, 
+/**
+ * What it was before the step that a person tries, when the step changes it.
+ */
+before: CellBefore | null, };
 
 /**
  * A row of a table.
@@ -986,6 +1058,23 @@ line: number,
 cells: Array<PageCell>, };
 
 /**
+ * A value that changes.
+ */
+export type PairInput = { 
+/**
+ * The complete old value.
+ */
+from: string, 
+/**
+ * How the file stored it, or nothing for every way.
+ */
+stored: string | null, 
+/**
+ * The new value, or nothing to leave the cell empty.
+ */
+to: string | null, };
+
+/**
  * A new place for a file.
  */
 export type PlaceInput = { 
@@ -1001,7 +1090,7 @@ path: string, };
 /**
  * Why a command did not work. It never has values, names or paths.
  */
-export type Problem = { "code": "request" } | { "code": "nothing_open" } | { "code": "stale" } | { "code": "not_there" } | { "code": "damaged" } | { "code": "newer" } | { "code": "changed_outside" } | { "code": "in_use" } | { "code": "disk_full" } | { "code": "folder" } | { "code": "does_not_fit" } | { "code": "needs_header" } | { "code": "unclear_table" } | { "code": "needs_values" } | { "code": "bad_value" } | { "code": "file", 
+export type Problem = { "code": "request" } | { "code": "nothing_open" } | { "code": "stale" } | { "code": "not_there" } | { "code": "damaged" } | { "code": "newer" } | { "code": "changed_outside" } | { "code": "in_use" } | { "code": "disk_full" } | { "code": "folder" } | { "code": "does_not_fit" } | { "code": "name_taken" } | { "code": "needs_header" } | { "code": "unclear_table" } | { "code": "needs_values" } | { "code": "bad_value" } | { "code": "file", 
 /**
  * Which one.
  */
@@ -1090,6 +1179,10 @@ tables: Array<TableView>,
  * Files that are not in the project yet.
  */
 drafts: Array<DraftCard>, 
+/**
+ * The step that a person tries.
+ */
+trial: TrialView | null, 
 /**
  * The number of open questions.
  */
@@ -1578,6 +1671,92 @@ into: string, };
 export type StepFault = "noColumn" | "type" | "nothingLeft" | "sameName" | "filled" | "other";
 
 /**
+ * A step as a person writes it.
+ */
+export type StepInput = { "type": "remove", 
+/**
+ * The columns.
+ */
+columns: Array<string>, } | { "type": "clean", 
+/**
+ * The columns.
+ */
+columns: Array<string>, 
+/**
+ * Extra spaces go away.
+ */
+spaces: boolean, 
+/**
+ * Accents go away.
+ */
+accents: boolean, 
+/**
+ * The case of the letters.
+ */
+case: Case | null, } | { "type": "copy", 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The name of the new column.
+ */
+name: string, } | { "type": "join", 
+/**
+ * The columns, in the order of the text.
+ */
+columns: Array<string>, 
+/**
+ * What stands between them.
+ */
+between: Separator, 
+/**
+ * The name of the new column.
+ */
+name: string, } | { "type": "cut", 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * What stands between the parts.
+ */
+at: Separator, 
+/**
+ * Where the count of the parts starts.
+ */
+from: Side, 
+/**
+ * The names of the new columns.
+ */
+names: Array<string>, } | { "type": "fill", 
+/**
+ * The columns.
+ */
+columns: Array<string>, } | { "type": "replace", 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The old and the new values.
+ */
+pairs: Array<PairInput>, };
+
+/**
+ * A step of a table.
+ */
+export type StepPlace = { 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The step.
+ */
+step: string, };
+
+/**
  * A step of a table.
  */
 export type StepView = { 
@@ -1791,6 +1970,81 @@ step: string, } | { "type": "required",
 column: string, };
 
 /**
+ * The number of a trial.
+ */
+export type TrialNumber = { 
+/**
+ * The number.
+ */
+number: number, };
+
+/**
+ * The step that a person tries.
+ */
+export type TrialView = { 
+/**
+ * It names the trial, so an answer is never about another one.
+ */
+number: number, 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The step that changes, or nothing for a new one.
+ */
+step: string | null, 
+/**
+ * What it does.
+ */
+action: StepAction, 
+/**
+ * The new columns, when their values are known.
+ */
+made: Array<MadeColumn>, 
+/**
+ * The cells that change in each column, when they are counted.
+ */
+changed: Array<ChangedColumn> | null, 
+/**
+ * Where the rows of the table would end, when they are counted.
+ */
+count: Count | null, 
+/**
+ * Other steps that would not work any more.
+ */
+breaks: Array<string>, 
+/**
+ * True when it can become a decision.
+ */
+ready: boolean, 
+/**
+ * Why it cannot be shown.
+ */
+problem: Problem | null, };
+
+/**
+ * A step that a person wants to see before it is a decision.
+ */
+export type TryStepInput = { 
+/**
+ * The revision that the person saw.
+ */
+revision: number, 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The step that changes, or nothing for a new one.
+ */
+step: string | null, 
+/**
+ * What it does.
+ */
+to: StepInput, };
+
+/**
  * A text that a person writes for a cell.
  */
 export type TryTextInput = { 
@@ -1847,7 +2101,15 @@ column: string,
 /**
  * The kind.
  */
-kind: CellKind, };
+kind: CellKind, } | { "type": "trial", 
+/**
+ * The number of the trial.
+ */
+number: number, 
+/**
+ * True for only the rows that it changes.
+ */
+touched: boolean, };
 
 /**
  * Rows of a table.
@@ -1940,6 +2202,14 @@ export interface Commands {
   repair: { input: RepairInput; output: ProjectView };
   /** Says what a text becomes in a column, before it replaces a cell. */
   try_text: { input: TryTextInput; output: PageCell };
+  /** Gives a step as a person writes it, to change it. */
+  step: { input: StepPlace; output: StepInput };
+  /** Shows what a step would do, before it is a decision. */
+  try_step: { input: TryStepInput; output: ProjectView };
+  /** Forgets the step that a person tries. */
+  drop_trial: { input: TrialNumber; output: ProjectView };
+  /** Makes the tried step a decision. */
+  accept_trial: { input: TrialNumber; output: ProjectView };
   /** Takes the last decision back. */
   undo: { input: Nothing; output: ProjectView };
   /** Makes the decision again that was taken back. */

@@ -58,9 +58,10 @@
   }
 
   /** The columns of the view, or `null` until they are known. */
-  const heads = $derived<readonly ColumnHead[] | null>(
-    !isEarlier ? table.columns : earlier.value?.key === viewKey ? earlier.value.heads : null,
-  );
+  const heads = $derived.by<readonly ColumnHead[] | null>(() => {
+    if (!isEarlier) return table.columns.map(({ id, name, kind }) => ({ id, name, kind, change: null }));
+    return earlier.value?.key === viewKey ? earlier.value.heads : null;
+  });
   const columns = $derived(heads?.map(column) ?? []);
   const files = $derived(
     table.areas.map(
@@ -74,6 +75,7 @@
       id: head.id,
       name: head.name,
       kind: head.kind,
+      change: head.change,
       width: place.widths.get(head.id) ?? widthOf(head, longestOf(known?.longest ?? null)),
       strip: isEarlier ? null : (known?.strip ?? null),
       asks: known !== undefined && known.asks.length > 0,
@@ -112,7 +114,7 @@
 
   /** What the table shows when it does not show all rows. */
   const title = $derived.by(() => {
-    if (view.type === "all") return null;
+    if (view.type === "all" || view.type === "trial") return null;
     if (view.type === "cells") {
       const name = table.columns.find((one) => one.id === view.column)?.name ?? "";
       return t.clean.of(name, view.kind);

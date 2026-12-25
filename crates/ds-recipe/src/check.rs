@@ -79,7 +79,8 @@ impl ColumnType {
     }
 
     /// True for a column without a type.
-    const fn is_raw(self) -> bool {
+    #[must_use]
+    pub const fn is_raw(self) -> bool {
         matches!(self, Self::Raw)
     }
 

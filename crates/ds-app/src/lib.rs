@@ -13,6 +13,7 @@ mod problem;
 mod projects;
 mod saving;
 mod session;
+mod steps;
 mod table;
 mod view;
 mod worker;

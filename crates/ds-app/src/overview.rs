@@ -1,6 +1,7 @@
 //! Makes the view of the open project from its state.
 
 use crate::session::{Prepared, State, Subject};
+use crate::steps;
 use crate::view::{
     AreaView, ColumnView, DraftCard, ProjectView, SourceView, Status, StepAction, StepView, Strip,
     TableView, Taken, Taker, WorkView, columns_of,
@@ -25,7 +26,7 @@ pub(crate) fn status(state: &State) -> Status {
                 state: current.run.state().into(),
                 draft: match current.about {
                     Subject::Draft(draft) => Some(draft),
-                    Subject::Tables | Subject::Save => None,
+                    Subject::Tables | Subject::Trial | Subject::Save => None,
                 },
                 saving: current.about == Subject::Save,
                 done: progress.done,
@@ -92,6 +93,7 @@ pub(crate) fn project(state: &State) -> ProjectView {
                 problem: slot.problem,
             })
             .collect(),
+        trial: steps::trial(state),
         questions: state.snapshot.checked.waiting(recipe),
         problem: state.problem,
     }
@@ -115,15 +117,15 @@ pub(crate) fn studies(state: &State, table: &Table) -> HashMap<ColumnId, ColumnS
         let place = (*state.areas.get(area)?.places.get(*place)?)?;
         state.studies.get(area)?.get(place)
     };
-    columns
-        .iter()
-        .filter_map(|column| {
-            let mut studies = column.from.iter().filter_map(study);
-            let mut all = studies.next()?.clone();
-            studies.for_each(|study| all.join(study));
-            Some((column.id, all))
-        })
-        .collect()
+    let of_files = columns.iter().filter_map(|column| {
+        let mut studies = column.from.iter().filter_map(study);
+        let mut all = studies.next()?.clone();
+        studies.for_each(|study| all.join(study));
+        Some((column.id, all))
+    });
+    let made = state.made.get(&table.id).into_iter().flatten();
+    let made = made.map(|(column, study)| (*column, study.clone()));
+    of_files.chain(made).collect()
 }
 
 fn strip(fit: &Fit) -> Strip {

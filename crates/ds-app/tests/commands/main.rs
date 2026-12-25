@@ -8,6 +8,7 @@
 mod cases;
 mod path;
 mod saving;
+mod steps;
 
 use ds_app::{App, Folders};
 use serde_json::{Value, json};

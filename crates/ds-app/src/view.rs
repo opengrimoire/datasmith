@@ -618,6 +618,26 @@ pub enum View {
         /// The kind.
         kind: CellKind,
     },
+    /// The rows that reach the step that a person tries, with their cells before and after it.
+    Trial {
+        /// The number of the trial.
+        number: u64,
+        /// True for only the rows that it changes.
+        touched: bool,
+    },
+}
+
+/// What a step that a person tries does with a column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum ColumnChange {
+    /// It makes the column.
+    New,
+    /// It takes the column away.
+    Gone,
+    /// It changes cells of the column.
+    Touched,
 }
 
 /// The kinds of cells that the strip under a header shows.
@@ -1099,6 +1119,8 @@ pub struct ProjectView {
     pub tables: Vec<TableView>,
     /// Files that are not in the project yet.
     pub drafts: Vec<DraftCard>,
+    /// The step that a person tries.
+    pub trial: Option<crate::steps::TrialView>,
     /// The number of open questions.
     pub questions: usize,
     /// Why the last work did not finish.

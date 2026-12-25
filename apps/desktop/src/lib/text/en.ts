@@ -446,6 +446,7 @@ export const en = {
     disk_full: "The disk is full. Make space and try again.",
     folder: "The folder could not be used. Check that you can write in it.",
     does_not_fit: "This change does not fit the other steps, so nothing changed.",
+    name_taken: "Another column has this name already.",
     needs_header: "First say which row has the names of the columns.",
     unclear_table: "More than one table of the file can be this one. Read the file again to choose one.",
     needs_values: "Some values of this project are not on this computer. Somebody has to enter them again.",

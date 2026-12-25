@@ -20,6 +20,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::TempDir;
 
+mod made;
 mod save;
 
 const SALES: &str = "\
@@ -148,6 +149,7 @@ impl Test {
                     format!("{table} {} of {}", order.rows, count.read)
                 }
                 Ready::Fits(table, fits) => format!("{table} fits {}", fits.len()),
+                Ready::Made(table, columns) => format!("{table} made {}", columns.len()),
                 Ready::NoTable(table, error) => format!("{table}: {error}"),
             });
         };
@@ -156,9 +158,8 @@ impl Test {
         (run, result, ready)
     }
 
-    /// Runs the table over a file that the recipe already describes.
-    fn run(&self, table: TableId, file: &mut Opened) -> (Count, Vec<Vec<Option<String>>>) {
-        let checked = check(&self.recipe).unwrap();
+    /// Finds the areas of the recipe in a file.
+    fn areas(&self, file: &mut Opened) -> Areas {
         let mut areas = Areas::new();
         for area in self.recipe.sources.iter().flat_map(|source| &source.areas) {
             let placed = file.areas(&self.work, &[(area, None)]).unwrap().pop();
@@ -166,6 +167,13 @@ impl Test {
                 areas.insert(area.id, *found);
             }
         }
+        areas
+    }
+
+    /// Runs the table over a file that the recipe already describes.
+    fn run(&self, table: TableId, file: &mut Opened) -> (Count, Vec<Vec<Option<String>>>) {
+        let checked = check(&self.recipe).unwrap();
+        let areas = self.areas(file);
         let plan = plan(&self.recipe, &checked, &self.private, &areas, table).unwrap();
         let (rows, count) = count(&self.work, &plan).unwrap();
         let finished = rows::finish(&self.work, &plan, &rows).unwrap();

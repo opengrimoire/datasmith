@@ -57,7 +57,8 @@ impl Plan<'_> {
     }
 
     /// The place of a column in a source table. `None` when that file does not have it.
-    pub(crate) fn place(&self, part: &Part<'_>, column: ColumnId) -> Option<usize> {
+    #[must_use]
+    pub fn place(&self, part: &Part<'_>, column: ColumnId) -> Option<usize> {
         let Input::Areas { columns, .. } = &self.table.input else {
             return None;
         };

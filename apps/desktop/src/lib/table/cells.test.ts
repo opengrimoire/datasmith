@@ -16,6 +16,7 @@ const page = (block: Block, mark = "", settled = true): TablePage => ({
     cells: Array.from({ length: block.columns }, (_, right) => ({
       text: `${block.row + down}/${block.column + right}${mark}`,
       state: "value",
+      before: null,
     })),
   })),
 });

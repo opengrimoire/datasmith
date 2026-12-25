@@ -126,6 +126,8 @@ function exists(table: TableView, view: View): boolean {
   switch (view.type) {
     case "all":
       return true;
+    case "trial":
+      return false;
     case "after":
       return hasStep(view.step);
     case "cells":

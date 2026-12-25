@@ -520,6 +520,7 @@ fn start(state: &mut State, folders: &Folders, input: &SaveInput) -> Result<(), 
         accepted: state.accepted.clone(),
     });
     state.stop(Subject::Tables);
+    state.stop(Subject::Trial);
     Ok(())
 }
 

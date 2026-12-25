@@ -2,17 +2,17 @@
 //!
 //! This does not ask and does not save. A file that cannot be read only takes away the tables that need it.
 
-use crate::RunError;
 use crate::files::{FoundArea, Opened, Placed, known};
 use crate::propose::{ColumnStudy, study};
 use crate::run::{Run, State};
 use crate::tables::{Areas, Count, count, plan};
+use crate::{RunError, made};
 use ds_engine::Work;
 use ds_engine::fit::{Fit, fit};
 use ds_engine::rows::{Order, Rows, order, rows};
 use ds_import::{Limits, ReadError};
 use ds_recipe::check::Checked;
-use ds_recipe::ids::{AreaId, TableId};
+use ds_recipe::ids::{AreaId, ColumnId, TableId};
 use ds_recipe::private::{Private, Twin};
 use ds_recipe::recipe::{Area, FileFormat, Recipe, Source};
 use std::sync::Arc;
@@ -52,6 +52,8 @@ pub enum Ready {
     Fits(TableId, Vec<Fit>),
     /// What the values of the columns of a table of a file show.
     Studied(AreaId, Vec<ColumnStudy>),
+    /// What the values of the columns that the steps of a table make show.
+    Made(TableId, Vec<(ColumnId, ColumnStudy)>),
     /// A table cannot be prepared.
     NoTable(TableId, RunError),
 }
@@ -107,6 +109,13 @@ pub fn prepare(
     run.go(State::Checking);
     for (table, plan, rows) in counted {
         see(Ready::Fits(table, fit(work, &plan, &rows)?));
+        let mut studied = Vec::new();
+        for step in 0..plan.table.steps.len() {
+            studied.extend(made::study(work, &plan, step, context.this_year)?);
+        }
+        if !studied.is_empty() {
+            see(Ready::Made(table, studied));
+        }
     }
     for area in recipe.sources.iter().flat_map(|source| &source.areas) {
         if let Some(found) = areas.get(&area.id) {

@@ -3,6 +3,7 @@
 //! One thread does all long work, see [`crate::worker`]. Commands change the state in short steps and never wait for
 //! it. Every decision raises the revision, and a result of an older revision is dropped.
 
+use crate::steps::Trial;
 use crate::view::View;
 use crate::{Problem, worker};
 use ds_engine::fit::Fit;
@@ -11,7 +12,7 @@ use ds_engine::table::Plan;
 use ds_engine::{EngineError, Resources, Work};
 use ds_import::layout::Start;
 use ds_project::project::Project;
-use ds_recipe::ids::{AreaId, SourceId, TableId, ValueId};
+use ds_recipe::ids::{AreaId, ColumnId, SourceId, TableId, ValueId};
 use ds_recipe::private::Value;
 use ds_recipe::reading::text::TextFormat;
 use ds_recipe::recipe::{Area, AreaColumn, AreaDoubt, FileFormat, Recipe, RowChoice, RowChoices};
@@ -140,6 +141,8 @@ pub(crate) struct State {
     pub(crate) area_problems: BTreeMap<AreaId, Problem>,
     /// What the values of the columns of a file show.
     pub(crate) studies: BTreeMap<AreaId, Vec<ColumnStudy>>,
+    /// What the values of the columns that steps make show.
+    pub(crate) made: BTreeMap<TableId, BTreeMap<ColumnId, ColumnStudy>>,
     pub(crate) tables: BTreeMap<TableId, Prepared>,
     /// Rows that a person looks at, besides the result. `None` when there is no such row.
     pub(crate) views: BTreeMap<(TableId, View), Result<Option<Listed>, Problem>>,
@@ -160,6 +163,9 @@ pub(crate) struct State {
     /// Why the last run failed.
     pub(crate) save_problem: Option<Problem>,
     pub(crate) wanted: VecDeque<(TableId, View)>,
+    /// The step that a person tries. The next decision ends it.
+    pub(crate) trial: Option<Trial>,
+    pub(crate) next_trial: u64,
     pub(crate) current: Option<Current>,
     /// Why the last preparation did not finish.
     pub(crate) problem: Option<Problem>,
@@ -179,6 +185,8 @@ pub(crate) enum Subject {
     Draft(u32),
     /// The tables with the present decisions. A new decision stops it.
     Tables,
+    /// A step that a person tries.
+    Trial,
     /// The destination. A new decision does not stop it.
     Save,
 }
@@ -295,6 +303,7 @@ impl State {
             areas: Arc::default(),
             area_problems: BTreeMap::new(),
             studies: BTreeMap::new(),
+            made: BTreeMap::new(),
             tables: BTreeMap::new(),
             views: BTreeMap::new(),
             drafts: BTreeMap::new(),
@@ -308,6 +317,8 @@ impl State {
             next_decision: 1,
             save_problem: None,
             wanted: VecDeque::new(),
+            trial: None,
+            next_trial: 1,
             current: None,
             problem: None,
             closing: false,
@@ -326,6 +337,7 @@ impl State {
         self.current.is_some()
             || self.save.is_some()
             || self.prepare
+            || self.trial.as_ref().is_some_and(|trial| trial.waits)
             || matches!(self.keys, KeyLook::Asked)
             || !self.jobs.is_empty()
             || !self.wanted.is_empty()
@@ -375,9 +387,11 @@ impl State {
         self.save_problem = None;
         self.views.clear();
         self.wanted.clear();
+        self.trial = None;
         let recipe = &self.snapshot.recipe;
-        self.tables
-            .retain(|id, _| recipe.tables.iter().any(|table| table.id == *id));
+        let is_there = |id: &TableId| recipe.tables.iter().any(|table| table.id == *id);
+        self.tables.retain(|id, _| is_there(id));
+        self.made.retain(|id, _| is_there(id));
         for table in self.tables.values_mut() {
             table.counted = None;
             table.fits = None;
@@ -393,6 +407,7 @@ impl State {
         self.studies.retain(|id, _| here(id));
         self.area_problems.clear();
         self.stop(Subject::Tables);
+        self.stop(Subject::Trial);
     }
 
     /// Shows what a run needs from a person.
@@ -519,6 +534,7 @@ impl State {
         }
         self.changes += 1;
         self.stop(Subject::Tables);
+        self.stop(Subject::Trial);
     }
 
     /// Forgets a draft and its work.

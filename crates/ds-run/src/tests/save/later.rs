@@ -2,6 +2,9 @@
 
 use super::{Saving, cells};
 use crate::save::Decision;
+use ds_recipe::ids::ColumnId;
+use ds_recipe::reading::date::DateFormat;
+use ds_recipe::recipe::{Action, Misfits, NewColumn, Separator, Side, TypeChoice};
 use std::fs;
 
 const NAMES: &str = "Folio;Señor;Importe\nA-1;Muñoz;1,50\nA-2;Peña;2,00\n";
@@ -144,4 +147,40 @@ fn a_file_with_the_other_order_of_dates_or_the_other_mark_asks() {
     saving.saves();
     let sql = "SELECT CAST(count(*) AS TEXT) FROM ventas_csv";
     assert_eq!(saving.rows(sql), [cells(["2"])]);
+}
+
+#[test]
+fn dates_that_a_step_makes_ask_too_when_they_come_in_the_other_order() {
+    let mut saving = Saving::new(
+        "ventas.csv",
+        "Folio;Datos\nA-1;31/01/2026 Ana\nA-2;03/02/2026 Luis\nA-3;15/02/2026 Eva\n",
+    );
+    let table = saving.test.recipe.tables[0].id;
+    let column = saving.test.columns()[1].0;
+    let recipe = &mut saving.test.recipe;
+    recipe.next_id = 1000;
+    let new = |id, name: &str| NewColumn {
+        id: ColumnId(id),
+        name: name.to_owned(),
+    };
+    let cut = Action::Cut {
+        column,
+        at: Separator::Space,
+        from: Side::Start,
+        to: vec![new(900, "Fecha"), new(901, "Nombre")],
+    };
+    recipe.add_step(table, cut).unwrap();
+    let date = TypeChoice::Date {
+        formats: vec![DateFormat::DayFirst],
+        short_years: None,
+    };
+    let date = recipe.set_type(table, ColumnId(900), date, Misfits::SetAside);
+    saving.saves();
+    saving.write(
+        "ventas.csv",
+        "Folio;Datos\nA-4;03/04/2026 Ana\nA-5;03/31/2026 Luis\nA-6;03/05/2026 Eva\n",
+    );
+    let decision = saving.waits();
+    let is_right = matches!(decision, Decision::OtherWay { step, .. } if Some(step) == date.ok());
+    assert!(is_right, "{decision:?}");
 }

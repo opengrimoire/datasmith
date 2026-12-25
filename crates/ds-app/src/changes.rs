@@ -2,6 +2,7 @@
 
 use crate::projects::Nothing;
 use crate::session::{Session, State, lock};
+use crate::steps::works;
 use crate::table::{Found, PageCell, find, steps_of, table_of};
 use crate::view::{AreaDoubt, KeyChoice, Misfits, ProjectView, Reading, RowChoice, View};
 use crate::{App, Problem, overview};
@@ -128,6 +129,17 @@ pub enum Change {
         /// The step.
         #[cfg_attr(test, ts(as = "String"))]
         step: StepId,
+    },
+    /// Moves a step to another place.
+    MoveStep {
+        /// The table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The step.
+        #[cfg_attr(test, ts(as = "String"))]
+        step: StepId,
+        /// Its new place, from 0.
+        to: usize,
     },
     /// What names each row of a table.
     SetKey {
@@ -290,6 +302,10 @@ fn apply(change: Change, recipe: &mut Recipe, keep: &mut Keep<'_>) -> Result<(),
         Change::RemoveStep { table, step } => {
             recipe.remove_step(table, step)?;
         }
+        Change::MoveStep { table, step, to } => {
+            recipe.move_step(table, step, to)?;
+            works(recipe, step)?;
+        }
         Change::SetKey { table, key } => set_key(recipe, table, key)?,
     }
     Ok(())
@@ -355,6 +371,7 @@ fn try_text(state: &State, input: &TryTextInput) -> Result<PageCell, Problem> {
     Ok(PageCell {
         text: outcome.text.map(Into::into),
         state: Some(outcome.state.into()),
+        before: None,
     })
 }
 

@@ -1,0 +1,305 @@
+//! Steps that a person tries, accepts and changes, through the commands.
+
+use crate::{
+    add_all, app, balances, call, change, named, number, page, saving, settled, start, write,
+};
+use ds_app::{App, Problem};
+use serde_json::{Value, json};
+use std::path::Path;
+
+const PEOPLE: &str = "Order;Region;Person;City;Price\n\
+    P-0001;North;Ana  Ruiz;Lima;1,50\n\
+    P-0002;;Luis Mora Paz;lima;2,50\n\
+    P-0003;South; Eva Sanz;Cusco;3,50\n\
+    P-0004;;Olga;Cusco;4,50\n";
+
+/// A project with one table of people.
+fn people(home: &Path) -> (App, Value) {
+    let app = app(home);
+    let file = write(home, "people.csv", PEOPLE);
+    call(&app, "create_project", json!({ "name": "People" }));
+    call(&app, "read_files", json!({ "paths": [file] }));
+    let project = add_all(&app);
+    assert_eq!(project["questions"], 0, "{project}");
+    (app, project)
+}
+
+fn id(project: &Value, column: &str) -> Value {
+    named(&project["tables"][0]["columns"], column)["id"].clone()
+}
+
+fn input(project: &Value, step: &Value, to: &Value) -> Value {
+    json!({
+        "revision": project["status"]["revision"], "table": project["tables"][0]["id"], "step": step, "to": to,
+    })
+}
+
+/// Tries a step, and waits until everything about it is known.
+fn tried(app: &App, project: &Value, step: &Value, to: &Value) -> Value {
+    call(app, "try_step", input(project, step, to));
+    let project = settled(app);
+    let trial = &project["trial"];
+    assert_eq!(trial["problem"], Value::Null, "{trial}");
+    assert_eq!(trial["ready"], true, "{trial}");
+    balances(&trial["count"]);
+    project
+}
+
+fn accepted(app: &App, project: &Value) -> Value {
+    let number = &project["trial"]["number"];
+    call(app, "accept_trial", json!({ "number": number }));
+    let project = settled(app);
+    assert_eq!(project["trial"], Value::Null);
+    project
+}
+
+fn refused(app: &App, project: &Value, to: &Value) -> Problem {
+    let refused = app.call("try_step", input(project, &Value::Null, to));
+    refused.unwrap_err()
+}
+
+/// The names of the columns of a view, with what the trial does with them.
+fn heads(app: &App, project: &Value, view: &Value) -> Vec<(String, Option<String>)> {
+    let input = json!({ "table": project["tables"][0]["id"], "view": view });
+    let heads = call(app, "columns", input);
+    let head = |head: &Value| {
+        let change = head["change"].as_str().map(str::to_owned);
+        (head["name"].as_str().unwrap().to_owned(), change)
+    };
+    heads.as_array().unwrap().iter().map(head).collect()
+}
+
+fn view(project: &Value, touched: bool) -> Value {
+    json!({ "type": "trial", "number": project["trial"]["number"], "touched": touched })
+}
+
+/// The texts of one column of a view. A cell without a text is "-".
+fn texts(app: &App, project: &Value, view: &Value, column: &str) -> Vec<String> {
+    let place = heads(app, project, view);
+    let place = place.iter().position(|(name, _)| name == column).unwrap();
+    let page = page(app, project, &project["tables"][0], view);
+    let text = |row: &Value| {
+        row["cells"][place]["text"]
+            .as_str()
+            .unwrap_or("-")
+            .to_owned()
+    };
+    page["rows"].as_array().unwrap().iter().map(text).collect()
+}
+
+fn cut(project: &Value, names: &[&str]) -> Value {
+    json!({ "type": "cut", "column": id(project, "Person"), "at": "space", "from": "start", "names": names })
+}
+
+#[test]
+fn a_cut_is_seen_first_and_then_gives_the_same_columns() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = people(home.path());
+    let all = json!({ "type": "all" });
+    let before = heads(&app, &project, &all);
+
+    let seen = tried(
+        &app,
+        &project,
+        &Value::Null,
+        &cut(&project, &["First", "Last"]),
+    );
+    // Nothing is decided yet.
+    assert_eq!(seen["status"]["revision"], project["status"]["revision"]);
+    assert_eq!(heads(&app, &seen, &all), before);
+    let trial = view(&seen, false);
+    let new: Vec<_> = heads(&app, &seen, &trial);
+    let new = new
+        .iter()
+        .filter(|(_, change)| change.as_deref() == Some("new"));
+    assert_eq!(new.count(), 2);
+    let first = texts(&app, &seen, &trial, "First");
+    let last = texts(&app, &seen, &trial, "Last");
+    assert_eq!(seen["trial"]["made"].as_array().unwrap().len(), 2);
+    let made = seen["trial"]["made"].clone();
+
+    let done = accepted(&app, &seen);
+    assert_eq!(texts(&app, &done, &all, "First"), first);
+    assert_eq!(texts(&app, &done, &all, "Last"), last);
+    assert_eq!(first, ["Ana", "Luis", "Eva", "Olga"]);
+    assert_eq!(last, ["Ruiz", "Mora Paz", "Sanz", "-"]);
+    assert_eq!(made[0]["id"], id(&done, "First"));
+    assert_eq!(made[1]["id"], id(&done, "Last"));
+    let column = json!({ "table": done["tables"][0]["id"], "column": id(&done, "First") });
+    assert_ne!(call(&app, "column", column.clone())["shown"], Value::Null);
+
+    // The evidence of the new columns is also there after the app was closed.
+    let key = done["key"].clone();
+    call(&app, "close_project", json!({}));
+    drop(app);
+    let app = crate::app(home.path());
+    call(&app, "open_project", json!({ "key": key }));
+    let next = settled(&app);
+    assert_ne!(call(&app, "column", column)["shown"], Value::Null);
+    assert_eq!(texts(&app, &next, &all, "First"), first);
+}
+
+#[test]
+fn a_changed_cut_keeps_its_columns_and_what_a_person_chose_for_them() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = people(home.path());
+    let seen = tried(
+        &app,
+        &project,
+        &Value::Null,
+        &cut(&project, &["First", "Last"]),
+    );
+    let done = accepted(&app, &seen);
+    let table = done["tables"][0]["id"].clone();
+    let steps = done["tables"][0]["steps"].as_array().unwrap();
+    let step = steps.iter().find(|step| step["action"]["type"] == "cut");
+    let step = step.unwrap()["id"].clone();
+    let place = json!({ "table": table, "step": step });
+    let mut written = call(&app, "step", place.clone());
+    assert_eq!(written, cut(&done, &["First", "Last"]));
+
+    let first = id(&done, "First");
+    written["names"] = json!(["Given", "Last", "More"]);
+    let seen = tried(&app, &done, &step, &written);
+    let done = accepted(&app, &seen);
+    assert_eq!(id(&done, "Given"), first);
+    let all = json!({ "type": "all" });
+    assert_eq!(texts(&app, &done, &all, "More"), ["-", "Paz", "-", "-"]);
+    assert_eq!(call(&app, "step", place)["names"], written["names"]);
+
+    call(&app, "undo", json!({}));
+    let back = settled(&app);
+    assert_eq!(id(&back, "First"), first);
+    assert_eq!(texts(&app, &back, &all, "Last")[1], "Mora Paz");
+}
+
+#[test]
+fn cells_that_a_step_changes_show_what_they_were() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = people(home.path());
+    let to = json!({ "type": "fill", "columns": [id(&project, "Region")] });
+    let seen = tried(&app, &project, &Value::Null, &to);
+    let region = id(&seen, "Region");
+    assert_eq!(
+        seen["trial"]["changed"],
+        json!([{ "column": region, "cells": 2 }])
+    );
+    let touched = view(&seen, true);
+    assert_eq!(texts(&app, &seen, &touched, "Region"), ["North", "South"]);
+    assert_eq!(texts(&app, &seen, &touched, "Order"), ["P-0002", "P-0004"]);
+    let page = page(&app, &seen, &seen["tables"][0], &view(&seen, false));
+    let place = heads(&app, &seen, &view(&seen, false));
+    let place = place.iter().position(|(name, _)| name == "Region").unwrap();
+    let before = |row: usize| page["rows"][row]["cells"][place]["before"].clone();
+    assert_eq!(before(0), Value::Null);
+    assert_eq!(before(1)["state"], "blank");
+
+    let clean = json!({
+        "type": "clean", "columns": [id(&seen, "City")], "spaces": true, "accents": false, "case": "upper",
+    });
+    let seen = tried(&app, &seen, &Value::Null, &clean);
+    assert_eq!(seen["trial"]["changed"][0]["cells"], 4);
+    let done = accepted(&app, &seen);
+    let all = json!({ "type": "all" });
+    assert_eq!(
+        texts(&app, &done, &all, "City"),
+        ["LIMA", "LIMA", "CUSCO", "CUSCO"]
+    );
+    // The first trial was never a decision.
+    assert_eq!(texts(&app, &done, &all, "Region")[1], "-");
+}
+
+#[test]
+fn a_joined_and_a_removed_column_are_saved() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = people(home.path());
+    let columns = [id(&project, "City"), id(&project, "Region")];
+    let join = json!({ "type": "join", "columns": columns, "between": "dash", "name": "Place" });
+    let seen = tried(&app, &project, &Value::Null, &join);
+    let joined = accepted(&app, &seen);
+    let gone = json!({ "type": "remove", "columns": [id(&joined, "Person")] });
+    let seen = tried(&app, &joined, &Value::Null, &gone);
+    let head = ("Person".to_owned(), Some("gone".to_owned()));
+    assert!(heads(&app, &seen, &view(&seen, false)).contains(&head));
+    assert_eq!(texts(&app, &seen, &view(&seen, false), "Person")[3], "Olga");
+    let done = accepted(&app, &seen);
+    assert_eq!(done["questions"], 0, "{done}");
+
+    saving(&app);
+    start(&app, false);
+    let after = saving(&app);
+    assert_eq!(after["runs"][0]["outcome"], "saved", "{after}");
+    let place = home.path().join("people.sqlite");
+    let sql = "SELECT count(*) FROM people WHERE place = 'Lima-North'";
+    assert_eq!(number(&place, sql), 1);
+    let sql = "SELECT count(*) FROM pragma_table_info('people') WHERE name = 'person'";
+    assert_eq!(number(&place, sql), 0);
+}
+
+#[test]
+fn a_step_that_cannot_work_is_refused_and_nothing_changes() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = people(home.path());
+    let taken = cut(&project, &["City", "Last"]);
+    assert_eq!(refused(&app, &project, &taken), Problem::NameTaken);
+    let nothing = json!({ "type": "remove", "columns": [] });
+    assert_eq!(refused(&app, &project, &nothing), Problem::DoesNotFit);
+    let unknown = json!({ "type": "fill", "columns": ["c9999"] });
+    assert_eq!(refused(&app, &project, &unknown), Problem::DoesNotFit);
+    assert_eq!(settled(&app)["trial"], Value::Null);
+
+    // An answer about an old trial, and a decision in between.
+    let seen = tried(
+        &app,
+        &project,
+        &Value::Null,
+        &cut(&project, &["First", "Last"]),
+    );
+    let old = seen["trial"]["number"].clone();
+    let seen = tried(&app, &seen, &Value::Null, &cut(&project, &["A", "B"]));
+    let stale = app.call("accept_trial", json!({ "number": old }));
+    assert_eq!(stale.unwrap_err(), Problem::Stale);
+    let rename =
+        json!({ "type": "renameTable", "table": seen["tables"][0]["id"], "name": "Clients" });
+    change(&app, &rename);
+    let after = settled(&app);
+    assert_eq!(after["trial"], Value::Null);
+    let steps = |project: &Value| project["tables"][0]["steps"].as_array().unwrap().len();
+    assert_eq!(steps(&after), steps(&project));
+}
+
+#[test]
+fn a_moved_step_works_at_its_new_place_or_stays() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = people(home.path());
+    let seen = tried(
+        &app,
+        &project,
+        &Value::Null,
+        &cut(&project, &["First", "Last"]),
+    );
+    let done = accepted(&app, &seen);
+    let gone = json!({ "type": "remove", "columns": [id(&done, "Last")] });
+    let seen = tried(&app, &done, &Value::Null, &gone);
+    let done = accepted(&app, &seen);
+    let table = &done["tables"][0];
+    let steps = table["steps"].as_array().unwrap();
+    let last = steps.last().unwrap();
+    assert_eq!(last["action"]["type"], "remove");
+    let revision = &done["status"]["revision"];
+    let to = |to: usize| {
+        let change =
+            json!({ "type": "moveStep", "table": table["id"], "step": last["id"], "to": to });
+        json!({ "revision": revision, "change": change })
+    };
+    // The column does not exist yet at the start.
+    assert_eq!(app.call("change", to(0)).unwrap_err(), Problem::DoesNotFit);
+    assert_eq!(settled(&app)["tables"][0]["steps"], table["steps"]);
+    let place = steps
+        .iter()
+        .position(|step| step["action"]["type"] == "cut");
+    call(&app, "change", to(place.unwrap() + 1));
+    let moved = settled(&app);
+    let moved = &moved["tables"][0]["steps"][place.unwrap() + 1];
+    assert_eq!(moved["id"], last["id"]);
+}
