@@ -1,4 +1,4 @@
-# * DataRecycler | GNU General Public License v3.0
+# * DataRecycler | Apache License 2.0
 # * https://github.com/VictorBenitoGR/DataRecycler
 
 # ! You can also process your dataset with my DataCleaner project first! :)
