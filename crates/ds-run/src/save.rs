@@ -211,6 +211,7 @@ const fn cause(error: RunError) -> Cause {
         }
         RunError::Output(_) => Cause::Write,
         RunError::Engine(_)
+        | RunError::Waits
         | RunError::Unknown
         | RunError::Unclear
         | RunError::Broken
@@ -290,7 +291,7 @@ fn job(
     (place, target): (&Path, Target<'_>),
     book: &mut Book<'_>,
 ) -> Result<End, RunError> {
-    let questions = snapshot.recipe.questions().count();
+    let questions = snapshot.checked.waiting(&snapshot.recipe);
     if questions > 0 {
         return Ok(End::Waits(Decision::Questions(questions)));
     }

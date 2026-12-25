@@ -4,8 +4,8 @@
 //! another value than the one that is saved.
 
 use crate::check::ColumnType;
-use crate::ids::{ColumnId, StepId};
 use crate::private::{Private, Value};
+use crate::program::NeedsValues;
 use crate::reading::{Reading, Stored};
 use crate::recipe::{Action, Case, Clean, Misfits, Step};
 use crate::words::{is_blank, is_hidden, plain, trimmed};
@@ -55,6 +55,12 @@ impl State {
             Self::MisfitEmptied => 4,
         }
     }
+
+    /// The state with this number.
+    #[must_use]
+    pub fn of_number(number: u8) -> Option<Self> {
+        Self::ALL.get(usize::from(number)).copied()
+    }
 }
 
 /// A cell after some steps.
@@ -76,22 +82,9 @@ impl Debug for Outcome<'_> {
     }
 }
 
-/// The steps of a table that change one column, with their values.
-#[derive(Clone, Default, PartialEq, Eq, Serialize)]
-pub struct Program {
-    changes: Vec<Change>,
-}
-
-/// It says how many changes there are, and never their values.
-impl Debug for Program {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        write!(formatter, "Program({})", self.changes.len())
-    }
-}
-
 /// One change of a cell.
 #[derive(Clone, PartialEq, Eq, Serialize)]
-enum Change {
+pub(crate) enum Change {
     Clean(Clean),
     Missing(BTreeSet<String>),
     Replace(BTreeMap<String, Vec<(Stored, Option<String>)>>),
@@ -104,137 +97,72 @@ enum Change {
     Contains(String),
 }
 
-/// A step whose values are not in the private part.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NeedsValues(pub StepId);
-
-impl Program {
-    /// Collects what some steps do with a column.
+impl Change {
+    /// What a step does with each cell of its columns. `None` for a step that does something else.
     ///
     /// # Errors
     ///
-    /// When the values of a step are not there. A step never does nothing in silence.
-    pub fn of(steps: &[Step], column: ColumnId, private: &Private) -> Result<Self, NeedsValues> {
-        let mut changes = Vec::new();
-        for step in steps.iter().filter(|step| !step.off) {
-            let missing = NeedsValues(step.id);
-            match &step.action {
-                Action::Clean { columns, how } if columns.contains(&column) => {
-                    changes.push(Change::Clean(*how));
-                }
-                Action::Missing { column: id, words } if *id == column => {
-                    let Some(Value::Texts(words)) = private.values.get(words) else {
-                        return Err(missing);
-                    };
-                    let words = words.iter().map(|word| trimmed(word).to_owned()).collect();
-                    changes.push(Change::Missing(words));
-                }
-                Action::Replace { column: id, pairs } if *id == column => {
-                    let Some(Value::Pairs(pairs)) = private.values.get(pairs) else {
-                        return Err(missing);
-                    };
-                    let mut map: BTreeMap<String, Vec<_>> = BTreeMap::new();
-                    for pair in pairs {
-                        let from = if is_blank(&pair.from) { "" } else { &pair.from };
-                        let known = map.entry(from.to_owned()).or_default();
-                        if known.iter().all(|(stored, _)| *stored != pair.stored) {
-                            let to = pair.to.clone().filter(|to| !is_blank(to));
-                            known.push((pair.stored, to));
-                        }
+    /// When its values are not in the private part.
+    pub(crate) fn of(step: &Step, private: &Private) -> Result<Option<Self>, NeedsValues> {
+        let missing = NeedsValues(step.id);
+        Ok(Some(match &step.action {
+            Action::Clean { how, .. } => Self::Clean(*how),
+            Action::Missing { words, .. } => {
+                let Some(Value::Texts(words)) = private.values.get(words) else {
+                    return Err(missing);
+                };
+                Self::Missing(words.iter().map(|word| trimmed(word).to_owned()).collect())
+            }
+            Action::Replace { pairs, .. } => {
+                let Some(Value::Pairs(pairs)) = private.values.get(pairs) else {
+                    return Err(missing);
+                };
+                let mut map: BTreeMap<String, Vec<_>> = BTreeMap::new();
+                for pair in pairs {
+                    let from = if is_blank(&pair.from) { "" } else { &pair.from };
+                    let known = map.entry(from.to_owned()).or_default();
+                    if known.iter().all(|(stored, _)| *stored != pair.stored) {
+                        let to = pair.to.clone().filter(|to| !is_blank(to));
+                        known.push((pair.stored, to));
                     }
-                    changes.push(Change::Replace(map));
                 }
-                Action::SetType {
-                    column: id,
-                    to,
-                    misfits,
-                } if *id == column => changes.push(Change::Type {
-                    reading: Reading::of(to, private).ok_or(missing)?,
-                    kind: to.into(),
-                    empty: *misfits == Misfits::Empty,
-                }),
-                _ => {}
+                Self::Replace(map)
             }
-        }
-        Ok(Self { changes })
+            Action::SetType { to, misfits, .. } => Self::Type {
+                reading: Reading::of(to, private).ok_or(missing)?,
+                kind: to.into(),
+                empty: *misfits == Misfits::Empty,
+            },
+            Action::Rename { .. }
+            | Action::Remove { .. }
+            | Action::Copy { .. }
+            | Action::Join { .. }
+            | Action::Cut { .. }
+            | Action::Fill { .. }
+            | Action::Filter { .. }
+            | Action::Split { .. } => return Ok(None),
+        }))
     }
 
-    /// The same steps, and then the question if the text has a part. Case and accents do not count.
-    #[must_use]
-    pub fn contains(mut self, part: &str) -> Self {
-        self.changes.push(Change::Contains(plain(part)));
-        self
-    }
-
-    /// True when every text stays as it is, so the column does not need a pass.
-    ///
-    /// It is only right for a source table that already has nothing in the blank cells, by the rule of
-    /// [`is_blank`]. An error of a formula does not fit any type. Only a text file has none, so the caller says it.
-    #[must_use]
-    pub fn keeps_all(&self, only_text: bool) -> bool {
-        self.changes.iter().all(|change| {
-            let text = matches!(change, Change::Type { reading, .. } if *reading == Reading::Text);
-            text && only_text
-        })
-    }
-
-    /// Runs the steps over a cell.
-    #[must_use]
-    pub fn run<'a>(&self, text: &'a str, stored: Stored) -> Outcome<'a> {
-        let state = if is_blank(text) {
-            State::Blank
-        } else {
-            State::Value
-        };
-        self.run_from(text, stored, state)
-    }
-
-    /// The text that a person can change in a cell.
-    ///
-    /// A person writes text in the form of the column, but a spreadsheet stores a number or a day in its own form. A
-    /// stored `1.255` is `1,255` in a column with a decimal comma, because there `1.255` means another number.
-    #[must_use]
-    pub fn write<'a>(&self, text: &'a str, stored: Stored) -> Cow<'a, str> {
-        let same = Cow::Borrowed(text);
-        if stored == Stored::Text {
-            return same;
-        }
-        let mut readings = self.changes.iter().filter_map(|change| match change {
-            Change::Type { reading, .. } => Some(reading),
-            _ => None,
-        });
-        let written = readings.next().and_then(|reading| {
-            let value = reading.convert(text, stored).ok()?;
-            reading.write(&value)
-        });
-        let result = |text, stored| {
-            let outcome = self.run(text, stored);
-            (outcome.state, outcome.text.map(Cow::into_owned))
-        };
-        match written {
-            Some(written) if result(&written, Stored::Text) == result(text, stored) => {
-                Cow::Owned(written)
+    /// Runs changes over a cell, in order.
+    pub(crate) fn run<'a>(changes: &[Self], cell: Outcome<'a>) -> Outcome<'a> {
+        let Outcome {
+            text,
+            mut stored,
+            mut state,
+        } = cell;
+        let mut text = text.unwrap_or_default();
+        for change in changes {
+            if state == State::Misfit {
+                // It waits for the decision of the type about what does not fit.
+                if matches!(change, Self::Type { empty: true, .. }) {
+                    state = State::MisfitEmptied;
+                }
+                continue;
             }
-            _ => same,
-        }
-    }
-
-    /// The result for the rows of an area that does not have the column.
-    ///
-    /// Nobody could write anything there, so it is not the same as an empty cell: it never means no.
-    #[must_use]
-    pub fn absent(&self) -> Outcome<'static> {
-        self.run_from("", Stored::Text, State::Emptied)
-    }
-
-    fn run_from<'a>(&self, text: &'a str, stored: Stored, state: State) -> Outcome<'a> {
-        let mut stored = stored;
-        let mut state = state;
-        let mut text = Cow::Borrowed(text);
-        for change in &self.changes {
             let full = state == State::Value;
             match change {
-                Change::Clean(how) if full => {
+                Self::Clean(how) if full => {
                     if stored == Stored::Text {
                         text = Cow::Owned(clean(&text, *how));
                         // A lonely accent leaves nothing.
@@ -243,12 +171,12 @@ impl Program {
                         }
                     }
                 }
-                Change::Missing(words) if full => {
+                Self::Missing(words) if full => {
                     if words.contains(trimmed(&text)) {
                         state = State::Emptied;
                     }
                 }
-                Change::Replace(map) => {
+                Self::Replace(map) => {
                     // An empty cell has no kind, so a repair of empty cells is always about text.
                     let (from, kind) = if full {
                         (text.as_ref(), stored)
@@ -269,7 +197,7 @@ impl Program {
                         None => {}
                     }
                 }
-                Change::Type {
+                Self::Type {
                     reading,
                     kind,
                     empty,
@@ -281,22 +209,19 @@ impl Program {
                                 stored = Stored::Text;
                             }
                             _ if *empty => state = State::MisfitEmptied,
-                            _ => {
-                                state = State::Misfit;
-                                break;
-                            }
+                            _ => state = State::Misfit,
                         }
                     } else if state == State::Blank && blank_is_no(reading) {
                         text = Cow::Borrowed("false");
                         state = State::Value;
                     }
                 }
-                Change::Contains(part) => {
+                Self::Contains(part) => {
                     let found = full && plain(&text).contains(part.as_str());
                     text = Cow::Borrowed(if found { "true" } else { "false" });
                     state = State::Value;
                 }
-                Change::Clean(_) | Change::Missing(_) => {}
+                Self::Clean(_) | Self::Missing(_) => {}
             }
         }
         let text = matches!(state, State::Value | State::Misfit).then_some(text);
@@ -381,9 +306,10 @@ pub(crate) fn in_words(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Outcome, Program, State, clean};
+    use super::{Outcome, State, clean};
     use crate::ids::{ColumnId, StepId, ValueId};
     use crate::private::{Pair, Private, Value};
+    use crate::program::{Cell, Program};
     use crate::reading::Stored;
     use crate::reading::number::Mark;
     use crate::recipe::{Action, Case, Clean, Misfits, Step, TypeChoice};
@@ -415,7 +341,7 @@ mod tests {
     }
 
     fn see(program: &Program, text: &str, stored: Stored) -> (Option<String>, State) {
-        let Outcome { text, state, .. } = program.run(text, stored);
+        let Outcome { text, state, .. } = program.run_one(text, stored);
         (text.map(std::borrow::Cow::into_owned), state)
     }
 
@@ -499,7 +425,7 @@ mod tests {
             vec![replace(1), typed(whole.clone(), Misfits::SetAside)],
             vec![first.clone()],
         );
-        let wrong = once.run("1.5", Stored::Number);
+        let wrong = once.run_one("1.5", Stored::Number);
         assert_eq!((wrong.state, wrong.stored), (State::Misfit, Stored::Text));
         let second = pair(&wrong.text.unwrap(), wrong.stored, "2");
         let twice = program(
@@ -515,10 +441,8 @@ mod tests {
         let actions = vec![typed(TypeChoice::Boolean { words }, Misfits::SetAside)];
         let program = program(actions, vec![Value::Texts(vec!["X".to_owned()])]);
         assert_eq!(see(&program, "", Stored::Text), value("false"));
-        assert_eq!(
-            (program.absent().text, program.absent().state),
-            (None, State::Emptied)
-        );
+        let absent = program.run(&[Cell::ABSENT]);
+        assert_eq!((absent.text, absent.state), (None, State::Emptied));
     }
 
     #[test]
@@ -586,7 +510,7 @@ mod tests {
 
     #[test]
     fn a_condition_does_not_look_at_case_and_accents() {
-        let program = Program::default().contains("MÓVIL");
+        let program = program(Vec::new(), Vec::new()).contains("MÓVIL");
         assert_eq!(see(&program, "Teléfono movil", Stored::Text), value("true"));
         assert_eq!(see(&program, "", Stored::Text), value("false"));
     }

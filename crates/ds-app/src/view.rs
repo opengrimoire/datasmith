@@ -5,7 +5,7 @@ use ds_import::layout::Start;
 use ds_model::{ColumnQuestion, ColumnWarning};
 use ds_project::runs;
 use ds_recipe::cells;
-use ds_recipe::check::ColumnType;
+use ds_recipe::check::{self, ColumnType};
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
 use ds_recipe::private::{Private, Value};
 use ds_recipe::reading::date::{self, ShortYears};
@@ -122,6 +122,47 @@ mirror! {
         Misfit,
         /// It did not fit, and a decision made it empty.
         MisfitEmptied,
+    }
+    /// The case of letters.
+    Case = recipe::Case {
+        /// `ana lópez`
+        Lower,
+        /// `ANA LÓPEZ`
+        Upper,
+        /// `Ana López`
+        Words,
+    }
+    /// What stands between two parts of a text.
+    Separator = recipe::Separator {
+        /// Nothing.
+        Nothing,
+        /// Spaces.
+        Space,
+        /// A comma.
+        Comma,
+        /// A semicolon.
+        Semicolon,
+        /// A dash.
+        Dash,
+        /// A slash.
+        Slash,
+        /// A point.
+        Point,
+        /// A colon.
+        Colon,
+        /// An underscore.
+        Underscore,
+        /// A vertical line.
+        Bar,
+        /// The end of a line.
+        Line,
+    }
+    /// A side of a text.
+    Side = recipe::Side {
+        /// Where it starts.
+        Start,
+        /// Where it ends.
+        End,
     }
     /// How a run ended.
     RunOutcome = runs::Outcome {
@@ -711,8 +752,38 @@ pub enum StepAction {
     },
     /// Columns that are not wanted.
     Remove {},
-    /// Spaces, accents and the case of letters.
-    Clean {},
+    /// How text is written.
+    Clean {
+        /// Extra spaces go away.
+        spaces: bool,
+        /// Accents go away.
+        accents: bool,
+        /// The case of the letters.
+        case: Option<Case>,
+    },
+    /// The same column a second time.
+    Copy {
+        /// The name of the new column.
+        name: String,
+    },
+    /// Columns that become one text in a new column.
+    Join {
+        /// What stands between them.
+        between: Separator,
+        /// The name of the new column.
+        name: String,
+    },
+    /// Parts of a text that become new columns.
+    Cut {
+        /// What stands between the parts.
+        at: Separator,
+        /// Where the count of the parts starts.
+        from: Side,
+        /// The names of the new columns.
+        to: Vec<String>,
+    },
+    /// Empty cells that take the value from above.
+    Fill {},
     /// Words that mean that there is no value.
     Missing {
         /// The words, or nothing when they are not on this computer.
@@ -748,7 +819,24 @@ impl StepAction {
         match action {
             Action::Rename { name, .. } => Self::Rename { name: name.clone() },
             Action::Remove { .. } => Self::Remove {},
-            Action::Clean { .. } => Self::Clean {},
+            Action::Clean { how, .. } => Self::Clean {
+                spaces: how.spaces,
+                accents: how.accents,
+                case: how.case.map(Into::into),
+            },
+            Action::Copy { to, .. } => Self::Copy {
+                name: to.name.clone(),
+            },
+            Action::Join { between, to, .. } => Self::Join {
+                between: (*between).into(),
+                name: to.name.clone(),
+            },
+            Action::Cut { at, from, to, .. } => Self::Cut {
+                at: (*at).into(),
+                from: (*from).into(),
+                to: to.iter().map(|new| new.name.clone()).collect(),
+            },
+            Action::Fill { .. } => Self::Fill {},
             Action::Missing { words, .. } => Self::Missing {
                 words: match private.values.get(words) {
                     Some(Value::Texts(words)) => Some(words.clone()),
@@ -777,11 +865,53 @@ pub(crate) fn columns_of(action: &Action) -> Vec<ColumnId> {
         Action::Rename { column, .. }
         | Action::Missing { column, .. }
         | Action::Replace { column, .. }
-        | Action::SetType { column, .. } => vec![*column],
+        | Action::SetType { column, .. }
+        | Action::Copy { column, .. }
+        | Action::Cut { column, .. } => vec![*column],
         Action::Remove { columns }
+        | Action::Fill { columns }
+        | Action::Join { columns, .. }
         | Action::Clean { columns, .. }
         | Action::Split { columns, .. } => columns.clone(),
         Action::Filter { .. } => Vec::new(),
+    }
+}
+
+/// Why a step cannot work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum StepFault {
+    /// A column that it needs is not there.
+    NoColumn,
+    /// It does not work with the type of a column.
+    Type,
+    /// No column would stay.
+    NothingLeft,
+    /// Two columns would have the same name.
+    SameName,
+    /// The column already has values from the rows above.
+    Filled,
+    /// Something else.
+    Other,
+}
+
+impl From<check::Reason> for StepFault {
+    fn from(reason: check::Reason) -> Self {
+        match reason {
+            check::Reason::Unknown => Self::NoColumn,
+            check::Reason::Type => Self::Type,
+            check::Reason::List => Self::NothingLeft,
+            check::Reason::SameName => Self::SameName,
+            check::Reason::Filled => Self::Filled,
+            check::Reason::Format
+            | check::Reason::TooMany
+            | check::Reason::Id
+            | check::Reason::Name
+            | check::Reason::Circle
+            | check::Reason::Key
+            | check::Reason::TooDeep => Self::Other,
+        }
     }
 }
 
@@ -796,6 +926,8 @@ pub struct StepView {
     pub off: bool,
     /// True when it is a guess that waits for an answer.
     pub open: bool,
+    /// Why it cannot work, when something before it changed. It does nothing then.
+    pub broken: Option<StepFault>,
     /// What it does.
     pub action: StepAction,
     /// The columns that it is about.

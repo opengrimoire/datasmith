@@ -19,7 +19,9 @@
   const MOST_QUIET = 6;
 
   const t = $derived(preferences.t);
-  const quiet = $derived(table.steps.filter((step) => step.took === 0 && !step.open && !step.off));
+  const quiet = $derived(
+    table.steps.filter((step) => step.took === 0 && !step.open && !step.off && step.broken === null),
+  );
   let showsQuiet = $state(false);
   const isShort = $derived(quiet.length > MOST_QUIET && !showsQuiet);
   const steps = $derived(isShort ? table.steps.filter((step) => !quiet.includes(step)) : table.steps);
@@ -37,10 +39,13 @@
     return table.taken.some((taken) => taken.by.type === "step" && taken.by.step === step.id && taken.waits);
   }
 
-  /** A step about one column shows it. Others show the table after them. */
+  /** What a person sees in the panel of a column. */
+  const IN_PANEL: readonly StepView["action"]["type"][] = ["rename", "missing", "replace", "setType"];
+
+  /** A step that is a property of a column shows it. Others show the table after them. */
   function look(step: StepView): void {
     const [column] = step.columns;
-    const isHere = step.columns.length === 1 && table.columns.some((one) => one.id === column);
+    const isHere = IN_PANEL.includes(step.action.type) && table.columns.some((one) => one.id === column);
     if (isHere && column !== undefined) place.column = column;
     else place.view = { type: "after", step: step.id };
   }
@@ -93,7 +98,7 @@
     {/each}
     {#each steps as step (step.id)}
       {const text = $derived(stepText(t, step))}
-      <li class="group -mx-2 flex min-h-8 items-center gap-1 rounded px-2 hover:bg-hover">
+      <li class="group -mx-2 flex min-h-8 flex-wrap items-center gap-x-1 rounded px-2 hover:bg-hover">
         <button
           type="button"
           title={text}
@@ -121,6 +126,9 @@
         </span>
         {#if step.took > 0}
           {@render taken({ type: "step", step: step.id }, step.took, waits(step))}
+        {/if}
+        {#if step.broken !== null}
+          <p class="mb-1.5 basis-full text-[0.78125rem] text-problem">{t.steps.broken[step.broken]}</p>
         {/if}
       </li>
     {/each}

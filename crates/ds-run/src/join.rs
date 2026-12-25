@@ -7,7 +7,7 @@
 use crate::RunError;
 use crate::propose::{ColumnStudy, Keep, steps_of};
 use ds_model::{ColumnQuestion, ColumnSummary};
-use ds_recipe::check::columns_of;
+use ds_recipe::check::{columns_of, made_by};
 use ds_recipe::ids::{AreaId, ColumnId, TableId, ValueId};
 use ds_recipe::names::Names;
 use ds_recipe::private::Value;
@@ -308,6 +308,7 @@ pub(crate) fn join(
         };
         steps.extend(steps_of(target.recipe, target.keep, column, &study.guess)?);
     }
+    ask_made(&mut table);
     table.steps.splice(0..0, steps);
     table.input = Input::Areas { areas, columns };
     target.recipe.tables[place] = table;
@@ -324,11 +325,25 @@ fn names_of(table: &Table) -> Names {
         if let Action::Rename { name, .. } = &step.action {
             names.take(name);
         }
+        let made = made_by(&step.action).iter();
+        made.for_each(|column| names.take(&column.name));
     }
     if let Some(Key::Generated { column }) = &table.key {
         names.take(&column.name);
     }
     names
+}
+
+/// Opens the types of the columns that steps make, when the same text can mean something else in the new rows. Nobody
+/// studied these texts, because the steps make them later.
+fn ask_made(table: &mut Table) {
+    let mut made = BTreeSet::new();
+    for step in &mut table.steps {
+        made.extend(made_by(&step.action).iter().map(|column| column.id));
+        if let Action::SetType { column, to, .. } = &step.action {
+            step.open |= made.contains(column) && to.other_way().is_some();
+        }
+    }
 }
 
 /// Opens the questions that the new values of a column bring, and takes their words for a missing value.
@@ -372,8 +387,15 @@ fn ask_again(
         guess.reading = Reading::Text;
         guess.questions.retain(is_word);
         let steps = steps_of(target.recipe, target.keep, column, &guess)?;
-        let is_own = |step: &Step| own_column(&step.action) == Some(column);
-        let place = table.steps.iter().position(is_own).unwrap_or(0);
+        // A step that makes another column from it must not see the words either.
+        let uses = |step: &Step| match &step.action {
+            Action::Copy { .. }
+            | Action::Join { .. }
+            | Action::Cut { .. }
+            | Action::Fill { .. } => columns_of(&step.action).contains(&column),
+            action => own_column(action) == Some(column),
+        };
+        let place = table.steps.iter().position(uses).unwrap_or(0);
         table.steps.splice(place..place, steps);
     }
     Ok(())
@@ -388,6 +410,10 @@ const fn own_column(action: &Action) -> Option<ColumnId> {
         | Action::SetType { column, .. } => Some(*column),
         Action::Remove { .. }
         | Action::Clean { .. }
+        | Action::Copy { .. }
+        | Action::Join { .. }
+        | Action::Cut { .. }
+        | Action::Fill { .. }
         | Action::Filter { .. }
         | Action::Split { .. } => None,
     }

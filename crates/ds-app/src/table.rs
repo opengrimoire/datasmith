@@ -71,8 +71,8 @@ pub struct PageRow {
 pub struct PageCell {
     /// The value, or the text that does not fit. It is cut when it is very long.
     pub text: Option<String>,
-    /// What it is.
-    pub state: CellState,
+    /// What it is, or nothing while the app still calculates it.
+    pub state: Option<CellState>,
 }
 
 /// It never says the text.
@@ -381,9 +381,12 @@ impl App {
             let rows = input.row..input.row.saturating_add(input.rows);
             let desk = lock(&session.desk);
             let page = preview::page(&desk, &plan, &listed.order, steps, rows, &columns)?;
+            let is_ready = page
+                .iter()
+                .all(|row| row.cells.iter().all(|cell| cell.state.is_some()));
             Ok(TablePage {
                 total: Some(listed.order.rows),
-                settled,
+                settled: settled && is_ready,
                 rows: page.into_iter().map(Into::into).collect(),
             })
         })
@@ -399,7 +402,7 @@ impl From<preview::PageRow> for PageRow {
             cells: cells
                 .map(|cell| PageCell {
                     text: cell.text,
-                    state: cell.state.into(),
+                    state: cell.state.map(Into::into),
                 })
                 .collect(),
         }

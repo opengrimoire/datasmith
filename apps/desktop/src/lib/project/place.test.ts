@@ -16,7 +16,8 @@ function column(id: string): ColumnView {
 }
 
 function step(id: string): StepView {
-  return { id, off: false, open: false, action: { type: "clean" }, columns: [], names: [], took: 0 };
+  const view = { id, off: false, open: false, broken: null, columns: [], names: [], took: 0 };
+  return { ...view, action: { type: "fill" } };
 }
 
 function table(id: string, columns: string[], steps: string[]): TableView {

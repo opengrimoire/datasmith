@@ -2,10 +2,12 @@
 //!
 //! A change can make a later step impossible, so check the recipe again before you keep it.
 
+use crate::check::{columns_of, made_by};
 use crate::ids::{AreaId, ColumnId, StepId, TableId, ValueId};
 use crate::recipe::{
     Action, Area, AreaDoubt, Key, Misfits, Recipe, RowChoice, RowChoices, Step, Table, TypeChoice,
 };
+use std::collections::HashSet;
 
 /// The table, the column or the step of a change is not in the recipe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,13 +36,76 @@ impl Recipe {
             Action::Missing { column: known, .. } | Action::Replace { column: known, .. } => {
                 *known == column
             }
-            Action::Clean { columns, .. } => columns.contains(&column),
+            Action::Clean { columns, .. } | Action::Fill { columns } => columns.contains(&column),
             _ => false,
         };
         self.put(table, is_type, action, |steps| {
             let after_raw = steps.iter().rposition(|step| is_raw(&step.action));
-            preparation(steps).max(after_raw.map_or(0, |place| place + 1))
+            preparation(steps, column).max(after_raw.map_or(0, |place| place + 1))
         })
+    }
+
+    /// Adds a step at the first place where it can work and where the steps that are there keep their meaning.
+    ///
+    /// # Errors
+    ///
+    /// When the recipe does not have the table.
+    pub fn add_step(&mut self, table: TableId, action: Action) -> Result<StepId, NotThere> {
+        let used = columns_of(&action);
+        let speaks_about_file = matches!(
+            action,
+            Action::Clean { .. }
+                | Action::Missing { .. }
+                | Action::Replace { .. }
+                | Action::Fill { .. }
+        );
+        self.insert(table, action, |steps| {
+            let first = if speaks_about_file {
+                let typed = |step: &Step| matches!(step.action, Action::SetType { column, .. } if used.contains(&column));
+                steps.iter().position(typed)
+            } else {
+                // A split takes its columns to another table.
+                let split = |step: &Step| matches!(step.action, Action::Split { .. });
+                steps.iter().position(split)
+            };
+            let made = used.iter().map(|column| after_maker(steps, *column)).max();
+            first.unwrap_or(steps.len()).max(made.unwrap_or(0))
+        })
+    }
+
+    /// Changes what a step does. It keeps its place. Returns the other steps that went away, because they were only
+    /// about columns that the step does not make any more.
+    ///
+    /// # Errors
+    ///
+    /// When the recipe does not have the step.
+    pub fn change_step(
+        &mut self,
+        table: TableId,
+        step: StepId,
+        action: Action,
+    ) -> Result<Vec<StepId>, NotThere> {
+        let known = self.step_mut(table, step)?;
+        let before = std::mem::replace(&mut known.action, action);
+        known.open = false;
+        known.off = false;
+        let still: HashSet<ColumnId> = made_by(&known.action).iter().map(|new| new.id).collect();
+        let made = made_by(&before).iter().map(|new| new.id);
+        let gone = made.filter(|column| !still.contains(column)).collect();
+        Ok(self.forget(gone))
+    }
+
+    /// Moves a step to another place in its table. A place after the end is the end.
+    ///
+    /// # Errors
+    ///
+    /// When the recipe does not have the step.
+    pub fn move_step(&mut self, table: TableId, step: StepId, to: usize) -> Result<(), NotThere> {
+        let steps = &mut self.table_mut(table)?.steps;
+        let place = steps.iter().position(|known| known.id == step);
+        let step = steps.remove(place.ok_or(NotThere)?);
+        steps.insert(to.min(steps.len()), step);
+        Ok(())
     }
 
     /// Says which words of a column mean that there is no value. This answers the question about them. `None` means that
@@ -80,7 +145,9 @@ impl Recipe {
         name: String,
     ) -> Result<StepId, NotThere> {
         let is_name = |action: &Action| matches!(action, Action::Rename { column: known, .. } if *known == column);
-        self.put(table, is_name, Action::Rename { column, name }, preparation)
+        self.put(table, is_name, Action::Rename { column, name }, |steps| {
+            preparation(steps, column)
+        })
     }
 
     /// Changes complete values of a column before it gets its type.
@@ -107,22 +174,58 @@ impl Recipe {
     ///
     /// When the recipe does not have the step.
     pub fn set_off(&mut self, table: TableId, step: StepId, off: bool) -> Result<(), NotThere> {
-        let table = self.table_mut(table)?;
-        let step = table.steps.iter_mut().find(|known| known.id == step);
-        step.ok_or(NotThere)?.off = off;
+        self.step_mut(table, step)?.off = off;
         Ok(())
     }
 
-    /// Removes a step.
+    /// Removes a step. Returns the other steps that went away, because they were only about columns that it made.
     ///
     /// # Errors
     ///
     /// When the recipe does not have the step.
-    pub fn remove_step(&mut self, table: TableId, step: StepId) -> Result<(), NotThere> {
+    pub fn remove_step(&mut self, table: TableId, step: StepId) -> Result<Vec<StepId>, NotThere> {
         let steps = &mut self.table_mut(table)?.steps;
         let place = steps.iter().position(|known| known.id == step);
-        steps.remove(place.ok_or(NotThere)?);
-        Ok(())
+        let step = steps.remove(place.ok_or(NotThere)?);
+        let gone = made_by(&step.action).iter().map(|new| new.id).collect();
+        Ok(self.forget(gone))
+    }
+
+    /// Takes away everything about columns that no step makes any more. A split that needs one stays, and then the check
+    /// refuses the recipe, because another table depends on it.
+    fn forget(&mut self, mut gone: HashSet<ColumnId>) -> Vec<StepId> {
+        let mut removed = Vec::new();
+        // The columns of a table can come from a table that is later in the list.
+        loop {
+            let before = removed.len();
+            for table in &mut self.tables {
+                table.steps.retain_mut(|step| {
+                    let stays = keep_without(&mut step.action, &gone);
+                    if !stays {
+                        gone.extend(made_by(&step.action).iter().map(|new| new.id));
+                        removed.push(step.id);
+                    }
+                    stays
+                });
+            }
+            if removed.len() == before {
+                break;
+            }
+        }
+        for table in &mut self.tables {
+            table.required.retain(|column| !gone.contains(column));
+            table
+                .notes
+                .retain(|note| note.column.is_none_or(|column| !gone.contains(&column)));
+            if matches!(&table.key, Some(Key::Columns { columns }) if columns.iter().any(|column| gone.contains(column)))
+            {
+                table.key = None;
+            }
+        }
+        let lost = |column: &ColumnId| gone.contains(column);
+        self.relations
+            .retain(|relation| !relation.columns.iter().any(lost));
+        removed
     }
 
     /// Accepts the guess of a step as it is.
@@ -131,9 +234,7 @@ impl Recipe {
     ///
     /// When the recipe does not have the step.
     pub fn accept(&mut self, table: TableId, step: StepId) -> Result<(), NotThere> {
-        let table = self.table_mut(table)?;
-        let step = table.steps.iter_mut().find(|known| known.id == step);
-        step.ok_or(NotThere)?.open = false;
+        self.step_mut(table, step)?.open = false;
         Ok(())
     }
 
@@ -182,6 +283,11 @@ impl Recipe {
         tables.find(|known| known.id == table).ok_or(NotThere)
     }
 
+    fn step_mut(&mut self, table: TableId, step: StepId) -> Result<&mut Step, NotThere> {
+        let mut steps = self.table_mut(table)?.steps.iter_mut();
+        steps.find(|known| known.id == step).ok_or(NotThere)
+    }
+
     /// Changes the step that `is_same` finds, or adds one at a place.
     fn put(
         &mut self,
@@ -197,6 +303,16 @@ impl Recipe {
             step.open = false;
             return Ok(step.id);
         }
+        self.insert(table, action, place)
+    }
+
+    fn insert(
+        &mut self,
+        table: TableId,
+        action: Action,
+        place: impl FnOnce(&[Step]) -> usize,
+    ) -> Result<StepId, NotThere> {
+        self.table_mut(table)?;
         let id = StepId(self.take_id());
         let table = self.table_mut(table)?;
         let place = place(&table.steps);
@@ -238,12 +354,51 @@ fn before_type(steps: &[Step], column: ColumnId) -> usize {
     let typed = steps.iter().position(
         |step| matches!(step.action, Action::SetType { column: known, .. } if known == column),
     );
-    typed.unwrap_or_else(|| preparation(steps))
+    typed.unwrap_or_else(|| preparation(steps, column))
 }
 
-/// The number of steps at the start that only prepare columns. New types go after them, and before the other steps, which
-/// can need the type.
-fn preparation(steps: &[Step]) -> usize {
+/// The place after the step that makes a column. It is the start for a column of the table.
+fn after_maker(steps: &[Step], column: ColumnId) -> usize {
+    let makes = |step: &Step| made_by(&step.action).iter().any(|new| new.id == column);
+    steps.iter().position(makes).map_or(0, |place| place + 1)
+}
+
+/// Takes columns out of an action. False when nothing useful is left of it.
+fn keep_without(action: &mut Action, gone: &HashSet<ColumnId>) -> bool {
+    if !columns_of(action)
+        .iter()
+        .any(|column| gone.contains(column))
+    {
+        return true;
+    }
+    match action {
+        Action::Remove { columns } | Action::Clean { columns, .. } | Action::Fill { columns } => {
+            columns.retain(|column| !gone.contains(column));
+            !columns.is_empty()
+        }
+        Action::Join { columns, .. } => {
+            columns.retain(|column| !gone.contains(column));
+            columns.len() > 1
+        }
+        Action::Split { columns, .. } => {
+            columns.retain(|column| !gone.contains(column));
+            true
+        }
+        // A condition without one of its parts would have another meaning.
+        Action::Rename { .. }
+        | Action::Missing { .. }
+        | Action::Replace { .. }
+        | Action::SetType { .. }
+        | Action::Copy { .. }
+        | Action::Cut { .. }
+        | Action::Filter { .. } => false,
+    }
+}
+
+/// The place after the steps that only prepare columns. They are at the start, or after the step that makes the column.
+/// A new type goes there, before the other steps, which can need it.
+fn preparation(steps: &[Step], column: ColumnId) -> usize {
+    let start = after_maker(steps, column);
     let prepares = |step: &Step| {
         matches!(
             step.action,
@@ -254,7 +409,8 @@ fn preparation(steps: &[Step]) -> usize {
                 | Action::SetType { .. }
         )
     };
-    steps.iter().take_while(|step| prepares(step)).count()
+    let rest = steps.get(start..).unwrap_or_default();
+    start + rest.iter().take_while(|step| prepares(step)).count()
 }
 
 #[cfg(test)]
@@ -262,7 +418,7 @@ mod tests {
     use super::*;
     use crate::ids::ProjectId;
     use crate::reading::number::Mark;
-    use crate::recipe::{Condition, Input};
+    use crate::recipe::{Condition, Input, NewColumn, Separator, Side};
 
     const TABLE: TableId = TableId(1);
     const COLUMN: ColumnId = ColumnId(2);
@@ -369,7 +525,7 @@ mod tests {
         recipe.set_off(TABLE, StepId(10), true).unwrap();
         assert!(recipe.tables[0].steps[0].off);
         recipe.set_off(TABLE, StepId(10), false).unwrap();
-        recipe.remove_step(TABLE, StepId(11)).unwrap();
+        assert_eq!(recipe.remove_step(TABLE, StepId(11)), Ok(Vec::new()));
         let ids: Vec<u32> = steps(&recipe).iter().map(|step| step.0).collect();
         assert_eq!(ids, [10, 12]);
         assert!(!recipe.tables[0].steps[0].off);
@@ -399,6 +555,76 @@ mod tests {
             (11, true, filter()),
         ];
         assert_eq!(steps(&recipe), expected);
+    }
+
+    fn ids(recipe: &Recipe) -> Vec<u32> {
+        steps(recipe).iter().map(|step| step.0).collect()
+    }
+
+    fn cut(to: &[u32]) -> Action {
+        let to = to.iter().map(|id| NewColumn {
+            id: ColumnId(*id),
+            name: format!("part {id}"),
+        });
+        Action::Cut {
+            column: COLUMN,
+            at: Separator::Space,
+            from: Side::Start,
+            to: to.collect(),
+        }
+    }
+
+    #[test]
+    fn a_new_step_goes_before_the_type_only_when_it_is_about_the_file() {
+        let mut recipe = recipe(vec![typed(INTEGER), filter()]);
+        let columns = vec![COLUMN];
+        recipe.add_step(TABLE, Action::Fill { columns }).unwrap();
+        recipe.add_step(TABLE, filter()).unwrap();
+        assert_eq!(ids(&recipe), [12, 10, 11, 13]);
+        recipe.add_step(TABLE, cut(&[50, 51])).unwrap();
+        // What is about a new column goes after the step that makes it.
+        let part = ColumnId(51);
+        let words = Some(ValueId(5));
+        recipe
+            .set_type(TABLE, part, INTEGER, Misfits::Stop)
+            .unwrap();
+        recipe.set_missing(TABLE, part, words).unwrap();
+        recipe.rename(TABLE, part, "b".to_owned()).unwrap();
+        assert_eq!(ids(&recipe), [12, 10, 11, 13, 14, 16, 15, 17]);
+        recipe.move_step(TABLE, StepId(13), 0).unwrap();
+        recipe.move_step(TABLE, StepId(12), 99).unwrap();
+        assert_eq!(ids(&recipe), [13, 10, 11, 14, 16, 15, 17, 12]);
+    }
+
+    #[test]
+    fn a_step_takes_what_is_about_its_columns_with_it() {
+        let parts = [50, 51].map(ColumnId);
+        let copy = Action::Copy {
+            column: parts[1],
+            to: NewColumn {
+                id: ColumnId(60),
+                name: "copy".to_owned(),
+            },
+        };
+        let remove = |columns: &[ColumnId]| Action::Remove {
+            columns: columns.to_vec(),
+        };
+        let empty = Action::Filter {
+            keep: false,
+            condition: Condition::Empty { column: parts[0] },
+        };
+        let actions = vec![cut(&[50, 51]), copy, remove(&[COLUMN, ColumnId(60)]), empty];
+        let mut recipe = recipe(actions);
+        recipe.tables[0].required = vec![COLUMN, parts[1]];
+        let mut other = recipe.clone();
+        let removed = recipe.change_step(TABLE, StepId(10), cut(&[50, 52]));
+        assert_eq!(removed, Ok(vec![StepId(11)]));
+        assert_eq!(ids(&recipe), [10, 12, 13]);
+        assert_eq!(steps(&recipe)[1].2, remove(&[COLUMN]));
+        assert_eq!(recipe.tables[0].required, [COLUMN]);
+        let removed = other.remove_step(TABLE, StepId(10));
+        assert_eq!(removed, Ok(vec![StepId(11), StepId(13)]));
+        assert_eq!(steps(&other)[0].2, remove(&[COLUMN]));
     }
 
     #[test]

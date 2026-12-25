@@ -7,6 +7,7 @@ use crate::table::{Maker, Plan, prepare};
 use crate::work::{Work, unfinished};
 use crate::{EngineError, cache, quote};
 use ds_recipe::cells::State;
+use ds_recipe::check::{ColumnType, made_by};
 use ds_recipe::ids::{ColumnId, StepId};
 use ds_recipe::recipe::{Action, Misfits, RowChoice, RowChoices};
 use ds_recipe::rows::RowKind;
@@ -33,6 +34,9 @@ pub enum Problem {
     /// A limit or a list of a step has a value that is not of the type of the column.
     #[error("a value of a step does not fit the type of its column")]
     Value(StepId),
+    /// A cell needs the values above it, and nobody calculated them yet.
+    #[error("the values of a step were not calculated yet")]
+    Waits,
 }
 
 /// Who took a row.
@@ -151,6 +155,17 @@ fn fates(
             continue;
         }
         match &step.action {
+            Action::Copy { .. } | Action::Join { .. } | Action::Cut { .. } => {
+                if let Some(when) = too_long(plan, steps, maker, &step.action)? {
+                    add(Reason::Misfit(step.id, Misfits::SetAside), &when.into());
+                }
+            }
+            Action::Fill { columns } => {
+                maker.steps = place + 1;
+                for column in columns {
+                    maker.fill(*column)?;
+                }
+            }
             Action::SetType {
                 column, misfits, ..
             } if *misfits != Misfits::Empty => {
@@ -169,7 +184,13 @@ fn fates(
                 sql.push(")");
                 add(Reason::Filter(step.id), &sql);
             }
-            _ => {}
+            Action::SetType { .. }
+            | Action::Rename { .. }
+            | Action::Remove { .. }
+            | Action::Clean { .. }
+            | Action::Missing { .. }
+            | Action::Replace { .. }
+            | Action::Split { .. } => {}
         }
     }
     maker.steps = plan.table.steps.len();
@@ -197,6 +218,30 @@ fn fates(
         maker.from()
     ));
     Ok((sql, reasons))
+}
+
+/// A condition for the rows where a step puts more text in a new column than a cell can have.
+///
+/// When the column gets a type later, the decision of that step counts. Without one, nothing else would notice it.
+fn too_long(
+    plan: &Plan<'_>,
+    steps: usize,
+    maker: &mut Maker<'_, '_>,
+    action: &Action,
+) -> Result<Option<String>, Problem> {
+    maker.steps = steps;
+    let mut when = Vec::new();
+    for new in made_by(action) {
+        let columns = plan.columns(steps);
+        let known = columns.iter().find(|known| known.id == new.id);
+        if known.is_some_and(|known| known.kind == ColumnType::Raw)
+            && plan.program(new.id, steps)?.joins()
+        {
+            let state = maker.cell(new.id)?.state;
+            when.push(format!("{state} = {}", State::Misfit.number()));
+        }
+    }
+    Ok((!when.is_empty()).then(|| format!("({})", when.join(" OR "))))
 }
 
 /// A condition for the rows of a source table, named `s`, that a decision about reading takes.
@@ -244,14 +289,7 @@ fn write(work: &Work, prefix: &str, sql: &Sql, rows: u64) -> Result<String, Engi
 ///
 /// When the engine fails or the work was stopped.
 pub fn order(work: &Work, plan: &Plan<'_>, rows: &Rows, steps: usize) -> Result<Order, Problem> {
-    let last = rows.reasons.iter().rposition(|(reason, _)| match reason {
-        Reason::Read(_) => true,
-        Reason::Filter(step) | Reason::Misfit(step, _) => {
-            plan.steps_until(*step).is_some_and(|place| place <= steps)
-        }
-        Reason::Required(_) => false,
-    });
-    let gone = last.map_or(0, |place| place + 1);
+    let gone = gone_after(plan, rows, steps);
     let taken: u64 = rows.reasons.iter().take(gone).map(|(_, rows)| rows).sum();
     listed(
         work,
@@ -259,6 +297,18 @@ pub fn order(work: &Work, plan: &Plan<'_>, rows: &Rows, steps: usize) -> Result<
         &format!("{GONE} = 0 OR {GONE} > {gone}"),
         rows.all() - taken,
     )
+}
+
+/// The largest number of a reason that already took rows after some steps.
+pub(crate) fn gone_after(plan: &Plan<'_>, rows: &Rows, steps: usize) -> usize {
+    let last = rows.reasons.iter().rposition(|(reason, _)| match reason {
+        Reason::Read(_) => true,
+        Reason::Filter(step) | Reason::Misfit(step, _) => {
+            plan.steps_until(*step).is_some_and(|place| place <= steps)
+        }
+        Reason::Required(_) => false,
+    });
+    last.map_or(0, |place| place + 1)
 }
 
 /// Writes the order of the rows that one reason took, so a person can look at them.

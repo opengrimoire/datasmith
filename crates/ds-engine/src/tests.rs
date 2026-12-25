@@ -1,5 +1,7 @@
 //! Steps over source tables, from the raw cells to the final rows.
 
+mod made;
+
 use crate::EngineError;
 use crate::export::texts;
 use crate::fit::{fit, with_state};
@@ -249,7 +251,7 @@ fn every_row_has_one_fate_and_the_final_table_has_the_others() {
     )
     .unwrap();
     assert_eq!((page.len(), page[0].line), (1, 6));
-    assert_eq!(page[0].cells[1].state, State::Misfit);
+    assert_eq!(page[0].cells[1].state, Some(State::Misfit));
     assert_eq!(page[0].cells[1].text.as_deref(), Some("doce"));
 }
 

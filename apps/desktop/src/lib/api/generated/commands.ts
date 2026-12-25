@@ -48,6 +48,11 @@ start: number | null,
 problem: Problem | null, };
 
 /**
+ * The case of letters.
+ */
+export type Case = "lower" | "upper" | "words";
+
+/**
  * A cell that a person opens to change it.
  */
 export type CellInput = { 
@@ -959,9 +964,9 @@ export type PageCell = {
  */
 text: string | null, 
 /**
- * What it is.
+ * What it is, or nothing while the app still calculates it.
  */
-state: CellState, };
+state: CellState | null, };
 
 /**
  * A row of a table.
@@ -1343,6 +1348,11 @@ problem: Problem | null,
 runs: Array<RunView>, };
 
 /**
+ * What stands between two parts of a text.
+ */
+export type Separator = "nothing" | "space" | "comma" | "semicolon" | "dash" | "slash" | "point" | "colon" | "underscore" | "bar" | "line";
+
+/**
  * A sheet of a file.
  */
 export type SheetView = { 
@@ -1403,6 +1413,11 @@ longest: number,
  * The most common values.
  */
 common: Array<CommonValue>, };
+
+/**
+ * A side of a text.
+ */
+export type Side = "start" | "end";
 
 /**
  * A table of the project that can take the rows of a new file.
@@ -1495,7 +1510,43 @@ export type StepAction = { "type": "rename",
 /**
  * The new name.
  */
-name: string, } | { "type": "remove", } | { "type": "clean", } | { "type": "missing", 
+name: string, } | { "type": "remove", } | { "type": "clean", 
+/**
+ * Extra spaces go away.
+ */
+spaces: boolean, 
+/**
+ * Accents go away.
+ */
+accents: boolean, 
+/**
+ * The case of the letters.
+ */
+case: Case | null, } | { "type": "copy", 
+/**
+ * The name of the new column.
+ */
+name: string, } | { "type": "join", 
+/**
+ * What stands between them.
+ */
+between: Separator, 
+/**
+ * The name of the new column.
+ */
+name: string, } | { "type": "cut", 
+/**
+ * What stands between the parts.
+ */
+at: Separator, 
+/**
+ * Where the count of the parts starts.
+ */
+from: Side, 
+/**
+ * The names of the new columns.
+ */
+to: Array<string>, } | { "type": "fill", } | { "type": "missing", 
 /**
  * The words, or nothing when they are not on this computer.
  */
@@ -1522,6 +1573,11 @@ keep: boolean, } | { "type": "split",
 into: string, };
 
 /**
+ * Why a step cannot work.
+ */
+export type StepFault = "noColumn" | "type" | "nothingLeft" | "sameName" | "filled" | "other";
+
+/**
  * A step of a table.
  */
 export type StepView = { 
@@ -1537,6 +1593,10 @@ off: boolean,
  * True when it is a guess that waits for an answer.
  */
 open: boolean, 
+/**
+ * Why it cannot work, when something before it changed. It does nothing then.
+ */
+broken: StepFault | null, 
 /**
  * What it does.
  */

@@ -6,7 +6,7 @@
 use sha2::{Digest, Sha256};
 
 /// A number that changes when the same decisions give another content, for example after a fix of a conversion.
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 
 /// Characters of the hash in a name.
 const LENGTH: usize = 32;

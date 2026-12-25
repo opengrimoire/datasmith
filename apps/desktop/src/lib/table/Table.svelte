@@ -5,13 +5,13 @@
 -->
 <script lang="ts">
   import { untrack } from "svelte";
-  import type { CellKind, PageCell } from "../api/generated/commands.ts";
+  import type { CellKind } from "../api/generated/commands.ts";
   import { preferences } from "../settings/preferences.svelte.ts";
   import Trouble from "../ui/Trouble.svelte";
   import { dependOn } from "../ui/depend.ts";
   import { type Anchor, point } from "../ui/floating.ts";
   import { scale } from "../ui/scale.svelte.ts";
-  import type { Cells } from "./cells.svelte.ts";
+  import type { Cells, ReadyCell } from "./cells.svelte.ts";
   import { type TableColumn, gutterWidth, limitWidth } from "./columns.ts";
   import { isNumber, show } from "./format.ts";
   import { areaHeight, clamp, columnEdges, ratio, visibleColumns, visibleRows } from "./scroll.ts";
@@ -320,7 +320,7 @@
     return text.replace(/\r\n|\r|\n/g, " \u21b5 ");
   }
 
-  function textOf(cell: PageCell | undefined, column: TableColumn): string {
+  function textOf(cell: ReadyCell | undefined, column: TableColumn): string {
     if (cell === undefined) return "";
     if (cell.text === null) return "\u2013";
     return oneLine(

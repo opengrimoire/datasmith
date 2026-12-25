@@ -195,6 +195,8 @@ impl From<RunError> for Problem {
                 why: DestinationProblem::IsSource,
             },
             RunError::Record => Self::Folder,
+            // The table with the values from above is made with the count, and a question before that is too early.
+            RunError::Waits => Self::Stale,
             RunError::Unknown | RunError::Broken | RunError::Random => Self::Internal,
         }
     }

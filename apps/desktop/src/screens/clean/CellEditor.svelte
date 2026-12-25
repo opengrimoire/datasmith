@@ -98,11 +98,11 @@
   const said = $derived.by(() => {
     const value = outcome.value;
     if (value === null) return undefined;
-    if (value.state.startsWith("misfit")) return t.editor.misfit;
+    if (value.state?.startsWith("misfit") === true) return t.editor.misfit;
     if (value.text === null || value.state === "blank" || value.state === "emptied") return t.editor.missing;
     return t.editor.becomes(show(value.text, column.kind, preferences.marks, t.values));
   });
-  const isMisfit = $derived(outcome.value?.state.startsWith("misfit") === true);
+  const isMisfit = $derived(outcome.value?.state?.startsWith("misfit") === true);
 </script>
 
 <div

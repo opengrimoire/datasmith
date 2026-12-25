@@ -1,0 +1,224 @@
+//! What a program reads in each row of a source table.
+//!
+//! Most programs read cells of the file. A program after a step that fills empty cells reads a table that was made
+//! before it, because the value of a row comes from the rows above.
+
+use crate::rows::Problem;
+use crate::source::Shape;
+use crate::table::{Part, Plan};
+use crate::{EngineError, cache};
+use ds_recipe::cells::{Outcome, State};
+use ds_recipe::program::{Cell, Input, Program};
+use ds_recipe::reading::Stored;
+use ds_recipe::recipe::{RowChoice, RowChoices};
+use ds_recipe::rows::RowKind;
+
+/// Where an input is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// The same in every row, because the file does not have the column.
+    Always(Always),
+    /// A column of the source table.
+    Column(usize),
+    /// A table that [`crate::column::convert`] made.
+    Table(String),
+}
+
+/// A cell that is the same in every row.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Always {
+    text: Option<String>,
+    stored: Stored,
+    state: State,
+}
+
+/// It says the state, and never the text.
+impl std::fmt::Debug for Always {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "Always({:?})", self.state)
+    }
+}
+
+impl Always {
+    /// A column that the file does not have.
+    const ABSENT: Self = Self {
+        text: None,
+        stored: Cell::ABSENT.stored,
+        state: Cell::ABSENT.state,
+    };
+
+    pub(crate) fn cell(&self) -> Cell<'_> {
+        Cell {
+            text: self.text.as_deref().unwrap_or_default(),
+            stored: self.stored,
+            state: self.state,
+        }
+    }
+}
+
+impl From<Outcome<'_>> for Always {
+    fn from(outcome: Outcome<'_>) -> Self {
+        Self {
+            text: outcome.text.map(std::borrow::Cow::into_owned),
+            stored: outcome.stored,
+            state: outcome.state,
+        }
+    }
+}
+
+/// What a kind of row does when the empty cells get the value from above.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    /// It gets values and gives them.
+    Data,
+    /// It is not there, like a repeated header.
+    Nothing,
+    /// Nobody knows what it means. A value in it can start another group, so the rows after it get nothing.
+    Stops,
+}
+
+/// The role of each kind of row, in the order of [`RowKind::STORED`].
+pub(crate) type Roles = [Role; RowKind::STORED.len()];
+
+fn roles(choices: RowChoices) -> Roles {
+    RowKind::STORED.map(|kind| match kind {
+        RowKind::RepeatedHeader | RowKind::Total => Role::Nothing,
+        // A hidden row is data like the others, also when it does not stay.
+        _ if choices.choice(kind, false) == RowChoice::Keep => Role::Data,
+        _ => Role::Stops,
+    })
+}
+
+/// A table with a column after a program, which can be made.
+#[derive(Clone, Debug)]
+pub struct Made {
+    /// The source table.
+    pub(crate) source: String,
+    pub(crate) shape: Shape,
+    pub(crate) places: Vec<Place>,
+    pub(crate) program: Program,
+    /// Set when its empty cells get the value from above.
+    pub(crate) fill: Option<Roles>,
+    /// Its name, which says its content.
+    pub(crate) table: String,
+}
+
+impl Made {
+    fn new(
+        part: &Part<'_>,
+        places: Vec<Place>,
+        program: &Program,
+        fill: Option<Roles>,
+    ) -> Result<Self, Problem> {
+        let program_text = serde_json::to_vec(program).map_err(|_| EngineError::Query)?;
+        let mut says = vec![part.source.as_bytes().to_vec(), program_text];
+        for place in &places {
+            says.push(match place {
+                Place::Always(always) => {
+                    let number = [0, always.state.number(), always.stored.number()];
+                    let text = always.text.as_deref().unwrap_or_default();
+                    [&number, text.as_bytes()].concat()
+                }
+                Place::Column(index) => [&[1], index.to_le_bytes().as_slice()].concat(),
+                Place::Table(table) => [&[2], table.as_bytes()].concat(),
+            });
+        }
+        // It is after the places, and a place is never this long and starts with 3.
+        says.extend(fill.map(|roles| {
+            let roles = roles.map(|role| role as u8);
+            [&[3], roles.as_slice()].concat()
+        }));
+        let says: Vec<&[u8]> = says.iter().map(Vec::as_slice).collect();
+        Ok(Self {
+            source: part.source.clone(),
+            shape: part.shape,
+            places,
+            program: program.clone(),
+            fill,
+            table: cache::name("v", &says),
+        })
+    }
+
+    /// A column of a source table after a program that only reads it.
+    #[must_use]
+    pub fn of_column(
+        source: crate::column::SourceColumn<'_>,
+        program: Program,
+        table: &str,
+    ) -> Self {
+        Self {
+            source: source.table.to_owned(),
+            shape: source.shape,
+            places: vec![Place::Column(source.index)],
+            program,
+            fill: None,
+            table: table.to_owned(),
+        }
+    }
+}
+
+/// Finds the inputs of the programs of a part, and collects the tables that must be there first.
+pub(crate) struct Inputs<'a, 'p> {
+    pub(crate) plan: &'a Plan<'p>,
+    pub(crate) part: &'a Part<'p>,
+    /// The tables, in an order in which they can be made.
+    pub(crate) needs: Vec<Made>,
+}
+
+impl<'a, 'p> Inputs<'a, 'p> {
+    pub(crate) const fn new(plan: &'a Plan<'p>, part: &'a Part<'p>) -> Self {
+        Self {
+            plan,
+            part,
+            needs: Vec::new(),
+        }
+    }
+
+    /// The place of each input of a program.
+    pub(crate) fn places(&mut self, program: &Program) -> Result<Vec<Place>, Problem> {
+        let one = |input: &Input| match input {
+            Input::File(column) => Ok(self
+                .plan
+                .place(self.part, *column)
+                .map_or_else(|| Place::Always(Always::ABSENT), Place::Column)),
+            Input::Filled(program) => {
+                let roles = roles(self.part.area.rows);
+                self.place(program, Some(roles))
+            }
+        };
+        program.inputs().iter().map(one).collect()
+    }
+
+    /// The place of the result of a program.
+    pub(crate) fn place(
+        &mut self,
+        program: &Program,
+        fill: Option<Roles>,
+    ) -> Result<Place, Problem> {
+        let places = self.places(program)?;
+        if let Some(always) = always(program, &places) {
+            return Ok(Place::Always(always));
+        }
+        if let ([Place::Table(table)], true) = (places.as_slice(), program.changes_nothing()) {
+            return Ok(Place::Table(table.clone()));
+        }
+        let made = Made::new(self.part, places, program, fill)?;
+        let table = made.table.clone();
+        if !self.needs.iter().any(|known| known.table == table) {
+            self.needs.push(made);
+        }
+        Ok(Place::Table(table))
+    }
+}
+
+/// The result of a program that reads the same in every row.
+pub(crate) fn always(program: &Program, places: &[Place]) -> Option<Always> {
+    let cells = places
+        .iter()
+        .map(|place| match place {
+            Place::Always(always) => Some(always.cell()),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(program.run(&cells).into())
+}

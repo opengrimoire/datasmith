@@ -132,7 +132,7 @@ pub type Keys = BTreeMap<TableId, Result<Option<KeyFacts>, RunError>>;
 pub fn keys(work: &Work, snapshot: &Snapshot, areas: &Areas) -> Result<Keys, RunError> {
     let mut found = Keys::new();
     let mut ready = Vec::new();
-    for table in &snapshot.recipe.tables {
+    for table in &snapshot.checked.usable(&snapshot.recipe).tables {
         let result = key(work, snapshot, areas, table, &mut ready);
         if let Err(error) = result
             && error.is_stopped()

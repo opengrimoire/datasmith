@@ -390,7 +390,7 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
         place: place(state, folders).to_string_lossy().into_owned(),
         chosen: state.snapshot.private.destination.is_some(),
         ready: is_ready(state),
-        tables: recipe
+        tables: usable(state)
             .tables
             .iter()
             .map(|table| key_view(state, table))
@@ -432,10 +432,15 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
     })
 }
 
+/// The recipe without its broken parts. A key with a column that is gone counts as no key.
+fn usable(state: &State) -> &Recipe {
+    state.snapshot.checked.usable(&state.snapshot.recipe)
+}
+
 /// The keys that a run needs and that nobody decided. The first one that does not name each row is a question.
 fn missing_keys(state: &State, number: &str) -> Result<Vec<(TableId, KeyChoice)>, Decision> {
     let mut keys = Vec::new();
-    let tables = state.snapshot.recipe.tables.iter();
+    let tables = usable(state).tables.iter();
     for table in tables.filter(|table| table.key.is_none()) {
         let key = match facts(state, table.id) {
             Some(Ok(Some(found))) if found.repeated > 0 => {

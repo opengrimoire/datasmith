@@ -3,6 +3,8 @@
 //! It takes the raw cells of the page and runs the same programs as the complete run, so it is fast before anything
 //! was converted, and a person never sees another value than the one that is saved.
 
+use crate::column::{STATE, STORED, VALUE};
+use crate::inputs::{Inputs, Place};
 use crate::pages::{LIMITS, POSITION, column};
 use crate::rows::{ORIGIN, Order, PART, Problem};
 use crate::source::{LINE, stored};
@@ -11,8 +13,9 @@ use crate::work::Work;
 use crate::{EngineError, quote};
 use ds_recipe::cells::{Outcome, State};
 use ds_recipe::ids::ColumnId;
+use ds_recipe::program::{Cell, Input, Program};
 use ds_recipe::reading::Stored;
-use duckdb::params;
+use duckdb::{Row, params};
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -21,8 +24,8 @@ use std::ops::Range;
 pub struct PageCell {
     /// Its text, cut when it is very long.
     pub text: Option<String>,
-    /// What it is.
-    pub state: State,
+    /// What it is, or nothing while the values above it that decide it were not calculated.
+    pub state: Option<State>,
 }
 
 /// It says the state, and never the text.
@@ -61,7 +64,18 @@ pub fn page(
     let found = read(work, plan, order, steps, rows.start..end, columns, show)?;
     Ok(found
         .into_iter()
-        .map(|(part, line, cells)| PageRow { part, line, cells })
+        .map(|(part, line, cells)| {
+            let waits = PageCell {
+                text: None,
+                state: None,
+            };
+            let cells = cells.into_iter().map(|cell| cell.unwrap_or(waits.clone()));
+            PageRow {
+                part,
+                line,
+                cells: cells.collect(),
+            }
+        })
         .collect())
 }
 
@@ -69,7 +83,7 @@ pub fn page(
 ///
 /// # Errors
 ///
-/// When a step has no values, the row is not there, or the engine fails.
+/// When a step has no values, the row is not there, the cell waits for another calculation, or the engine fails.
 pub fn cell(
     work: &Work,
     plan: &Plan<'_>,
@@ -82,7 +96,7 @@ pub fn cell(
     let rows = row..row.saturating_add(1);
     let found = read(work, plan, order, steps, rows, &[column], whole)?;
     let first = found.into_iter().flat_map(|(_, _, cells)| cells).next();
-    Ok(first.ok_or(EngineError::Query)?)
+    first.ok_or(EngineError::Query)?.ok_or(Problem::Waits)
 }
 
 /// Reads the complete texts of some rows and columns after the first steps. A cell without a value has no text.
@@ -90,7 +104,7 @@ pub fn cell(
 ///
 /// # Errors
 ///
-/// When a step has no values, or the engine fails.
+/// When a step has no values, a cell waits for another calculation, or the engine fails.
 pub fn whole(
     work: &Work,
     plan: &Plan<'_>,
@@ -103,11 +117,103 @@ pub fn whole(
     let columns = columns.get(..LIMITS.columns).unwrap_or(columns);
     let text = |outcome: Outcome<'_>| outcome.text.map(Cow::into_owned);
     let found = read(work, plan, order, steps, rows.start..end, columns, text)?;
-    Ok(found.into_iter().map(|(_, _, cells)| cells).collect())
+    let cells = |(_, _, cells): (_, _, Vec<Option<_>>)| {
+        let cells = cells.into_iter().map(|cell| cell.ok_or(Problem::Waits));
+        cells.collect()
+    };
+    found.into_iter().map(cells).collect()
 }
 
-/// The rows of a range with the place of their source table, their number in the file and their cells.
-type Found<T> = Vec<(usize, u64, Vec<T>)>;
+/// The rows of a range with the place of their source table, their number in the file and their cells. A cell that needs
+/// a table which is not there has nothing.
+type Found<T> = Vec<(usize, u64, Vec<Option<T>>)>;
+
+/// An input of the programs of a page, with its first column in the query.
+struct Read {
+    place: Place,
+    first: usize,
+}
+
+/// What the query of a page reads from a source table.
+#[derive(Default)]
+struct Reads {
+    all: Vec<Read>,
+    /// The columns, after the ones that are always there.
+    wanted: String,
+    /// The tables beside the source table.
+    from: String,
+    /// How many columns there are.
+    width: usize,
+}
+
+impl Reads {
+    /// Adds an input one time and gives its place in the list.
+    fn add(&mut self, place: Place, with_stored: bool) -> usize {
+        if let Some(known) = self.all.iter().position(|known| known.place == place) {
+            return known;
+        }
+        let index = self.all.len();
+        let first = self.width;
+        match &place {
+            Place::Always(_) => {}
+            Place::Column(place) => {
+                let name = quote::name(&column(*place));
+                self.wanted.push_str(&format!(", s.{name}"));
+                self.width += 1;
+                if with_stored {
+                    let name = quote::name(&stored(*place));
+                    self.wanted.push_str(&format!(", s.{name}"));
+                    self.width += 1;
+                }
+            }
+            Place::Table(table) => {
+                self.wanted.push_str(&format!(
+                    ", v{index}.{VALUE}, v{index}.{STORED}, v{index}.{STATE}"
+                ));
+                self.from.push_str(&format!(
+                    " JOIN {} AS v{index} ON v{index}.{POSITION} = i.{ORIGIN}",
+                    quote::name(table)
+                ));
+                self.width += 3;
+            }
+        }
+        self.all.push(Read { place, first });
+        index
+    }
+
+    /// The texts of all inputs in a row, so that the cells can point to them.
+    fn texts(&self, row: &Row<'_>) -> Result<Vec<Option<String>>, EngineError> {
+        let text = |read: &Read| match read.place {
+            Place::Always(_) => Ok(None),
+            _ => Ok(row.get(read.first)?),
+        };
+        self.all.iter().map(text).collect()
+    }
+
+    fn cells<'a>(
+        &'a self,
+        row: &Row<'_>,
+        texts: &'a [Option<String>],
+        with_stored: bool,
+    ) -> Result<Vec<Cell<'a>>, EngineError> {
+        let known = |place| Stored::of_number(row.get(place)?).ok_or(EngineError::Storage);
+        let cell = |(read, text): (&'a Read, &'a Option<String>)| {
+            let text = text.as_deref().unwrap_or_default();
+            Ok(match &read.place {
+                Place::Always(always) => always.cell(),
+                Place::Column(_) if with_stored => Cell::of(text, known(read.first + 1)?),
+                Place::Column(_) => Cell::of(text, Stored::Text),
+                Place::Table(_) => Cell {
+                    text,
+                    stored: known(read.first + 1)?,
+                    state: State::of_number(row.get(read.first + 2)?)
+                        .ok_or(EngineError::Storage)?,
+                },
+            })
+        };
+        self.all.iter().zip(texts).map(cell).collect()
+    }
+}
 
 fn read<T>(
     work: &Work,
@@ -124,46 +230,52 @@ fn read<T>(
         .collect::<Result<Vec<_>, _>>()?;
     let mut page = Vec::new();
     for (place, part) in plan.parts.iter().enumerate() {
-        let places: Vec<Option<usize>> = columns
-            .iter()
-            .map(|column| plan.place(part, *column))
-            .collect();
-        let mut cells = String::new();
-        for place in places.iter().flatten() {
-            cells.push_str(&format!(", s.{}", quote::name(&column(*place))));
-            if part.shape.with_stored {
-                cells.push_str(&format!(", s.{}", quote::name(&stored(*place))));
+        let with_stored = part.shape.with_stored;
+        let mut inputs = Inputs::new(plan, part);
+        let mut reads = Reads {
+            width: 1,
+            ..Reads::default()
+        };
+        // For each column, its inputs in the list, or nothing when one of them is not there.
+        let mut wanted = Vec::with_capacity(programs.len());
+        for program in &programs {
+            let places = inputs.places(program)?;
+            let mut there = true;
+            for (place, input) in places.iter().zip(program.inputs()) {
+                if let (Place::Table(table), Input::Filled(_)) = (place, input) {
+                    there &= work.has(table)?;
+                }
             }
+            wanted.push(there.then(|| {
+                let places = places.into_iter();
+                places
+                    .map(|place| reads.add(place, with_stored))
+                    .collect::<Vec<_>>()
+            }));
         }
         let sql = format!(
-            "SELECT s.{LINE}{cells} FROM {} AS i JOIN {} AS s ON s.{POSITION} = i.{ORIGIN}
+            "SELECT s.{LINE}{} FROM {} AS i JOIN {} AS s ON s.{POSITION} = i.{ORIGIN}{}
              WHERE i.{POSITION} >= ? AND i.{POSITION} < ? AND i.{PART} = ? ORDER BY i.{POSITION}",
+            reads.wanted,
             quote::name(&order.table),
             quote::name(&part.source),
+            reads.from,
         );
         let mut read = work.connection().prepare(&sql).map_err(EngineError::from)?;
         let mut found = read
             .query(params![rows.start, rows.end, place as u64])
             .map_err(EngineError::from)?;
         while let Some(row) = found.next().map_err(EngineError::from)? {
-            let mut next = 1;
-            let mut cells = Vec::with_capacity(columns.len());
-            for (place, program) in places.iter().zip(&programs) {
-                if place.is_none() {
-                    cells.push(show(program.absent()));
-                    continue;
-                }
-                let text: Option<String> = row.get(next).map_err(EngineError::from)?;
-                next += 1;
-                let mut kind = Stored::Text;
-                if part.shape.with_stored {
-                    let number = row.get(next).map_err(EngineError::from)?;
-                    kind = Stored::of_number(number).ok_or(EngineError::Storage)?;
-                    next += 1;
-                }
-                let text = text.as_deref().unwrap_or("");
-                cells.push(show(program.run(text, kind)));
-            }
+            let texts = reads.texts(row)?;
+            let all = reads.cells(row, &texts, with_stored)?;
+            let one = |(program, wanted): (&Program, &Option<Vec<usize>>)| {
+                let places = wanted.as_ref()?.iter();
+                let cells: Vec<Cell<'_>> = places
+                    .filter_map(|&place| all.get(place).copied())
+                    .collect();
+                Some(show(program.run(&cells)))
+            };
+            let cells = programs.iter().zip(&wanted).map(one).collect();
             page.push((place, row.get(0).map_err(EngineError::from)?, cells));
         }
     }
@@ -179,6 +291,6 @@ fn show(outcome: Outcome<'_>) -> PageCell {
                 Some((end, _)) => text[..end].to_owned(),
                 None => text.into_owned(),
             }),
-        state: outcome.state,
+        state: Some(outcome.state),
     }
 }

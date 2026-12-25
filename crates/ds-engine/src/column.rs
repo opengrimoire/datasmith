@@ -1,25 +1,30 @@
 //! One column of a table after its steps.
 //!
-//! A program changes each cell alone, so a column is read in the order of the file, changed by a few threads, and
-//! written in the same order. Two columns with the same source and the same program share one table.
+//! A program only looks at one row, so its inputs are read in the order of the file, changed by a few threads, and
+//! written in the same order. Two columns with the same inputs and the same program share one table.
 
+use crate::inputs::{Always, Made, Place, Role, Roles};
 use crate::pages::{POSITION, column, count};
 use crate::rows::read as read_rows;
-use crate::source::{Shape, stored};
+use crate::source::{KIND, Shape, stored};
 use crate::work::{Work, unfinished};
 use crate::{EngineError, quote};
-use ds_recipe::cells::Program;
+use ds_recipe::cells::{Outcome, State};
+use ds_recipe::ids::ColumnId;
+use ds_recipe::program::{Cell, Program};
 use ds_recipe::reading::Stored;
 use ds_recipe::recipe::{RowChoice, RowChoices};
 use duckdb::arrow::array::{Array, ArrayRef, StringArray, StringBuilder, UInt8Array, UInt64Array};
 use duckdb::arrow::record_batch::RecordBatch;
-use duckdb::params;
+use duckdb::params_from_iter;
 use std::sync::Arc;
 
 /// The value of a cell after the steps, or the text that does not fit.
 pub const VALUE: &str = "value";
 /// What the cell is, as the number of a [`ds_recipe::cells::State`].
 pub const STATE: &str = "state";
+/// How the value is stored, as the number of a [`Stored`]. Only a program that reads the column needs it.
+pub(crate) const STORED: &str = "stored";
 
 /// Positions that one query reads. It is the size of a row group of the engine, so a query reads whole groups.
 const RANGE: u64 = 122_880;
@@ -54,40 +59,36 @@ impl SourceColumn<'_> {
 /// # Errors
 ///
 /// When the work was stopped, or the engine fails. Then no table has the name.
-pub fn convert(
-    work: &Work,
-    source: SourceColumn<'_>,
-    program: &Program,
-    table: &str,
-) -> Result<(), EngineError> {
+pub fn convert(work: &Work, made: &Made) -> Result<(), EngineError> {
     let connection = work.connection();
-    let rows = count(connection, source.table)?;
-    let new = unfinished(table);
+    let rows = count(connection, &made.source)?;
+    let new = unfinished(&made.table);
     let name = quote::name(&new);
     connection.execute_batch(&format!(
         "DROP TABLE IF EXISTS {name};
-         CREATE TABLE {name} ({POSITION} UBIGINT, {VALUE} VARCHAR, {STATE} UTINYINT)"
+         CREATE TABLE {name} ({POSITION} UBIGINT, {VALUE} VARCHAR, {STATE} UTINYINT, {STORED} UTINYINT)"
     ))?;
-    let kind = source.kind();
-    // The engine reads with several threads, so only this order is the order of the file.
-    let mut read = connection.prepare(&format!(
-        "SELECT {POSITION}, {}, {kind} FROM {} WHERE {POSITION} >= ? AND {POSITION} < ? ORDER BY {POSITION}",
-        quote::name(&column(source.index)),
-        quote::name(source.table),
-    ))?;
+    let (sql, ranges) = query(made);
+    let mut read = connection.prepare(&sql)?;
+    let mut above = Above::Nothing;
     let mut appender = connection.appender(&new)?;
     let mut start = 0;
     while start < rows {
         work.check()?;
         let end = start.saturating_add(RANGE);
-        let mut batches = read.query_arrow(params![start, end])?;
+        let range = [start, end].into_iter().cycle().take(ranges * 2);
+        let mut batches = read.query_arrow(params_from_iter(range))?;
         loop {
             let some: Vec<RecordBatch> = batches.by_ref().take(work.threads() * BATCHES).collect();
             if some.is_empty() {
                 break;
             }
-            for batch in convert_batches(&some, program, work.threads())? {
-                appender.append_record_batch(batch)?;
+            let converted = convert_batches(&some, made, work.threads())?;
+            for (batch, mut converted) in some.iter().zip(converted) {
+                if let Some(roles) = &made.fill {
+                    converted = fill(batch, &converted, roles, &mut above)?;
+                }
+                appender.append_record_batch(converted)?;
             }
         }
         work.advance(end.min(rows) - start);
@@ -95,13 +96,58 @@ pub fn convert(
     }
     appender.flush()?;
     drop(appender);
-    work.keep(table, rows)
+    work.keep(&made.table, rows)
+}
+
+/// The query for the inputs of a range of rows, and how many times it needs the range.
+///
+/// After the position there are two columns for an input of the file, three for one of a table, and the kind of the row
+/// for a fill.
+fn query(made: &Made) -> (String, usize) {
+    let mut wanted = format!("s.{POSITION}");
+    let mut from = format!("{} AS s", quote::name(&made.source));
+    let mut within = format!("s.{POSITION} >= ? AND s.{POSITION} < ?");
+    let mut ranges = 1;
+    for (place, input) in made.places.iter().enumerate() {
+        match input {
+            Place::Always(_) => {}
+            Place::Column(index) => {
+                let source = SourceColumn {
+                    table: &made.source,
+                    shape: made.shape,
+                    index: *index,
+                };
+                let name = quote::name(&column(*index));
+                wanted.push_str(&format!(", s.{name}, {}", source.kind()));
+            }
+            Place::Table(table) => {
+                wanted.push_str(&format!(
+                    ", v{place}.{VALUE}, v{place}.{STORED}, v{place}.{STATE}"
+                ));
+                from.push_str(&format!(
+                    " JOIN {} AS v{place} ON v{place}.{POSITION} = s.{POSITION}",
+                    quote::name(table)
+                ));
+                // The engine only skips the rest of each table when it knows the range of each one.
+                within.push_str(&format!(
+                    " AND v{place}.{POSITION} >= ? AND v{place}.{POSITION} < ?"
+                ));
+                ranges += 1;
+            }
+        }
+    }
+    if made.fill.is_some() {
+        wanted.push_str(&format!(", s.{KIND}"));
+    }
+    // The engine reads with several threads, so only this order is the order of the file.
+    let sql = format!("SELECT {wanted} FROM {from} WHERE {within} ORDER BY s.{POSITION}");
+    (sql, ranges)
 }
 
 /// Converts batches with some threads and keeps their order.
 fn convert_batches(
     batches: &[RecordBatch],
-    program: &Program,
+    made: &Made,
     threads: usize,
 ) -> Result<Vec<RecordBatch>, EngineError> {
     let part = batches.len().div_ceil(threads).max(1);
@@ -111,7 +157,7 @@ fn convert_batches(
             .map(|part| {
                 scope.spawn(move || {
                     part.iter()
-                        .map(|batch| convert_batch(batch, program))
+                        .map(|batch| convert_batch(batch, &made.places, &made.program))
                         .collect::<Result<Vec<_>, _>>()
                 })
             })
@@ -124,24 +170,191 @@ fn convert_batches(
     })
 }
 
-fn convert_batch(batch: &RecordBatch, program: &Program) -> Result<RecordBatch, EngineError> {
-    let texts: &StringArray = array(batch, 1)?;
-    let kinds: &UInt8Array = array(batch, 2)?;
-    let positions: &UInt64Array = array(batch, 0)?;
-    let mut values = StringBuilder::with_capacity(texts.len(), texts.value_data().len());
-    let mut states = Vec::with_capacity(texts.len());
-    for (text, kind) in texts.iter().zip(kinds.iter()) {
-        let kind = Stored::of_number(kind.unwrap_or_default()).ok_or(EngineError::Storage)?;
-        let outcome = program.run(text.unwrap_or_default(), kind);
-        values.append_option(outcome.text.as_deref());
-        states.push(outcome.state.number());
+/// The cells of an input in a batch.
+enum Cells<'a> {
+    Always(&'a Always),
+    File {
+        texts: &'a StringArray,
+        stored: &'a UInt8Array,
+    },
+    Table {
+        texts: &'a StringArray,
+        stored: &'a UInt8Array,
+        states: &'a UInt8Array,
+    },
+}
+
+impl<'a> Cells<'a> {
+    /// Finds the columns of each input in a batch of [`query`].
+    fn of(batch: &'a RecordBatch, places: &'a [Place]) -> Result<Vec<Self>, EngineError> {
+        let mut next = 1;
+        let mut found = Vec::with_capacity(places.len());
+        for place in places {
+            found.push(match place {
+                Place::Always(always) => Self::Always(always),
+                Place::Column(_) => Self::File {
+                    texts: array(batch, next)?,
+                    stored: array(batch, next + 1)?,
+                },
+                Place::Table(_) => Self::Table {
+                    texts: array(batch, next)?,
+                    stored: array(batch, next + 1)?,
+                    states: array(batch, next + 2)?,
+                },
+            });
+            next += match place {
+                Place::Always(_) => 0,
+                Place::Column(_) => 2,
+                Place::Table(_) => 3,
+            };
+        }
+        Ok(found)
     }
-    let columns: [(&str, ArrayRef); 3] = [
-        (POSITION, Arc::new(positions.clone())),
-        (VALUE, Arc::new(values.finish())),
-        (STATE, Arc::new(UInt8Array::from(states))),
-    ];
-    RecordBatch::try_from_iter(columns).map_err(|_| EngineError::Query)
+
+    fn cell(&self, row: usize) -> Result<Cell<'a>, EngineError> {
+        let text = |texts: &'a StringArray| {
+            if texts.is_null(row) {
+                ""
+            } else {
+                texts.value(row)
+            }
+        };
+        let known =
+            |stored: &UInt8Array| Stored::of_number(stored.value(row)).ok_or(EngineError::Storage);
+        Ok(match self {
+            Self::Always(always) => always.cell(),
+            Self::File { texts, stored } => Cell::of(text(texts), known(stored)?),
+            Self::Table {
+                texts,
+                stored,
+                states,
+            } => Cell {
+                text: text(texts),
+                stored: known(stored)?,
+                state: State::of_number(states.value(row)).ok_or(EngineError::Storage)?,
+            },
+        })
+    }
+
+    /// The size of its texts, as a guess for the size of the result.
+    fn size(&self) -> usize {
+        match self {
+            Self::Always(_) => 0,
+            Self::File { texts, .. } | Self::Table { texts, .. } => texts.value_data().len(),
+        }
+    }
+}
+
+fn convert_batch(
+    batch: &RecordBatch,
+    places: &[Place],
+    program: &Program,
+) -> Result<RecordBatch, EngineError> {
+    let positions: &UInt64Array = array(batch, 0)?;
+    let inputs = Cells::of(batch, places)?;
+    let size = inputs.iter().map(Cells::size).sum();
+    let mut result = Converted::new(positions.len(), size);
+    let mut cells = Vec::with_capacity(inputs.len());
+    for row in 0..positions.len() {
+        cells.clear();
+        for input in &inputs {
+            cells.push(input.cell(row)?);
+        }
+        let outcome = program.run(&cells);
+        result.add(outcome.text.as_deref(), outcome.state, outcome.stored);
+    }
+    result.finish(positions)
+}
+
+/// The rows of a batch of a result.
+struct Converted {
+    values: StringBuilder,
+    states: Vec<u8>,
+    stored: Vec<u8>,
+}
+
+impl Converted {
+    fn new(rows: usize, size: usize) -> Self {
+        Self {
+            values: StringBuilder::with_capacity(rows, size),
+            states: Vec::with_capacity(rows),
+            stored: Vec::with_capacity(rows),
+        }
+    }
+
+    fn add(&mut self, text: Option<&str>, state: State, stored: Stored) {
+        self.values.append_option(text);
+        self.states.push(state.number());
+        self.stored.push(stored.number());
+    }
+
+    fn finish(mut self, positions: &UInt64Array) -> Result<RecordBatch, EngineError> {
+        let columns: [(&str, ArrayRef); 4] = [
+            (POSITION, Arc::new(positions.clone())),
+            (VALUE, Arc::new(self.values.finish())),
+            (STATE, Arc::new(UInt8Array::from(self.states))),
+            (STORED, Arc::new(UInt8Array::from(self.stored))),
+        ];
+        RecordBatch::try_from_iter(columns).map_err(|_| EngineError::Query)
+    }
+}
+
+/// What the empty cells of the next rows get.
+enum Above {
+    Nothing,
+    Value {
+        text: Option<String>,
+        state: State,
+        stored: Stored,
+    },
+}
+
+/// Gives the empty cells of a converted batch the last value above them. The batches come in the order of the file.
+fn fill(
+    batch: &RecordBatch,
+    converted: &RecordBatch,
+    roles: &Roles,
+    above: &mut Above,
+) -> Result<RecordBatch, EngineError> {
+    let kinds: &UInt8Array = array(batch, batch.num_columns().saturating_sub(1))?;
+    let positions: &UInt64Array = array(converted, 0)?;
+    let own = Cells::Table {
+        texts: array(converted, 1)?,
+        states: array(converted, 2)?,
+        stored: array(converted, 3)?,
+    };
+    let mut result = Converted::new(positions.len(), own.size());
+    for row in 0..positions.len() {
+        let cell = own.cell(row)?;
+        let role = roles.get(usize::from(kinds.value(row)));
+        let role = *role.ok_or(EngineError::Storage)?;
+        let has_text = matches!(cell.state, State::Value | State::Misfit);
+        let text = has_text.then_some(cell.text);
+        if cell.state == State::Blank {
+            match above {
+                Above::Value {
+                    text,
+                    state,
+                    stored,
+                } if role == Role::Data => result.add(text.as_deref(), *state, *stored),
+                _ => result.add(None, State::Blank, cell.stored),
+            }
+            continue;
+        }
+        result.add(text, cell.state, cell.stored);
+        match role {
+            Role::Data => {
+                *above = Above::Value {
+                    text: text.map(str::to_owned),
+                    state: cell.state,
+                    stored: cell.stored,
+                }
+            }
+            Role::Stops => *above = Above::Nothing,
+            Role::Nothing => {}
+        }
+    }
+    result.finish(positions)
 }
 
 /// A column of a batch with the type that the query promised.
@@ -185,15 +398,93 @@ pub fn different(
     Ok(())
 }
 
+/// Gives the results of some programs for the different cells that they read, with the number of rows. Only the rows
+/// that the decisions about the table keep are counted. `place` says where a column of the file is.
+///
+/// An empty cell stays empty here, also when a step gives it the value from above, because no new value comes from it.
+/// Without a column of the file there is nothing to see.
+///
+/// # Errors
+///
+/// When the work was stopped, or the engine fails.
+pub fn results(
+    work: &Work,
+    table: &str,
+    shape: Shape,
+    choices: RowChoices,
+    programs: &[&Program],
+    place: impl Fn(ColumnId) -> Option<usize>,
+    mut see: impl FnMut(&[Outcome<'_>], u64),
+) -> Result<(), EngineError> {
+    let mut files: Vec<ColumnId> = Vec::new();
+    for column in programs.iter().flat_map(|program| program.files()) {
+        if !files.contains(&column) && place(column).is_some() {
+            files.push(column);
+        }
+    }
+    if files.is_empty() {
+        return Ok(());
+    }
+    let mut wanted = String::new();
+    for index in files.iter().filter_map(|column| place(*column)) {
+        let source = SourceColumn {
+            table,
+            shape,
+            index,
+        };
+        let name = quote::name(&column(index));
+        wanted.push_str(&format!("{name}, {}, ", source.kind()));
+    }
+    let width = files.len() * 2;
+    let groups: Vec<String> = (1..=width).map(|place| place.to_string()).collect();
+    let mut read = work.connection().prepare(&format!(
+        "SELECT {wanted}CAST(count(*) AS UBIGINT) FROM {} AS s WHERE {} GROUP BY {}",
+        quote::name(table),
+        read_rows(choices, RowChoice::Keep),
+        groups.join(", "),
+    ))?;
+    for batch in read.stream_arrow([])? {
+        work.check()?;
+        let batch = batch?;
+        let counts: &UInt64Array = array(&batch, width)?;
+        let columns = (0..files.len())
+            .map(|place| {
+                Ok(Cells::File {
+                    texts: array(&batch, place * 2)?,
+                    stored: array(&batch, place * 2 + 1)?,
+                })
+            })
+            .collect::<Result<Vec<_>, EngineError>>()?;
+        for row in 0..counts.len() {
+            let cells = columns
+                .iter()
+                .map(|column| column.cell(row))
+                .collect::<Result<Vec<_>, _>>()?;
+            let cell = |column: ColumnId| {
+                let place = files.iter().position(|known| *known == column);
+                let cell = place.and_then(|place| cells.get(place).copied());
+                cell.unwrap_or(Cell::ABSENT)
+            };
+            let outcomes: Vec<Outcome<'_>> = programs
+                .iter()
+                .map(|program| program.run_alone(&cell))
+                .collect();
+            see(&outcomes, counts.value(row));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{RANGE, SourceColumn, convert, different};
     use crate::EngineError;
+    use crate::inputs::Made;
     use crate::source::{Shape, SourceRow, SourceWriter};
     use crate::work::tests::Temporary;
-    use ds_recipe::cells::Program;
     use ds_recipe::ids::{ColumnId, StepId, ValueId};
     use ds_recipe::private::{Private, Value};
+    use ds_recipe::program::Program;
     use ds_recipe::reading::Stored;
     use ds_recipe::reading::number::Mark;
     use ds_recipe::recipe::{Action, Misfits, RowChoice, RowChoices, Step, TypeChoice};
@@ -282,7 +573,7 @@ mod tests {
             .map(|(text, stored)| (text.to_owned(), stored))
             .into_iter(),
         );
-        convert(data.get(), source, &numbers(), "v_1").unwrap();
+        convert(data.get(), &Made::of_column(source, numbers(), "v_1")).unwrap();
         let text = |text: &str| Some(text.to_owned());
         // 1.234 as a number has three decimals, which the column does not hold.
         assert_eq!(
@@ -305,7 +596,7 @@ mod tests {
         let watched = data.get().stopper();
         data.get().expect(rows);
         assert_eq!(watched.progress(), (0, rows));
-        convert(data.get(), source, &numbers(), "v_1").unwrap();
+        convert(data.get(), &Made::of_column(source, numbers(), "v_1")).unwrap();
         assert_eq!(watched.progress(), (rows, rows));
         // The order on the disk is the one of the file, because columns are put side by side without a search.
         let wrong: u64 = data
@@ -338,11 +629,11 @@ mod tests {
                 }
                 stopper.stop();
             });
-            convert(&job, source, &numbers(), "v_1")
+            convert(&job, &Made::of_column(source, numbers(), "v_1"))
         });
         assert_eq!(result, Err(EngineError::Interrupted));
         assert!(!data.get().has("v_1").unwrap());
-        convert(data.get(), source, &numbers(), "v_1").unwrap();
+        convert(data.get(), &Made::of_column(source, numbers(), "v_1")).unwrap();
         assert!(data.get().has("v_1").unwrap());
     }
 

@@ -7,10 +7,11 @@ use crate::RunError;
 use crate::files::{FoundArea, Letters};
 use crate::save::Decision;
 use ds_engine::Work;
-use ds_engine::column::{SourceColumn, different};
-use ds_recipe::cells::{Program, State};
-use ds_recipe::ids::{AreaId, SourceId, StepId};
+use ds_engine::column::results;
+use ds_recipe::cells::{Outcome, State};
+use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId};
 use ds_recipe::private::{Private, Shape};
+use ds_recipe::program::Program;
 use ds_recipe::reading::text::Encoding;
 use ds_recipe::recipe::{Action, Area, Input, Table};
 use std::collections::{BTreeMap, BTreeSet};
@@ -145,17 +146,19 @@ pub(crate) fn other_way(
             let Some(other) = to.other_way().filter(|_| !step.off) else {
                 continue;
             };
-            let from = columns.iter().find(|known| known.id == *column);
-            let is_from = |id| from.is_some_and(|column| column.from.contains(&id));
-            let mut places = area.columns.iter().zip(&found.places);
-            let place = places.find_map(|(known, place)| is_from(known.id).then_some(*place)?);
+            // A step can make the column from others, so all of them count.
+            let place = |column: ColumnId| {
+                let from = columns.iter().find(|known| known.id == column)?;
+                let mut places = area.columns.iter().zip(&found.places);
+                places.find_map(|(known, place)| from.from.contains(&known.id).then_some(*place)?)
+            };
             let decision = Decision::OtherWay {
                 area: *id,
                 table: table.id,
                 step: step.id,
                 hash: hash.clone(),
             };
-            let (Some(index), Some(decision)) = (place, accepted.open(decision)) else {
+            let Some(decision) = accepted.open(decision) else {
                 continue;
             };
             let mut steps = table.steps[..=at].to_vec();
@@ -168,17 +171,21 @@ pub(crate) fn other_way(
                 *to = other;
             }
             let other = program(&steps)?;
-            let source = SourceColumn {
-                table: &found.loaded.source,
-                shape: found.loaded.shape(),
-                index,
-            };
             let mut is_other = false;
-            different(work, source, area.rows, |text, stored, _| {
-                is_other = is_other
-                    || (is_misfit(now.run(text, stored).state)
-                        && other.run(text, stored).state == State::Value);
-            })?;
+            let see = |outcomes: &[Outcome<'_>], _| {
+                if let [now, other] = outcomes {
+                    is_other |= is_misfit(now.state) && other.state == State::Value;
+                }
+            };
+            results(
+                work,
+                &found.loaded.source,
+                found.loaded.shape(),
+                area.rows,
+                &[&now, &other],
+                place,
+                see,
+            )?;
             if is_other {
                 return Ok(Some(decision));
             }

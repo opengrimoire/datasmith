@@ -42,6 +42,9 @@ pub enum RunError {
     /// The record of the run cannot be written, so nothing was saved.
     #[error("the record of the run cannot be written")]
     Record,
+    /// A cell needs a calculation that is not finished.
+    #[error("a value was not calculated yet")]
+    Waits,
     /// The computer cannot give a random number.
     #[error("the system cannot make a random number")]
     Random,
@@ -64,6 +67,7 @@ impl From<Problem> for RunError {
             Problem::Engine(error) => Self::Engine(error),
             Problem::NeedsValues(step) => Self::NeedsValues(step),
             Problem::Value(step) => Self::Value(step),
+            Problem::Waits => Self::Waits,
         }
     }
 }

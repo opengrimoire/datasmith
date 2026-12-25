@@ -1,12 +1,14 @@
 //! What the cells of each column are after all steps: values, missing, or texts that do not fit.
 
+use crate::filter::Sql;
 use crate::pages::POSITION;
-use crate::rows::{GONE, ORIGIN, Order, PART, Problem, Reason, Rows, list};
+use crate::rows::{GONE, ORIGIN, Order, PART, Problem, Reason, Rows, gone_after, list};
 use crate::table::{Maker, Plan, prepare};
 use crate::work::Work;
 use crate::{EngineError, quote};
 use ds_recipe::cells::State;
 use ds_recipe::ids::ColumnId;
+use duckdb::params_from_iter;
 
 /// Columns that one query counts, so that a wide table does not read the fate of its rows one time for each column.
 const COLUMNS: usize = 16;
@@ -128,6 +130,89 @@ pub fn with_state(
         })
         .map_err(EngineError::from)?;
     list(work, &all.into(), expected)
+}
+
+/// Finds the cells that one step changes in some columns: how many in each column, and the order of their rows. The step
+/// has a place, from 0. Rows that are gone before it do not count.
+///
+/// # Errors
+///
+/// As [`fit`].
+pub fn changed(
+    work: &Work,
+    plan: &Plan<'_>,
+    rows: &Rows,
+    step: usize,
+    columns: &[ColumnId],
+) -> Result<(Vec<(ColumnId, u64)>, Order), Problem> {
+    let gone = gone_after(plan, rows, step);
+    let mut makers = Vec::with_capacity(plan.parts.len());
+    let mut queries = Vec::with_capacity(plan.parts.len());
+    for (part, (fates, _)) in plan.parts.iter().zip(&rows.parts) {
+        let mut maker = Maker::new(work, plan, part);
+        let mut differs = Vec::with_capacity(columns.len());
+        for column in columns {
+            maker.steps = step;
+            let before = maker.cell(*column)?;
+            maker.steps = step + 1;
+            let after = maker.cell(*column)?;
+            let mut sql = Sql::from(format!("({} <> {} OR ", before.state, after.state));
+            sql.add(&before.value);
+            sql.push(" IS DISTINCT FROM ");
+            sql.add(&after.value);
+            sql.push(")");
+            differs.push(sql);
+        }
+        let mut any = Sql::from("(false".to_owned());
+        for sql in &differs {
+            any.push(" OR ");
+            any.add(sql);
+        }
+        any.push(")");
+        let from = format!(
+            "{} WHERE (o.{GONE} = 0 OR o.{GONE} > {gone})",
+            beside(&maker, fates)
+        );
+        queries.push((differs, any, from));
+        makers.push(maker);
+    }
+    prepare(work, &makers)?;
+    let mut cells = vec![0; columns.len()];
+    let mut expected = 0;
+    let mut all = Sql::default();
+    for (place, (differs, any, from)) in queries.iter().enumerate() {
+        let mut sql = Sql::from("SELECT ".to_owned());
+        for one in differs.iter().chain([any]) {
+            sql.push("count(*) FILTER (WHERE ");
+            sql.add(one);
+            sql.push("), ");
+        }
+        sql.push(&format!("0 FROM {from}"));
+        let mut statement = work
+            .connection()
+            .prepare(&sql.text)
+            .map_err(EngineError::from)?;
+        let mut found = statement
+            .query(params_from_iter(&sql.values))
+            .map_err(EngineError::from)?;
+        let row = found.next().map_err(EngineError::from)?;
+        let row = row.ok_or(EngineError::Query)?;
+        for (place, count) in cells.iter_mut().enumerate() {
+            *count += row.get::<_, u64>(place).map_err(EngineError::from)?;
+        }
+        expected += row
+            .get::<_, u64>(columns.len())
+            .map_err(EngineError::from)?;
+        if place > 0 {
+            all.push(" UNION ALL ");
+        }
+        all.push(&format!(
+            "SELECT CAST({place} AS UINTEGER) AS {PART}, o.{POSITION} AS {ORIGIN} FROM {from} AND "
+        ));
+        all.add(any);
+    }
+    let order = list(work, &all, expected)?;
+    Ok((columns.iter().copied().zip(cells).collect(), order))
 }
 
 /// The rows of a part with their cells and their fate, side by side.

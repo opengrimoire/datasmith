@@ -374,6 +374,38 @@ pub enum Action {
         /// What happens to a value that does not fit.
         misfits: Misfits,
     },
+    /// Makes a second column with the same cells.
+    Copy {
+        /// The column. It stays.
+        column: ColumnId,
+        /// The new column.
+        to: NewColumn,
+    },
+    /// Puts the values of some columns together as one text. Columns without a value are left out.
+    Join {
+        /// The columns, in the order of the text. They stay.
+        columns: Vec<ColumnId>,
+        /// What goes between two values.
+        between: Separator,
+        /// The new column.
+        to: NewColumn,
+    },
+    /// Cuts the text of a column into new columns.
+    Cut {
+        /// The column. It stays.
+        column: ColumnId,
+        /// Where to cut.
+        at: Separator,
+        /// The side where the count of the parts starts.
+        from: Side,
+        /// The new columns, in the order of the text. The one at the other side gets everything that is left.
+        to: Vec<NewColumn>,
+    },
+    /// Gives an empty cell the value of the last row above it that has one, for files that write a group one time.
+    Fill {
+        /// The columns.
+        columns: Vec<ColumnId>,
+    },
     /// Keeps the rows that a condition describes, or removes them.
     Filter {
         /// True to keep them, and false to remove them.
@@ -392,6 +424,44 @@ pub enum Action {
         /// What happens when one key has different values.
         conflicts: Conflicts,
     },
+}
+
+/// What stands between two parts of a text. The list is closed, so a recipe never has a text of a person here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Separator {
+    /// Nothing. It cannot cut.
+    Nothing,
+    /// Spaces.
+    Space,
+    /// A comma.
+    Comma,
+    /// A semicolon.
+    Semicolon,
+    /// A dash of any length. A dash at the start of a part is its minus sign.
+    Dash,
+    /// A slash.
+    Slash,
+    /// A point.
+    Point,
+    /// A colon.
+    Colon,
+    /// An underscore.
+    Underscore,
+    /// A vertical line.
+    Bar,
+    /// The end of a line inside the cell.
+    Line,
+}
+
+/// A side of a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Side {
+    /// Where the text starts.
+    Start,
+    /// Where it ends.
+    End,
 }
 
 /// Changes of the way that text is written.

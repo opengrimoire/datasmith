@@ -8,9 +8,9 @@ use crate::view::{
 use ds_engine::fit::Fit;
 use ds_engine::rows::Reason;
 use ds_recipe::cells::State as Cell;
-use ds_recipe::check::Column;
+use ds_recipe::check::{Column, Place, made_by};
 use ds_recipe::ids::{AreaId, ColumnId, StepId};
-use ds_recipe::recipe::{Input, RowChoice, Table};
+use ds_recipe::recipe::{Action, Input, RowChoice, Table};
 use ds_run::propose::ColumnStudy;
 use std::collections::HashMap;
 
@@ -92,7 +92,7 @@ pub(crate) fn project(state: &State) -> ProjectView {
                 problem: slot.problem,
             })
             .collect(),
-        questions: recipe.questions().count(),
+        questions: state.snapshot.checked.waiting(recipe),
         problem: state.problem,
     }
 }
@@ -178,6 +178,11 @@ fn table(state: &State, table: &Table) -> TableView {
         .iter()
         .map(|column| (column.id, column.name.as_str()))
         .collect();
+    let broken = |step: StepId| {
+        let mut broken = state.snapshot.checked.broken.iter();
+        let fault = broken.find(|fault| fault.place == Place::Step(step));
+        fault.map(|fault| fault.reason.into())
+    };
     let mut steps = Vec::with_capacity(table.steps.len());
     for step in &table.steps {
         let columns = columns_of(&step.action);
@@ -186,16 +191,20 @@ fn table(state: &State, table: &Table) -> TableView {
             id: step.id,
             off: step.off,
             open: step.open,
+            broken: broken(step.id),
             action: StepAction::of(&step.action, &state.snapshot.private),
             names: known.map(|name| (*name).to_owned()).collect(),
             columns,
             took: took(&taken, step.id),
         });
-        if let ds_recipe::recipe::Action::Rename { column, name } = &step.action
-            && !step.off
-        {
+        if step.off {
+            continue;
+        }
+        if let Action::Rename { column, name } = &step.action {
             names.insert(*column, name);
         }
+        let made = made_by(&step.action).iter();
+        names.extend(made.map(|column| (column.id, column.name.as_str())));
     }
     TableView {
         id: table.id,

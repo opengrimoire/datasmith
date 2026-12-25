@@ -6,11 +6,11 @@ use crate::table::{Found, PageCell, find, steps_of, table_of};
 use crate::view::{AreaDoubt, KeyChoice, Misfits, ProjectView, Reading, RowChoice, View};
 use crate::{App, Problem, overview};
 use ds_engine::{Work, preview};
-use ds_recipe::cells::Program;
 use ds_recipe::check::check;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
 use ds_recipe::names::Names;
 use ds_recipe::private::{Pair, Value};
+use ds_recipe::program::Program;
 use ds_recipe::reading::Stored;
 use ds_recipe::recipe::{Action, Key, NewColumn, Recipe, Step};
 use ds_run::propose::Keep;
@@ -287,7 +287,9 @@ fn apply(change: Change, recipe: &mut Recipe, keep: &mut Keep<'_>) -> Result<(),
             choice,
         } => recipe.answer_area(area, doubt.into(), choice.into())?,
         Change::SetOff { table, step, off } => recipe.set_off(table, step, off)?,
-        Change::RemoveStep { table, step } => recipe.remove_step(table, step)?,
+        Change::RemoveStep { table, step } => {
+            recipe.remove_step(table, step)?;
+        }
         Change::SetKey { table, key } => set_key(recipe, table, key)?,
     }
     Ok(())
@@ -349,10 +351,10 @@ fn try_text(state: &State, input: &TryTextInput) -> Result<PageCell, Problem> {
     let (_, after) = around_repairs(state, input.table, input.column)?;
     let program = Program::of(&after, input.column, &state.snapshot.private)
         .map_err(|_| Problem::NeedsValues)?;
-    let outcome = program.run(&input.text, Stored::Text);
+    let outcome = program.run_one(&input.text, Stored::Text);
     Ok(PageCell {
         text: outcome.text.map(Into::into),
-        state: outcome.state.into(),
+        state: Some(outcome.state.into()),
     })
 }
 

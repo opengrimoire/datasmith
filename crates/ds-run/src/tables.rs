@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 /// The tables of files that are in the working data, by their place in the recipe.
 pub type Areas = BTreeMap<AreaId, FoundArea>;
 
-/// Prepares the plan of a table.
+/// Prepares the plan of a table. A broken step does nothing there.
 ///
 /// # Errors
 ///
@@ -26,6 +26,7 @@ pub fn plan<'a>(
     files: &Areas,
     table: TableId,
 ) -> Result<Plan<'a>, RunError> {
+    let recipe = checked.usable(recipe);
     let found = recipe.tables.iter().find(|known| known.id == table);
     let table = found.ok_or(RunError::Unknown)?;
     let states = checked.tables.get(&table.id).ok_or(RunError::Unknown)?;

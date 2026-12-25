@@ -3,11 +3,12 @@
 //! `cargo run --release -p ds-engine --example columns -- <folder> <rows> <columns> <memory in MB>`
 
 use ds_engine::column::{SourceColumn, convert};
+use ds_engine::inputs::Made;
 use ds_engine::source::{Shape, SourceRow, SourceWriter};
 use ds_engine::{Resources, Work};
-use ds_recipe::cells::Program;
 use ds_recipe::ids::{ColumnId, StepId};
 use ds_recipe::private::Private;
+use ds_recipe::program::Program;
 use ds_recipe::reading::Stored;
 use ds_recipe::reading::number::Mark;
 use ds_recipe::recipe::{Action, Misfits, Step, TypeChoice};
@@ -89,7 +90,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             shape,
             index,
         };
-        convert(&work, source, &program, &format!("v_{index}"))?;
+        let made = Made::of_column(source, program.clone(), &format!("v_{index}"));
+        convert(&work, &made)?;
     }
     println!(
         "columns converted: {:?}, highest memory {:?} MB",

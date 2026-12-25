@@ -1,16 +1,18 @@
 //! A table of the recipe over the source tables that feed it.
 
-use crate::column::{SourceColumn, convert};
+use crate::column::convert;
 use crate::filter::Sql;
+use crate::inputs::{Inputs, Made, Place, always};
 use crate::pages::{column as data_column, count};
 use crate::rows::Problem;
 use crate::source::Shape;
 use crate::work::Work;
-use crate::{EngineError, cache, quote};
-use ds_recipe::cells::{Program, State};
+use crate::{EngineError, quote};
+use ds_recipe::cells::State;
 use ds_recipe::check::{Column, ColumnType, States};
 use ds_recipe::ids::{ColumnId, StepId};
 use ds_recipe::private::Private;
+use ds_recipe::program::Program;
 use ds_recipe::recipe::{Area, Input, Table};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -85,32 +87,22 @@ pub(crate) struct Cell {
     pub(crate) kind: ColumnType,
 }
 
-/// A column that a query needs after a program.
-#[derive(Clone)]
-struct Wanted<'a> {
-    source: SourceColumn<'a>,
-    program: Program,
-    /// The name of its table, which says its content.
-    table: String,
-}
-
 /// Collects the columns that a query over one part needs. It writes them only in [`prepare`], so that the complete work
 /// is known before it starts.
 pub(crate) struct Maker<'a, 'p> {
     work: &'a Work,
-    plan: &'a Plan<'p>,
-    part: &'a Part<'p>,
+    inputs: Inputs<'a, 'p>,
     /// Steps that count for the next cells.
     pub(crate) steps: usize,
-    wanted: Vec<Wanted<'a>>,
+    /// The names of the tables of the columns that the query reads.
+    wanted: Vec<String>,
 }
 
 impl<'a, 'p> Maker<'a, 'p> {
     pub(crate) const fn new(work: &'a Work, plan: &'a Plan<'p>, part: &'a Part<'p>) -> Self {
         Self {
             work,
-            plan,
-            part,
+            inputs: Inputs::new(plan, part),
             steps: 0,
             wanted: Vec::new(),
         }
@@ -121,61 +113,66 @@ impl<'a, 'p> Maker<'a, 'p> {
     }
 
     pub(crate) const fn area(&self) -> &'a Area {
-        self.part.area
+        self.inputs.part.area
     }
 
     pub(crate) const fn private(&self) -> &'a Private {
-        self.plan.private
+        self.inputs.plan.private
     }
 
     /// The cell of a column after the steps that count now.
     pub(crate) fn cell(&mut self, column: ColumnId) -> Result<Cell, Problem> {
-        let program = self.plan.program(column, self.steps)?;
+        let program = self.inputs.plan.program(column, self.steps)?;
         self.run(column, &program)
+    }
+
+    /// Makes sure that a column which a step filled is there, also when no query needs it. Pages read it.
+    pub(crate) fn fill(&mut self, column: ColumnId) -> Result<(), Problem> {
+        let program = self.inputs.plan.program(column, self.steps)?;
+        self.inputs.places(&program).map(|_| ())
     }
 
     /// The same cell, as the answer if its text has a part.
     pub(crate) fn cell_contains(&mut self, column: ColumnId, part: &str) -> Result<Cell, Problem> {
-        let program = self.plan.program(column, self.steps)?.contains(part);
+        let program = self.inputs.plan.program(column, self.steps)?;
+        let program = program.contains(part);
         self.run(column, &program)
     }
 
     fn run(&mut self, column: ColumnId, program: &Program) -> Result<Cell, Problem> {
-        let known = self.plan.columns(self.steps);
+        let known = self.inputs.plan.columns(self.steps);
         let kind = known.iter().find(|known| known.id == column);
         let kind = kind.map(|known| known.kind).ok_or(EngineError::Query)?;
-        let Some(place) = self.plan.place(self.part, column) else {
-            let outcome = program.absent();
-            let value = outcome.text.map_or_else(
-                || Sql::from("CAST(NULL AS VARCHAR)".to_owned()),
-                |text| Sql {
+        let places = self.inputs.places(program)?;
+        if let Some(always) = always(program, &places) {
+            let cell = always.cell();
+            let is_empty = !matches!(cell.state, State::Value | State::Misfit);
+            let value = if is_empty {
+                Sql::from("CAST(NULL AS VARCHAR)".to_owned())
+            } else {
+                Sql {
                     text: "CAST(? AS VARCHAR)".to_owned(),
-                    values: vec![text.into_owned()],
-                },
-            );
-            let state = outcome.state.number().to_string();
+                    values: vec![cell.text.to_owned()],
+                }
+            };
+            let state = cell.state.number().to_string();
             return Ok(Cell { value, state, kind });
-        };
-        if program.keeps_all(!self.part.shape.with_stored) {
-            let value = format!("s.{}", quote::name(&data_column(place)));
+        }
+        if let [Place::Column(place)] = places.as_slice()
+            && program.keeps_all(!self.inputs.part.shape.with_stored)
+        {
+            let value = format!("s.{}", quote::name(&data_column(*place)));
             let (blank, full) = (State::Blank.number(), State::Value.number());
             let state = format!("(CASE WHEN {value} IS NULL THEN {blank} ELSE {full} END)");
             let value = value.into();
             return Ok(Cell { value, state, kind });
         }
-        let source = SourceColumn {
-            table: &self.part.source,
-            shape: self.part.shape,
-            index: place,
+        let Place::Table(table) = self.inputs.place(program, None)? else {
+            return Err(EngineError::Query.into());
         };
-        let table = column_table(source, program)?;
-        let index = self.wanted.iter().position(|known| known.table == table);
+        let index = self.wanted.iter().position(|known| *known == table);
         let index = index.unwrap_or_else(|| {
-            self.wanted.push(Wanted {
-                source,
-                program: program.clone(),
-                table,
-            });
+            self.wanted.push(table);
             self.wanted.len() - 1
         });
         Ok(Cell {
@@ -189,41 +186,31 @@ impl<'a, 'p> Maker<'a, 'p> {
     ///
     /// All of them have the position as the place on the disk, which [`Work::keep`] proved, so this needs no search.
     pub(crate) fn from(&self) -> String {
-        let mut from = format!("{} AS s", quote::name(&self.part.source));
-        for (index, wanted) in self.wanted.iter().enumerate() {
+        let mut from = format!("{} AS s", quote::name(&self.inputs.part.source));
+        for (index, table) in self.wanted.iter().enumerate() {
             from.push_str(&format!(
                 " POSITIONAL JOIN {} AS v{index}",
-                quote::name(&wanted.table)
+                quote::name(table)
             ));
         }
         from
     }
 }
 
-/// The name of the table of a column after a program.
-fn column_table(source: SourceColumn<'_>, program: &Program) -> Result<String, Problem> {
-    let program = serde_json::to_vec(program).map_err(|_| EngineError::Query)?;
-    let index = source.index.to_le_bytes();
-    Ok(cache::name(
-        "v",
-        &[source.table.as_bytes(), &index, &program],
-    ))
-}
-
 /// Writes the columns that some queries need and that are not there.
 pub(crate) fn prepare(work: &Work, makers: &[Maker<'_, '_>]) -> Result<(), Problem> {
-    let mut missing: Vec<&Wanted<'_>> = Vec::new();
+    let mut missing: Vec<&Made> = Vec::new();
     let mut cells = 0;
-    for wanted in makers.iter().flat_map(|maker| &maker.wanted) {
-        let known = missing.iter().any(|known| known.table == wanted.table);
-        if !known && !work.has(&wanted.table)? {
-            cells += count(work.connection(), wanted.source.table)?;
-            missing.push(wanted);
+    for made in makers.iter().flat_map(|maker| &maker.inputs.needs) {
+        let known = missing.iter().any(|known| known.table == made.table);
+        if !known && !work.has(&made.table)? {
+            cells += count(work.connection(), &made.source)?;
+            missing.push(made);
         }
     }
     work.expect(cells);
-    for wanted in missing {
-        convert(work, wanted.source, &wanted.program, &wanted.table)?;
+    for made in missing {
+        convert(work, made)?;
     }
     Ok(())
 }

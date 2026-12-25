@@ -1,7 +1,7 @@
 import { untrack } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { problemOf } from "../api/client.ts";
-import type { PageCell, PageRow, Problem, TablePage } from "../api/generated/commands.ts";
+import type { CellState, PageCell, PageRow, Problem, TablePage } from "../api/generated/commands.ts";
 import type { Span } from "./scroll.ts";
 
 /** Rows and columns of one block. */
@@ -26,6 +26,13 @@ export interface Block {
 
 /** Reads some cells of a table. */
 export type ReadPage = (block: Block) => Promise<TablePage>;
+
+/** A cell that is calculated. */
+export type ReadyCell = PageCell & { state: CellState };
+
+function isReady(cell: PageCell): cell is ReadyCell {
+  return cell.state !== null;
+}
 
 /** Cells that are here, and the decisions that they are from. */
 interface Kept {
@@ -58,9 +65,10 @@ export class Cells {
     this.#read = read;
   }
 
-  /** A cell, or `undefined` if it is not here yet. */
-  at(row: number, column: number): PageCell | undefined {
-    return this.#row(row, column)?.cells[column % COLUMNS];
+  /** A cell, or `undefined` if it is not here yet, or if the app still calculates it. */
+  at(row: number, column: number): ReadyCell | undefined {
+    const cell = this.#row(row, column)?.cells[column % COLUMNS];
+    return cell !== undefined && isReady(cell) ? cell : undefined;
   }
 
   /** The file and the line of a row, or `undefined` if it is not here yet. */
