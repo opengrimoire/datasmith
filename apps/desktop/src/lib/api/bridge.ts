@@ -1,0 +1,66 @@
+import type { System } from "./system.ts";
+
+/** Where the development server passes requests to the example `bridge` of the crate `ds-app`. */
+const ADDRESS = "/bridge";
+
+async function send(path: string, body: BodyInit): Promise<unknown> {
+  const response = await fetch(`${ADDRESS}/${path}`, { method: "POST", body });
+  const answer: unknown = await response.json();
+  // Rust sends the same value that the window of the app would throw.
+  if (!response.ok) throw answer;
+  return answer;
+}
+
+/** A browser does not say where a file is, so the bridge keeps a copy and gives its place. */
+async function keep(files: Iterable<File>): Promise<string[]> {
+  const paths: string[] = [];
+  for (const file of files) {
+    const path = await send(`files/${encodeURIComponent(file.name)}`, file);
+    if (typeof path === "string") paths.push(path);
+  }
+  return paths;
+}
+
+function choose(multiple: boolean): Promise<string[]> {
+  return new Promise((resolve, reject) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = multiple;
+    input.addEventListener("change", () => {
+      keep(input.files ?? []).then(resolve, reject);
+    });
+    input.addEventListener("cancel", () => {
+      resolve([]);
+    });
+    input.click();
+  });
+}
+
+/** The commands of the app in a browser. */
+export const bridge: System = {
+  call: (name, input) => send(`call/${name}`, JSON.stringify(input)),
+  chooseFiles: () => choose(true),
+  chooseRecipe: async () => (await choose(false))[0] ?? null,
+  onDrop: (listener) => {
+    const stop = new AbortController();
+    const { signal } = stop;
+    const over = (event: DragEvent): void => {
+      event.preventDefault();
+      listener.over(true);
+    };
+    const leave = (event: DragEvent): void => {
+      if (event.relatedTarget === null) listener.over(false);
+    };
+    const drop = (event: DragEvent): void => {
+      event.preventDefault();
+      listener.over(false);
+      void keep(event.dataTransfer?.files ?? []).then(listener.drop);
+    };
+    window.addEventListener("dragover", over, { signal });
+    window.addEventListener("dragleave", leave, { signal });
+    window.addEventListener("drop", drop, { signal });
+    return Promise.resolve(() => {
+      stop.abort();
+    });
+  },
+};

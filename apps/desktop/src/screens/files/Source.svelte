@@ -1,0 +1,108 @@
+<!--
+  @component
+  A file of the project: where it is, how it is read, and what happens with its doubtful rows.
+-->
+<script lang="ts">
+  import type { AreaDoubt, ProjectView, RowChoice, SourceView } from "../../lib/api/generated/commands.ts";
+  import { call } from "../../lib/api/client.ts";
+  import { system } from "../../lib/api/system.ts";
+  import type { Place } from "../../lib/project/place.svelte.ts";
+  import { workbench } from "../../lib/project/workbench.svelte.ts";
+  import { preferences } from "../../lib/settings/preferences.svelte.ts";
+  import Button from "../../lib/ui/Button.svelte";
+  import Trouble from "../../lib/ui/Trouble.svelte";
+  import Doubts from "./Doubts.svelte";
+
+  const { source, project, place }: { source: SourceView; project: ProjectView; place: Place } = $props();
+
+  const t = $derived(preferences.t);
+  const isLost = $derived(
+    source.place === null ||
+      source.areas.some((area) => area.problem?.code === "file" && area.problem.why === "gone"),
+  );
+
+  /** The tables that take the rows of an area. */
+  function tablesOf(area: string): { id: string; name: string }[] {
+    return project.tables.filter((table) => table.areas.includes(area));
+  }
+
+  function choose(): void {
+    void workbench.attempt.run(async () => {
+      const [path] = await (await system).chooseFiles();
+      if (path !== undefined) await workbench.ask("place_source", { source: source.id, path });
+    });
+  }
+
+  function readAgain(): void {
+    void workbench.attempt.run(async () => {
+      const draft = await call("read_again", { source: source.id });
+      await workbench.refresh();
+      place.file = { type: "draft", id: draft };
+    });
+  }
+
+  const reading = $derived(
+    source.format.type === "book"
+      ? t.files.book
+      : `${t.files.separatedBy} ${separatorName(source.format.separator)}, ${t.files.lettersIn} ${t.encodings[source.format.encoding]}`,
+  );
+
+  function separatorName(separator: string | null): string {
+    if (separator === null) return t.files.oneColumn;
+    const names: Record<string, string> = t.files.separators;
+    return names[separator] ?? separator;
+  }
+</script>
+
+<div class="flex h-full flex-col gap-4 overflow-y-auto px-6 pt-5 pb-6">
+  <header class="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+    <div class="min-w-0">
+      <h1 class="text-xl leading-[1.625rem] font-semibold break-words">{source.name}</h1>
+      <p class="text-text-2 first-letter:uppercase">{reading}</p>
+      {#if source.place !== null}
+        <p class="text-[0.78125rem] leading-4 break-all text-text-3">{source.place}</p>
+      {/if}
+    </div>
+    <Button disabled={workbench.attempt.busy || source.place === null} onclick={readAgain}>
+      {t.files.readAgain}
+    </Button>
+  </header>
+
+  {#if isLost}
+    <div class="flex flex-wrap items-center gap-3">
+      <p class="text-problem">{t.files.lost}</p>
+      <Button onclick={choose}>{t.files.choosePlace}</Button>
+    </div>
+  {/if}
+
+  <ul class="border-t border-rule">
+    {#each source.areas as area (area.id)}
+      <li class="flex flex-col gap-2 border-b border-rule py-3">
+        <div class="flex flex-wrap items-baseline gap-x-3">
+          {#if area.sheet !== null}<span class="font-semibold">{area.sheet}</span>{/if}
+          {#each tablesOf(area.id) as table (table.id)}
+            <button
+              type="button"
+              onclick={() => place.open(table.id)}
+              class="rounded font-semibold text-accent underline decoration-dotted underline-offset-4 hover:decoration-solid"
+            >
+              {table.name}
+            </button>
+          {/each}
+          {#if area.start !== null}<span class="text-text-2">{t.files.startsIn(area.start)}</span>{/if}
+        </div>
+        {#if area.problem !== null && !isLost}
+          <Trouble problem={area.problem} onretry={() => void workbench.act("prepare", {})} />
+        {/if}
+        <Doubts
+          open={area.open}
+          choices={area.rows}
+          counts={null}
+          disabled={workbench.attempt.busy}
+          onanswer={(doubt: AreaDoubt, choice: RowChoice) =>
+            void workbench.change({ type: "answerArea", area: area.id, doubt, choice })}
+        />
+      </li>
+    {/each}
+  </ul>
+</div>

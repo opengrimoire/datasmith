@@ -24,6 +24,13 @@
   --font-sans: "IBM Plex Sans Variable", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
   --shadow-float: var(--shadow);
+  --animate-late: late 200ms step-end both;
+
+  @keyframes late {
+    from {
+      opacity: 0;
+    }
+  }
 }
 
 @layer base {

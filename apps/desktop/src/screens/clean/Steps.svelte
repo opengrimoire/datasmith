@@ -1,0 +1,178 @@
+<!--
+  @component
+  The steps of a table with the rows that each one takes. The sum always gives the saved rows.
+-->
+<script lang="ts">
+  import Ellipsis from "@lucide/svelte/icons/ellipsis";
+  import type { StepView, TableView, Taken, Taker } from "../../lib/api/generated/commands.ts";
+  import type { Place } from "../../lib/project/place.svelte.ts";
+  import { workbench } from "../../lib/project/workbench.svelte.ts";
+  import { preferences } from "../../lib/settings/preferences.svelte.ts";
+  import { stepText } from "../../lib/text/step.ts";
+  import EditableName from "../../lib/ui/EditableName.svelte";
+  import IconButton from "../../lib/ui/IconButton.svelte";
+  import Menu from "../../lib/ui/Menu.svelte";
+
+  const { table, place }: { table: TableView; place: Place } = $props();
+
+  /** Steps without an effect on the rows that are visible before the list becomes shorter. */
+  const MOST_QUIET = 6;
+
+  const t = $derived(preferences.t);
+  const quiet = $derived(table.steps.filter((step) => step.took === 0 && !step.open && !step.off));
+  let showsQuiet = $state(false);
+  const isShort = $derived(quiet.length > MOST_QUIET && !showsQuiet);
+  const steps = $derived(isShort ? table.steps.filter((step) => !quiet.includes(step)) : table.steps);
+  const byReading = $derived(table.taken.filter((taken) => taken.by.type === "reading"));
+  const byRequired = $derived(table.taken.filter((taken) => taken.by.type === "required"));
+
+  let menu = $state.raw<{ step: StepView; anchor: Element } | null>(null);
+
+  /** True when the table shows the rows of a taker. */
+  function isShown(by: Taker): boolean {
+    return place.view.type === "taken" && JSON.stringify(place.view.by) === JSON.stringify(by);
+  }
+
+  function waits(step: StepView): boolean {
+    return table.taken.some((taken) => taken.by.type === "step" && taken.by.step === step.id && taken.waits);
+  }
+
+  /** A step about one column shows it. Others show the table after them. */
+  function look(step: StepView): void {
+    const [column] = step.columns;
+    const isHere = step.columns.length === 1 && table.columns.some((one) => one.id === column);
+    if (isHere && column !== undefined) place.column = column;
+    else place.view = { type: "after", step: step.id };
+  }
+
+  function nameOf(taken: Taken): string {
+    const { by } = taken;
+    if (by.type === "reading") return t.steps.byReading[by.choice];
+    const column = by.type === "required" ? table.columns.find((one) => one.id === by.column) : undefined;
+    return t.steps.required(column?.name ?? "");
+  }
+
+  function openMenu(step: StepView, event: MouseEvent): void {
+    if (event.currentTarget instanceof Element) menu = { step, anchor: event.currentTarget };
+  }
+</script>
+
+{#snippet taken(by: Taker, rows: number, isAside: boolean)}
+  <button
+    type="button"
+    aria-pressed={isShown(by)}
+    title={isAside ? t.steps.setAside : undefined}
+    onclick={() => (place.view = { type: "taken", by })}
+    class={[
+      "shrink-0 rounded text-right underline decoration-dotted underline-offset-4 hover:decoration-solid",
+      isShown(by) && "font-semibold",
+      isAside ? "text-problem" : "text-text-2",
+    ]}
+  >
+    {preferences.change(-rows)}
+  </button>
+{/snippet}
+
+<div class="px-5 pb-6">
+  <EditableName
+    label={t.clean.rename}
+    value={table.name}
+    look="font-semibold"
+    onchange={(name: string) => void workbench.change({ type: "renameTable", table: table.id, name })}
+  />
+  <ol class="mt-2 flex flex-col" aria-label={t.steps.label}>
+    <li class="flex min-h-8 items-center justify-between gap-2">
+      <span class="text-text-2">{t.steps.read}</span>
+      {#if table.count !== null}<span>{preferences.count(table.count.read)}</span>{/if}
+    </li>
+    {#each byReading as one (JSON.stringify(one.by))}
+      <li class="flex min-h-8 items-center justify-between gap-2">
+        <span class="min-w-0 truncate">{nameOf(one)}</span>
+        {@render taken(one.by, one.rows, one.waits)}
+      </li>
+    {/each}
+    {#each steps as step (step.id)}
+      {const text = $derived(stepText(t, step))}
+      <li class="group -mx-2 flex min-h-8 items-center gap-1 rounded px-2 hover:bg-hover">
+        <button
+          type="button"
+          title={text}
+          onclick={() => look(step)}
+          class={["min-w-0 flex-1 truncate rounded text-left", step.off && "text-text-3 line-through"]}
+        >
+          {text}
+        </button>
+        {#if step.open}
+          <span class="font-semibold text-problem" title={t.table.question} aria-label={t.table.question}>
+            ?
+          </span>
+        {/if}
+        {#if step.off}<span class="text-[0.78125rem] text-text-3">{t.steps.off}</span>{/if}
+        <span class="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+          <IconButton
+            label={t.steps.actions(text)}
+            icon={Ellipsis}
+            aria-haspopup="menu"
+            onclick={(event: MouseEvent) => openMenu(step, event)}
+          />
+        </span>
+        {#if step.took > 0}
+          {@render taken({ type: "step", step: step.id }, step.took, waits(step))}
+        {/if}
+      </li>
+    {/each}
+    {#if quiet.length > MOST_QUIET}
+      <li>
+        <button
+          type="button"
+          aria-expanded={showsQuiet}
+          onclick={() => (showsQuiet = !showsQuiet)}
+          class="min-h-8 rounded text-left text-text-2 underline decoration-dotted underline-offset-4 hover:decoration-solid"
+        >
+          {showsQuiet ? t.steps.hideQuiet : t.steps.quiet(quiet.length)}
+        </button>
+      </li>
+    {/if}
+    {#each byRequired as one (JSON.stringify(one.by))}
+      <li class="flex min-h-8 items-center justify-between gap-2">
+        <span class="min-w-0 truncate">{nameOf(one)}</span>
+        {@render taken(one.by, one.rows, one.waits)}
+      </li>
+    {/each}
+    {#if table.count !== null && table.count.joined > 0}
+      <li class="flex min-h-8 items-center justify-between gap-2">
+        <span>{t.steps.joined}</span>
+        <span class="text-text-2">{preferences.change(-table.count.joined)}</span>
+      </li>
+    {/if}
+    {#if table.count !== null}
+      <li
+        class="mt-1 flex min-h-9 items-center justify-between gap-2 border-t border-rule-strong font-semibold"
+      >
+        <span>{t.steps.saved}</span>
+        <span>{preferences.count(table.count.saved)}</span>
+      </li>
+    {/if}
+  </ol>
+</div>
+
+{#if menu !== null}
+  {const { step, anchor } = $derived(menu)}
+  <Menu
+    label={t.steps.actions(stepText(t, step))}
+    {anchor}
+    onclose={() => (menu = null)}
+    actions={[
+      { label: t.steps.see, act: () => (place.view = { type: "after", step: step.id }) },
+      {
+        label: step.off ? t.steps.turnOn : t.steps.turnOff,
+        act: () => void workbench.change({ type: "setOff", table: table.id, step: step.id, off: !step.off }),
+      },
+      {
+        label: t.steps.remove,
+        apart: true,
+        act: () => void workbench.change({ type: "removeStep", table: table.id, step: step.id }),
+      },
+    ]}
+  />
+{/if}

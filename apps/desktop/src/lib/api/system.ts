@@ -1,0 +1,28 @@
+/** What the interface needs from the computer around it. */
+export interface System {
+  /** Runs a command. It throws the problem as Rust sends it. */
+  call: (name: string, input: unknown) => Promise<unknown>;
+  /** Asks the person for files, and gives their places. */
+  chooseFiles: () => Promise<string[]>;
+  /** Asks the person for one file with a recipe. */
+  chooseRecipe: () => Promise<string | null>;
+  /** Listens to files that somebody drags over the window. It gives a function that stops it. */
+  onDrop: (listener: DropListener) => Promise<() => void>;
+}
+
+/** Hears about dragged files. */
+export interface DropListener {
+  /** Files are over the window, or they left it. */
+  over: (isOver: boolean) => void;
+  /** Files were dropped. */
+  drop: (paths: string[]) => void;
+}
+
+/**
+ * The system of this window. A browser has it only during development, where a small server stands in for the app. The
+ * condition is a constant of the build, so the app does not contain that part.
+ */
+export const system: Promise<System> =
+  import.meta.env.DEV && typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window)
+    ? import("./bridge.ts").then((module) => module.bridge)
+    : import("./window.ts").then((module) => module.appWindow);

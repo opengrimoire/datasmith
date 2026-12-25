@@ -1,0 +1,157 @@
+import { type Page, expect, test } from "@playwright/test";
+import { en } from "../src/lib/text/en.ts";
+import { es } from "../src/lib/text/es.ts";
+import { look, prefer } from "./look.ts";
+
+const texts = { en, es };
+/** The names of the example tables in both languages. */
+const SALES = /^(sales|ventas)$/;
+const CUSTOMERS = /^(customers|clientes)$/;
+
+/**
+ * Collects everything that a page reports as wrong. A question about a table can cross a decision, and then its answer
+ * is that it is old. The page asks again, so this is not a problem.
+ */
+function problemsOf(page: Page): string[] {
+  const problems: string[] = [];
+  page.on("pageerror", (error) => problems.push(error.message));
+  page.on("console", (message) => {
+    // The answers below say more than this line of the browser.
+    if (message.type() === "error" && !message.text().startsWith("Failed to load resource")) {
+      problems.push(message.text());
+    }
+  });
+  page.on("response", async (response) => {
+    if (response.ok()) return;
+    const text = await response.text();
+    if (!text.includes('"stale"')) problems.push(`${new URL(response.url()).pathname}: ${text}`);
+  });
+  return problems;
+}
+
+/** The last number of the list of steps, which are the saved rows. */
+const saved = (count: number): RegExp => new RegExp(`(Saved|Guardadas)\\s*${String(count)}$`);
+
+for (const [language, theme] of [
+  ["en", "light"],
+  ["es", "dark"],
+] as const) {
+  test(`a person goes from files to a corrected table (${language}, ${theme})`, async ({ page }) => {
+    const t = texts[language];
+    const name = (screen: string): string => `path-${screen}-${language}-${theme}`;
+    const problems = problemsOf(page);
+    await prefer(page, language, theme);
+    await page.goto("/");
+    await page.getByRole("button", { name: t.projects.example }).waitFor();
+    await look(page, name("start"));
+
+    // Each file waits for the person. The first one shows where its names are.
+    await page.getByRole("button", { name: t.projects.example }).click();
+    const add = page.getByRole("button", { name: t.files.add(1) });
+    const title = page.getByRole("heading", { level: 1 });
+    await expect(title).toHaveText(SALES);
+    await expect(page.getByRole("cell", { name: "00001" })).toBeVisible();
+    await look(page, name("files"));
+    await add.click();
+    await expect(title).toHaveText(CUSTOMERS);
+    await add.click();
+
+    // The last table opens. The other one has rows that are set aside, and the count balances.
+    const steps = page.getByRole("list", { name: t.steps.label });
+    const grid = page.getByRole("grid");
+    await expect(steps).toContainText(saved(24));
+    await page.getByRole("button", { name: SALES }).click();
+    await expect(steps).toContainText(saved(157));
+    await expect(steps).toContainText("161");
+    await expect(grid).toContainText("00001");
+    await look(page, name("clean"));
+
+    // A step about a column opens it.
+    await steps.getByRole("button", { name: /^(Quantity|Cantidad):/ }).click();
+    const panel = page.getByRole("complementary");
+    await expect(panel).toBeVisible();
+    await look(page, name("column"));
+
+    // A click on a number shows its rows. A repair saves them, and undo takes it back.
+    await page.setViewportSize({ width: 1440, height: 860 });
+    await steps.getByRole("button", { name: "−2" }).click();
+    const wrong = grid.getByRole("gridcell", { name: /pcs|pzas/ });
+    await expect(wrong).toHaveCount(2);
+    await wrong.first().click();
+    await page.keyboard.press("F2");
+    const editor = page.getByRole("dialog", { name: t.clean.edit });
+    await editor.getByRole("textbox").fill("7");
+    await expect(editor).toContainText(t.editor.becomes("7"));
+    await look(page, name("repair"));
+    await editor.getByRole("button", { name: t.editor.save }).click();
+    await expect(steps).toContainText(saved(158));
+    await expect(wrong).toHaveCount(1);
+    await page.getByRole("button", { name: t.common.undo }).click();
+    await expect(steps).toContainText(saved(157));
+    await page.getByRole("button", { name: t.common.redo }).click();
+    await expect(steps).toContainText(saved(158));
+    await expect(wrong).toHaveCount(1);
+    await look(page, name("repaired"));
+
+    // The project is the same when it opens again.
+    await page.getByRole("button", { name: t.projects.title }).click();
+    const project = page.getByRole("button", { name: t.projects.exampleName, exact: true }).first();
+    await project.waitFor();
+    await look(page, name("projects"));
+    await project.click();
+    await page.getByRole("button", { name: SALES }).click();
+    await expect(steps).toContainText(saved(158));
+    expect(problems).toEqual([]);
+  });
+}
+
+/** A file of a month, with invented payments. */
+function month(
+  name: string,
+  number: number,
+  days: number,
+  extra: string,
+): { name: string; mimeType: string; buffer: Buffer } {
+  const lines = Array.from({ length: days }, (_, day) => {
+    const date = `2026-0${number}-${String(day + 1).padStart(2, "0")}`;
+    return `${date},Payment ${day + 1},${(day * 7.25 + number).toFixed(2)}${extra === "" ? "" : ",Card"}`;
+  });
+  const text = [`Date,Concept,Amount${extra}`, ...lines, ""].join("\n");
+  return { name, mimeType: "text/csv", buffer: Buffer.from(text) };
+}
+
+test("a second file with the same columns goes to the same table", async ({ page }) => {
+  const t = en;
+  const problems = problemsOf(page);
+  await prefer(page, "en", "light");
+  await page.goto("/");
+
+  // One file makes the project and its table.
+  const choose = page.getByRole("button", { name: t.files.choose });
+  let chooser = page.waitForEvent("filechooser");
+  await choose.click();
+  await (await chooser).setFiles([month("january.csv", 1, 31, "")]);
+  const add = page.getByRole("button", { name: t.files.add(1) });
+  await add.click();
+  const steps = page.getByRole("list", { name: t.steps.label });
+  await expect(steps).toContainText(saved(31));
+
+  // The next file has one column more. The app says which table is similar, and then the difference.
+  await page.getByRole("tab", { name: t.project.files }).click();
+  chooser = page.waitForEvent("filechooser");
+  await choose.click();
+  await (await chooser).setFiles([month("february.csv", 2, 28, ",Method")]);
+  await expect(page.getByText(t.files.similar("january", 3))).toBeVisible();
+  await look(page, "similar-en-light");
+  await page.getByRole("button", { name: t.files.addThere }).click();
+  await expect(page.getByLabel(t.files.target)).toContainText("january");
+  await expect(page.getByText(t.files.newColumns("Method"))).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Payment 28" })).toBeAttached();
+  await look(page, "same-en-light");
+  await page.getByRole("button", { name: t.files.addRows, exact: true }).click();
+  await expect(steps).toContainText(saved(59));
+  const grid = page.getByRole("grid");
+  await expect(grid).toContainText("Method");
+  await look(page, "joined-en-light");
+  expect(problems).toEqual([]);
+});

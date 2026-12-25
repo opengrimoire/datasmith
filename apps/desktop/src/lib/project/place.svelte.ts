@@ -1,0 +1,124 @@
+import { SvelteMap } from "svelte/reactivity";
+import type { ProjectView, SourceView, TableView, View } from "../api/generated/commands.ts";
+
+/** The parts of a project that the window can show. */
+export type Tab = "files" | "clean";
+/** A file: one that is not in the project yet, or one that is. */
+export type Chosen = { type: "draft"; id: number } | { type: "source"; id: string };
+
+const ALL: View = { type: "all" };
+
+/**
+ * What the person looks at in the open project.
+ *
+ * The project can change at any moment, so this class keeps only the choices, and finds the things that still exist.
+ */
+export class Place {
+  /** The width of each column that the person changed, by its id. */
+  readonly widths = new SvelteMap<string, number>();
+
+  readonly #project: () => ProjectView;
+  #tab = $state<Tab | null>(null);
+  #file = $state.raw<Chosen | null>(null);
+  #table = $state<string | null>(null);
+  #column = $state<string | null>(null);
+  #view = $state.raw<View>(ALL);
+
+  constructor(project: () => ProjectView) {
+    this.#project = project;
+  }
+
+  /** The visible part. New files come first, because they wait for the person. */
+  get tab(): Tab {
+    const { drafts, tables } = this.#project();
+    if (tables.length === 0) return "files";
+    return this.#tab ?? (drafts.length > 0 ? "files" : "clean");
+  }
+
+  set tab(tab: Tab) {
+    this.#tab = tab;
+  }
+
+  /** The visible file, or the first one. */
+  get file(): Chosen | null {
+    const { drafts, sources } = this.#project();
+    const chosen = this.#file;
+    const exists =
+      chosen?.type === "draft"
+        ? drafts.some((draft) => draft.id === chosen.id)
+        : sources.some((source) => source.id === chosen?.id);
+    if (chosen !== null && exists) return chosen;
+    const [draft] = drafts;
+    if (draft !== undefined) return { type: "draft", id: draft.id };
+    const [source] = sources;
+    return source === undefined ? null : { type: "source", id: source.id };
+  }
+
+  set file(file: Chosen | null) {
+    this.#file = file;
+  }
+
+  /** The visible file when it is in the project. */
+  get source(): SourceView | null {
+    const file = this.file;
+    return this.#project().sources.find((source) => file?.type === "source" && source.id === file.id) ?? null;
+  }
+
+  /** The visible table, or the first one. */
+  get table(): TableView | null {
+    const { tables } = this.#project();
+    return tables.find((table) => table.id === this.#table) ?? tables[0] ?? null;
+  }
+
+  /** The column whose details are open. */
+  get column(): string | null {
+    return this.table?.columns.some((column) => column.id === this.#column) === true ? this.#column : null;
+  }
+
+  set column(column: string | null) {
+    this.#column = column;
+  }
+
+  /** The visible rows. A step or a column that they are about can disappear. */
+  get view(): View {
+    const table = this.table;
+    return table !== null && exists(table, this.#view) ? this.#view : ALL;
+  }
+
+  set view(view: View) {
+    this.#view = view;
+  }
+
+  /** Shows a table from its beginning. */
+  open(table: string): void {
+    if (table !== this.table?.id) {
+      this.#column = null;
+      this.#view = ALL;
+    }
+    this.#table = table;
+    this.#tab = "clean";
+  }
+}
+
+/** True when a table still has what a view is about. */
+function exists(table: TableView, view: View): boolean {
+  const hasStep = (id: string): boolean => table.steps.some((step) => step.id === id);
+  const hasColumn = (id: string): boolean => table.columns.some((column) => column.id === id);
+  switch (view.type) {
+    case "all":
+      return true;
+    case "after":
+      return hasStep(view.step);
+    case "cells":
+      return hasColumn(view.column);
+    case "taken":
+      switch (view.by.type) {
+        case "reading":
+          return true;
+        case "step":
+          return hasStep(view.by.step);
+        case "required":
+          return hasColumn(view.by.column);
+      }
+  }
+}

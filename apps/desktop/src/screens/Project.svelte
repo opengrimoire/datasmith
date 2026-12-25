@@ -1,0 +1,162 @@
+<!--
+  @component
+  An open project: its files or steps at the left, and the visible part at the right.
+-->
+<script lang="ts">
+  import ArrowLeft from "@lucide/svelte/icons/arrow-left";
+  import Redo from "@lucide/svelte/icons/redo-2";
+  import SettingsIcon from "@lucide/svelte/icons/settings-2";
+  import Undo from "@lucide/svelte/icons/undo-2";
+  import type { ProjectView } from "../lib/api/generated/commands.ts";
+  import { Place, type Tab } from "../lib/project/place.svelte.ts";
+  import { workbench } from "../lib/project/workbench.svelte.ts";
+  import Settings from "../lib/settings/Settings.svelte";
+  import { preferences } from "../lib/settings/preferences.svelte.ts";
+  import Button from "../lib/ui/Button.svelte";
+  import EditableName from "../lib/ui/EditableName.svelte";
+  import IconButton from "../lib/ui/IconButton.svelte";
+  import Trouble from "../lib/ui/Trouble.svelte";
+  import Clean from "./clean/Clean.svelte";
+  import Steps from "./clean/Steps.svelte";
+  import FileList from "./files/FileList.svelte";
+  import Files from "./files/Files.svelte";
+  import Work from "./Work.svelte";
+
+  const { project }: { project: ProjectView } = $props();
+
+  const place = new Place(() => project);
+  const t = $derived(preferences.t);
+  const tabs = $derived<Tab[]>(project.tables.length > 0 ? ["files", "clean"] : ["files"]);
+
+  let settings = $state(false);
+  let tabList = $state<HTMLDivElement>();
+
+  /** Questions that a tab has. */
+  function questions(tab: Tab): number {
+    return tab === "clean" ? project.questions : project.drafts.length;
+  }
+
+  /** True when the person writes in a field, where the keys belong to the text. */
+  function writes(event: KeyboardEvent): boolean {
+    const target = event.target;
+    return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+  }
+
+  function pressed(event: KeyboardEvent): void {
+    if (event.defaultPrevented || settings) return;
+    const control = event.ctrlKey || event.metaKey;
+    const key = event.key.toLowerCase();
+    const tab = tabs[Number(event.key) - 1];
+    if (control && key === "z" && !writes(event)) {
+      const command = event.shiftKey ? "redo" : "undo";
+      if (event.shiftKey ? project.canRedo : project.canUndo) void workbench.act(command, {});
+    } else if (control && tab !== undefined) {
+      place.tab = tab;
+    } else if (event.key === "Escape" && !writes(event) && place.column !== null) {
+      place.column = null;
+    } else {
+      return;
+    }
+    event.preventDefault();
+  }
+
+  /** The arrows move between the tabs, as in every list of tabs. */
+  function moveTab(event: KeyboardEvent): void {
+    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    const next = tabs[tabs.indexOf(place.tab) + step];
+    if (step === 0 || next === undefined) return;
+    event.preventDefault();
+    place.tab = next;
+    tabList?.querySelector<HTMLElement>(`[data-tab=${next}]`)?.focus();
+  }
+</script>
+
+<svelte:window onkeydown={pressed} />
+
+<div class="flex h-full min-h-0">
+  <nav class="flex w-60 shrink-0 flex-col border-r border-rule bg-frame" aria-label={project.name}>
+    <div class="flex flex-col gap-1 px-2 pt-2 pb-3">
+      <div>
+        <Button kind="quiet" onclick={() => void workbench.close()}>
+          <ArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />
+          {t.projects.title}
+        </Button>
+      </div>
+      <div class="px-3">
+        <EditableName
+          label={t.project.rename}
+          value={project.name}
+          look="text-[0.9375rem] leading-[1.375rem] font-semibold"
+          onchange={(name: string) => void workbench.change({ type: "renameProject", name })}
+        />
+      </div>
+    </div>
+    <div class="min-h-0 flex-1 overflow-y-auto">
+      {#if place.tab === "files"}
+        <FileList {project} {place} />
+      {:else if place.table !== null}
+        <Steps table={place.table} {place} />
+      {/if}
+    </div>
+  </nav>
+
+  <main class="flex min-w-0 flex-1 flex-col">
+    <div class="flex h-11 shrink-0 items-stretch justify-between gap-4 border-b border-rule pr-3 pl-4">
+      <div bind:this={tabList} role="tablist" class="flex gap-5">
+        {#each tabs as tab (tab)}
+          {const waiting = $derived(questions(tab))}
+          <button
+            type="button"
+            role="tab"
+            data-tab={tab}
+            aria-selected={place.tab === tab}
+            tabindex={place.tab === tab ? 0 : -1}
+            onclick={() => (place.tab = tab)}
+            onkeydown={moveTab}
+            class={[
+              "-mb-px border-b-2 px-0.5 font-semibold",
+              place.tab === tab ? "border-accent" : "border-transparent text-text-2 hover:text-text",
+            ]}
+          >
+            {t.project[tab]}
+            {#if waiting > 0}<span class="text-problem" title={t.project.questions(waiting)}>
+                {preferences.count(waiting)}
+              </span>{/if}
+          </button>
+        {/each}
+      </div>
+      <div class="flex items-center">
+        <IconButton
+          label={t.common.undo}
+          keys="Ctrl+Z"
+          icon={Undo}
+          disabled={!project.canUndo}
+          onclick={() => void workbench.act("undo", {})}
+        />
+        <IconButton
+          label={t.common.redo}
+          keys="Ctrl+Shift+Z"
+          icon={Redo}
+          disabled={!project.canRedo}
+          onclick={() => void workbench.act("redo", {})}
+        />
+        <IconButton label={t.settings.title} icon={SettingsIcon} onclick={() => (settings = true)} />
+      </div>
+    </div>
+    <Work {project} />
+    {#if workbench.attempt.problem !== null}
+      <div class="border-b border-rule px-4">
+        <Trouble problem={workbench.attempt.problem} onclose={() => (workbench.attempt.problem = null)} />
+      </div>
+    {/if}
+    <div class="min-h-0 flex-1">
+      {#if place.tab === "files"}
+        <Files {project} {place} />
+      {:else if place.table !== null}
+        <Clean {project} table={place.table} {place} />
+      {/if}
+    </div>
+  </main>
+</div>
+
+{#if settings}<Settings onclose={() => (settings = false)} />{/if}

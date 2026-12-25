@@ -1,61 +1,119 @@
 <!--
   @component
   A table of any length. It draws only the visible cells, inside a layer that stays in place while the area scrolls.
+  The area has the focus, and the arrows move a cell inside of it, as in a spreadsheet.
 -->
 <script lang="ts">
-  import { type ReadBlock, Cells } from "./cells.svelte.ts";
+  import type { CellKind, PageCell } from "../api/generated/commands.ts";
+  import { preferences } from "../settings/preferences.svelte.ts";
+  import Trouble from "../ui/Trouble.svelte";
+  import { type Anchor, point } from "../ui/floating.ts";
+  import type { Cells } from "./cells.svelte.ts";
+  import { type TableColumn, limitWidth } from "./columns.ts";
+  import { isNumber, show } from "./format.ts";
   import { areaHeight, clamp, columnEdges, ratio, visibleColumns, visibleRows } from "./scroll.ts";
-
-  interface Column {
-    name: string;
-    width: number;
-  }
+  import { type Place, type Range, contains, moveInTable, rangeOf, reveal } from "./select.ts";
 
   interface Props {
     /** What the table has, for a person who cannot see it. */
     label: string;
-    rows: number;
-    columns: readonly Column[];
-    read: ReadBlock;
+    cells: Cells;
+    columns: readonly TableColumn[];
+    /** The names of the files, by their place in the table. */
+    files: readonly string[];
+    /** The column whose details are open. */
+    open: string | null;
+    /** What stands there when there are no rows. */
+    empty: string;
+    onopen: (column: string) => void;
+    /** Shows only the rows with this kind of cell. */
+    onfilter: (column: string, kind: CellKind) => void;
+    onwidth: (column: string, width: number) => void;
+    oncopy: (range: Range) => void;
+    /** The person wants to change a cell. */
+    onedit: (place: Place, anchor: Anchor) => void;
+    /** The person wants to see what is possible with a cell. */
+    onmenu: (place: Place, anchor: Anchor, range: Range) => void;
   }
 
-  const { label, rows, columns, read }: Props = $props();
+  const {
+    label,
+    cells,
+    columns,
+    files,
+    open,
+    empty,
+    onopen,
+    onfilter,
+    onwidth,
+    oncopy,
+    onedit,
+    onmenu,
+  }: Props = $props();
 
-  /** Height of a row and of the header, in pixels. */
+  /** Sizes in pixels. */
   const ROW = 28;
+  const STRIP = 8;
+  const GUTTER = 64;
   /** Rows that are ready above and below the visible ones. */
   const EXTRA = 8;
 
-  const cells = $derived(new Cells(read));
+  const id = $props.id();
+  const t = $derived(preferences.t);
+  const rows = $derived(cells.total ?? 0);
   const edges = $derived(columnEdges(columns.map((column) => column.width)));
-  const width = $derived(edges.at(-1) ?? 0);
+  const width = $derived((edges.at(-1) ?? 0) + GUTTER);
+  const head = $derived(columns.some((column) => column.strip !== null) ? ROW + STRIP : ROW);
 
   let area = $state<HTMLDivElement>();
+  let layer = $state<HTMLDivElement>();
   let viewWidth = $state(0);
   let viewHeight = $state(0);
-  let top = $state(0);
+  let wantedTop = $state(0);
   let left = $state(0);
+  /** Where the selection started, and the cell of the keyboard. */
+  let start = $state.raw<Place | null>(null);
+  let active = $state.raw<Place | null>(null);
 
-  const extent = $derived({ content: rows * ROW, view: Math.max(0, viewHeight - ROW) });
+  const extent = $derived({ content: rows * ROW, view: Math.max(0, viewHeight - head) });
   const step = $derived(ratio(extent));
+  const top = $derived(clamp(wantedTop, extent));
   const shownRows = $derived(visibleRows(top, extent.view, ROW, rows, EXTRA));
-  const shownColumns = $derived(visibleColumns(edges, left, viewWidth));
+  const shownColumns = $derived(visibleColumns(edges, left, Math.max(0, viewWidth - GUTTER)));
   const rowList = $derived(list(shownRows.start, shownRows.end));
   const columnList = $derived(list(shownColumns.start, shownColumns.end));
+  const size = $derived({
+    rows,
+    columns: columns.length,
+    page: Math.max(1, Math.floor(extent.view / ROW) - 1),
+  });
+  const range = $derived(start !== null && active !== null && inside(active) ? rangeOf(start, active) : null);
 
   $effect(() => {
     cells.want(shownRows, shownColumns);
   });
 
-  function list(start: number, end: number): number[] {
-    return Array.from({ length: end - start }, (_, index) => start + index);
+  function list(first: number, end: number): number[] {
+    return Array.from({ length: end - first }, (_, index) => first + index);
+  }
+
+  /** A decision can remove the row or the column of the selection. */
+  function inside({ row, column }: Place): boolean {
+    return row < rows && column < columns.length;
   }
 
   /** The scroll bar moved. Our own moves are ignored, because they already have an exact position. */
   function scrolled(): void {
     if (area === undefined) return;
     left = area.scrollLeft;
-    if (Math.abs(area.scrollTop - top / step) >= 1) top = clamp(area.scrollTop * step, extent);
+    if (Math.abs(area.scrollTop - top / step) >= 1) wantedTop = area.scrollTop * step;
+  }
+
+  function scrollTo(nextTop: number, nextLeft: number): void {
+    if (area === undefined) return;
+    wantedTop = clamp(nextTop, extent);
+    area.scrollTop = wantedTop / step;
+    area.scrollLeft = nextLeft;
   }
 
   /** In a table above the limit, the wheel moves rows and not the scroll bar. Without this it would jump over rows. */
@@ -64,79 +122,335 @@
       if (step === 1 || event.ctrlKey || event.deltaY === 0) return;
       event.preventDefault();
       const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? ROW : 1;
-      top = clamp(top + event.deltaY * unit, extent);
-      node.scrollTop = top / step;
-      node.scrollLeft += event.deltaX * unit;
+      scrollTo(top + event.deltaY * unit, node.scrollLeft + event.deltaX * unit);
     };
     node.addEventListener("wheel", turn, { passive: false });
     return () => {
       node.removeEventListener("wheel", turn);
     };
   }
+
+  /** Moves the keyboard to a cell and shows it. `extend` keeps the start of the selection. */
+  function go(place: Place, extend: boolean): void {
+    if (!extend || start === null) start = place;
+    active = place;
+    scrollTo(
+      reveal(place.row * ROW, (place.row + 1) * ROW, top, extent.view),
+      reveal(edges[place.column] ?? 0, edges[place.column + 1] ?? 0, left, viewWidth - GUTTER),
+    );
+  }
+
+  /** The place of a cell in the window, for something that stands next to it. */
+  function anchorOf({ row, column }: Place): Anchor {
+    const box = layer?.getBoundingClientRect();
+    const x = (box?.left ?? 0) + GUTTER + (edges[column] ?? 0) - left;
+    const y = (box?.top ?? 0) + head + (row + 1) * ROW - top;
+    return point(Math.max(x, (box?.left ?? 0) + GUTTER), y);
+  }
+
+  function pressed(event: KeyboardEvent): void {
+    if (event.altKey) return;
+    const all = event.ctrlKey || event.metaKey;
+    const place = active !== null && inside(active) ? active : null;
+    if (all && event.key.toLowerCase() === "a" && rows > 0) {
+      start = { row: 0, column: 0 };
+      active = { row: rows - 1, column: columns.length - 1 };
+    } else if (all && event.key.toLowerCase() === "c" && range !== null) {
+      oncopy(range);
+    } else if (event.key === "Enter" && !all && place !== null) {
+      const column = columns[place.column];
+      if (column !== undefined) onopen(column.id);
+    } else if (event.key === "F2" && place !== null) {
+      onedit(place, anchorOf(place));
+    } else if (place !== null && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))) {
+      onmenu(place, anchorOf(place), range ?? rangeOf(place, place));
+    } else {
+      const next = moveInTable(event.key, all, place ?? { row: 0, column: 0 }, size);
+      if (next === null) return;
+      go(place === null ? { row: 0, column: 0 } : next, event.shiftKey);
+    }
+    event.preventDefault();
+  }
+
+  /** The cell at a point of the window. A point outside gives the nearest cell. */
+  function cellAt(event: PointerEvent | MouseEvent): Place | null {
+    if (layer === undefined || rows === 0 || columns.length === 0) return null;
+    const box = layer.getBoundingClientRect();
+    const x = event.clientX - box.left - GUTTER + left;
+    const y = event.clientY - box.top - head + top;
+    const beyond = edges.findIndex((edge) => edge > x);
+    return {
+      row: Math.min(Math.max(Math.floor(y / ROW), 0), rows - 1),
+      column: beyond === -1 ? columns.length - 1 : Math.max(beyond - 1, 0),
+    };
+  }
+
+  function isOnCells(event: MouseEvent): boolean {
+    const target = event.target;
+    return target instanceof Element && target.closest("[role=gridcell], [role=rowheader]") !== null;
+  }
+
+  function pointerDown(event: PointerEvent): void {
+    const place = cellAt(event);
+    if (place === null || !isOnCells(event)) return;
+    const isLine = event.target instanceof Element && event.target.closest("[role=rowheader]") !== null;
+    if (event.button !== 0) {
+      if (range === null || !contains(range, place.row, place.column)) go(place, false);
+      return;
+    }
+    if (isLine) {
+      go({ ...place, column: 0 }, false);
+      active = { ...place, column: columns.length - 1 };
+      return;
+    }
+    go(place, event.shiftKey);
+    layer?.setPointerCapture(event.pointerId);
+  }
+
+  function pointerMove(event: PointerEvent): void {
+    if (layer?.hasPointerCapture(event.pointerId) !== true) return;
+    const place = cellAt(event);
+    if (place !== null && (place.row !== active?.row || place.column !== active.column)) go(place, true);
+  }
+
+  /** Changes the width of a column while the pointer moves. */
+  function resize(event: PointerEvent, column: TableColumn): void {
+    const handle = event.currentTarget;
+    if (!(handle instanceof HTMLElement)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    handle.setPointerCapture(event.pointerId);
+    const from = event.clientX;
+    const before = column.width;
+    const move = (next: PointerEvent): void => {
+      onwidth(column.id, limitWidth(before + next.clientX - from));
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener(
+      "lostpointercapture",
+      () => {
+        handle.removeEventListener("pointermove", move);
+      },
+      { once: true },
+    );
+  }
+
+  /** A line break would hide the rest of the text. */
+  function oneLine(text: string): string {
+    return text.replace(/\r\n|\r|\n/g, " \u21b5 ");
+  }
+
+  function textOf(cell: PageCell | undefined, column: TableColumn): string {
+    if (cell === undefined) return "";
+    if (cell.text === null) return "\u2013";
+    return oneLine(
+      cell.state === "value" ? show(cell.text, column.kind, preferences.marks, t.values) : cell.text,
+    );
+  }
+
+  /** The parts of a strip, in the order in which they stand. */
+  function parts(column: TableColumn): { kind: CellKind; rows: number; look: string }[] {
+    const strip = column.strip;
+    if (strip === null) return [];
+    return [
+      { kind: "fits" as const, rows: strip.fits, look: "bg-text-3" },
+      { kind: "doesNotFit" as const, rows: strip.doesNotFit, look: "bg-problem" },
+      { kind: "missing" as const, rows: strip.missing, look: "border border-rule-strong" },
+    ].filter((part) => part.rows > 0);
+  }
 </script>
 
-<div
-  bind:this={area}
-  bind:clientWidth={viewWidth}
-  bind:clientHeight={viewHeight}
-  {@attach wheel}
-  onscroll={scrolled}
-  class="h-full overflow-auto bg-surface"
-  role="grid"
-  aria-label={label}
-  aria-rowcount={rows + 1}
-  aria-colcount={columns.length}
-  tabindex="0"
->
-  <div class="relative" style:height="{areaHeight(extent.content) + ROW}px" style:width="{width}px">
-    <div
-      class="sticky top-0 left-0 overflow-hidden"
-      style:height="{viewHeight}px"
-      style:width="{viewWidth}px"
-    >
-      {#each rowList as row (row % (shownRows.end - shownRows.start))}
-        <div
-          role="row"
-          aria-rowindex={row + 2}
-          class="absolute top-0 left-0 h-7"
-          style:transform="translate({-left}px, {row * ROW - top + ROW}px)"
-        >
-          {#each columnList as column (column)}
-            {const text = $derived(cells.at(row, column))}
-            <div
-              role="gridcell"
-              aria-colindex={column + 1}
-              class={[
-                "absolute h-7 truncate border-r border-b border-rule px-2 font-mono text-[0.8125rem] leading-7",
-                text === null && "text-text-3",
-              ]}
-              style:left="{edges[column]}px"
-              style:width="{columns[column]?.width}px"
-            >
-              {text === null ? "–" : (text ?? "")}
-            </div>
-          {/each}
-        </div>
-      {/each}
+<div class="relative h-full min-h-0">
+  <div
+    bind:this={area}
+    bind:clientWidth={viewWidth}
+    bind:clientHeight={viewHeight}
+    {@attach wheel}
+    onscroll={scrolled}
+    onkeydown={pressed}
+    class="h-full overflow-auto bg-surface focus-visible:outline-none"
+    role="grid"
+    aria-label={label}
+    aria-rowcount={cells.total === null ? -1 : rows + 1}
+    aria-colcount={columns.length}
+    aria-multiselectable="true"
+    aria-activedescendant={range === null ? undefined : `${id}-${active?.row}-${active?.column}`}
+    tabindex="0"
+  >
+    <div class="relative" style:height="{areaHeight(extent.content) + head}px" style:width="{width}px">
+      <!-- The keyboard is handled by the area, which has the focus. -->
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
-        role="row"
-        aria-rowindex={1}
-        class="absolute top-0 left-0 h-7 bg-surface"
-        style:transform="translate({-left}px, 0)"
-        style:width="{width}px"
+        bind:this={layer}
+        onpointerdown={pointerDown}
+        onpointermove={pointerMove}
+        ondblclick={(event) => {
+          const place = cellAt(event);
+          if (place !== null && isOnCells(event)) onedit(place, anchorOf(place));
+        }}
+        oncontextmenu={(event) => {
+          const place = cellAt(event);
+          if (place === null || !isOnCells(event)) return;
+          event.preventDefault();
+          onmenu(place, point(event.clientX, event.clientY), range ?? rangeOf(place, place));
+        }}
+        class="sticky top-0 left-0 overflow-hidden select-none"
+        style:height="{viewHeight}px"
+        style:width="{viewWidth}px"
       >
-        {#each columnList as column (column)}
+        {#each rowList as row (row % (shownRows.end - shownRows.start))}
+          {const line = $derived(cells.place(row, shownColumns.start))}
           <div
-            role="columnheader"
-            aria-colindex={column + 1}
-            class="absolute h-7 truncate border-r border-b border-rule-strong bg-surface px-2 font-semibold text-text-2 leading-7"
-            style:left="{edges[column]}px"
-            style:width="{columns[column]?.width}px"
+            role="row"
+            aria-rowindex={row + 2}
+            class="absolute top-0 left-0 h-7"
+            style:transform="translate({GUTTER - left}px, {row * ROW - top + head}px)"
           >
-            {columns[column]?.name}
+            {#each columnList as index (index)}
+              {const column = $derived(columns[index])}
+              {#if column !== undefined}
+                {const cell = $derived(cells.at(row, index))}
+                {const selected = $derived(range !== null && contains(range, row, index))}
+                <div
+                  id="{id}-{row}-{index}"
+                  role="gridcell"
+                  tabindex="-1"
+                  aria-colindex={index + 1}
+                  aria-selected={selected}
+                  aria-invalid={cell?.state === "misfit" ? "true" : undefined}
+                  class={[
+                    "absolute h-7 truncate border-r border-b border-rule px-2 font-mono text-[0.8125rem] leading-7 whitespace-pre",
+                    selected && "bg-hover",
+                    isNumber(column.kind) && "text-right",
+                    cell !== undefined && cell.text === null && "text-text-3",
+                    cell?.state.startsWith("misfit") === true &&
+                      "underline decoration-problem decoration-dotted decoration-2 underline-offset-4",
+                  ]}
+                  style:left="{edges[index]}px"
+                  style:width="{column.width}px"
+                >
+                  {#if cell === undefined}
+                    <span class="mt-2.5 block h-2 w-3/5 animate-late bg-rule"></span>
+                  {:else}{textOf(cell, column)}{/if}
+                </div>
+              {/if}
+            {/each}
+            <div
+              role="rowheader"
+              title={line === undefined ? undefined : t.table.place(files[line.part] ?? "", line.line)}
+              class="absolute h-7 truncate border-r border-b border-rule bg-surface px-2 text-right text-[0.78125rem] leading-7 text-text-3"
+              style:left="{left - GUTTER}px"
+              style:width="{GUTTER}px"
+            >
+              {line === undefined ? "" : line.line}
+            </div>
           </div>
         {/each}
+
+        {#if range !== null && active !== null}
+          {const first = $derived(Math.max(range.from.row, shownRows.start))}
+          {const last = $derived(Math.min(range.to.row, shownRows.end))}
+          <div
+            aria-hidden="true"
+            class="pointer-events-none absolute inset-0 overflow-hidden"
+            style:left="{GUTTER}px"
+            style:top="{head}px"
+          >
+            {#if last >= first}
+              <div
+                class="absolute border border-accent"
+                style:left="{(edges[range.from.column] ?? 0) - left - 1}px"
+                style:width="{(edges[range.to.column + 1] ?? 0) - (edges[range.from.column] ?? 0) + 1}px"
+                style:top="{first * ROW - top - 1}px"
+                style:height="{(last - first + 1) * ROW + 1}px"
+              ></div>
+            {/if}
+            <div
+              class="absolute border-2 border-accent"
+              style:left="{(edges[active.column] ?? 0) - left - 1}px"
+              style:width="{(columns[active.column]?.width ?? 0) + 1}px"
+              style:top="{active.row * ROW - top - 1}px"
+              style:height="{ROW + 1}px"
+            ></div>
+          </div>
+        {/if}
+
+        <div
+          role="row"
+          aria-rowindex={1}
+          class="absolute top-0 left-0"
+          style:height="{head}px"
+          style:transform="translate({GUTTER - left}px, 0)"
+        >
+          {#each columnList as index (index)}
+            {const column = $derived(columns[index])}
+            {#if column !== undefined}
+              <!-- Enter opens the column of the active cell. -->
+              <!-- svelte-ignore a11y_click_events_have_key_events -->
+              <div
+                role="columnheader"
+                tabindex="-1"
+                aria-colindex={index + 1}
+                onclick={() => onopen(column.id)}
+                class="group absolute h-full border-r border-b border-rule border-b-rule-strong bg-surface hover:bg-hover"
+                style:left="{edges[index]}px"
+                style:width="{column.width}px"
+              >
+                <div class="flex h-7 items-center gap-1 px-2 leading-7" title={column.name}>
+                  <span class="truncate font-semibold text-text-2">{column.name}</span>
+                  {#if column.asks}
+                    <span class="font-semibold text-problem" aria-label={t.table.question}>?</span>
+                  {/if}
+                </div>
+                {#if column.strip !== null}
+                  <div class="flex h-1 gap-px px-2">
+                    {#each parts(column) as part (part.kind)}
+                      <button
+                        type="button"
+                        tabindex="-1"
+                        aria-label={t.table[part.kind](part.rows)}
+                        title={t.table[part.kind](part.rows)}
+                        onclick={(event) => {
+                          event.stopPropagation();
+                          onfilter(column.id, part.kind);
+                        }}
+                        class={[
+                          "relative min-w-1 before:absolute before:inset-x-0 before:-inset-y-1",
+                          part.look,
+                        ]}
+                        style:flex-grow={part.rows}
+                      ></button>
+                    {/each}
+                  </div>
+                {/if}
+                {#if open === column.id}
+                  <div class="absolute inset-x-0 bottom-0 h-0.5 bg-accent"></div>
+                {/if}
+                <!-- The panel and the keyboard do not need a width, so this is only for the pointer. -->
+                <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+                <div
+                  onpointerdown={(event) => resize(event, column)}
+                  onclick={(event) => event.stopPropagation()}
+                  class="absolute inset-y-0 right-0 w-1.5 cursor-col-resize hover:bg-rule-strong"
+                ></div>
+              </div>
+            {/if}
+          {/each}
+          <div
+            class="absolute h-full border-r border-b border-rule border-b-rule-strong bg-surface"
+            style:left="{left - GUTTER}px"
+            style:width="{GUTTER}px"
+          ></div>
+        </div>
       </div>
     </div>
   </div>
+  {#if cells.total === 0}
+    <p class="pointer-events-none absolute inset-x-0 top-16 text-center text-text-3">{empty}</p>
+  {/if}
+  {#if cells.problem !== null}
+    <div class="absolute inset-x-0 bottom-0 border-t border-rule bg-surface px-4 py-1">
+      <Trouble problem={cells.problem} onretry={() => cells.retry()} />
+    </div>
+  {/if}
 </div>

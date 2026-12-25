@@ -1,5 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
 import type { Commands, Problem } from "./generated/commands.ts";
+import { system } from "./system.ts";
 
 /** A command that did not work. The interface shows a text for its code. */
 export class CommandError extends Error {
@@ -20,6 +20,11 @@ function asProblem(value: unknown): Problem {
   return { code: "internal" };
 }
 
+/** The problem inside of anything that a function can throw. */
+export function problemOf(error: unknown): Problem {
+  return error instanceof CommandError ? error.problem : { code: "internal" };
+}
+
 /**
  * Runs a command in Rust.
  *
@@ -33,7 +38,7 @@ export async function call<Name extends keyof Commands>(
   input: Commands[Name]["input"],
 ): Promise<Commands[Name]["output"]> {
   try {
-    return await invoke<Commands[Name]["output"]>("call", { name, input });
+    return (await (await system).call(name, input)) as Commands[Name]["output"];
   } catch (error) {
     throw new CommandError(asProblem(error));
   }

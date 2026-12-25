@@ -1,0 +1,16 @@
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type { System } from "./system.ts";
+
+/** The window of the app. */
+export const appWindow: System = {
+  call: (name, input) => invoke("call", { name, input }),
+  chooseFiles: () => invoke<string[]>("choose_files"),
+  chooseRecipe: () => invoke<string | null>("choose_recipe"),
+  onDrop: (listener) =>
+    getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (payload.type === "over") return;
+      listener.over(payload.type === "enter");
+      if (payload.type === "drop") listener.drop(payload.paths);
+    }),
+};

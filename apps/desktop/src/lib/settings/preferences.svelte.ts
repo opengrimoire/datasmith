@@ -1,5 +1,6 @@
 import { type Catalog, en } from "../text/en.ts";
 import { es } from "../text/es.ts";
+import { type Marks, marksOf } from "../table/format.ts";
 
 const LANGUAGES = ["en", "es"] as const;
 const THEMES = ["light", "dark"] as const;
@@ -43,8 +44,13 @@ export class Preferences {
   readonly region = $derived(REGIONS[this.shownLanguage]);
   /** The texts of the interface. */
   readonly t = $derived(CATALOGS[this.shownLanguage]);
+  /** The marks of numbers in this region. */
+  readonly marks: Marks = $derived(marksOf(this.region));
   readonly #integer = $derived(new Intl.NumberFormat(this.region));
   readonly #change = $derived(new Intl.NumberFormat(this.region, { signDisplay: "exceptZero" }));
+  readonly #moment = $derived(
+    new Intl.DateTimeFormat(this.region, { dateStyle: "medium", timeStyle: "short" }),
+  );
 
   constructor(store?: Storage, languages: readonly string[] = [], dark?: MediaQueryList) {
     this.#store = store;
@@ -85,6 +91,12 @@ export class Preferences {
   /** A change of a count, with the real sign for minus. */
   change(value: number): string {
     return this.#change.format(value).replace("-", "\u2212");
+  }
+
+  /** A moment such as `2026-03-01T10:00:00Z`, in the time of this computer. A text in another form stays as it is. */
+  moment(iso: string): string {
+    const moment = Date.parse(iso);
+    return Number.isNaN(moment) ? iso : this.#moment.format(moment);
   }
 }
 

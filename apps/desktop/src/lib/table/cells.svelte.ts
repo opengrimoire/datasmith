@@ -1,4 +1,7 @@
+import { untrack } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
+import { problemOf } from "../api/client.ts";
+import type { PageCell, PageRow, Problem, TablePage } from "../api/generated/commands.ts";
 import type { Span } from "./scroll.ts";
 
 /** Rows and columns of one block. */
@@ -9,8 +12,11 @@ const MOST_ROWS = 5 * ROWS;
 const MOST_COLUMNS = 6 * COLUMNS;
 /** Blocks that stay in memory. */
 const KEPT = 120;
+/** The first and the longest pause before the same question, in milliseconds. */
+const PAUSE = 120;
+const LONGEST_PAUSE = 2000;
 
-/** The part of a table that a block has. */
+/** The part of a table that a request asks for. */
 export interface Block {
   row: number;
   rows: number;
@@ -18,64 +24,138 @@ export interface Block {
   columns: number;
 }
 
-/** Reads the cells of a block, column by column. */
-export type ReadBlock = (block: Block) => Promise<(string | null)[][]>;
+/** Reads some cells of a table. */
+export type ReadPage = (block: Block) => Promise<TablePage>;
+
+/** Cells that are here, and the decisions that they are from. */
+interface Kept {
+  round: number;
+  rows: PageRow[];
+}
 
 /**
  * Keeps the cells near the visible ones.
  *
  * It has one request at a time, and always for the last place that the person looked at, so a fast scroll does not
- * leave a queue of old requests.
+ * leave a queue of old requests. After a decision, the old cells stay until the new ones come.
  */
 export class Cells {
-  /** A failure of the last request. `retry` clears it. */
-  problem = $state<unknown>(null);
+  /** Why the last request did not work. `retry` clears it. */
+  problem = $state.raw<Problem | null>(null);
+  /** All rows, or `null` while nobody knows. */
+  total = $state<number | null>(null);
 
-  readonly #blocks = new SvelteMap<string, (string | null)[][]>();
-  readonly #read: ReadBlock;
+  readonly #blocks = new SvelteMap<string, Kept>();
+  readonly #read: ReadPage;
   #wanted: Block[] = [];
+  #round = 0;
   #busy = false;
+  #pause = PAUSE;
+  #closed = false;
+  #wake: (() => void) | undefined;
 
-  constructor(read: ReadBlock) {
+  constructor(read: ReadPage) {
     this.#read = read;
   }
 
-  /** The text of a cell, `null` if it is empty, or `undefined` if it is not here yet. */
-  at(row: number, column: number): string | null | undefined {
+  /** A cell, or `undefined` if it is not here yet. */
+  at(row: number, column: number): PageCell | undefined {
+    return this.#row(row, column)?.cells[column % COLUMNS];
+  }
+
+  /** The file and the line of a row, or `undefined` if it is not here yet. */
+  place(row: number, column: number): Pick<PageRow, "part" | "line"> | undefined {
+    return this.#row(row, column);
+  }
+
+  #row(row: number, column: number): PageRow | undefined {
     const block = this.#blocks.get(key(Math.floor(row / ROWS), Math.floor(column / COLUMNS)));
-    return block?.[column % COLUMNS]?.[row % ROWS];
+    return block?.rows[row % ROWS];
   }
 
   /** Says which cells are visible. */
   want(rows: Span, columns: Span): void {
     this.#wanted = [];
-    for (let row = Math.floor(rows.start / ROWS); row * ROWS < rows.end; row += 1) {
+    // The first page also says how many rows there are, so it is necessary for an empty table too.
+    const end = Math.max(rows.end, rows.start + 1);
+    for (let row = Math.floor(rows.start / ROWS); row * ROWS < end; row += 1) {
       for (let column = Math.floor(columns.start / COLUMNS); column * COLUMNS < columns.end; column += 1) {
         this.#wanted.push({ row: row * ROWS, rows: ROWS, column: column * COLUMNS, columns: COLUMNS });
       }
     }
-    void this.#work();
+    this.#go();
   }
 
-  /** Tries again after a failure. */
+  /** Asks for everything again after a decision. */
+  renew(): void {
+    this.#round += 1;
+    this.retry();
+  }
+
+  /** Tries again after a failure, or before the end of a pause. */
   retry(): void {
     this.problem = null;
-    void this.#work();
+    this.#pause = PAUSE;
+    this.#wake?.();
+    this.#go();
+  }
+
+  /** Stops asking. */
+  close(): void {
+    this.#closed = true;
+    this.#wake?.();
+  }
+
+  /** Works without making an effect that calls it depend on the cells. */
+  #go(): void {
+    untrack(() => void this.#work());
   }
 
   async #work(): Promise<void> {
     if (this.#busy) return;
     this.#busy = true;
+    this.#pause = PAUSE;
     try {
-      for (let next = this.#missing(); next !== undefined && this.problem === null; next = this.#missing()) {
-        this.#keep(next, await this.#read(next));
-        this.#forget();
+      for (let next = this.#missing(); next !== undefined && !this.#closed; next = this.#missing()) {
+        const round = this.#round;
+        const page = await this.#ask(next);
+        if (page !== null) {
+          this.#keep(next, page, round);
+          this.#forget();
+          if (page.settled) {
+            this.#pause = PAUSE;
+            continue;
+          }
+        }
+        const pause = this.#pause;
+        this.#pause = Math.min(pause * 2, LONGEST_PAUSE);
+        await this.#wait(pause);
       }
     } catch (error) {
-      this.problem = error;
+      this.problem = problemOf(error);
     } finally {
       this.#busy = false;
     }
+  }
+
+  /** Asks for a page. A decision that happened at the same time is not a failure: the next answer is about it. */
+  async #ask(block: Block): Promise<TablePage | null> {
+    try {
+      return await this.#read(block);
+    } catch (error) {
+      if (problemOf(error).code === "stale") return null;
+      throw error;
+    }
+  }
+
+  #wait(time: number): Promise<void> {
+    return new Promise((done) => {
+      const timer = setTimeout(done, time);
+      this.#wake = () => {
+        clearTimeout(timer);
+        done();
+      };
+    });
   }
 
   /**
@@ -83,7 +163,8 @@ export class Cells {
    * a few of them and a person waits for all.
    */
   #missing(): Block | undefined {
-    const missing = this.#wanted.filter((block) => !this.#blocks.has(nameOf(block)));
+    if (this.problem !== null) return undefined;
+    const missing = this.#wanted.filter((block) => this.#blocks.get(nameOf(block))?.round !== this.#round);
     const first = missing[0];
     if (first === undefined) return undefined;
     const near = missing.filter(
@@ -100,12 +181,19 @@ export class Cells {
     };
   }
 
-  /** Divides the cells of a request into blocks. */
-  #keep({ row, rows, column, columns }: Block, cells: (string | null)[][]): void {
+  /** Divides the cells of a request into blocks. Rows that are not settled are shown and asked for again. */
+  #keep({ row, rows, column, columns }: Block, page: TablePage, round: number): void {
+    if (page.settled || page.total !== null) this.total = page.total;
+    if (!page.settled && page.rows.length === 0) return;
     for (let down = 0; down < rows; down += ROWS) {
       for (let right = 0; right < columns; right += COLUMNS) {
-        const block = cells.slice(right, right + COLUMNS).map((values) => values.slice(down, down + ROWS));
-        this.#blocks.set(key((row + down) / ROWS, (column + right) / COLUMNS), block);
+        const part = page.rows
+          .slice(down, down + ROWS)
+          .map((line) => ({ ...line, cells: line.cells.slice(right, right + COLUMNS) }));
+        this.#blocks.set(key((row + down) / ROWS, (column + right) / COLUMNS), {
+          round: page.settled ? round : -1,
+          rows: part,
+        });
       }
     }
   }
