@@ -1,0 +1,136 @@
+//! The part of a project that never leaves this computer with the recipe: the values of its steps, the paths of its
+//! files and what the files looked like the last time.
+
+use crate::ids::{AreaId, SourceId, ValueId};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{self, Debug, Formatter};
+use std::path::PathBuf;
+
+/// The private part of a recipe.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct Private {
+    /// The values that steps compare and write.
+    pub values: BTreeMap<ValueId, Value>,
+    /// Where the files are.
+    pub places: BTreeMap<SourceId, PathBuf>,
+    /// What each table of a file looked like in the last run.
+    pub shapes: BTreeMap<AreaId, Shape>,
+}
+
+/// It says how much there is, and never what.
+impl Debug for Private {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Private")
+            .field("values", &self.values.len())
+            .field("places", &self.places.len())
+            .field("shapes", &self.shapes.len())
+            .finish()
+    }
+}
+
+/// The content of a [`ValueId`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum Value {
+    /// One text. A number or a date is in its canonical form.
+    Text(String),
+    /// A list of texts.
+    Texts(Vec<String>),
+    /// Old and new values.
+    Pairs(Vec<Pair>),
+}
+
+/// It says the kind and the size, and never the content.
+impl Debug for Value {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Text(_) => formatter.write_str("Text"),
+            Self::Texts(texts) => write!(formatter, "Texts({})", texts.len()),
+            Self::Pairs(pairs) => write!(formatter, "Pairs({})", pairs.len()),
+        }
+    }
+}
+
+impl Value {
+    /// The kind of the value.
+    #[must_use]
+    pub const fn kind(&self) -> ValueKind {
+        match self {
+            Self::Text(_) => ValueKind::Text,
+            Self::Texts(_) => ValueKind::Texts,
+            Self::Pairs(_) => ValueKind::Pairs,
+        }
+    }
+}
+
+/// The kind of a value that a step needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ValueKind {
+    /// One text.
+    Text,
+    /// A list of texts.
+    Texts,
+    /// Old and new values.
+    Pairs,
+}
+
+/// An old value and its new value.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Pair {
+    /// The complete old value.
+    pub from: String,
+    /// The new value, or `None` to leave it empty.
+    pub to: Option<String>,
+}
+
+impl Debug for Pair {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Pair")
+    }
+}
+
+/// What a table of a file looked like, to notice that the next file is different.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Shape {
+    /// The headers, in their order.
+    pub headers: Vec<String>,
+    /// The rows of data.
+    pub rows: u64,
+    /// SHA-256 of the file, in hexadecimal.
+    pub hash: String,
+}
+
+impl Private {
+    /// Forgets the values that no step uses.
+    pub fn keep_only(&mut self, used: &BTreeSet<ValueId>) {
+        self.values.retain(|id, _| used.contains(id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Pair, Private, Value};
+    use crate::ids::{SourceId, ValueId};
+
+    #[test]
+    fn the_debug_text_has_no_values() {
+        let mut private = Private::default();
+        private.values.insert(
+            ValueId(1),
+            Value::Pairs(vec![Pair {
+                from: "planted".to_owned(),
+                to: Some("planted".to_owned()),
+            }]),
+        );
+        private.places.insert(SourceId(2), "/planted".into());
+        let values: Vec<&Value> = private.values.values().collect();
+        let text = format!("{private:?} {values:?} {:?}", Value::Text("planted".into()));
+        assert!(!text.contains("planted"), "{text}");
+    }
+}

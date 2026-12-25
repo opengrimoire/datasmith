@@ -1,0 +1,511 @@
+//! A recipe: every decision of a project, without one value of its data.
+//!
+//! A value that a step compares or writes is a [`ValueId`]. Its content is in [`crate::private::Private`].
+
+use crate::ids::{AreaId, ColumnId, ProjectId, RelationId, SourceId, StepId, TableId, ValueId};
+use crate::reading::date::DateFormat;
+use crate::reading::number::Mark;
+use crate::reading::text::TextFormat;
+use serde::{Deserialize, Serialize};
+
+/// The number of the format that this version writes and reads.
+pub const FORMAT: u32 = 1;
+
+/// The decisions of a project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Recipe {
+    /// The number of the format.
+    pub format: u32,
+    /// Which project it is, to find its private part.
+    pub id: ProjectId,
+    /// The name of the project.
+    pub name: String,
+    /// The number of the next id. An id is never used again.
+    pub next_id: u32,
+    /// The files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<Source>,
+    /// The tables of the result.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tables: Vec<Table>,
+    /// The relations between them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relations: Vec<Relation>,
+}
+
+/// A file, or a folder with files of the same shape. Its path is in the private part.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Source {
+    /// Its id.
+    pub id: SourceId,
+    /// The name that a person sees.
+    pub name: String,
+    /// How to read it.
+    pub format: FileFormat,
+    /// The tables inside.
+    pub areas: Vec<Area>,
+}
+
+/// How to read a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum FileFormat {
+    /// Text with separators.
+    Text {
+        /// Encoding and separator.
+        read: TextFormat,
+    },
+    /// A spreadsheet of Excel or LibreOffice. The content of the file says which one.
+    Book {},
+}
+
+/// A table inside a file. The next file can have it some rows lower, so its headers describe it, and not its place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Area {
+    /// Its id.
+    pub id: AreaId,
+    /// The sheet, or `None` in a text file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<String>,
+    /// Rows of the header. Zero means that the columns only have their order.
+    pub header_rows: u8,
+    /// The columns.
+    pub columns: Vec<AreaColumn>,
+    /// What to do with hidden rows.
+    #[serde(default)]
+    pub hidden_rows: RowChoice,
+    /// What to do with rows that have the label of a total, but whose numbers are not the sum of the others.
+    #[serde(default)]
+    pub doubtful_totals: RowChoice,
+    /// What to do with rows inside the table that only have one value.
+    #[serde(default)]
+    pub single_cells: RowChoice,
+}
+
+/// What happens with rows that need a decision.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RowChoice {
+    /// They are data.
+    #[default]
+    Keep,
+    /// They are not data.
+    Remove,
+    /// A person must look at each one.
+    SetAside,
+}
+
+/// A column of a file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AreaColumn {
+    /// Its id.
+    pub id: ColumnId,
+    /// The header as it is written.
+    pub header: String,
+}
+
+/// A table of the result.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Table {
+    /// Its id.
+    pub id: TableId,
+    /// The name in the database.
+    pub name: String,
+    /// Where its rows come from.
+    pub input: Input,
+    /// What happens to them, in this order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Step>,
+    /// The columns that name a row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<Key>,
+    /// Columns that must have a value.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required: Vec<ColumnId>,
+    /// What the table and its columns mean, for the person who receives the database.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<Note>,
+}
+
+/// Where the rows of a table come from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Input {
+    /// One or more tables of files, one below the other.
+    Areas {
+        /// The tables, in order.
+        areas: Vec<AreaId>,
+        /// The columns.
+        columns: Vec<InputColumn>,
+    },
+    /// Columns that a step of another table moved here. The columns keep their ids.
+    Split {
+        /// The other table.
+        table: TableId,
+        /// Its step.
+        step: StepId,
+    },
+}
+
+/// A column at the start of a table.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InputColumn {
+    /// Its id.
+    pub id: ColumnId,
+    /// The name in the database.
+    pub name: String,
+    /// The columns of the files that fill it, at most one for each area. An area without one leaves it empty.
+    pub from: Vec<ColumnId>,
+}
+
+/// The columns that name a row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Key {
+    /// Columns of the table.
+    Columns {
+        /// The columns, in order.
+        columns: Vec<ColumnId>,
+    },
+    /// A number that the app gives, because no column can name a row.
+    Generated {
+        /// The new column.
+        column: NewColumn,
+    },
+}
+
+/// A text of a person about a table or a column.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Note {
+    /// The column, or `None` for the table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<ColumnId>,
+    /// The text.
+    pub text: String,
+}
+
+/// A column that a step creates.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewColumn {
+    /// Its id.
+    pub id: ColumnId,
+    /// Its name in the database.
+    pub name: String,
+}
+
+/// A relation: each value of some columns is the key of a row in another table.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Relation {
+    /// Its id.
+    pub id: RelationId,
+    /// The table with the reference.
+    pub from: TableId,
+    /// Its columns, in the order of the key.
+    pub columns: Vec<ColumnId>,
+    /// The table with the key.
+    pub to: TableId,
+    /// What happens to a row whose value is not there.
+    pub without_partner: WithoutPartner,
+}
+
+/// What happens to a row that refers to nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WithoutPartner {
+    /// The row waits for a person.
+    SetAside,
+    /// The row stays, and the reference becomes empty.
+    Empty,
+    /// The other table gets a row that only has its key.
+    Add,
+}
+
+/// One change of a table.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Step {
+    /// Its id.
+    pub id: StepId,
+    /// True when the person turned it off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
+    /// What it does.
+    pub action: Action,
+}
+
+/// What a step does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Action {
+    /// Gives a column another name.
+    Rename {
+        /// The column.
+        column: ColumnId,
+        /// The name.
+        name: String,
+    },
+    /// Takes columns away.
+    Remove {
+        /// The columns.
+        columns: Vec<ColumnId>,
+    },
+    /// Changes how text is written, before it gets a type.
+    Clean {
+        /// The columns.
+        columns: Vec<ColumnId>,
+        /// The changes.
+        how: Clean,
+    },
+    /// Says which words mean that there is no value.
+    Missing {
+        /// The column.
+        column: ColumnId,
+        /// The words, as a list of texts.
+        words: ValueId,
+    },
+    /// Changes complete values. A repair of a value is one of these too, so it also works in the next run.
+    Replace {
+        /// The column.
+        column: ColumnId,
+        /// The old and the new values, as a list of pairs.
+        pairs: ValueId,
+    },
+    /// Turns the text of a column into values.
+    SetType {
+        /// The column.
+        column: ColumnId,
+        /// The type.
+        to: TypeChoice,
+        /// What happens to a value that does not fit.
+        misfits: Misfits,
+    },
+    /// Keeps the rows that a condition describes, or removes them.
+    Filter {
+        /// True to keep them, and false to remove them.
+        keep: bool,
+        /// The condition.
+        condition: Condition,
+    },
+    /// Moves columns that repeat with a key to their own table, where each key is there one time.
+    Split {
+        /// The other table.
+        into: TableId,
+        /// The columns that name a row there. They stay here too.
+        key: Vec<ColumnId>,
+        /// The columns that leave this table.
+        columns: Vec<ColumnId>,
+        /// What happens when one key has different values.
+        conflicts: Conflicts,
+    },
+}
+
+/// Changes of the way that text is written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Clean {
+    /// Removes spaces at the ends, joins several spaces, and removes characters that nobody sees.
+    pub spaces: bool,
+    /// Removes accents.
+    pub accents: bool,
+    /// Changes the case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub case: Option<Case>,
+}
+
+/// The case of letters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Case {
+    /// `ana lópez`
+    Lower,
+    /// `ANA LÓPEZ`
+    Upper,
+    /// `Ana López`
+    Words,
+}
+
+/// What happens to a value that does not fit the type of its column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Misfits {
+    /// The row waits for a person.
+    SetAside,
+    /// The row stays, and the value becomes empty.
+    Empty,
+    /// The run stops.
+    Stop,
+}
+
+/// What happens when one key has different values in a split.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Conflicts {
+    /// The values that repeat most stay. With the same count, the first ones.
+    MostCommon,
+    /// The values of the last row stay.
+    Last,
+    /// The rows with other values than the most common ones wait for a person.
+    SetAside,
+}
+
+/// The type of a column. It is a [`crate::reading::Reading`] whose words are in the private part.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum TypeChoice {
+    /// Text, as it is.
+    Text {},
+    /// A whole number.
+    Integer {
+        /// The decimal mark. The other one groups thousands.
+        mark: Mark,
+    },
+    /// An exact number with decimals.
+    Decimal {
+        /// The decimal mark.
+        mark: Mark,
+        /// The number of decimals.
+        scale: u8,
+    },
+    /// A day.
+    Date {
+        /// The formats that the person accepted.
+        formats: Vec<DateFormat>,
+    },
+    /// A day with a time.
+    DateTime {
+        /// The formats of the day.
+        formats: Vec<DateFormat>,
+    },
+    /// A time of the day.
+    Time {},
+    /// Yes or no.
+    Boolean {
+        /// The text for yes and the text for no, as a list of texts. Without it, the common words. A list with one
+        /// text means that an empty value is no.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        words: Option<ValueId>,
+    },
+}
+
+/// What a row must have.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Condition {
+    /// All of these.
+    All {
+        /// The parts.
+        of: Vec<Condition>,
+    },
+    /// At least one of these.
+    Any {
+        /// The parts.
+        of: Vec<Condition>,
+    },
+    /// The column has no value.
+    Empty {
+        /// The column.
+        column: ColumnId,
+    },
+    /// The column has a value.
+    NotEmpty {
+        /// The column.
+        column: ColumnId,
+    },
+    /// The value is in a list of texts.
+    OneOf {
+        /// The column.
+        column: ColumnId,
+        /// The list. Numbers and dates are in their canonical form.
+        values: ValueId,
+    },
+    /// The value is not in a list. A row without a value is not in it either.
+    NotOneOf {
+        /// The column.
+        column: ColumnId,
+        /// The list.
+        values: ValueId,
+    },
+    /// The text has this part, without looking at case and accents.
+    Contains {
+        /// The column.
+        column: ColumnId,
+        /// The part.
+        text: ValueId,
+    },
+    /// The value is this one or more.
+    AtLeast {
+        /// The column.
+        column: ColumnId,
+        /// The limit.
+        limit: ValueId,
+    },
+    /// The value is this one or less.
+    AtMost {
+        /// The column.
+        column: ColumnId,
+        /// The limit.
+        limit: ValueId,
+    },
+}
+
+impl Recipe {
+    /// A project without files.
+    #[must_use]
+    pub const fn new(id: ProjectId, name: String) -> Self {
+        Self {
+            format: FORMAT,
+            id,
+            name,
+            next_id: 1,
+            sources: Vec::new(),
+            tables: Vec::new(),
+            relations: Vec::new(),
+        }
+    }
+
+    /// A number that no part of this recipe has, and that no removed part had.
+    pub const fn take_id(&mut self) -> u32 {
+        let id = self.next_id;
+        self.next_id = id.saturating_add(1);
+        id
+    }
+}

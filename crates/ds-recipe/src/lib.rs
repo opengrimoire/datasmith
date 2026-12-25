@@ -1,0 +1,11 @@
+//! The typed decisions of a project, and the rules that turn text into values.
+//!
+//! This crate has no input or output. The app and the runner use the same rules, so a value always has one meaning.
+
+pub mod check;
+pub mod file;
+pub mod ids;
+pub mod private;
+pub mod reading;
+pub mod recipe;
+pub mod words;
