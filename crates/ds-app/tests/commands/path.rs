@@ -1,91 +1,13 @@
 //! The path of a person through the commands: files, decisions, rows, and the same project the next day.
 
-#![allow(
-    clippy::unwrap_used,
-    reason = "a missing part of an answer is a failed test"
-)]
-
-use ds_app::{App, Folders, Problem};
+use crate::{add_all, app, balances, call, named, page, settled, step_of, write};
+use ds_app::{App, Problem};
 use serde_json::{Value, json};
-use std::path::Path;
-use std::time::{Duration, Instant};
-
-/// More than any work of these tests needs, also on a slow computer.
-const PATIENCE: Duration = Duration::from_secs(120);
-
-fn app(home: &Path) -> App {
-    App::new(Folders {
-        data: home.join("data"),
-        cache: home.join("cache"),
-        documents: home.to_path_buf(),
-    })
-}
-
-fn call(app: &App, name: &str, input: Value) -> Value {
-    app.call(name, input)
-        .unwrap_or_else(|problem| panic!("{name}: {problem:?}"))
-}
-
-/// Waits until nothing more comes, and gives the project.
-fn settled(app: &App) -> Value {
-    let start = Instant::now();
-    while call(app, "status", json!({}))["busy"] == true {
-        assert!(start.elapsed() < PATIENCE, "the work does not end");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    call(app, "project", json!({}))
-}
 
 fn change(app: &App, project: &Value, change: &Value) -> Value {
     let input = json!({ "revision": project["status"]["revision"], "change": change });
     call(app, "change", input);
     settled(app)
-}
-
-/// The first rows of a view, all columns.
-fn page(app: &App, project: &Value, table: &Value, view: &Value) -> Value {
-    let input = json!({
-        "revision": project["status"]["revision"], "table": table["id"], "view": view,
-        "row": 0, "rows": 200, "column": 0, "columns": 20,
-    });
-    let start = Instant::now();
-    loop {
-        let page = call(app, "table_page", input.clone());
-        if page["settled"] == true {
-            return page;
-        }
-        assert!(start.elapsed() < PATIENCE, "the rows do not come");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
-fn add_all(app: &App) -> Value {
-    let project = settled(app);
-    for draft in project["drafts"].as_array().unwrap() {
-        let view = call(app, "draft", json!({ "draft": draft["id"] }));
-        assert_eq!(view["problem"], Value::Null);
-        let input = json!({ "draft": draft["id"], "tables": view["proposed"] });
-        call(app, "add_draft", input);
-    }
-    settled(app)
-}
-
-fn balances(table: &Value) {
-    let count = &table["count"];
-    let part = |name: &str| count[name].as_u64().unwrap();
-    let parts = part("saved") + part("joined") + part("setAside") + part("removed");
-    assert_eq!(part("read"), parts, "{count}");
-}
-
-fn named<'a>(items: &'a Value, name: &str) -> &'a Value {
-    let mut items = items.as_array().unwrap().iter();
-    items.find(|item| item["name"] == name).unwrap()
-}
-
-fn step_of<'a>(table: &'a Value, column: &Value, kind: &str) -> &'a Value {
-    let mut steps = table["steps"].as_array().unwrap().iter();
-    let is_it = |step: &&Value| step["action"]["type"] == kind && step["columns"][0] == *column;
-    steps.find(is_it).unwrap()
 }
 
 #[test]
@@ -112,7 +34,7 @@ fn from_an_empty_home_to_a_corrected_table() {
     let project = add_all(&app);
     assert_eq!(project["drafts"], json!([]));
     let table = named(&project["tables"], "sales");
-    balances(table);
+    balances(&table["count"]);
     assert_eq!(table["count"]["read"], 161);
     let quantity = named(&table["columns"], "Quantity");
     assert_eq!(quantity["kind"]["type"], "integer", "{quantity}");
@@ -145,7 +67,7 @@ fn from_an_empty_home_to_a_corrected_table() {
     );
     let project = settled(&app);
     let table = named(&project["tables"], "sales");
-    balances(table);
+    balances(&table["count"]);
     assert!(table["count"]["saved"].as_u64().unwrap() > before);
 
     // One change of a type, and back.
@@ -156,7 +78,7 @@ fn from_an_empty_home_to_a_corrected_table() {
     let old = project["status"]["revision"].clone();
     let changed = change(&app, &project, &to_text);
     let as_text = named(&changed["tables"], "sales");
-    balances(as_text);
+    balances(&as_text["count"]);
     assert_eq!(
         named(&as_text["columns"], "Quantity")["kind"]["type"],
         "text"
@@ -174,7 +96,7 @@ fn from_an_empty_home_to_a_corrected_table() {
     let key = project["key"].clone();
     call(&app, "close_project", json!({}));
     drop(app);
-    let app = self::app(home.path());
+    let app = crate::app(home.path());
     // A damaged file with working data starts again, because it only has what the files and the decisions give.
     let working = home.path().join("cache/projects");
     let working = working.join(key.as_str().unwrap()).join("work.duckdb");
@@ -203,7 +125,7 @@ fn a_decision_during_the_work_and_a_stop_leave_a_good_state() {
         now = call(&app, "change", input);
     }
     let last = settled(&app);
-    balances(named(&last["tables"], "D"));
+    balances(&named(&last["tables"], "D")["count"]);
 
     call(&app, "prepare", json!({}));
     call(&app, "stop", json!({}));
@@ -213,7 +135,7 @@ fn a_decision_during_the_work_and_a_stop_leave_a_good_state() {
     call(&app, "prepare", json!({}));
     let done = settled(&app);
     assert_eq!(done["problem"], Value::Null);
-    balances(named(&done["tables"], "D"));
+    balances(&named(&done["tables"], "D")["count"]);
 }
 
 #[test]
@@ -228,7 +150,7 @@ fn a_bad_file_and_a_busy_project_have_an_answer() {
     call(&app, "drop_draft", json!({ "draft": 1 }));
     assert_eq!(settled(&app)["drafts"], json!([]));
 
-    let other = self::app(home.path());
+    let other = crate::app(home.path());
     let key = project["key"].clone();
     let open = other.call("open_project", json!({ "key": key }));
     assert_eq!(open, Err(Problem::InUse));
@@ -236,12 +158,6 @@ fn a_bad_file_and_a_busy_project_have_an_answer() {
     assert_eq!(deleted, Err(Problem::InUse));
     call(&app, "close_project", json!({}));
     call(&other, "open_project", json!({ "key": key }));
-}
-
-fn write(home: &Path, name: &str, text: &str) -> std::path::PathBuf {
-    let path = home.join(name);
-    std::fs::write(&path, text).unwrap();
-    path
 }
 
 /// Rows of orders with dates that prove their order when the day is after the 12th.
@@ -290,7 +206,7 @@ fn a_second_file_with_the_same_columns_goes_below_the_first() {
     let table = named(&project["tables"], "march");
     assert_eq!(project["tables"].as_array().unwrap().len(), 1);
     assert_eq!(table["count"]["read"], 50);
-    balances(table);
+    balances(&table["count"]);
     let column = call(&app, "column", input);
     assert_eq!(column["shown"]["values"], 50);
     assert_eq!(column["shown"]["evidence"]["rows"], 44);
@@ -355,7 +271,7 @@ fn a_file_in_another_reading_keeps_the_decisions_and_an_undo_brings_the_old_one(
     };
     assert_eq!(ids(table), ids(&before));
     assert_eq!(step_of(table, price, "setType")["took"], 0);
-    balances(table);
+    balances(&table["count"]);
 
     call(&app, "undo", json!({}));
     let project = settled(&app);

@@ -65,6 +65,7 @@ async fn choose_destination(app: AppHandle, place: PathBuf) -> Result<Option<Str
 }
 
 fn main() -> ExitCode {
+    ds_app::hide_messages();
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {

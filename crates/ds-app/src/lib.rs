@@ -17,6 +17,7 @@ mod table;
 mod view;
 mod worker;
 
+pub use ds_run::run::hide_messages;
 pub use problem::{DestinationProblem, FileProblem, Problem};
 
 use ds_engine::Resources;

@@ -1080,6 +1080,7 @@ dependencies = [
  "axum",
  "ds-engine",
  "ds-import",
+ "ds-lab",
  "ds-model",
  "ds-output",
  "ds-project",

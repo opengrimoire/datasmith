@@ -1,115 +1,26 @@
 //! Saving a project into its database, through the commands.
 
-#![allow(
-    clippy::unwrap_used,
-    reason = "a missing part of an answer is a failed test"
-)]
-
-use ds_app::{App, DestinationProblem, Folders, Problem};
+use crate::{
+    add_all, app, balances, call, change, files_with, named, number, page, saving, settled, start,
+    step_of, write,
+};
+use ds_app::{App, DestinationProblem, Problem};
 use serde_json::{Value, json};
-use sqlx::sqlite::SqliteConnectOptions;
-use sqlx::{AssertSqlSafe, ConnectOptions, Connection};
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
-
-/// More than any work of these tests needs, also on a slow computer.
-const PATIENCE: Duration = Duration::from_secs(120);
-
-fn app(home: &Path) -> App {
-    App::new(Folders {
-        data: home.join("data"),
-        cache: home.join("cache"),
-        documents: home.join("documents"),
-    })
-}
-
-fn call(app: &App, name: &str, input: Value) -> Value {
-    app.call(name, input)
-        .unwrap_or_else(|problem| panic!("{name}: {problem:?}"))
-}
-
-/// Waits until nothing more comes, and gives the project.
-fn settled(app: &App) -> Value {
-    let start = Instant::now();
-    while call(app, "status", json!({}))["busy"] == true {
-        assert!(start.elapsed() < PATIENCE, "the work does not end");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    call(app, "project", json!({}))
-}
-
-/// Waits until the keys are known and no run works.
-fn saving(app: &App) -> Value {
-    call(app, "saving", json!({}));
-    settled(app);
-    call(app, "saving", json!({}))
-}
+use std::path::PathBuf;
 
 /// A project with these files, where each table has the columns that it got from its file.
 fn project(app: &App, files: &[PathBuf]) -> Value {
     call(app, "create_project", json!({ "name": "Orders of 2026" }));
     call(app, "read_files", json!({ "paths": files }));
-    for draft in settled(app)["drafts"].as_array().unwrap() {
-        let view = call(app, "draft", json!({ "draft": draft["id"] }));
-        let input = json!({ "draft": draft["id"], "tables": view["proposed"] });
-        call(app, "add_draft", input);
-    }
-    let project = settled(app);
+    let project = add_all(app);
     assert_eq!(project["questions"], 0, "{project}");
     project
-}
-
-fn change(app: &App, change: &Value) -> Value {
-    let revision = call(app, "project", json!({}))["status"]["revision"].clone();
-    let input = json!({ "revision": revision, "change": change });
-    call(app, "change", input)
-}
-
-fn start(app: &App, accept: bool) -> Value {
-    let revision = call(app, "project", json!({}))["status"]["revision"].clone();
-    let input = json!({ "revision": revision, "accept": accept, "number": "Number" });
-    call(app, "save", input)
-}
-
-fn write(home: &Path, name: &str, text: &str) -> PathBuf {
-    let path = home.join(name);
-    std::fs::write(&path, text).unwrap();
-    path
 }
 
 fn orders(rows: u32) -> String {
     let row = |row: u32| format!("P-{row:04};Planted{row};{row},50\n");
     let rows: String = (1..=rows).map(row).collect();
     format!("Order;Customer;Price\n{rows}")
-}
-
-/// The answer to a question with one number.
-fn number(place: &Path, sql: &str) -> i64 {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .build()
-        .unwrap();
-    runtime.block_on(async {
-        let options = SqliteConnectOptions::new().filename(place).read_only(true);
-        let mut connection = options.connect().await.unwrap();
-        let sql = AssertSqlSafe(sql.to_owned());
-        let found = sqlx::query_scalar(sql).fetch_one(&mut connection).await;
-        connection.close().await.unwrap();
-        found.unwrap()
-    })
-}
-
-/// The files below a folder that have a text.
-fn files_with(folder: &Path, text: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    for entry in std::fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            found.extend(files_with(&path, text));
-        } else if String::from_utf8_lossy(&std::fs::read(&path).unwrap()).contains(text) {
-            found.push(path.file_name().unwrap().to_string_lossy().into_owned());
-        }
-    }
-    found
 }
 
 #[test]
@@ -359,4 +270,80 @@ fn a_repair_is_saved_and_its_texts_stay_in_the_private_file() {
     assert_eq!(files_with(&data, "Planted7"), ["private.json"]);
     assert_eq!(files_with(&data, "Repaired person"), ["private.json"]);
     assert_eq!(files_with(&data, "Planted8"), [""; 0]);
+}
+
+#[test]
+fn an_example_is_corrected_and_saved_and_is_the_same_the_next_day() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(home.path().join("documents")).unwrap();
+    let first = app(home.path());
+    call(
+        &first,
+        "example",
+        json!({ "name": "Shop", "language": "en" }),
+    );
+    let project = add_all(&first);
+    assert_eq!(project["questions"], 2);
+    let table = named(&project["tables"], "sales").clone();
+    let quantity = &named(&table["columns"], "Quantity")["id"];
+    let set_aside = table["count"]["setAside"].as_u64().unwrap();
+
+    // The run does not start with an open question.
+    saving(&first);
+    start(&first, false);
+    let asked = saving(&first);
+    assert_eq!(
+        asked["decision"],
+        json!({ "type": "questions", "count": 2 })
+    );
+    let place = PathBuf::from(asked["place"].as_str().unwrap());
+    assert!(!place.exists());
+
+    // One correction, and the other rows wait for a person.
+    let step = step_of(&table, quantity, "setType")["id"].clone();
+    let view = json!({ "type": "taken", "by": { "type": "step", "step": step } });
+    let project = settled(&first);
+    assert_eq!(page(&first, &project, &table, &view)["total"], 2);
+    let repair = json!({
+        "revision": project["status"]["revision"], "table": table["id"], "view": view,
+        "row": 0, "column": quantity, "to": "6",
+    });
+    call(&first, "repair", repair);
+    for table in settled(&first)["tables"].as_array().unwrap() {
+        for step in table["steps"].as_array().unwrap() {
+            if step["open"] == true {
+                let accept = json!({ "type": "accept", "table": table["id"], "step": step["id"] });
+                change(&first, &accept);
+            }
+        }
+    }
+    let project = settled(&first);
+    assert_eq!(project["questions"], 0);
+    let count = &named(&project["tables"], "sales")["count"];
+    balances(count);
+    assert!(count["setAside"].as_u64().unwrap() < set_aside);
+
+    saving(&first);
+    start(&first, false);
+    let saved = saving(&first);
+    assert_eq!(saved["runs"][0]["outcome"], "saved", "{saved}");
+    assert_eq!(
+        json!(number(&place, "SELECT count(*) FROM sales")),
+        count["saved"]
+    );
+    assert_eq!(number(&place, "SELECT count(*) FROM customers"), 24);
+
+    let before = settled(&first);
+    call(&first, "close_project", json!({}));
+    drop(first);
+    let second = app(home.path());
+    call(&second, "open_project", json!({ "key": before["key"] }));
+    let after = settled(&second);
+    for part in ["sources", "tables", "questions"] {
+        assert_eq!(after[part], before[part], "{part}");
+    }
+    let view = saving(&second);
+    for part in ["place", "tables", "runs"] {
+        assert_eq!(view[part], saved[part], "{part}");
+    }
 }

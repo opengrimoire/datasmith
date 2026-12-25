@@ -4,7 +4,7 @@ use crate::RunError;
 use ds_engine::{Stopper, Work};
 use ds_import::Watch;
 use ds_import::watch::Progress;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{self, AssertUnwindSafe, Location, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Where the work is. It only goes forward, and an end never changes.
@@ -112,4 +112,17 @@ impl Run {
         });
         result
     }
+}
+
+fn mistake(place: Option<&Location<'_>>) -> String {
+    place.map_or_else(
+        || "The program made a mistake".to_owned(),
+        |place| format!("The program made a mistake at {place}"),
+    )
+}
+
+/// Makes a mistake of the program say its place and never its message, because the message can have a value of a
+/// person. Each program calls it one time, at its start.
+pub fn hide_messages() {
+    panic::set_hook(Box::new(|about| eprintln!("{}", mistake(about.location()))));
 }

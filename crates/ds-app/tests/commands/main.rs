@@ -1,0 +1,146 @@
+//! The commands of the app, as the interface calls them.
+
+#![allow(
+    clippy::unwrap_used,
+    reason = "a missing part of an answer is a failed test"
+)]
+
+mod cases;
+mod path;
+mod saving;
+
+use ds_app::{App, Folders};
+use serde_json::{Value, json};
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::{AssertSqlSafe, ConnectOptions, Connection};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// More than any work of these tests needs, also on a slow computer.
+const PATIENCE: Duration = Duration::from_secs(120);
+
+fn app(home: &Path) -> App {
+    App::new(Folders {
+        data: home.join("data"),
+        cache: home.join("cache"),
+        documents: home.join("documents"),
+    })
+}
+
+fn call(app: &App, name: &str, input: Value) -> Value {
+    app.call(name, input)
+        .unwrap_or_else(|problem| panic!("{name}: {problem:?}"))
+}
+
+/// Waits until nothing more comes, and gives the project.
+fn settled(app: &App) -> Value {
+    let start = Instant::now();
+    while call(app, "status", json!({}))["busy"] == true {
+        assert!(start.elapsed() < PATIENCE, "the work does not end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    call(app, "project", json!({}))
+}
+
+/// Waits until the keys are known and no run works.
+fn saving(app: &App) -> Value {
+    call(app, "saving", json!({}));
+    settled(app);
+    call(app, "saving", json!({}))
+}
+
+/// Makes a decision about the present project, and does not wait for its rows.
+fn change(app: &App, change: &Value) -> Value {
+    let revision = call(app, "project", json!({}))["status"]["revision"].clone();
+    let input = json!({ "revision": revision, "change": change });
+    call(app, "change", input)
+}
+
+/// Starts to save. The next call of `saving` waits for the end.
+fn start(app: &App, accept: bool) -> Value {
+    let revision = call(app, "project", json!({}))["status"]["revision"].clone();
+    let input = json!({ "revision": revision, "accept": accept, "number": "Number" });
+    call(app, "save", input)
+}
+
+/// Puts the proposed tables of all files into the project.
+fn add_all(app: &App) -> Value {
+    let project = settled(app);
+    for draft in project["drafts"].as_array().unwrap() {
+        let view = call(app, "draft", json!({ "draft": draft["id"] }));
+        assert_eq!(view["problem"], Value::Null);
+        let input = json!({ "draft": draft["id"], "tables": view["proposed"] });
+        call(app, "add_draft", input);
+    }
+    settled(app)
+}
+
+/// Each row that was read has one place.
+fn balances(count: &Value) {
+    let part = |name: &str| count[name].as_u64().unwrap();
+    let parts = part("saved") + part("joined") + part("setAside") + part("removed");
+    assert_eq!(part("read"), parts, "{count}");
+}
+
+fn named<'a>(items: &'a Value, name: &str) -> &'a Value {
+    let mut items = items.as_array().unwrap().iter();
+    items.find(|item| item["name"] == name).unwrap()
+}
+
+fn step_of<'a>(table: &'a Value, column: &Value, kind: &str) -> &'a Value {
+    let mut steps = table["steps"].as_array().unwrap().iter();
+    let is_it = |step: &&Value| step["action"]["type"] == kind && step["columns"][0] == *column;
+    steps.find(is_it).unwrap()
+}
+
+fn write(home: &Path, name: &str, text: &str) -> PathBuf {
+    let path = home.join(name);
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+/// The answer to a question with one number.
+fn number(place: &Path, sql: &str) -> i64 {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let options = SqliteConnectOptions::new().filename(place).read_only(true);
+        let mut connection = options.connect().await.unwrap();
+        let sql = AssertSqlSafe(sql.to_owned());
+        let found = sqlx::query_scalar(sql).fetch_one(&mut connection).await;
+        connection.close().await.unwrap();
+        found.unwrap()
+    })
+}
+
+/// The files below a folder that have a text.
+fn files_with(folder: &Path, text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files_with(&path, text));
+        } else if String::from_utf8_lossy(&std::fs::read(&path).unwrap()).contains(text) {
+            found.push(path.file_name().unwrap().to_string_lossy().into_owned());
+        }
+    }
+    found
+}
+
+/// The first rows of a view, all columns.
+fn page(app: &App, project: &Value, table: &Value, view: &Value) -> Value {
+    let input = json!({
+        "revision": project["status"]["revision"], "table": table["id"], "view": view,
+        "row": 0, "rows": 200, "column": 0, "columns": 20,
+    });
+    let start = Instant::now();
+    loop {
+        let page = call(app, "table_page", input.clone());
+        if page["settled"] == true {
+            return page;
+        }
+        assert!(start.elapsed() < PATIENCE, "the rows do not come");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
