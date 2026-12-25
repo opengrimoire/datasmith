@@ -1171,6 +1171,9 @@ pub fn is_missing(text: &str) -> bool {
 fn is_average(row: &Row) -> bool {
     let first = row.cells.iter().find(|cell| !cell.is_blank());
     first.is_some_and(|cell| {
+        if starts_otherwise(&cell.text, b"amp") {
+            return false;
+        }
         let text = plain(&cell.text);
         [
             "average",
@@ -1201,7 +1204,7 @@ fn name_like_total(row: &Row) -> Option<String> {
 
 /// The label of a total. `Some(true)` when the words cannot be a value of the data.
 fn label(text: &str) -> Option<bool> {
-    if text.len() > 60 {
+    if text.len() > 60 || starts_otherwise(text, b"gst") {
         return None;
     }
     let text = plain(text);
@@ -1237,8 +1240,30 @@ fn amounts(text: &str) -> (Option<f64>, Option<f64>) {
     {
         return (None, None);
     }
-    let read = |mark| number::convert(text, mark).and_then(|number| number.parse().ok());
+    if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) {
+        let value = text.parse().ok();
+        return (value, value);
+    }
+    let Some(written) = number::written(text) else {
+        return (None, None);
+    };
+    let read = |mark| {
+        let value: f64 = written.digits(mark)?.parse().ok()?;
+        let value = if written.percent {
+            value / 100.0
+        } else {
+            value
+        };
+        Some(if written.negative { -value } else { value })
+    };
     (read(number::Mark::Point), read(number::Mark::Comma))
+}
+
+/// True when the first letter alone shows that the words of a text do not start with one of these small letters.
+fn starts_otherwise(text: &str, letters: &[u8]) -> bool {
+    text.bytes().next().is_some_and(|byte| {
+        byte.is_ascii_alphanumeric() && !letters.contains(&byte.to_ascii_lowercase())
+    })
 }
 
 /// Gives a number to columns without a name, and makes every name different.

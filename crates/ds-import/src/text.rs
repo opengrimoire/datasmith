@@ -8,7 +8,7 @@ use encoding_rs::{
     CoderResult, Decoder, DecoderResult, Encoding as Table, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252,
 };
 use std::collections::VecDeque;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::ops::ControlFlow;
 
 /// The table of the letters of an encoding.
@@ -102,14 +102,16 @@ fn read_some(input: &mut impl Read, buffer: &mut [u8]) -> Result<usize, ReadErro
     Ok(filled)
 }
 
-/// Finds the encoding, and says if it is sure. It reads the whole file, because one letter at the end can decide.
-pub fn find_encoding(mut input: impl Read) -> Result<(Encoding, bool), ReadError> {
+/// Finds the encoding, and says if it is sure. It reads the whole file, because one letter at the end can decide. A file
+/// that is not UTF-8 is read again, because the search for an old encoding is slow.
+pub fn find_encoding<R: Read>(
+    mut open: impl FnMut() -> Result<R, ReadError>,
+) -> Result<(Encoding, bool), ReadError> {
+    let mut input = open()?;
     let mut bytes = vec![0; PIECE];
     let mut checker = UTF_8.new_decoder_without_bom_handling();
-    let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
     let mut scratch = String::with_capacity(PIECE + 16);
     let (mut good, mut wrong) = (0_usize, 0_usize);
-    let mut dos = DosSigns::default();
     let mut first = true;
     loop {
         let read = read_some(&mut input, &mut bytes)?;
@@ -135,8 +137,6 @@ pub fn find_encoding(mut input: impl Read) -> Result<(Encoding, bool), ReadError
                 break;
             }
         }
-        detector.feed(piece, last);
-        dos.feed(piece);
         if last {
             break;
         }
@@ -145,6 +145,36 @@ pub fn find_encoding(mut input: impl Read) -> Result<(Encoding, bool), ReadError
     if wrong == 0 || good > wrong * 20 {
         return Ok((Encoding::Utf8, wrong == 0));
     }
+    old_encoding(open()?)
+}
+
+/// The most text with special letters that the search for an old encoding looks at.
+const OLD_LETTERS: usize = 8 * 1024 * 1024;
+
+/// Finds the encoding of a file that is older than UTF-8. Only the lines with special letters say something.
+fn old_encoding(input: impl Read) -> Result<(Encoding, bool), ReadError> {
+    let mut input = BufReader::with_capacity(PIECE, input);
+    let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
+    let mut dos = DosSigns::default();
+    let mut seen = 0;
+    let mut line = Vec::new();
+    while seen < OLD_LETTERS {
+        line.clear();
+        // A file without ends of line is one line, so its parts are looked at one by one.
+        let read = (&mut input)
+            .take(PIECE as u64)
+            .read_until(b'\n', &mut line)
+            .map_err(|error| ReadError::from(&error))?;
+        if read == 0 {
+            break;
+        }
+        if !line.is_ascii() {
+            detector.feed(&line, false);
+            dos.feed(&line);
+            seen += read;
+        }
+    }
+    detector.feed(b"", true);
     if dos.is_likely() {
         return Ok((Encoding::Dos850, true));
     }
@@ -648,7 +678,7 @@ mod tests {
 
     #[test]
     fn encodings_are_found() {
-        let guess = |bytes: &[u8]| find_encoding(bytes).unwrap();
+        let guess = |bytes: &[u8]| find_encoding(|| Ok(bytes)).unwrap();
         let find = |bytes: &[u8]| guess(bytes).0;
         let greek = b"\xcc\xe1\xf1\xdf\xe1 \xd0\xe1\xf0\xe1\xe4\xef\xf0\xef\xfd\xeb\xef\xf5, \xc1\xe8\xde\xed\xe1, \xc5\xeb\xeb\xdc\xe4\xe1";
         assert!(!guess(greek).1 && guess(b"A\xf1o,Pe\xf1\xf3n,Garc\xeda").1);
@@ -658,7 +688,16 @@ mod tests {
         assert_eq!(find(b"A\xa4o,Pe\xa4\xa2n,Garc\xa1a"), Encoding::Dos850);
         assert_eq!(find(b"\xff\xfea\0b\0"), Encoding::Utf16Le);
         assert_eq!(find(b"\0a\0b\0,\0c"), Encoding::Utf16Be);
-        assert!(find_encoding(&b"PK\0\0\0\x01\x02abcd\0"[..]).is_err());
+        assert!(find_encoding(|| Ok(&b"PK\0\0\0\x01\x02abcd\0"[..])).is_err());
+    }
+
+    #[test]
+    fn a_letter_at_the_end_of_a_long_file_decides() {
+        let mut bytes = b"1,plain text\n".repeat(60_000);
+        assert_eq!(find_encoding(|| Ok(&bytes[..])).unwrap().0, Encoding::Utf8);
+        bytes.extend(b"2,Pe\xf1\xf3n, A\xf1o, Garc\xeda\n");
+        let found = find_encoding(|| Ok(&bytes[..])).unwrap();
+        assert_eq!(found, (Encoding::Windows1252, true));
     }
 
     #[test]

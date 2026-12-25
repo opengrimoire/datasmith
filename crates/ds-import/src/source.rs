@@ -250,7 +250,7 @@ fn guess_format(path: &Path, watch: &Arc<Watch>) -> Result<(TextFormat, bool), R
             .map(|file| BufReader::new(Watched::new(file, Arc::clone(watch))))
             .map_err(|error| ReadError::from(&error))
     };
-    let (encoding, sure) = text::find_encoding(open()?)?;
+    let (encoding, sure) = text::find_encoding(open)?;
     let (sample, complete) = text::sample(open()?, encoding, SAMPLE_BYTES)?;
     if sample.trim().is_empty() {
         return Err(ReadError::NoTable);

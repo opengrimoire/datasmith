@@ -32,11 +32,19 @@ pub fn is_blank(text: &str) -> bool {
 /// Small letters without accents, with one space between words: `"  Teléfono  MÓVIL "` gives `telefono movil`.
 #[must_use]
 pub fn plain(text: &str) -> String {
-    let mut result = String::with_capacity(text.len());
-    let letters = text
-        .nfkd()
-        .filter(|&letter| !is_combining_mark(letter))
-        .flat_map(char::to_lowercase);
+    // Most values have no accents, and there are millions of them.
+    if text.is_ascii() {
+        return with_single_spaces(text.chars().map(|letter| letter.to_ascii_lowercase()));
+    }
+    with_single_spaces(
+        text.nfkd()
+            .filter(|&letter| !is_combining_mark(letter))
+            .flat_map(char::to_lowercase),
+    )
+}
+
+fn with_single_spaces(letters: impl Iterator<Item = char>) -> String {
+    let mut result = String::with_capacity(letters.size_hint().0);
     for letter in letters {
         if !letter.is_whitespace() {
             result.push(letter);
@@ -86,6 +94,7 @@ mod tests {
     fn plain_text_has_no_case_accents_or_extra_spaces() {
         assert_eq!(plain("  Teléfono\u{a0} MÓVIL "), "telefono movil");
         assert_eq!(plain("AÑO"), "ano");
+        assert_eq!(plain("  Total \t\r\n GENERAL "), "total general");
     }
 
     #[test]

@@ -64,6 +64,21 @@ const fn is_gap(letter: char) -> bool {
 /// Takes the sign and the currency away. `None` when the rest is not made of digits and marks.
 #[must_use]
 pub fn written(text: &str) -> Option<Written<'_>> {
+    if !text.bytes().any(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    // Most numbers only have digits and marks, so there is nothing to take away.
+    if text
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b','))
+    {
+        return Some(Written {
+            negative: false,
+            currency: None,
+            percent: false,
+            body: text,
+        });
+    }
     let mut rest = text.trim_matches(is_gap);
     let mut negative = false;
     if let Some(inner) = rest
@@ -115,15 +130,24 @@ pub fn written(text: &str) -> Option<Written<'_>> {
 }
 
 fn currency_of(text: &str) -> Option<(&str, &str)> {
-    for symbol in SYMBOLS {
-        if let Some(rest) = text.strip_prefix(symbol) {
-            return Some((text.get(..symbol.len_utf8())?, rest));
-        }
-        if let Some(rest) = text.strip_suffix(symbol) {
-            return Some((text.get(rest.len()..)?, rest));
+    let (first, last) = (*text.as_bytes().first()?, *text.as_bytes().last()?);
+    // This runs for every value of a file, so the letters at the ends decide first what is worth a search.
+    let can_be_symbol = |byte: u8| byte == b'$' || !byte.is_ascii();
+    if can_be_symbol(first) || can_be_symbol(last) {
+        for symbol in SYMBOLS {
+            if let Some(rest) = text.strip_prefix(symbol) {
+                return Some((text.get(..symbol.len_utf8())?, rest));
+            }
+            if let Some(rest) = text.strip_suffix(symbol) {
+                return Some((text.get(rest.len()..)?, rest));
+            }
         }
     }
     CURRENCIES.iter().find_map(|code| {
+        let code_ends = (code.as_bytes().first()?, code.as_bytes().last()?);
+        if !first.eq_ignore_ascii_case(code_ends.0) && !last.eq_ignore_ascii_case(code_ends.1) {
+            return None;
+        }
         let start = text
             .get(..code.len())
             .filter(|start| start.eq_ignore_ascii_case(code));
@@ -299,6 +323,9 @@ mod tests {
             ("12.00-", "-12"),
             ("US$ 1'234.5", "1234.5"),
             ("1 234 MXN", "1234"),
+            ("usd 7", "7"),
+            ("$ 5 m.n.", "5"),
+            ("5€", "5"),
             ("€0.10", "0.1"),
             (".5", "0.5"),
             ("-0.00", "0"),

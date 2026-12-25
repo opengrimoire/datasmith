@@ -317,6 +317,9 @@ pub const fn is_day(year: u32, month: u32, day: u32) -> bool {
 /// Reads a time of the day: `8:30`, `08:30:15.250`, `8:30 PM` and `8:30 p. m.`.
 #[must_use]
 pub fn time(text: &str) -> Option<Time> {
+    if !text.contains(':') {
+        return None;
+    }
     let text = text.trim();
     let end = text
         .find(|letter: char| letter.is_ascii_alphabetic())

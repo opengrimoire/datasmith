@@ -65,13 +65,29 @@ impl Work {
         })
     }
 
+    /// Another connection for a thread that does a part of the same job. A stop of the job reaches it at the next
+    /// [`Work::check`].
+    ///
+    /// # Errors
+    ///
+    /// When the engine cannot give one.
+    pub fn helper(&self) -> Result<Self, EngineError> {
+        Ok(Self {
+            connection: self.connection.try_clone()?,
+            threads: self.threads,
+            signal: Arc::clone(&self.signal),
+        })
+    }
+
     /// The connection, for the modules of this crate and for pages.
     #[must_use]
     pub const fn connection(&self) -> &Connection {
         &self.connection
     }
 
-    pub(crate) const fn threads(&self) -> usize {
+    /// The threads that a job can use.
+    #[must_use]
+    pub const fn threads(&self) -> usize {
         self.threads
     }
 

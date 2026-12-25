@@ -20,6 +20,8 @@ use ds_recipe::recipe::{
 };
 use serde::{Deserialize, Serialize};
 use std::mem::discriminant;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 /// Keeps a value in the private part and gives its id.
 pub type Keep<'a> = dyn FnMut(Value) -> Result<ValueId, RunError> + 'a;
@@ -80,19 +82,7 @@ pub fn study(
     if let Some(known) = read_note(work, &note)? {
         return Ok(known);
     }
-    let mut profiles = Vec::with_capacity(loaded.columns.len());
-    for index in 0..loaded.columns.len() {
-        let column = SourceColumn {
-            table: &loaded.source,
-            shape: loaded.shape(),
-            index,
-        };
-        let mut profile = ColumnProfile::of_table(loaded.columns.len());
-        different(work, column, choices, |text, stored, rows| {
-            profile.add_many(text, stored, rows);
-        })?;
-        profiles.push(profile);
-    }
+    let profiles = profiles(work, loaded, choices)?;
     let named: Vec<(&str, &ColumnProfile)> = loaded
         .columns
         .iter()
@@ -110,6 +100,54 @@ pub fn study(
         .collect();
     write_note(work, &note, &studied)?;
     Ok(studied)
+}
+
+/// Counts the values of each column. The columns do not depend on each other, so the threads share them.
+fn profiles(
+    work: &Work,
+    loaded: &Loaded,
+    choices: RowChoices,
+) -> Result<Vec<ColumnProfile>, RunError> {
+    let columns = loaded.columns.len();
+    let next = AtomicUsize::new(0);
+    let some = |work: &Work| -> Result<Vec<(usize, ColumnProfile)>, RunError> {
+        let mut done = Vec::new();
+        loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            if index >= columns {
+                return Ok(done);
+            }
+            work.check()?;
+            let column = SourceColumn {
+                table: &loaded.source,
+                shape: loaded.shape(),
+                index,
+            };
+            let mut profile = ColumnProfile::of_table(columns);
+            different(work, column, choices, |text, stored, rows| {
+                profile.add_many(text, stored, rows);
+            })?;
+            done.push((index, profile));
+        }
+    };
+    let helpers = (1..work.threads().min(columns))
+        .map(|_| work.helper())
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut all = thread::scope(|scope| {
+        let some = &some;
+        let threads: Vec<_> = helpers
+            .into_iter()
+            .map(|helper| scope.spawn(move || some(&helper)))
+            .collect();
+        // After an error, the other threads do not start another column.
+        let mut all = some(work).inspect_err(|_| next.store(columns, Ordering::Relaxed))?;
+        for thread in threads {
+            all.extend(thread.join().map_err(|_| RunError::Unknown)??);
+        }
+        Ok::<_, RunError>(all)
+    })?;
+    all.sort_by_key(|&(index, _)| index);
+    Ok(all.into_iter().map(|(_, profile)| profile).collect())
 }
 
 /// A table of a file that is not in the recipe yet.
