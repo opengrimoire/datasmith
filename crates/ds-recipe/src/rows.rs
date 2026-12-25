@@ -90,6 +90,7 @@ mod tests {
     #[test]
     fn a_row_with_two_doubts_stays_only_when_both_decisions_keep_it() {
         let area = |hidden_rows, single_cells| Area {
+            open: Vec::new(),
             id: AreaId(1),
             sheet: None,
             header_rows: 1,

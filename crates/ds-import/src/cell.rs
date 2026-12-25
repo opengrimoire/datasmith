@@ -2,14 +2,22 @@
 
 pub use ds_recipe::reading::Stored;
 pub use ds_recipe::words::{is_hidden, is_space};
+use std::fmt::{self, Debug, Formatter};
 
 /// One cell.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Cell {
     /// The text. It is empty when the cell has no value.
     pub text: String,
     /// What the file knew about it.
     pub stored: Stored,
+}
+
+/// It says the kind and the length, and never the text.
+impl Debug for Cell {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        write!(formatter, "Cell({:?}, {})", self.stored, self.text.len())
+    }
 }
 
 impl Cell {

@@ -3,7 +3,7 @@
 //! A value that a step compares or writes is a [`ValueId`]. Its content is in [`crate::private::Private`].
 
 use crate::ids::{AreaId, ColumnId, ProjectId, RelationId, SourceId, StepId, TableId, ValueId};
-use crate::reading::date::DateFormat;
+use crate::reading::date::{DateFormat, ShortYears};
 use crate::reading::number::Mark;
 use crate::reading::text::TextFormat;
 use serde::{Deserialize, Serialize};
@@ -88,6 +88,25 @@ pub struct Area {
     /// What to do with rows inside the table that only have one value.
     #[serde(default)]
     pub single_cells: RowChoice,
+    /// What the app guessed about this table and nobody confirmed. A run needs an answer first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open: Vec<AreaDoubt>,
+}
+
+/// A guess about a table of a file that can be wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AreaDoubt {
+    /// The alphabet of a text file. A wrong one changes letters.
+    Letters,
+    /// Which rows are the header.
+    Header,
+    /// What hidden rows are.
+    HiddenRows,
+    /// What rows are that have the label of a total, but whose numbers are not the sum of the others.
+    DoubtfulTotals,
+    /// What rows inside the table are that only have one value.
+    SingleCells,
 }
 
 /// What happens with rows that need a decision.
@@ -253,6 +272,9 @@ pub struct Step {
     /// True when the person turned it off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off: bool,
+    /// True while the app is not sure of its guess and nobody answered. A run needs an answer first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
     /// What it does.
     pub action: Action,
 }
@@ -404,11 +426,17 @@ pub enum TypeChoice {
     Date {
         /// The formats that the person accepted.
         formats: Vec<DateFormat>,
+        /// The years that two digits can mean. Without them, a year needs four digits.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        short_years: Option<ShortYears>,
     },
     /// A day with a time.
     DateTime {
         /// The formats of the day.
         formats: Vec<DateFormat>,
+        /// The years that two digits can mean. Without them, a year needs four digits.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        short_years: Option<ShortYears>,
     },
     /// A time of the day.
     Time {},
@@ -487,6 +515,15 @@ pub enum Condition {
     },
 }
 
+/// Something that a person must answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Question {
+    /// About a table of a file.
+    Area(AreaId, AreaDoubt),
+    /// About the guess that a step has.
+    Step(TableId, StepId),
+}
+
 impl Recipe {
     /// A project without files.
     #[must_use]
@@ -502,10 +539,49 @@ impl Recipe {
         }
     }
 
+    /// Everything that a person must answer before a run, in the order of the files and tables.
+    pub fn questions(&self) -> impl Iterator<Item = Question> {
+        let areas = self.sources.iter().flat_map(|source| &source.areas);
+        let areas = areas.flat_map(|area| {
+            area.open
+                .iter()
+                .map(|doubt| Question::Area(area.id, *doubt))
+        });
+        let steps = self.tables.iter().flat_map(|table| {
+            let open = table.steps.iter().filter(|step| step.open && !step.off);
+            open.map(|step| Question::Step(table.id, step.id))
+        });
+        areas.chain(steps)
+    }
+
     /// A number that no part of this recipe has, and that no removed part had.
     pub const fn take_id(&mut self) -> u32 {
         let id = self.next_id;
         self.next_id = id.saturating_add(1);
         id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AreaDoubt, Question};
+    use crate::check::tests::orders;
+
+    #[test]
+    fn a_step_that_is_off_asks_nothing() {
+        let mut recipe = orders();
+        assert_eq!(recipe.questions().count(), 0);
+        recipe.sources[0].areas[0].open.push(AreaDoubt::HiddenRows);
+        for step in &mut recipe.tables[1].steps {
+            step.open = true;
+        }
+        let area = recipe.sources[0].areas[0].id;
+        let table = recipe.tables[1].id;
+        let last = recipe.tables[1].steps.len() - 1;
+        recipe.tables[1].steps[last].off = true;
+        let mut expected = vec![Question::Area(area, AreaDoubt::HiddenRows)];
+        let open = &recipe.tables[1].steps[..last];
+        expected.extend(open.iter().map(|step| Question::Step(table, step.id)));
+        assert_eq!(recipe.questions().collect::<Vec<_>>(), expected);
     }
 }

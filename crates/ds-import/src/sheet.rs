@@ -306,8 +306,12 @@ fn excel_cell(value: &DataRef<'_>, code_digits: usize) -> Cell {
     }
 }
 
-/// A number as a person expects it. Excel only knows 15 digits, and the rest is noise of the binary format.
+/// A number as a person expects it. In a number with decimals, the digits after the first 15 are noise of the binary
+/// format. In a whole number they are part of an identifier.
 pub fn number_text(number: f64) -> String {
+    if number.fract() == 0.0 && number != 0.0 {
+        return format!("{number}");
+    }
     let rounded = format!("{number:.14e}").parse().unwrap_or(number);
     let text = format!("{rounded}");
     if text == "-0" { "0".to_owned() } else { text }
@@ -375,14 +379,20 @@ pub fn iso_cell(text: &str) -> Cell {
     }
 }
 
-/// Turns `PT08H30M00S` into `08:30:00`.
+/// Turns `PT08H30M00S` into `08:30:00`. Parts of a second stay.
 pub fn clock(text: &str) -> Option<String> {
     let (hours, rest) = text.strip_prefix("PT")?.split_once('H')?;
     let (minutes, rest) = rest.split_once('M')?;
-    let seconds = rest.strip_suffix('S')?.split(['.', ',']).next()?;
+    let seconds = rest.strip_suffix('S')?;
+    let (seconds, parts) = seconds.split_once(['.', ',']).unwrap_or((seconds, ""));
+    let parts = parts.trim_end_matches('0');
+    if !parts.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let dot = if parts.is_empty() { "" } else { "." };
     let part = |digits: &str| digits.parse::<u32>().ok();
     Some(format!(
-        "{:02}:{:02}:{:02}",
+        "{:02}:{:02}:{:02}{dot}{parts}",
         part(hours)?,
         part(minutes)?,
         part(seconds)?
@@ -402,7 +412,9 @@ fn hidden_rows(path: &Path, sheet: &str) -> Result<BTreeSet<u64>, ReadError> {
     while let Some(piece) = xml.piece()? {
         match piece {
             Piece::Open(tag, _) if local(tag.name) == "row" => {
-                number = tag.number("r").map_or(number + 1, |row| row as u64);
+                number = tag
+                    .number("r")
+                    .map_or(u64::saturating_add(number, 1), |row| row as u64);
                 if matches!(tag.attribute("hidden").as_deref(), Some("1" | "true")) {
                     hidden.insert(number);
                 }
@@ -427,7 +439,7 @@ fn sheet_part<R: Read + Seek>(
     let mut id = None;
     each_tag(archive, "xl/workbook.xml", |tag| {
         if local(tag.name) == "sheet" && tag.attribute("name").as_deref() == Some(sheet) {
-            id = tag.attribute("r:id").or_else(|| tag.attribute("d3p1:id"));
+            id = tag.prefixed("id");
         }
     })?;
     let mut targets = BTreeMap::new();
@@ -508,6 +520,7 @@ mod tests {
         assert_eq!(number_text(0.1 + 0.2), "0.3");
         assert_eq!(number_text(-0.0), "0");
         assert_eq!(number_text(123_456_789_012_345.0), "123456789012345");
+        assert_eq!(number_text(1_234_567_890_123_456.0), "1234567890123456");
     }
 
     #[test]
@@ -523,6 +536,8 @@ mod tests {
     #[test]
     fn times_and_dates_have_one_form() {
         assert_eq!(clock("PT08H05M00S").as_deref(), Some("08:05:00"));
+        assert_eq!(clock("PT08H05M00.2500S").as_deref(), Some("08:05:00.25"));
+        assert_eq!(clock("PT08H05M00.000S").as_deref(), Some("08:05:00"));
         assert_eq!(iso_cell("2026-03-01T00:00:00").text, "2026-03-01");
         assert_eq!(iso_cell("2026-03-01T08:30").text, "2026-03-01T08:30:00");
         assert_eq!(duration_cell(1.5).text, "36:00:00");

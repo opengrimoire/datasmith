@@ -11,7 +11,7 @@ use ds_recipe::private::Private;
 use ds_recipe::recipe::Recipe;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -21,6 +21,8 @@ pub const ENDING: &str = ".datasmith.json";
 const CARD: &str = "project.json";
 const PRIVATE: &str = "private.json";
 const RECIPE: &str = "recipe.datasmith.json";
+/// An empty file. The program that has the project open holds a lock of the system on it.
+const LOCK: &str = "open";
 /// Bytes of a private part. It can have long lists of replacements.
 const LARGEST_PRIVATE: usize = 64 * 1024 * 1024;
 const LARGEST_CARD: usize = 64 * 1024;
@@ -134,21 +136,33 @@ impl Store {
     ///
     /// When the data folder cannot be read.
     pub fn list(&self) -> Result<Vec<(Key, Card)>, ProjectError> {
-        let entries = match fs::read_dir(self.data.join("projects")) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(_) => return Err(ProjectError::Storage),
-        };
-        let mut found: Vec<(Key, Card)> = entries
-            .filter_map(|entry| {
-                let name = entry.ok()?.file_name().into_string().ok()?;
-                let key = Key::try_from(name).ok()?;
+        let mut found: Vec<(Key, Card)> = keys(&self.data.join("projects"))?
+            .into_iter()
+            .filter_map(|key| {
                 let card = self.card(&key).ok()?;
                 Some((key, card))
             })
             .collect();
         found.sort_by_key(|(_, card)| std::cmp::Reverse(card.opened));
         Ok(found)
+    }
+
+    /// Takes the project for this place, until the file is dropped.
+    fn lock(&self, key: &Key) -> Result<File, ProjectError> {
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.folder(key).join(LOCK))
+            .map_err(missing)?;
+        match file.try_lock() {
+            Err(TryLockError::WouldBlock) => Err(ProjectError::InUse),
+            // A folder on a system without locks still works, without this protection.
+            Err(TryLockError::Error(error)) if error.kind() != io::ErrorKind::Unsupported => {
+                Err(ProjectError::Storage)
+            }
+            _ => Ok(file),
+        }
     }
 
     fn card(&self, key: &Key) -> Result<Card, ProjectError> {
@@ -209,6 +223,7 @@ impl Store {
     ) -> Result<Project, ProjectError> {
         let checked = ds_recipe::check::check(&recipe).map_err(ProjectError::Faults)?;
         let key = self.new_folder()?;
+        let lock = self.lock(&key)?;
         let card = Card {
             project: recipe.id,
             name: recipe.name.clone(),
@@ -224,16 +239,40 @@ impl Store {
         }
         // The card comes last, so a folder with a card is complete.
         self.save_card(&key, &card)?;
-        Project::start(self.clone(), key, card, path, recipe, checked, private)
+        Project::start(
+            lock,
+            self.clone(),
+            key,
+            card,
+            path,
+            (recipe, checked),
+            private,
+        )
     }
 
     /// Opens a project of the list.
     ///
     /// # Errors
     ///
-    /// When it is not there anymore, or its files are damaged.
+    /// When it is not there anymore, or its files are damaged, or it is open in another place.
     pub fn open(&self, key: &Key, now: Timestamp) -> Result<Project, ProjectError> {
+        self.open_at(key, None, now)
+    }
+
+    /// Opens a project, and first gives its recipe a new place.
+    fn open_at(
+        &self,
+        key: &Key,
+        moved: Option<PathBuf>,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        // The card says if there is a project at all.
+        self.card(key)?;
+        let lock = self.lock(key)?;
         let mut card = self.card(key)?;
+        if moved.is_some() {
+            card.recipe = moved;
+        }
         let path = self.recipe_place(key, &card);
         let content = files::read(&path, ds_recipe::check::limits::FILE).map_err(missing)?;
         let (recipe, checked) = file::read(&content)?;
@@ -243,12 +282,12 @@ impl Store {
         card.name.clone_from(&recipe.name);
         self.save_card(key, &card)?;
         Project::start(
+            lock,
             self.clone(),
             key.clone(),
             card,
             path,
-            recipe,
-            checked,
+            (recipe, checked),
             private,
         )
     }
@@ -278,12 +317,7 @@ impl Store {
         let mut private = Private::default();
         if let Some((key, card)) = same.next() {
             if card.recipe.as_ref().is_some_and(|old| !old.exists()) {
-                let card = Card {
-                    recipe: Some(path),
-                    ..card.clone()
-                };
-                self.save_card(key, &card)?;
-                return self.open(key, now);
+                return self.open_at(key, Some(path), now);
             }
             private = self.private(key)?;
             private.keep_only(&ds_recipe::check::used_values(&recipe));
@@ -313,8 +347,10 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// When the project is not there, or the disk cannot be written.
+    /// When the project is not there, or is open, or the disk cannot be written.
     pub fn delete(&self, key: &Key, now: Timestamp) -> Result<(), ProjectError> {
+        self.card(key)?;
+        let _lock = self.lock(key)?;
         let mut card = self.card(key)?;
         card.deleted = Some(now);
         self.save_card(key, &card)?;
@@ -332,32 +368,45 @@ impl Store {
         self.save_card(key, &card)
     }
 
-    /// Removes the projects that were deleted a long time ago, and working data without a project.
+    /// Removes the projects that were deleted a long time ago, the ones that a crash left without a card, and working
+    /// data without a project.
     ///
     /// # Errors
     ///
     /// When a folder cannot be read or removed.
     pub fn tidy(&self, now: Timestamp) -> Result<(), ProjectError> {
-        for (key, card) in self.list()? {
-            if card
-                .deleted
-                .is_some_and(|then| now.duration_since(then) > KEPT)
-            {
+        for key in keys(&self.data.join("projects"))? {
+            let old = match self.card(&key) {
+                Ok(card) => card
+                    .deleted
+                    .is_some_and(|then| now.duration_since(then) > KEPT),
+                Err(ProjectError::NotFound) => true,
+                // Its values can still be worth something to the person.
+                Err(_) => false,
+            };
+            // Another place can be creating it now. The lock is released first, because Windows does not remove an
+            // open file.
+            if old && self.lock(&key).map(drop).is_ok() {
                 remove(&self.folder(&key))?;
             }
         }
-        let Ok(entries) = fs::read_dir(self.cache.join("projects")) else {
-            return Ok(());
-        };
-        for entry in entries.flatten() {
-            let key = entry.file_name().into_string().ok().map(Key::try_from);
-            if let Some(Ok(key)) = key
-                && !self.folder(&key).exists()
-            {
+        for key in keys(&self.cache.join("projects"))? {
+            if !self.folder(&key).exists() {
                 remove(&self.working(&key))?;
             }
         }
         Ok(())
+    }
+}
+
+/// The projects that have a folder in a folder of the app.
+fn keys(folder: &Path) -> Result<Vec<Key>, ProjectError> {
+    match fs::read_dir(folder) {
+        Ok(entries) => Ok(entries
+            .filter_map(|entry| Key::try_from(entry.ok()?.file_name().into_string().ok()?).ok())
+            .collect()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(_) => Err(ProjectError::Storage),
     }
 }
 

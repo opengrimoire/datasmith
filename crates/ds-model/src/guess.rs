@@ -4,15 +4,16 @@
 //! reading is only the first proposal.
 
 use crate::checks::Identifier;
-use crate::names::{Hint, hint};
-use crate::profile::ColumnProfile;
-use ds_recipe::reading::date::DateFormat;
+use crate::names::{Hint, When, hint, when};
+use crate::profile::{ColumnProfile, Dates};
+use ds_recipe::reading::date::{DateFormat, ShortYears};
 use ds_recipe::reading::number::Mark;
 use ds_recipe::reading::{Reading, YesNo};
 use ds_recipe::words::{plain, words};
+use std::fmt::{self, Debug, Formatter};
 
 /// A question about a column.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ColumnQuestion {
     /// Does the day or the month come first?
     DateOrder,
@@ -31,6 +32,8 @@ pub enum ColumnQuestion {
     Percentages,
     /// Are these numbers the days of a spreadsheet?
     SerialDates,
+    /// Is a year with two digits of the last century, or did it not arrive yet?
+    Century,
     /// Do the two values mean yes and no?
     YesNo,
     /// Is it an identifier, or a number?
@@ -39,6 +42,27 @@ pub enum ColumnQuestion {
     Misfits(u64),
     /// The numbers have several currencies, so they cannot be added.
     Currencies,
+}
+
+/// It never says a word of the file.
+impl Debug for ColumnQuestion {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::DateOrder => "DateOrder",
+            Self::DecimalMark => "DecimalMark",
+            Self::MixedFormats { two_ways: true } => "MixedFormats(two ways)",
+            Self::MixedFormats { two_ways: false } => "MixedFormats",
+            Self::MissingWord(_) => "MissingWord",
+            Self::Mostly(count) => return write!(formatter, "Mostly({count})"),
+            Self::Percentages => "Percentages",
+            Self::SerialDates => "SerialDates",
+            Self::Century => "Century",
+            Self::YesNo => "YesNo",
+            Self::Identifier => "Identifier",
+            Self::Misfits(count) => return write!(formatter, "Misfits({count})"),
+            Self::Currencies => "Currencies",
+        })
+    }
 }
 
 /// Something that cannot be repaired, and that a person must know.
@@ -55,7 +79,7 @@ pub enum ColumnWarning {
 }
 
 /// The proposal for a column.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ColumnGuess {
     /// The type.
     pub reading: Reading,
@@ -65,6 +89,19 @@ pub struct ColumnGuess {
     pub questions: Vec<ColumnQuestion>,
     /// What a person must know.
     pub warnings: Vec<ColumnWarning>,
+}
+
+/// It says how many words there are, and never the words.
+impl Debug for ColumnGuess {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ColumnGuess")
+            .field("reading", &self.reading)
+            .field("missing", &self.missing.len())
+            .field("questions", &self.questions)
+            .field("warnings", &self.warnings)
+            .finish()
+    }
 }
 
 /// The reading of a column of numbers after a person chose the decimal mark.
@@ -95,80 +132,179 @@ pub fn reading_with_order(reading: &Reading, day_first: bool) -> Reading {
         changed
     };
     match reading {
-        Reading::Date { formats } => Reading::Date {
+        Reading::Date {
+            formats,
+            short_years,
+        } => Reading::Date {
             formats: change(formats),
+            short_years: *short_years,
         },
-        Reading::DateTime { formats } => Reading::DateTime {
+        Reading::DateTime {
+            formats,
+            short_years,
+        } => Reading::DateTime {
             formats: change(formats),
+            short_years: *short_years,
         },
         other => other.clone(),
     }
 }
-/// What the other columns of the same file show. A file has one way to write numbers and dates.
+
+/// What the other columns of the same file show. A file usually has one way to write numbers and dates, but it can have
+/// data of two places. So a habit is the first proposal, and it only decides alone when its proof is strong.
 #[derive(Clone, Copy, Debug, Default)]
 struct Habits {
-    mark: Option<Mark>,
-    order: Option<DateFormat>,
+    mark: Option<(Mark, Proof)>,
+    order: Option<(DateFormat, Proof)>,
 }
 
-/// Guesses all columns of a table together, because one column can explain another one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Proof {
+    Weak,
+    Strong,
+}
+
+impl Proof {
+    fn of(strong: bool) -> Self {
+        if strong { Self::Strong } else { Self::Weak }
+    }
+}
+
+/// Values that make a proof strong. One or two can be a mistake.
+const STRONG_PROOF: u64 = 3;
+
+/// The choice that all columns show, when no column shows the other one. Each column gives its counts for both.
+fn habit<T: Copy>(
+    choices: (T, T),
+    columns: impl Iterator<Item = (u64, u64)>,
+) -> Option<(T, Proof)> {
+    let (first, second) = columns.fold((0, 0), |sum, one| (sum.0 + one.0, sum.1 + one.1));
+    match (first, second) {
+        (0, 0) => None,
+        (count, 0) => Some((choices.0, Proof::of(count >= STRONG_PROOF))),
+        (0, count) => Some((choices.1, Proof::of(count >= STRONG_PROOF))),
+        _ => None,
+    }
+}
+
+/// Guesses all columns of a table together, because one column can explain another one. A year with two digits needs to
+/// know which year it is now.
 #[must_use]
-pub fn guess_columns(columns: &[(&str, &ColumnProfile)]) -> Vec<ColumnGuess> {
-    let count = |part: fn(&ColumnProfile) -> u64| {
-        columns
-            .iter()
-            .map(|(_, profile)| u64::from(part(profile) > 0))
-            .sum::<u64>()
-    };
-    let number = |profile: &ColumnProfile| {
-        profile.numbers.all == profile.values && profile.stored_numbers == 0
-    };
-    let points = columns
-        .iter()
-        .filter(|(_, profile)| number(profile) && profile.numbers.only_point > 0)
-        .count();
-    let commas = columns
-        .iter()
-        .filter(|(_, profile)| number(profile) && profile.numbers.only_comma > 0)
-        .count();
+pub fn guess_columns(columns: &[(&str, &ColumnProfile)], this_year: u16) -> Vec<ColumnGuess> {
+    // A mark says something about the file when it is in a column of numbers. `1.10` can be a version, so only numbers
+    // with groups and decimals, such as `1.234,50`, or with a currency are a proof.
+    let marks = columns.iter().map(|(_, profile)| {
+        let numbers = &profile.numbers;
+        if numbers.all == profile.values && profile.stored_numbers == 0 {
+            (numbers.sure_point, numbers.sure_comma)
+        } else {
+            (0, 0)
+        }
+    });
+    let orders = columns.iter().map(|(_, profile)| {
+        let dates = &profile.dates;
+        if dates.all * 10 >= profile.values * 9 {
+            (dates.only_day_first, dates.only_month_first)
+        } else {
+            (0, 0)
+        }
+    });
     let habits = Habits {
-        mark: match (points, commas) {
-            (0, 0) => None,
-            (_, 0) => Some(Mark::Point),
-            (0, _) => Some(Mark::Comma),
-            _ => None,
-        },
-        order: match (
-            count(|profile| profile.dates.only_day_first),
-            count(|profile| profile.dates.only_month_first),
-        ) {
-            (0, 0) => None,
-            (_, 0) => Some(DateFormat::DayFirst),
-            (0, _) => Some(DateFormat::MonthFirst),
-            _ => None,
-        },
+        mark: habit((Mark::Point, Mark::Comma), marks),
+        order: habit((DateFormat::DayFirst, DateFormat::MonthFirst), orders),
     };
     columns
         .iter()
-        .map(|(header, profile)| guess(header, profile, habits))
+        .map(|(header, profile)| guess(header, profile, habits, this_year))
         .collect()
 }
 
-fn guess(header: &str, profile: &ColumnProfile, habits: Habits) -> ColumnGuess {
+fn guess(header: &str, profile: &ColumnProfile, habits: Habits, this_year: u16) -> ColumnGuess {
     let hint = hint(header);
     let mut guess = ColumnGuess {
         warnings: warnings(header, profile),
         ..ColumnGuess::default()
     };
     choose(&mut guess, hint, profile, habits);
+    if let Reading::Date { short_years, .. } | Reading::DateTime { short_years, .. } =
+        &mut guess.reading
+    {
+        let (years, is_sure) = short_years_of(&profile.dates, when(header), this_year);
+        *short_years = years;
+        if !is_sure {
+            guess.questions.push(ColumnQuestion::Century);
+        }
+    }
     missing_words(&mut guess, profile);
     guess
 }
 
+/// The years that the two digits of a column mean, and if they are sure. `None` when all years have four digits.
+///
+/// The years do not reach a complete century, so that a later value near the limit does not fit and a person sees it.
+fn short_years_of(dates: &Dates, when: When, this_year: u16) -> (Option<ShortYears>, bool) {
+    /// The next years are normal in a file of the next months, also below a header such as "Alta".
+    const SOON: u16 = 3;
+    /// Plans and contracts.
+    const AHEAD: u16 = 20;
+    /// Mortgages and passports.
+    const FAR_AHEAD: u16 = 50;
+    /// Years that fit no value.
+    const GAP: u16 = 10;
+    if dates.short_years.is_empty() {
+        return (None, true);
+    }
+    // How many years after this one each value would be, and the first one that did not arrive yet.
+    let now = u32::from(this_year) % 100;
+    let ahead = |digits: &u32| u16::try_from((digits + 100 - now) % 100).unwrap_or(0);
+    let next = dates
+        .short_years
+        .keys()
+        .map(ahead)
+        .filter(|&years| years > 0)
+        .min();
+    let near = next.filter(|&years| years <= FAR_AHEAD);
+    // All values with more years ahead than these are of the last century.
+    let until = |last: u16| {
+        let taken = dates
+            .short_years
+            .keys()
+            .map(ahead)
+            .filter(|&years| years > last)
+            .min();
+        let free = taken.map_or(GAP, |years| (years - last - 1).min(GAP));
+        ShortYears {
+            first: (this_year + last + free).saturating_sub(99),
+            last: this_year + last,
+        }
+    };
+    match (when, near) {
+        (When::Past, near) => (
+            Some(until(near.map_or(SOON, |years| (years - 1).min(SOON)))),
+            true,
+        ),
+        (When::Future, _) => (Some(until(FAR_AHEAD)), true),
+        (When::Unknown, None) => (Some(until(AHEAD)), true),
+        // A few years ahead are a plan. Many can also be a birth of the last century.
+        (When::Unknown, Some(years)) => {
+            let most = dates.short_years.keys().map(ahead);
+            let most = most
+                .filter(|&years| years <= FAR_AHEAD)
+                .max()
+                .unwrap_or(years);
+            let is_soon = most <= SOON;
+            let last = if is_soon { AHEAD } else { FAR_AHEAD };
+            (Some(until(last)), is_soon)
+        }
+    }
+}
+
 /// Numbers that a spreadsheet damaged. Zeros after 15 digits are damage only when most long numbers have them.
+/// One is enough when a spreadsheet stored it as a number, because it never has more digits.
 const fn damaged_numbers(profile: &ColumnProfile) -> u64 {
     let rounded = profile.rounded_numbers;
-    let by_chance = rounded < 2 || rounded * 2 <= profile.long_numbers;
+    let few = rounded < 2 && profile.rounded_stored == 0;
+    let by_chance = few || rounded * 2 <= profile.long_numbers;
     profile.damaged_numbers + if by_chance { 0 } else { rounded }
 }
 
@@ -216,8 +352,10 @@ fn choose(guess: &mut ColumnGuess, hint: Hint, profile: &ColumnProfile, habits: 
     let serial = profile.serial_days;
     let dates = &profile.dates;
     let numbers = &profile.numbers;
+    // `20260301` and `18-08-18` can also be the code that the header names.
+    let like_a_code = dates.compact + dates.short_years.values().sum::<u64>();
     if half(dates.all, hint == Hint::Date)
-        && !(dates.compact * 2 > dates.all && matches!(hint, Hint::Identifier | Hint::Quantity))
+        && !(like_a_code * 2 > dates.all && matches!(hint, Hint::Identifier | Hint::Quantity))
     {
         choose_date(guess, hint, profile, habits);
         misfits(guess, values - dates.all);
@@ -265,8 +403,10 @@ fn choose_date(guess: &mut ColumnGuess, hint: Hint, profile: &ColumnProfile, hab
         (true, false) => Some(DateFormat::DayFirst),
         (false, true) => Some(DateFormat::MonthFirst),
         (true, true) => None,
-        (false, false) => habits.order,
+        (false, false) => habits.order.map(|(order, _)| order),
     };
+    let proved = dates.only_day_first + dates.only_month_first > 0
+        || matches!(habits.order, Some((_, Proof::Strong)));
     let both = dates.only_day_first > 0 && dates.only_month_first > 0;
     let mut formats = Vec::new();
     if dates.year_first > 0 {
@@ -293,7 +433,7 @@ fn choose_date(guess: &mut ColumnGuess, hint: Hint, profile: &ColumnProfile, hab
         guess
             .questions
             .push(ColumnQuestion::MixedFormats { two_ways });
-    } else if small > 0 && order.is_none() && dates.two_ways > 0 {
+    } else if small > 0 && !proved && dates.two_ways > 0 {
         guess.questions.push(ColumnQuestion::DateOrder);
     }
     let doubtful = dates.compact * 2 > dates.all || dates.like_a_version > 0;
@@ -302,9 +442,15 @@ fn choose_date(guess: &mut ColumnGuess, hint: Hint, profile: &ColumnProfile, hab
     }
     let serial_time = formats.contains(&DateFormat::Serial) && scale(profile, Mark::Point) > 0;
     guess.reading = if dates.with_time > 0 || serial_time {
-        Reading::DateTime { formats }
+        Reading::DateTime {
+            formats,
+            short_years: None,
+        }
     } else {
-        Reading::Date { formats }
+        Reading::Date {
+            formats,
+            short_years: None,
+        }
     };
 }
 
@@ -414,19 +560,24 @@ fn two_ways_mark(guess: &mut ColumnGuess, profile: &ColumnProfile, habits: Habit
         guess.questions.push(ColumnQuestion::DecimalMark);
         return Mark::Point;
     }
-    // Somebody who groups thousands does not write 1500 in the same column.
-    if numbers.long_without_groups > 0 {
-        return decimal;
-    }
-    // Nobody writes money with three decimals.
-    if !numbers.currencies.is_empty() {
+    let money = !numbers.currencies.is_empty();
+    // `$950` beside `$1,200` has no decimals, so the other one has none either. The price of a liter of fuel has three
+    // decimals in every row.
+    if money && numbers.hundreds > 0 && numbers.long_without_groups == 0 {
         return decimal.other();
     }
-    if let Some(mark) = habits.mark {
+    if let Some((mark, Proof::Strong)) = habits.mark {
         return mark;
     }
     guess.questions.push(ColumnQuestion::DecimalMark);
-    decimal
+    // Somebody who groups thousands does not write 1500 in the same column, and money seldom has three decimals.
+    if numbers.long_without_groups > 0 {
+        decimal
+    } else if money {
+        decimal.other()
+    } else {
+        habits.mark.map_or(decimal, |(mark, _)| mark)
+    }
 }
 
 /// Whole numbers of the same length that never repeat are usually names of things, and not amounts.
@@ -505,7 +656,19 @@ fn missing_words(guess: &mut ColumnGuess, profile: &ColumnProfile) {
         } else {
             others.iter().all(|&other| other * 2.0 < value)
         };
-        if far && count > 1 && others.len() > 2 {
+        // Ages go up to 90 and more, but nine people with exactly 99 years are too many.
+        let most_other = profile
+            .distinct
+            .iter()
+            .filter(|(text, _)| *text != word)
+            .map(|(_, &count)| count)
+            .max()
+            .unwrap_or(0);
+        let heap = others.len() >= 10
+            && others.iter().all(|&other| other < value)
+            && count >= 4
+            && count >= most_other * 2;
+        if (far && count > 1 && others.len() > 2) || heap {
             guess
                 .questions
                 .push(ColumnQuestion::MissingWord(word.to_owned()));
@@ -554,7 +717,7 @@ mod tests {
     }
 
     fn guess(header: &str, values: &[&str]) -> ColumnGuess {
-        guess_columns(&[(header, &profile(values))]).remove(0)
+        guess_columns(&[(header, &profile(values))], 2026).remove(0)
     }
 
     fn sure(header: &str, values: &[&str]) -> Reading {
@@ -567,7 +730,7 @@ mod tests {
     fn the_error_of_a_formula_is_a_missing_value_with_a_warning() {
         let mut profile = profile(&["10.5", "20.25"]);
         profile.add("#REF!", Stored::Error);
-        let guess = guess_columns(&[("Importe", &profile)]).remove(0);
+        let guess = guess_columns(&[("Importe", &profile)], 2026).remove(0);
         assert_eq!(guess.missing, ["#REF!"]);
         assert_eq!(guess.warnings, [ColumnWarning::FormulaErrors(1)]);
     }
@@ -622,7 +785,7 @@ mod tests {
             for stored in ["1.234", "2500.5", "3000"] {
                 profile.add(stored, Stored::Number);
             }
-            guess_columns(&[("Peso", &profile)]).remove(0)
+            guess_columns(&[("Peso", &profile)], 2026).remove(0)
         };
         let sure = mixed("1.234,50");
         assert_eq!(sure.questions, []);
@@ -642,25 +805,58 @@ mod tests {
             guess("Weight", &["1.234", "27.160"]).questions,
             [ColumnQuestion::DecimalMark]
         );
+        let weight = guess("Weight", &["1.234", "1500"]);
+        assert_eq!(weight.questions, [ColumnQuestion::DecimalMark]);
+        let point = Mark::Point;
         assert_eq!(
-            sure("Weight", &["1.234", "1500"]),
+            weight.reading,
             Reading::Decimal {
-                mark: Mark::Point,
+                mark: point,
                 scale: 3
             }
         );
-        let (price, units) = (profile(&["1.234,50"]), profile(&["1.234", "12.000"]));
-        let guesses = guess_columns(&[("Precio", &price), ("Piezas", &units)]);
+        // The price of fuel has three decimals.
+        let fuel = guess("Precio", &["1,459 €", "1,512 €"]);
+        assert_eq!(fuel.questions, [ColumnQuestion::DecimalMark]);
+        let whole = Reading::Integer { mark: point };
+        assert_eq!(sure("Importe", &["$950", "$1,200"]), whole);
+    }
+
+    #[test]
+    fn another_column_only_decides_the_mark_with_a_strong_proof() {
+        let units = profile(&["1.234", "12.000"]);
+        let beside = |header: &str, values: &[&str]| {
+            guess_columns(&[(header, &profile(values)), ("Piezas", &units)], 2026).remove(1)
+        };
+        let whole = Reading::Integer { mark: Mark::Comma };
+        let strong = beside("Precio", &["1.234,50", "2.100,00", "12,5", "3.000,10"]);
+        assert_eq!((&strong.reading, strong.questions.len()), (&whole, 0));
+        let weak = beside("Precio", &["1.234,50"]);
+        assert_eq!((&weak.reading, weak.questions.len()), (&whole, 1));
+        let version = beside("Version", &["1.10", "1.11", "1.12", "1.12"]);
+        assert_eq!(version.questions, [ColumnQuestion::DecimalMark]);
+    }
+
+    #[test]
+    fn another_column_only_decides_the_order_of_dates_with_a_strong_proof() {
+        let sent = profile(&["01/02/2026", "03/02/2026"]);
+        let beside = |values: &[&str]| {
+            guess_columns(&[("Pedido", &profile(values)), ("Enviado", &sent)], 2026).remove(1)
+        };
         assert_eq!(
-            (&guesses[1].reading, guesses[1].questions.len()),
-            (&Reading::Integer { mark: Mark::Comma }, 0)
+            beside(&["13/02/2026", "14/02/2026", "15/02/2026"]).questions,
+            []
         );
+        for weak in [&["25/03/2024"][..], &["25/03/2024", "one", "two", "three"]] {
+            assert_eq!(beside(weak).questions, [ColumnQuestion::DateOrder]);
+        }
     }
 
     #[test]
     fn dates_with_two_readings_are_a_question() {
         let day = |format| Reading::Date {
             formats: vec![format],
+            short_years: None,
         };
         assert_eq!(
             sure("Fecha", &["01/02/2026", "13/02/2026"]),
@@ -687,6 +883,43 @@ mod tests {
     }
 
     #[test]
+    fn the_century_of_two_digits_comes_from_the_header_or_a_person() {
+        let years = |header: &str, values: &[&str]| {
+            let guess = guess(header, values);
+            let Reading::Date { short_years, .. } = guess.reading else {
+                panic!("{header} is not a date");
+            };
+            let years = short_years.expect("years with two digits");
+            assert!(years.is_valid());
+            ((years.first, years.last), guess.questions)
+        };
+        let births = ["27/04/33", "18/04/56", "20/06/99", "20/06/05"];
+        // 2030 to 2032 fit no value, because nobody can know them.
+        assert_eq!(years("Nacimiento", &births), ((1933, 2029), vec![]));
+        assert_eq!(years("Birth", &["27/04/27"]), ((1927, 2026), vec![]));
+        let question = vec![ColumnQuestion::Century];
+        assert_eq!(years("Fecha", &births), ((1987, 2076), question));
+        assert_eq!(years("Vence", &["27/04/56"]), ((1987, 2076), vec![]));
+        for recent in [&["27/04/25", "28/04/98"][..], &["27/04/26", "28/04/27"]] {
+            assert_eq!(years("Fecha", recent), ((1957, 2046), vec![]));
+        }
+        let long = guess("Fecha", &["27/04/1956"]);
+        assert!(matches!(
+            long.reading,
+            Reading::Date {
+                short_years: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_code_like_a_day_is_text() {
+        let codes = ["18-08-18", "19-12-26", "22-04-27"];
+        assert_eq!(sure("Sort code", &codes), Reading::Text);
+    }
+
+    #[test]
     fn yes_and_no_are_clear_only_as_words() {
         assert_eq!(
             sure("Activo", &["Sí", "No", "SI"]),
@@ -697,6 +930,24 @@ mod tests {
             [ColumnQuestion::YesNo]
         );
         assert_eq!(sure("Talla", &["CH", "G"]), Reading::Text);
+    }
+
+    #[test]
+    fn too_many_people_with_the_same_highest_age_are_a_question() {
+        let ages = [
+            "22", "31", "45", "47", "52", "58", "63", "70", "76", "81", "84",
+        ];
+        let mut values = ages.to_vec();
+        assert!(
+            guess("Edad", &[&values[..], &["99"]].concat())
+                .questions
+                .is_empty()
+        );
+        values.extend(["99"; 5]);
+        assert_eq!(
+            guess("Edad", &values).questions,
+            [ColumnQuestion::MissingWord("99".to_owned())]
+        );
     }
 
     #[test]
@@ -785,7 +1036,8 @@ mod tests {
         assert_eq!(
             days.reading,
             Reading::Date {
-                formats: vec![DateFormat::Serial]
+                formats: vec![DateFormat::Serial],
+                short_years: None,
             }
         );
         let mixed = guess("Fecha", &["45321", "13/02/2024"]);

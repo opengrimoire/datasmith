@@ -262,6 +262,7 @@ mod tests {
             hidden_rows: RowChoice::Keep,
             doubtful_totals: RowChoice::Remove,
             single_cells: RowChoice::Keep,
+            open: Vec::new(),
         }
     }
 

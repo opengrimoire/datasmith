@@ -7,6 +7,7 @@ pub use ds_recipe::reading::text::{Encoding, TextFormat};
 use encoding_rs::{
     CoderResult, Decoder, DecoderResult, Encoding as Table, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252,
 };
+use std::collections::VecDeque;
 use std::io::Read;
 use std::ops::ControlFlow;
 
@@ -101,8 +102,8 @@ fn read_some(input: &mut impl Read, buffer: &mut [u8]) -> Result<usize, ReadErro
     Ok(filled)
 }
 
-/// Finds the encoding. It reads the whole file, because one letter at the end can decide.
-pub fn find_encoding(mut input: impl Read) -> Result<Encoding, ReadError> {
+/// Finds the encoding, and says if it is sure. It reads the whole file, because one letter at the end can decide.
+pub fn find_encoding(mut input: impl Read) -> Result<(Encoding, bool), ReadError> {
     let mut bytes = vec![0; PIECE];
     let mut checker = UTF_8.new_decoder_without_bom_handling();
     let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
@@ -116,7 +117,7 @@ pub fn find_encoding(mut input: impl Read) -> Result<Encoding, ReadError> {
         if first {
             first = false;
             if let Some(encoding) = wide_encoding(piece)? {
-                return Ok(encoding);
+                return Ok((encoding, true));
             }
         }
         let last = read < bytes.len();
@@ -142,16 +143,17 @@ pub fn find_encoding(mut input: impl Read) -> Result<Encoding, ReadError> {
     }
     // A few damaged letters do not make another encoding of a file that has many correct ones.
     if wrong == 0 || good > wrong * 20 {
-        return Ok(Encoding::Utf8);
+        return Ok((Encoding::Utf8, wrong == 0));
     }
     if dos.is_likely() {
-        return Ok(Encoding::Dos850);
+        return Ok((Encoding::Dos850, true));
     }
     let guess = detector.guess(None, chardetng::Utf8Detection::Deny);
     Ok(if guess == encoding_rs::WINDOWS_1250 {
-        Encoding::Windows1250
+        (Encoding::Windows1250, true)
     } else {
-        Encoding::Windows1252
+        // Another alphabet, such as Greek or Japanese, is not in the list, so a person must look at the letters.
+        (Encoding::Windows1252, guess == encoding_rs::WINDOWS_1252)
     })
 }
 
@@ -283,16 +285,37 @@ pub fn most_common(widths: &[usize]) -> Option<(usize, usize)> {
 struct Splitter {
     separator: Option<char>,
     line: u64,
-    width: Option<usize>,
+    /// Cells of the last rows that had more than one.
+    widths: VecDeque<usize>,
+    /// Lines before this one belong to a record that was not clear, so they are broken too.
+    unclear_until: u64,
+    /// Bytes where a quote can close. It shrinks with each one that never does, so that a file full of them does
+    /// not take hours.
+    reach: usize,
 }
 
+/// Rows that say how many cells are usual.
+const RECENT_ROWS: usize = 16;
+/// The smallest part of the file where a quote can close.
+const SMALLEST_REACH: usize = 4096;
+
 impl Splitter {
-    const fn new(separator: Option<char>) -> Self {
+    fn new(separator: Option<char>) -> Self {
         Self {
             separator,
             line: 1,
-            width: None,
+            widths: VecDeque::with_capacity(RECENT_ROWS),
+            unclear_until: 0,
+            reach: LARGEST_ROW,
         }
+    }
+
+    /// The number of cells of the last rows. One row can be a title, so it says nothing.
+    fn usual_width(&self) -> Option<usize> {
+        let widths: Vec<usize> = self.widths.iter().copied().collect();
+        most_common(&widths)
+            .filter(|&(_, count)| count > 1)
+            .map(|(width, _)| width)
     }
 
     /// The next row and its length in the text, or `None` when the text ends before the row does.
@@ -304,12 +327,20 @@ impl Splitter {
         let first = match self.split(text, complete) {
             Split::NeedsMore => return None,
             Split::Row(cells, used, lines) => {
-                let suspicious = lines > 1 && self.width.is_some_and(|width| width != cells.len());
+                let suspicious =
+                    lines > 1 && self.usual_width().is_some_and(|width| width != cells.len());
+                if suspicious {
+                    self.unclear_until = self.unclear_until.max(self.line + lines);
+                }
                 (!suspicious).then_some((cells, used, lines))
             }
             Split::Broken => None,
+            Split::Endless => {
+                self.reach = (self.reach / 2).max(SMALLEST_REACH);
+                None
+            }
         };
-        let broken = first.is_none();
+        let broken = first.is_none() || self.line < self.unclear_until;
         let (cells, used, lines) = first.unwrap_or_else(|| {
             let line = text.get(..end_of_line.0).unwrap_or_default();
             let cells = match self.separator {
@@ -325,8 +356,11 @@ impl Splitter {
             broken,
         };
         self.line += lines;
-        if self.width.is_none() && row.cells.len() > 1 {
-            self.width = Some(row.cells.len());
+        if !broken && row.cells.len() > 1 {
+            if self.widths.len() == RECENT_ROWS {
+                self.widths.pop_front();
+            }
+            self.widths.push_back(row.cells.len());
         }
         Some((row, used))
     }
@@ -335,7 +369,8 @@ impl Splitter {
         let bytes = text.as_bytes();
         // Every separator is one byte, and no byte of a longer letter looks like it.
         let separator = self.separator.and_then(|letter| u8::try_from(letter).ok());
-        let mut cells = Vec::with_capacity(self.width.unwrap_or(8));
+        let mut cells = Vec::with_capacity(self.widths.back().copied().unwrap_or(8));
+        let quoted = bytes.get(..bytes.len().min(self.reach)).unwrap_or(bytes);
         let mut place = 0;
         let mut lines = 1;
         loop {
@@ -350,11 +385,11 @@ impl Splitter {
                 place += spaces + 1;
                 let start_line = lines;
                 loop {
-                    let Some(length) = bytes.iter().skip(place).position(|&byte| byte == b'"')
+                    let Some(length) = quoted.iter().skip(place).position(|&byte| byte == b'"')
                     else {
                         // The quote never closes, or the rest of the value did not arrive yet.
-                        return if complete || text.len() > LARGEST_ROW {
-                            Split::Broken
+                        return if complete || quoted.len() < bytes.len() {
+                            Split::Endless
                         } else {
                             Split::NeedsMore
                         };
@@ -413,7 +448,10 @@ const LARGEST_ROW: usize = 4 * 1024 * 1024;
 
 enum Split {
     NeedsMore,
+    /// A quote closed in a place that does not end a value.
     Broken,
+    /// A quote never closed.
+    Endless,
     /// The cells, the length in bytes and the number of lines.
     Row(Vec<Cell>, usize, u64),
 }
@@ -490,7 +528,7 @@ pub fn read_rows(
                     .first()
                     .is_some_and(|cell| cell.text.starts_with("sep="))
             {
-                splitter.width = None;
+                splitter.widths.clear();
                 continue;
             }
             rows += 1;
@@ -571,6 +609,32 @@ mod tests {
     }
 
     #[test]
+    fn a_title_does_not_say_how_many_cells_a_row_has() {
+        let text = "Report,January\n\na,b,c\n\"1\n2\",3,4\n5,6,7\n";
+        assert_eq!(rows(text, ',')[2..], ["3 a/b/c", "4 1\n2/3/4", "6 5/6/7"]);
+    }
+
+    #[test]
+    fn every_line_of_an_unclear_record_is_broken() {
+        let text = "a,b\n1,2\n\"open,1\nc,2\nd\",3,4\n5,6\n";
+        let right = [
+            "1 a/b",
+            "2 1/2",
+            "3! \"open/1",
+            "4! c/2",
+            "5! d\"/3/4",
+            "6 5/6",
+        ];
+        assert_eq!(rows(text, ','), right);
+    }
+
+    #[test]
+    fn many_quotes_that_never_close_do_not_take_long() {
+        let text = format!("a,b\n{}", "\"\"\"x,1\n".repeat(200_000));
+        assert_eq!(rows(&text, ',').len(), 200_001);
+    }
+
+    #[test]
     fn pieces_of_a_large_file_do_not_change_the_rows() {
         let line = "\"é, \"\"ñ\"\"\r\nmore\",12\r\n";
         let text = format!("a,b\r\n{}", line.repeat(40_000));
@@ -584,7 +648,10 @@ mod tests {
 
     #[test]
     fn encodings_are_found() {
-        let find = |bytes: &[u8]| find_encoding(bytes).unwrap();
+        let guess = |bytes: &[u8]| find_encoding(bytes).unwrap();
+        let find = |bytes: &[u8]| guess(bytes).0;
+        let greek = b"\xcc\xe1\xf1\xdf\xe1 \xd0\xe1\xf0\xe1\xe4\xef\xf0\xef\xfd\xeb\xef\xf5, \xc1\xe8\xde\xed\xe1, \xc5\xeb\xeb\xdc\xe4\xe1";
+        assert!(!guess(greek).1 && guess(b"A\xf1o,Pe\xf1\xf3n,Garc\xeda").1);
         assert_eq!(find("Año, Peñón".as_bytes()), Encoding::Utf8);
         assert_eq!(find("In\u{fffd}s Garc\u{fffd}a".as_bytes()), Encoding::Utf8);
         assert_eq!(find(b"A\xf1o,Pe\xf1\xf3n,Garc\xeda"), Encoding::Windows1252);

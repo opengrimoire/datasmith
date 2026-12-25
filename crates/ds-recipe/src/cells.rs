@@ -364,6 +364,7 @@ mod tests {
         let step = |(id, action)| Step {
             id: StepId(id),
             off: false,
+            open: false,
             action,
         };
         (10..).zip(actions).map(step).collect()

@@ -33,7 +33,8 @@ pub fn private_folder(path: &Path) -> io::Result<()> {
 ///
 /// # Errors
 ///
-/// When the folder is not there, or the disk is full, or the system does not allow it. The old file did not change.
+/// When the folder is not there, or the disk is full, or the system does not allow it. After an error, the old file did
+/// not change.
 pub fn replace(path: &Path, content: &[u8], readers: Readers) -> io::Result<()> {
     let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let mut builder = tempfile::Builder::new();
@@ -54,7 +55,10 @@ pub fn replace(path: &Path, content: &[u8], readers: Readers) -> io::Result<()> 
     file.write_all(content)?;
     file.as_file().sync_all()?;
     file.persist(path).map_err(|error| error.error)?;
-    sync_folder(folder)
+    // The new file is there for every program. An error now would say the opposite, and the only thing in doubt is a
+    // failure of the electricity in the next seconds, which leaves the complete old file.
+    let _ = sync_folder(folder);
+    Ok(())
 }
 
 /// Makes the new name of a file durable. Windows does it with the file.

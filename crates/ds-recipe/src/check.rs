@@ -3,12 +3,13 @@
 //! The engine, the interface and the dictionary of a database all use this answer, so they never disagree.
 
 use crate::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId, ValueId};
-use crate::private::{Private, ValueKind};
-use crate::recipe::{
-    Action, Area, Condition, FORMAT, Input, Key, Recipe, Relation, Table, TypeChoice,
-};
+use crate::names::is_good;
+use crate::private::{Private, Value, ValueKind};
+use crate::reading::date::ShortYears;
+use crate::recipe::{Action, Condition, FORMAT, Input, Key, Recipe, Relation, Table, TypeChoice};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Limits of a recipe. A recipe can come from another person, so everything has one.
 pub mod limits {
@@ -19,7 +20,9 @@ pub mod limits {
     /// Columns of a table.
     pub const COLUMNS: usize = 4_000;
     /// Steps of a table.
-    pub const STEPS: usize = 2_000;
+    pub const STEPS: usize = 5_000;
+    /// Looks at a column, for all steps together. A small file could ask for hours of work otherwise.
+    pub const WORK: usize = 100_000_000;
     /// Letters of a name.
     pub const NAME: usize = 200;
     /// Letters of a header or a note.
@@ -103,32 +106,58 @@ pub struct Column {
     pub kind: ColumnType,
 }
 
-/// The columns of a table at its start and after each step.
+/// The columns of a table at its start and at its end.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct States {
     /// The columns at the start.
     pub start: Vec<Column>,
-    /// The columns after each step, in order. A step that is off changes nothing.
-    pub after: Vec<(StepId, Vec<Column>)>,
+    /// The columns of the result.
+    pub last: Vec<Column>,
 }
 
 impl States {
-    /// The columns of the result.
+    /// The columns after the first steps of the table. They are not kept for each step, because a wide table with a
+    /// type for each column would need the square of its columns.
     #[must_use]
-    pub fn last(&self) -> &[Column] {
-        self.after
-            .last()
-            .map_or(&self.start, |(_, columns)| columns)
+    pub fn after(&self, table: &Table, steps: usize) -> Cow<'_, [Column]> {
+        if steps == 0 {
+            return Cow::Borrowed(&self.start);
+        }
+        let Some(first) = table
+            .steps
+            .get(..steps)
+            .filter(|_| steps < table.steps.len())
+        else {
+            return Cow::Borrowed(&self.last);
+        };
+        let mut columns = self.start.clone();
+        for step in first.iter().filter(|step| !step.off) {
+            apply(&step.action, &mut columns);
+        }
+        Cow::Owned(columns)
     }
+}
 
-    /// The columns before a step.
-    #[must_use]
-    pub fn before(&self, step: StepId) -> Option<&[Column]> {
-        let place = self.after.iter().position(|(id, _)| *id == step)?;
-        Some(match place.checked_sub(1) {
-            Some(place) => &self.after.get(place)?.1,
-            None => &self.start,
-        })
+/// Changes the columns as a step does.
+fn apply(action: &Action, columns: &mut Vec<Column>) {
+    match action {
+        Action::Rename { column, name } => {
+            for found in columns.iter_mut().filter(|found| found.id == *column) {
+                found.name.clone_from(name);
+            }
+        }
+        Action::Remove { columns: gone } | Action::Split { columns: gone, .. } => {
+            columns.retain(|column| !gone.contains(&column.id));
+        }
+        Action::SetType { column, to, .. } => {
+            for found in columns.iter_mut().filter(|found| found.id == *column) {
+                found.kind = to.into();
+            }
+        }
+        Action::Clean { .. }
+        | Action::Missing { .. }
+        | Action::Replace { .. }
+        | Action::Filter { .. } => {}
     }
 }
 
@@ -202,26 +231,50 @@ pub struct Fault {
     pub reason: Reason,
 }
 
-/// True for a name that a person can see completely.
-fn good_name(text: &str, most: usize) -> bool {
-    let hidden = |letter: char| {
-        letter.is_control()
-            || matches!(
-                letter,
-                '\u{ad}'
-                    | '\u{200b}'..='\u{200f}'
-                    | '\u{202a}'..='\u{202e}'
-                    | '\u{2060}'..='\u{2069}'
-                    | '\u{feff}'
-            )
-    };
-    !text.trim().is_empty() && text.chars().count() <= most && !text.contains(hidden)
-}
-
 /// True for a list with at least one part and without repeated ones.
 fn good_list<T: std::hash::Hash + Eq>(list: &[T]) -> bool {
     let mut seen = HashSet::new();
     !list.is_empty() && list.iter().all(|part| seen.insert(part))
+}
+
+/// The first part with more than its limit.
+fn too_large(recipe: &Recipe) -> Option<Place> {
+    let parts = [
+        recipe.sources.len(),
+        recipe.tables.len(),
+        recipe.relations.len(),
+    ];
+    if parts.iter().any(|&count| count > limits::PARTS) {
+        return Some(Place::Recipe);
+    }
+    for source in &recipe.sources {
+        if source.areas.len() > limits::PARTS {
+            return Some(Place::Source(source.id));
+        }
+        for area in &source.areas {
+            if area.columns.len() > limits::COLUMNS || area.header_rows > limits::HEADER {
+                return Some(Place::Area(area.id));
+            }
+        }
+    }
+    let mut work = 0_usize;
+    for table in &recipe.tables {
+        let columns = match &table.input {
+            Input::Areas { columns, .. } => columns.len(),
+            // It has at most the columns of the other table.
+            Input::Split { .. } => limits::COLUMNS,
+        };
+        if columns > limits::COLUMNS || table.steps.len() > limits::STEPS {
+            return Some(Place::Table(table.id));
+        }
+        for step in &table.steps {
+            work = work.saturating_add(columns * (1 + columns_of(&step.action).len()));
+            if work > limits::WORK {
+                return Some(Place::Step(step.id));
+            }
+        }
+    }
+    None
 }
 
 /// Checks everything that does not need the private part.
@@ -235,10 +288,15 @@ pub fn check(recipe: &Recipe) -> Result<Checked, Vec<Fault>> {
         faults: Vec::new(),
         ids: HashSet::new(),
         columns: HashSet::new(),
-        areas: BTreeMap::new(),
+        areas: HashSet::new(),
+        homes: HashMap::new(),
         done: Checked::default(),
     };
-    checker.recipe();
+    // Nothing else looks at a recipe that is too large, because the work grows with all sizes together.
+    match too_large(recipe) {
+        Some(place) => checker.fault(place, Reason::TooMany),
+        None => checker.recipe(),
+    }
     if checker.faults.is_empty() {
         Ok(checker.done)
     } else {
@@ -253,7 +311,9 @@ struct Checker<'a> {
     ids: HashSet<u32>,
     /// Ids of columns that were created somewhere.
     columns: HashSet<ColumnId>,
-    areas: BTreeMap<AreaId, &'a Area>,
+    areas: HashSet<AreaId>,
+    /// The table of a file that has each column.
+    homes: HashMap<ColumnId, AreaId>,
     done: Checked,
 }
 
@@ -282,31 +342,15 @@ impl<'a> Checker<'a> {
     fn recipe(&mut self) {
         let recipe = self.recipe;
         self.need(recipe.format == FORMAT, Place::Recipe, Reason::Format);
-        self.need(
-            good_name(&recipe.name, limits::NAME),
-            Place::Recipe,
-            Reason::Name,
-        );
-        let few = [
-            recipe.sources.len(),
-            recipe.tables.len(),
-            recipe.relations.len(),
-        ]
-        .iter()
-        .all(|&count| count <= limits::PARTS);
-        if !few {
-            self.fault(Place::Recipe, Reason::TooMany);
-            return;
-        }
+        self.need(is_good(&recipe.name), Place::Recipe, Reason::Name);
         self.sources();
         let mut names = HashSet::new();
         for table in &recipe.tables {
             let place = Place::Table(table.id);
             self.id(table.id.0, place);
-            self.need(good_name(&table.name, limits::NAME), place, Reason::Name);
+            self.need(is_good(&table.name), place, Reason::Name);
             let new = names.insert(table.name.to_lowercase());
             self.need(new, place, Reason::SameName);
-            self.need(table.steps.len() <= limits::STEPS, place, Reason::TooMany);
         }
         self.tables();
         for relation in &recipe.relations {
@@ -318,17 +362,15 @@ impl<'a> Checker<'a> {
         for source in &self.recipe.sources {
             let place = Place::Source(source.id);
             self.id(source.id.0, place);
-            self.need(good_name(&source.name, limits::NAME), place, Reason::Name);
-            self.need(source.areas.len() <= limits::PARTS, place, Reason::TooMany);
+            self.need(is_good(&source.name), place, Reason::Name);
             for area in &source.areas {
                 let place = Place::Area(area.id);
                 self.id(area.id.0, place);
-                self.areas.insert(area.id, area);
-                let good = !area.columns.is_empty() && area.columns.len() <= limits::COLUMNS;
-                self.need(good, place, Reason::TooMany);
-                self.need(area.header_rows <= limits::HEADER, place, Reason::TooMany);
+                self.areas.insert(area.id);
+                self.need(!area.columns.is_empty(), place, Reason::List);
                 for column in &area.columns {
                     self.new_column(column.id, place);
+                    self.homes.insert(column.id, area.id);
                     let short = column.header.chars().count() <= limits::TEXT;
                     self.need(short, place, Reason::Name);
                 }
@@ -373,21 +415,22 @@ impl<'a> Checker<'a> {
     fn table(&mut self, table: &'a Table) -> States {
         let place = Place::Table(table.id);
         let start = self.input(table);
-        self.need(start.len() <= limits::COLUMNS, place, Reason::TooMany);
-        let mut states = States {
-            start,
-            after: Vec::with_capacity(table.steps.len()),
-        };
+        let mut last = start.clone();
         for step in &table.steps {
             self.id(step.id.0, Place::Step(step.id));
-            let mut columns = states.last().to_vec();
             if !step.off {
-                self.action(table, step.id, &step.action, &mut columns);
-                self.names(&columns, Place::Step(step.id));
+                self.action(table, step.id, &step.action, &last);
+                apply(&step.action, &mut last);
+                self.need(!last.is_empty(), Place::Step(step.id), Reason::List);
+                if matches!(step.action, Action::Rename { .. }) {
+                    self.names(&last, Place::Step(step.id));
+                }
             }
-            states.after.push((step.id, columns));
         }
-        let mut last = states.last().to_vec();
+        let states = States {
+            start,
+            last: last.clone(),
+        };
         match &table.key {
             Some(Key::Columns { columns }) => {
                 self.need(good_list(columns), place, Reason::List);
@@ -418,25 +461,21 @@ impl<'a> Checker<'a> {
         match &table.input {
             Input::Areas { areas, columns } => {
                 self.need(good_list(areas), place, Reason::List);
-                let found: Vec<&Area> = areas
-                    .iter()
-                    .filter_map(|area| self.areas.get(area).copied())
-                    .collect();
-                self.need(found.len() == areas.len(), place, Reason::Unknown);
+                let known = areas.iter().all(|area| self.areas.contains(area));
+                self.need(known, place, Reason::Unknown);
+                let areas: HashSet<AreaId> = areas.iter().copied().collect();
                 for column in columns {
                     self.new_column(column.id, place);
                     self.need(good_list(&column.from), place, Reason::List);
-                    // Two columns of the same area cannot fill one column.
-                    let counts: Vec<usize> = found
+                    let homes: Vec<AreaId> = column
+                        .from
                         .iter()
-                        .map(|area| {
-                            let used = |id| column.from.contains(&id);
-                            area.columns.iter().filter(|column| used(column.id)).count()
-                        })
+                        .filter_map(|from| self.homes.get(from).copied())
+                        .filter(|area| areas.contains(area))
                         .collect();
-                    let all = counts.iter().sum::<usize>() == column.from.len();
-                    self.need(all, place, Reason::Unknown);
-                    let one = counts.iter().all(|&count| count <= 1);
+                    self.need(homes.len() == column.from.len(), place, Reason::Unknown);
+                    // Two columns of the same area cannot fill one column.
+                    let one = homes.is_empty() || good_list(&homes);
                     self.need(one, place, Reason::List);
                 }
                 let columns: Vec<Column> = columns
@@ -451,25 +490,19 @@ impl<'a> Checker<'a> {
                 columns
             }
             Input::Split { table: other, step } => {
-                let action = self
-                    .recipe
-                    .tables
-                    .iter()
-                    .find(|table| table.id == *other)
-                    .and_then(|table| table.steps.iter().find(|found| found.id == *step))
-                    .filter(|step| !step.off)
-                    .map(|step| &step.action);
-                let before = self
-                    .done
-                    .tables
-                    .get(other)
-                    .and_then(|states| states.before(*step));
-                let (
-                    Some(Action::Split {
+                let parent = self.recipe.tables.iter().find(|table| table.id == *other);
+                let found = parent.and_then(|parent| {
+                    let place = parent.steps.iter().position(|found| found.id == *step)?;
+                    let before = self.done.tables.get(other)?.after(parent, place);
+                    let step = parent.steps.get(place).filter(|step| !step.off)?;
+                    Some((&step.action, before))
+                });
+                let Some((
+                    Action::Split {
                         into, key, columns, ..
-                    }),
-                    Some(before),
-                ) = (action, before)
+                    },
+                    before,
+                )) = found
                 else {
                     self.fault(place, Reason::Unknown);
                     return Vec::new();
@@ -487,9 +520,7 @@ impl<'a> Checker<'a> {
 
     /// Checks the names of the columns of a table together.
     fn names(&mut self, columns: &[Column], place: Place) {
-        let good = columns
-            .iter()
-            .all(|column| good_name(&column.name, limits::NAME));
+        let good = columns.iter().all(|column| is_good(&column.name));
         self.need(good, place, Reason::Name);
         let names: Vec<String> = columns
             .iter()
@@ -504,13 +535,13 @@ impl<'a> Checker<'a> {
 
     /// Checks that the columns are there.
     fn known(&mut self, ids: &[ColumnId], columns: &[Column], place: Place) {
-        let known = ids
-            .iter()
-            .all(|id| columns.iter().any(|column| column.id == *id));
+        let there: HashSet<ColumnId> = columns.iter().map(|column| column.id).collect();
+        let known = ids.iter().all(|id| there.contains(id));
         self.need(known, place, Reason::Unknown);
     }
 
-    fn action(&mut self, table: &Table, step: StepId, action: &Action, columns: &mut Vec<Column>) {
+    /// Checks a step with the columns before it.
+    fn action(&mut self, table: &Table, step: StepId, action: &Action, columns: &[Column]) {
         let place = Place::Step(step);
         let used = columns_of(action);
         self.need(used.is_empty() || good_list(&used), place, Reason::List);
@@ -522,15 +553,9 @@ impl<'a> Checker<'a> {
                 .is_none_or(|column| column.kind == ColumnType::Raw)
         };
         match action {
-            Action::Rename { column, name } => {
-                for found in columns.iter_mut().filter(|found| found.id == *column) {
-                    found.name.clone_from(name);
-                }
-            }
+            Action::Rename { .. } => {}
             Action::Remove { columns: removed } => {
                 self.need(!removed.is_empty(), place, Reason::List);
-                columns.retain(|column| !removed.contains(&column.id));
-                self.need(!columns.is_empty(), place, Reason::List);
             }
             Action::Clean {
                 columns: cleaned, ..
@@ -552,16 +577,18 @@ impl<'a> Checker<'a> {
             Action::SetType { column, to, .. } => {
                 let good = match to {
                     TypeChoice::Decimal { scale, .. } => (1..=limits::DIGITS).contains(scale),
-                    TypeChoice::Date { formats } | TypeChoice::DateTime { formats } => {
-                        good_list(formats)
+                    TypeChoice::Date {
+                        formats,
+                        short_years,
                     }
+                    | TypeChoice::DateTime {
+                        formats,
+                        short_years,
+                    } => good_list(formats) && short_years.is_none_or(ShortYears::is_valid),
                     _ => true,
                 };
                 let good = good && raw(column);
                 self.need(good, place, Reason::Type);
-                for found in columns.iter_mut().filter(|found| found.id == *column) {
-                    found.kind = to.into();
-                }
             }
             Action::Filter { condition, .. } => self.condition(condition, columns, place, 0),
             Action::Split {
@@ -581,7 +608,6 @@ impl<'a> Checker<'a> {
                         }
                 });
                 self.need(linked, place, Reason::Unknown);
-                columns.retain(|column| !moved.contains(&column.id));
             }
         }
     }
@@ -622,12 +648,7 @@ impl<'a> Checker<'a> {
     fn relation(&mut self, relation: &Relation) {
         let place = Place::Relation(relation.id);
         self.id(relation.id.0, place);
-        let last = |id: &TableId| {
-            self.done
-                .tables
-                .get(id)
-                .map(|states| states.last().to_vec())
-        };
+        let last = |id: &TableId| self.done.tables.get(id).map(|states| states.last.clone());
         let (Some(from), Some(to)) = (last(&relation.from), last(&relation.to)) else {
             self.fault(place, Reason::Unknown);
             return;
@@ -730,6 +751,17 @@ pub fn values_of(action: &Action) -> Vec<(ValueId, ValueKind)> {
     }
 }
 
+/// True when a condition looks for this value inside of texts.
+fn searches(action: &Action, value: ValueId) -> bool {
+    let mut found = false;
+    if let Action::Filter { condition, .. } = action {
+        visit(condition, 0, &mut |condition| {
+            found |= matches!(condition, Condition::Contains { text, .. } if *text == value);
+        });
+    }
+    found
+}
+
 /// All values that a recipe uses, also in steps that are off.
 #[must_use]
 pub fn used_values(recipe: &Recipe) -> BTreeSet<ValueId> {
@@ -742,7 +774,7 @@ pub fn used_values(recipe: &Recipe) -> BTreeSet<ValueId> {
         .collect()
 }
 
-/// The steps that cannot work, because the private part does not have their values. A recipe of another person
+/// The steps that cannot work, because the private part does not have their values, or has an empty text to look for. A recipe of another person
 /// arrives like this. Such a step must stop, because doing nothing would give a wrong result without a sign.
 #[must_use]
 pub fn steps_without_values(recipe: &Recipe, private: &Private) -> Vec<(TableId, StepId, ValueId)> {
@@ -750,7 +782,10 @@ pub fn steps_without_values(recipe: &Recipe, private: &Private) -> Vec<(TableId,
     for table in &recipe.tables {
         for step in table.steps.iter().filter(|step| !step.off) {
             for (id, kind) in values_of(&step.action) {
-                if private.values.get(&id).map(|value| value.kind()) != Some(kind) {
+                let value = private.values.get(&id);
+                let good = value.is_some_and(|value| value.kind() == kind);
+                let searched = searches(&step.action, id);
+                if !good || (searched && !value.is_some_and(Value::can_be_searched)) {
                     found.push((table.id, step.id, id));
                 }
             }
@@ -775,6 +810,7 @@ pub(crate) mod tests {
         Step {
             id: StepId(id),
             off: false,
+            open: false,
             action,
         }
     }
@@ -805,6 +841,7 @@ pub(crate) mod tests {
                     hidden_rows: RowChoice::Keep,
                     doubtful_totals: RowChoice::Keep,
                     single_cells: RowChoice::SetAside,
+                    open: Vec::new(),
                 }],
             }],
             tables: vec![
@@ -899,18 +936,64 @@ pub(crate) mod tests {
         let checked = check(&orders()).expect("the recipe is good");
         assert_eq!(checked.order, [TableId(10), TableId(20)]);
         let names = |table| {
-            let columns = checked.tables[&TableId(table)].last();
+            let columns = &checked.tables[&TableId(table)].last;
             let names: Vec<&str> = columns.iter().map(|column| column.name.as_str()).collect();
             names.join(" ")
         };
         assert_eq!(names(10), "order customer amount");
         assert_eq!(names(20), "customer town");
-        let orders = &checked.tables[&TableId(10)];
-        assert_eq!(orders.start[3].kind, ColumnType::Raw);
+        let states = &checked.tables[&TableId(10)];
+        assert_eq!(states.start[3].kind, ColumnType::Raw);
+        let table = &orders().tables[1];
+        assert_eq!(states.after(table, 0), states.start);
         assert_eq!(
-            orders.before(StepId(16)).map(|columns| columns[3].kind),
-            Some(ColumnType::Decimal { scale: 2 })
+            states.after(table, 1)[3].kind,
+            ColumnType::Decimal { scale: 2 }
         );
+        assert_eq!(states.after(table, table.steps.len()), states.last);
+    }
+
+    #[test]
+    fn a_recipe_that_asks_for_too_much_work_is_refused_at_once() {
+        let many = |count: u32| (100..100 + count).map(ColumnId).collect::<Vec<_>>();
+        let wide = |recipe: &mut Recipe, count: u32| {
+            recipe.next_id = 1_000_000;
+            for id in many(count) {
+                recipe.sources[0].areas[0].columns.push(AreaColumn {
+                    id,
+                    header: String::new(),
+                });
+            }
+        };
+        let place = orders().sources[0].areas[0].id;
+        assert_eq!(
+            faults(|recipe| wide(recipe, 5_000)),
+            [fault(Place::Area(place), Reason::TooMany)]
+        );
+        let found = faults(|recipe| {
+            for id in 0..5_000 {
+                let columns = many(5_000);
+                let action = Action::Remove { columns };
+                recipe.tables[1].steps.push(step(10_000 + id, action));
+            }
+        });
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].reason, Reason::TooMany);
+    }
+
+    #[test]
+    fn a_text_without_letters_is_not_searched() {
+        let mut recipe = orders();
+        let text = ValueId(41);
+        let column = ColumnId(11);
+        let condition = Condition::Contains { column, text };
+        let keep = true;
+        add(&mut recipe, Action::Filter { keep, condition });
+        let mut private = Private::default();
+        for (value, missing) in [(" \u{301} ", 1), ("a", 0)] {
+            private.values.insert(text, Value::Text(value.to_owned()));
+            assert_eq!(steps_without_values(&recipe, &private).len(), missing);
+        }
     }
 
     #[test]

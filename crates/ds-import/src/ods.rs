@@ -5,38 +5,51 @@ use crate::error::ReadError;
 use crate::limits::Limits;
 use crate::sheet::{Merge, Sheet, clock, iso_cell, number_text};
 use crate::xml::{Piece, Tag, Xml};
+use std::collections::BTreeSet;
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufRead, BufReader};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 /// An open book.
 pub struct Ods {
     path: PathBuf,
-    sheets: Vec<String>,
+    sheets: Vec<Sheet>,
+    limits: Limits,
 }
+
+/// The largest repeated text of one tag, in bytes.
+const LARGEST_REPEAT: usize = 16 * 1024 * 1024;
+/// The most merged cells of a sheet.
+const MOST_MERGES: usize = 1_000_000;
 
 /// What happened in the content of the book.
 enum Event<'a> {
-    Sheet(&'a str),
-    Row(Row),
+    /// The name of a sheet, and true when the book hides it.
+    Sheet(&'a str, bool),
+    /// A row, and the number of the last one of its repetitions.
+    Row(Row, u64),
     Merge(Merge),
 }
 
 impl Ods {
     /// Opens a book.
-    pub fn open(path: &Path) -> Result<Self, ReadError> {
+    pub fn open(path: &Path, limits: &Limits) -> Result<Self, ReadError> {
         let mut book = Self {
             path: path.to_owned(),
             sheets: Vec::new(),
+            limits: *limits,
         };
         if book.has_password()? {
             return Err(ReadError::Password);
         }
         let mut sheets = Vec::new();
         book.read(|event| {
-            if let Event::Sheet(name) = event {
-                sheets.push(name.to_owned());
+            if let Event::Sheet(name, hidden) = event {
+                sheets.push(Sheet {
+                    name: name.to_owned(),
+                    hidden,
+                });
             }
             ControlFlow::Continue(())
         })?;
@@ -47,13 +60,7 @@ impl Ods {
     /// The sheets of the book.
     #[must_use]
     pub fn sheets(&self) -> Vec<Sheet> {
-        self.sheets
-            .iter()
-            .map(|name| Sheet {
-                name: name.clone(),
-                hidden: false,
-            })
-            .collect()
+        self.sheets.clone()
     }
 
     /// The merged cells of a sheet.
@@ -63,8 +70,14 @@ impl Ods {
             if let Event::Merge(merge) = event {
                 found.push(merge);
             }
+            if found.len() > MOST_MERGES {
+                return ControlFlow::Break(());
+            }
             ControlFlow::Continue(())
         })?;
+        if found.len() > MOST_MERGES {
+            return Err(ReadError::TooLarge);
+        }
         Ok(found)
     }
 
@@ -78,16 +91,28 @@ impl Ods {
         let mut rows = 0;
         let mut result = Ok(());
         self.read_sheet(sheet, |event| {
-            let Event::Row(row) = event else {
+            let Event::Row(row, last) = event else {
                 return ControlFlow::Continue(());
             };
-            rows += 1;
+            // All repetitions count before the first one is made.
+            rows += last - row.number + 1;
             result = limits.check(rows, &row);
             if result.is_err() {
-                ControlFlow::Break(())
-            } else {
-                sink(row)
+                return ControlFlow::Break(());
             }
+            for number in row.number..last {
+                let copy = Row {
+                    number,
+                    ..row.clone()
+                };
+                if sink(copy).is_break() {
+                    return ControlFlow::Break(());
+                }
+            }
+            sink(Row {
+                number: last,
+                ..row
+            })
         })?;
         result
     }
@@ -99,8 +124,8 @@ impl Ods {
     ) -> Result<(), ReadError> {
         let mut inside = false;
         self.read(|event| match event {
-            Event::Sheet(_) if inside => ControlFlow::Break(()),
-            Event::Sheet(name) => {
+            Event::Sheet(..) if inside => ControlFlow::Break(()),
+            Event::Sheet(name, _) => {
                 inside = name == sheet;
                 ControlFlow::Continue(())
             }
@@ -128,20 +153,32 @@ impl Ods {
         zip::ZipArchive::new(BufReader::new(file)).map_err(|_| ReadError::Broken)
     }
 
-    fn read(&self, mut sink: impl FnMut(Event<'_>) -> ControlFlow<()>) -> Result<(), ReadError> {
+    fn read(&self, sink: impl FnMut(Event<'_>) -> ControlFlow<()>) -> Result<(), ReadError> {
         let mut archive = self.archive()?;
         let file = archive
             .by_name("content.xml")
             .map_err(|_| ReadError::Broken)?;
-        let mut xml = Xml::new(BufReader::new(file));
-        let mut place = Place::default();
-        while let Some(piece) = xml.piece()? {
-            if place.piece(&piece, &mut sink)?.is_break() {
-                break;
-            }
-        }
-        Ok(())
+        read_content(BufReader::new(file), &self.limits, sink)
     }
+}
+
+fn read_content(
+    input: impl BufRead,
+    limits: &Limits,
+    mut sink: impl FnMut(Event<'_>) -> ControlFlow<()>,
+) -> Result<(), ReadError> {
+    let mut xml = Xml::new(input);
+    let mut place = Place {
+        columns: limits.columns.min(LARGEST_COLUMN),
+        cell_bytes: limits.cell_bytes,
+        ..Place::default()
+    };
+    while let Some(piece) = xml.piece()? {
+        if place.piece(&piece, &mut sink)?.is_break() {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// The largest row and column that a sheet can have. A repetition above it is an error of the file.
@@ -151,6 +188,12 @@ const LARGEST_COLUMN: usize = 1 << 14;
 /// The place in the document, and the row that is being read.
 #[derive(Default)]
 struct Place {
+    /// The most columns, and the longest cell.
+    columns: usize,
+    cell_bytes: usize,
+    /// The style that is being read, and the styles that hide a sheet.
+    style: String,
+    hides: BTreeSet<String>,
     /// Tables inside a cell are not part of the sheet.
     depth: usize,
     row: Row,
@@ -180,6 +223,7 @@ impl Place {
         match piece {
             Piece::Open(tag, empty) => {
                 let result = self.open(tag, *empty, sink);
+                self.check_length()?;
                 if *empty {
                     return if result.is_break() {
                         Ok(result)
@@ -198,9 +242,18 @@ impl Place {
                 {
                     cell.shown.push_str(text);
                 }
+                self.check_length()?;
                 Ok(ControlFlow::Continue(()))
             }
         }
+    }
+
+    fn check_length(&self) -> Result<(), ReadError> {
+        let long = self.cell.as_ref().map_or(0, |cell| cell.shown.len());
+        if long > self.cell_bytes {
+            return Err(ReadError::TooLarge);
+        }
+        Ok(())
     }
 
     fn open(
@@ -210,19 +263,27 @@ impl Place {
         sink: &mut impl FnMut(Event<'_>) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
         match tag.name {
+            "style:style" => self.style = tag.attribute("style:name").unwrap_or_default(),
+            "style:table-properties"
+                if tag.attribute("table:display").as_deref() == Some("false") =>
+            {
+                self.hides.insert(self.style.clone());
+            }
             "table:table" => {
                 self.depth += 1;
                 if self.depth == 1 {
                     self.row = Row::default();
+                    let style = tag.attribute("table:style-name").unwrap_or_default();
                     return sink(Event::Sheet(
                         &tag.attribute("table:name").unwrap_or_default(),
+                        self.hides.contains(&style),
                     ));
                 }
             }
             "table:table-row" if self.depth == 1 => {
                 let visibility = tag.attribute("table:visibility");
                 self.row.hidden = matches!(visibility.as_deref(), Some("collapse" | "filter"));
-                self.row.number += 1;
+                self.row.number = self.row.number.saturating_add(1);
                 self.row_repeats =
                     tag.number("table:number-rows-repeated").unwrap_or(1).max(1) as u64;
                 self.column = 0;
@@ -310,10 +371,12 @@ impl Place {
         let Some(open) = self.cell.take() else {
             return Ok(());
         };
-        let end = self.column.saturating_add(open.repeats);
+        let open_repeats = open.repeats;
+        let end = self.column.saturating_add(open_repeats);
         let cell = open.cell();
         if !cell.text.is_empty() {
-            if end > LARGEST_COLUMN {
+            let bytes = cell.text.len().saturating_mul(open_repeats);
+            if end > self.columns || cell.text.len() > self.cell_bytes || bytes > LARGEST_REPEAT {
                 return Err(ReadError::TooLarge);
             }
             self.row.cells.resize_with(self.column, Cell::default);
@@ -329,7 +392,6 @@ impl Place {
     ) -> Result<ControlFlow<()>, ReadError> {
         let first = self.row.number;
         let last = first.saturating_add(self.row_repeats - 1);
-        let hidden = self.row.hidden;
         let cells = std::mem::take(&mut self.row.cells);
         self.row.number = last;
         if cells.is_empty() {
@@ -338,18 +400,13 @@ impl Place {
         if last > LARGEST_ROW {
             return Err(ReadError::TooLarge);
         }
-        for number in first..=last {
-            let row = Row {
-                number,
-                cells: cells.clone(),
-                hidden,
-                broken: false,
-            };
-            if sink(Event::Row(row)).is_break() {
-                return Ok(ControlFlow::Break(()));
-            }
-        }
-        Ok(ControlFlow::Continue(()))
+        let row = Row {
+            number: first,
+            cells,
+            hidden: self.row.hidden,
+            broken: false,
+        };
+        Ok(sink(Event::Row(row, last)))
     }
 }
 
@@ -359,6 +416,10 @@ impl Open {
             return Cell::text(self.shown);
         };
         match self.kind.as_str() {
+            // LibreOffice writes the error of a formula as an empty text that shows something.
+            "string" if value.is_empty() && self.shown.starts_with('#') => {
+                Cell::new(self.shown, Stored::Error)
+            }
             "float" | "currency" | "percentage" => {
                 // A code such as `00042` is stored as the number 42.
                 let digits = self.shown.bytes().all(|byte| byte.is_ascii_digit());
@@ -378,5 +439,84 @@ impl Open {
             "boolean" => Cell::new(value, Stored::Boolean),
             _ => Cell::text(value),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Event, read_content};
+    use crate::cell::Stored;
+    use crate::error::ReadError;
+    use crate::limits::Limits;
+    use std::ops::ControlFlow;
+
+    /// Reads the content of one sheet, and says what is in it.
+    fn events(rows: &str) -> Result<Vec<String>, ReadError> {
+        let text = format!(
+            "<c><style:style style:name=\"s\"><style:table-properties table:display=\"false\"/></style:style>\
+             <table:table table:name=\"A\" table:style-name=\"s\">{rows}</table:table></c>"
+        );
+        let mut found = Vec::new();
+        read_content(text.as_bytes(), &Limits::default(), |event| {
+            found.push(match event {
+                Event::Sheet(name, hidden) => format!("{name} {hidden}"),
+                Event::Merge(_) => "merge".to_owned(),
+                Event::Row(row, last) => {
+                    let cells = row.cells.iter().map(|cell| {
+                        let error = if cell.stored == Stored::Error {
+                            "!"
+                        } else {
+                            ""
+                        };
+                        format!("{error}{}", cell.text)
+                    });
+                    let cells: Vec<String> = cells.collect();
+                    format!("{}-{last} {}", row.number, cells.join("/"))
+                }
+            });
+            ControlFlow::Continue(())
+        })?;
+        Ok(found)
+    }
+
+    fn cell(attributes: &str, shown: &str) -> String {
+        format!("<table:table-cell {attributes}><text:p>{shown}</text:p></table:table-cell>")
+    }
+
+    #[test]
+    fn repetitions_hidden_sheets_and_errors_are_read() {
+        let error = cell(
+            "office:value-type=\"string\" office:string-value=\"\"",
+            "#N/A",
+        );
+        let twice = cell("table:number-columns-repeated=\"2\"", "x");
+        let rows = format!(
+            "<table:table-row table:number-rows-repeated=\"3\">{twice}{error}</table:table-row>\
+             <table:table-row>{twice}</table:table-row>"
+        );
+        assert_eq!(
+            events(&rows).unwrap(),
+            ["A true", "1-3 x/x/!#N/A", "4-4 x/x"]
+        );
+    }
+
+    #[test]
+    fn a_hostile_repetition_is_refused_before_it_takes_memory() {
+        let row = |cell: &str| format!("<table:table-row>{cell}</table:table-row>");
+        let wide = cell("table:number-columns-repeated=\"16000\"", "x");
+        let long = cell(
+            "table:number-columns-repeated=\"1900\"",
+            &"x".repeat(1_000_000),
+        );
+        let spaces = cell("", &"<text:s text:c=\"1024\"/>".repeat(2_000));
+        for cell in [&wide, &long, &spaces] {
+            assert_eq!(events(&row(cell)), Err(ReadError::TooLarge));
+        }
+        let end = u64::MAX;
+        let last = format!(
+            "<table:table-row table:number-rows-repeated=\"{end}\"/>{}",
+            row(&cell("", "x"))
+        );
+        assert_eq!(events(&last), Err(ReadError::TooLarge));
     }
 }

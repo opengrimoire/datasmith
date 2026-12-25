@@ -187,6 +187,67 @@ const DATE: &[&str] = &[
     "when",
 ];
 
+/// Words of days that already passed, such as a birth.
+const PAST: &[&str] = &[
+    "nacimiento",
+    "nac",
+    "birth",
+    "birthday",
+    "birthdate",
+    "born",
+    "dob",
+    "fallecimiento",
+    "death",
+    "deceased",
+    "ingreso",
+    "alta",
+    "contratacion",
+    "hired",
+    "hire",
+    "joined",
+    "created",
+    "opened",
+    "founded",
+    "fundacion",
+];
+
+/// Words of days that usually did not arrive yet.
+const FUTURE: &[&str] = &[
+    "vencimiento",
+    "vence",
+    "vigencia",
+    "caducidad",
+    "caduca",
+    "expiry",
+    "expires",
+    "expiration",
+    "maturity",
+    "due",
+];
+
+/// Where the days of a column are, seen from today.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum When {
+    /// They passed.
+    Past,
+    /// They can be many years ahead.
+    Future,
+    /// The header does not say it.
+    Unknown,
+}
+
+/// What a header says about its days.
+#[must_use]
+pub fn when(header: &str) -> When {
+    let words = words(header);
+    let has = |list: &[&str]| words.iter().any(|word| list.contains(&word.as_str()));
+    match (has(PAST), has(FUTURE)) {
+        (true, false) => When::Past,
+        (false, true) => When::Future,
+        _ => When::Unknown,
+    }
+}
+
 /// Names of things in singular. "Cliente" with a number is the number of a client, and "Clientes" is a count.
 const THING: &[&str] = &[
     "order",
@@ -274,6 +335,10 @@ pub fn hint(header: &str) -> Hint {
     let ends_with_number = words
         .last()
         .is_some_and(|word| NUMBER.contains(&word.as_str()));
+    // "Fecha de la cuenta" is a day, and "Fecha de costo" too.
+    if has(&["fecha", "date"]) && !ends_with_number {
+        return Hint::Date;
+    }
     if spaced == "c p" || has(IDENTIFIER) || ends_with_number {
         return if quantity {
             Hint::IdentifierOrQuantity
@@ -295,7 +360,21 @@ pub fn hint(header: &str) -> Hint {
 
 #[cfg(test)]
 mod tests {
-    use super::{Hint, hint};
+    use super::{Hint, When, hint, when};
+
+    #[test]
+    fn some_days_passed_and_others_are_ahead() {
+        for (header, right) in [
+            ("Nacimiento", When::Past),
+            ("Date of birth", When::Past),
+            ("Vencimiento", When::Future),
+            ("Due date", When::Future),
+            ("Fecha", When::Unknown),
+            ("Fecha de alta y vencimiento", When::Unknown),
+        ] {
+            assert_eq!(when(header), right, "{header}");
+        }
+    }
 
     #[test]
     fn headers_have_hints() {
@@ -309,6 +388,9 @@ mod tests {
             ("Presupuesto Unidades", Hint::Quantity),
             ("Año", Hint::Year),
             ("Fecha de pago", Hint::Date),
+            ("Fecha de cuenta", Hint::Date),
+            ("Date code", Hint::Identifier),
+            ("Sort code", Hint::Identifier),
             ("Nombre", Hint::None),
             ("Amount in sterling (Incl VAT)", Hint::IdentifierOrQuantity),
             ("Clave de costo", Hint::Identifier),

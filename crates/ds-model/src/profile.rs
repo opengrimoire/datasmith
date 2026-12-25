@@ -6,12 +6,20 @@ use ds_recipe::reading::number;
 use ds_recipe::reading::{Stored, common_yes_no};
 use ds_recipe::words::{is_hidden, plain, trimmed};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::{self, Debug, Formatter};
 
 /// Different values that a profile remembers. After this, only the counts go on.
 pub const MOST_DISTINCT: usize = 5_000;
+/// Bytes for the different values of one column, and of all columns of a table.
+const COLUMN_ROOM: usize = 1024 * 1024;
+const TABLE_ROOM: usize = 64 * 1024 * 1024;
+/// Bytes that a value needs beside its text.
+const ENTRY: usize = 64;
 /// Errors of formulas that a column remembers. Spreadsheets only have a few.
 const MOST_ERRORS: usize = 20;
 const LONGEST_ERROR: usize = 40;
+/// A binary number has every whole number up to this one, which is 2 to the power of 53.
+const LARGEST_EXACT: u64 = 1 << 53;
 
 /// Counts of the numbers of a column.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,6 +36,12 @@ pub struct Numbers {
     pub with_comma_like_group: u64,
     /// Whole numbers with four digits or more, without groups.
     pub long_without_groups: u64,
+    /// Whole numbers of three digits, without a mark.
+    pub hundreds: u64,
+    /// Numbers whose decimal mark can only be a point, and that have groups too or a currency.
+    pub sure_point: u64,
+    /// The same with a comma.
+    pub sure_comma: u64,
     /// Decimals with a point, at most.
     pub point_scale: usize,
     /// Decimals with a comma, at most.
@@ -76,10 +90,12 @@ pub struct Dates {
     pub with_time: u64,
     /// Dates with a point as separator and a short year, which can be a version or a section.
     pub like_a_version: u64,
+    /// Years with two digits, with their counts.
+    pub short_years: BTreeMap<u32, u64>,
 }
 
 /// What the values of a column show.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ColumnProfile {
     /// Rows of the table.
     pub rows: u64,
@@ -111,6 +127,8 @@ pub struct ColumnProfile {
     pub long_numbers: u64,
     /// The part of them that only has zeros after 15 digits.
     pub rounded_numbers: u64,
+    /// The part of the rounded numbers that a spreadsheet stored as a number.
+    pub rounded_stored: u64,
     /// Whole or decimal numbers that can be a day of a spreadsheet.
     pub serial_days: u64,
     /// Values with a character that was destroyed earlier.
@@ -125,6 +143,32 @@ pub struct ColumnProfile {
     pub distinct: HashMap<String, u64>,
     /// True when there are more different values than the profile remembers.
     pub many_distinct: bool,
+    room: Room,
+}
+
+/// The bytes that the different values of a column can still use.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Room(usize);
+
+impl Default for Room {
+    fn default() -> Self {
+        Self(COLUMN_ROOM)
+    }
+}
+
+/// It says the counts, and never a value.
+impl Debug for ColumnProfile {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ColumnProfile")
+            .field("rows", &self.rows)
+            .field("blank", &self.blank)
+            .field("values", &self.values)
+            .field("different", &self.different())
+            .field("numbers", &self.numbers)
+            .field("dates", &self.dates)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Words that mean a missing value, unless the column shows something else. Some databases export an empty date as
@@ -172,97 +216,128 @@ fn is_missing_word(text: &str) -> bool {
 }
 
 impl ColumnProfile {
-    /// Adds a value.
+    /// Creates the profile of a column in a table with this number of columns. All profiles of a table share one
+    /// amount of memory, so a very wide table remembers fewer values of each column.
+    #[must_use]
+    pub fn of_table(columns: usize) -> Self {
+        Self {
+            room: Room(COLUMN_ROOM.min(TABLE_ROOM / columns.max(1))),
+            ..Self::default()
+        }
+    }
+
+    /// Adds a cell.
     pub fn add(&mut self, text: &str, stored: Stored) {
-        self.rows += 1;
+        self.add_many(text, stored, 1);
+    }
+
+    /// Adds a number of equal cells.
+    pub fn add_many(&mut self, text: &str, stored: Stored, rows: u64) {
+        self.rows += rows;
         let trimmed = trimmed(text);
         if trimmed.is_empty() {
-            self.blank += 1;
+            self.blank += rows;
             return;
         }
         if trimmed.len() != text.len() || trimmed.contains(is_hidden) || trimmed.contains("  ") {
-            self.spaces += 1;
+            self.spaces += rows;
         }
         if stored == Stored::Error {
-            self.all_errors += 1;
+            self.all_errors += rows;
             if self.errors.contains_key(trimmed)
                 || (self.errors.len() < MOST_ERRORS && trimmed.len() <= LONGEST_ERROR)
             {
-                *self.errors.entry(trimmed.to_owned()).or_default() += 1;
+                *self.errors.entry(trimmed.to_owned()).or_default() += rows;
             }
             return;
         }
         if stored == Stored::Text && is_missing_word(trimmed) {
-            *self.missing_words.entry(trimmed.to_owned()).or_default() += 1;
+            *self.missing_words.entry(trimmed.to_owned()).or_default() += rows;
             return;
         }
-        self.add_value(trimmed, stored);
+        self.add_value(trimmed, stored, rows);
     }
 
-    fn add_value(&mut self, text: &str, stored: Stored) {
-        self.values += 1;
+    fn add_value(&mut self, text: &str, stored: Stored, rows: u64) {
+        self.values += rows;
         self.longest = self.longest.max(text.chars().count());
         if let Some(count) = self.distinct.get_mut(text) {
-            *count += 1;
-        } else if self.distinct.len() < MOST_DISTINCT && text.len() <= 200 {
-            self.distinct.insert(text.to_owned(), 1);
+            *count += rows;
+        } else if self.distinct.len() < MOST_DISTINCT
+            && let Some(room) = self.room.0.checked_sub(text.len() + ENTRY)
+        {
+            self.room = Room(room);
+            self.distinct.insert(text.to_owned(), rows);
         } else {
             self.many_distinct = true;
         }
         if checks::is_broken_text(text) {
-            self.damaged_text += 1;
+            self.damaged_text += rows;
         }
         if text.len() > 15 && text.bytes().all(|byte| byte.is_ascii_digit()) {
-            self.long_numbers += 1;
-            self.rounded_numbers += u64::from(checks::is_rounded(text));
+            self.long_numbers += rows;
+            let rounded = rows * u64::from(checks::is_rounded(text));
+            self.rounded_numbers += rounded;
+            if stored == Stored::Number {
+                self.rounded_stored += rounded;
+                // A spreadsheet cannot store all the digits of a number above this one.
+                if text
+                    .parse::<u64>()
+                    .is_ok_and(|number| number > LARGEST_EXACT)
+                {
+                    self.damaged_numbers += rows;
+                }
+            }
         }
         match stored {
-            Stored::Boolean => self.yes_no += 1,
-            Stored::Time => self.times += 1,
+            Stored::Boolean => self.yes_no += rows,
+            Stored::Time => self.times += rows,
             Stored::Number => {
-                self.stored_numbers += 1;
-                self.add_number(text, true);
+                self.stored_numbers += rows;
+                self.add_number(text, true, rows);
             }
-            Stored::Date | Stored::DateTime => self.add_date(text),
-            Stored::Text | Stored::Error => self.add_text(text),
+            Stored::Date | Stored::DateTime => self.add_date(text, rows),
+            Stored::Text | Stored::Error => self.add_text(text, rows),
         }
     }
 
-    fn add_text(&mut self, text: &str) {
+    fn add_text(&mut self, text: &str, rows: u64) {
         if common_yes_no(text).is_some() {
-            self.yes_no += 1;
+            self.yes_no += rows;
             return;
         }
         if !text.bytes().any(|byte| byte.is_ascii_digit()) {
             return;
         }
         if number::is_damaged(text) {
-            self.damaged_numbers += 1;
+            self.damaged_numbers += rows;
             return;
         }
         if let Some((identifier, right)) = checks::check(text) {
             let counts = self.identifiers.entry(identifier).or_default();
-            counts.0 += 1;
-            counts.1 += u64::from(!right);
+            counts.0 += rows;
+            counts.1 += rows * u64::from(!right);
         }
-        self.lists += u64::from(number::is_list(text));
-        self.add_number(text, false);
-        self.add_date(text);
-        self.times += u64::from(text.len() <= 20 && date::time(text).is_some());
+        self.lists += rows * u64::from(number::is_list(text));
+        self.add_number(text, false, rows);
+        self.add_date(text, rows);
+        self.times += rows * u64::from(text.len() <= 20 && date::time(text).is_some());
     }
 
-    fn add_number(&mut self, text: &str, stored: bool) {
-        self.serial_days += u64::from(date::is_serial(text));
+    fn add_number(&mut self, text: &str, stored: bool, rows: u64) {
+        self.serial_days += rows * u64::from(date::is_serial(text));
         let Some(written) = number::written(text) else {
             return;
         };
         let allowed = written.allowed();
-        self.numbers.percent += u64::from(written.percent);
+        self.numbers.percent += rows * u64::from(written.percent);
         if let Some((_, end)) = written.body.rsplit_once(['.', ',']) {
-            self.numbers.trailing_zero += u64::from(end.len() > 1 && end.ends_with('0'));
-            self.numbers.one_decimal += u64::from(end.len() == 1);
+            self.numbers.trailing_zero += rows * u64::from(end.len() > 1 && end.ends_with('0'));
+            self.numbers.one_decimal += rows * u64::from(end.len() == 1);
         }
         let digits = written.body.bytes().filter(u8::is_ascii_digit).count();
+        let both = written.body.contains('.') && written.body.contains(',');
+        let sure = both || written.currency.is_some();
         let numbers = &mut self.numbers;
         match (allowed.point, allowed.comma) {
             (None, None) => return,
@@ -270,25 +345,29 @@ impl ColumnProfile {
                 numbers.stored_scale = numbers.stored_scale.max(point.unwrap_or_default());
             }
             (Some(scale), None) => {
-                numbers.only_point += 1;
+                numbers.only_point += rows;
+                numbers.sure_point += rows * u64::from(sure);
                 numbers.point_scale = numbers.point_scale.max(scale);
             }
             (None, Some(scale)) => {
-                numbers.only_comma += 1;
+                numbers.only_comma += rows;
+                numbers.sure_comma += rows * u64::from(sure);
                 numbers.comma_scale = numbers.comma_scale.max(scale);
             }
             (Some(point), Some(comma)) if point > 0 || comma > 0 => {
                 if point > 0 {
-                    numbers.with_point_like_group += 1;
+                    numbers.with_point_like_group += rows;
                 } else {
-                    numbers.with_comma_like_group += 1;
+                    numbers.with_comma_like_group += rows;
                 }
                 numbers.point_scale = numbers.point_scale.max(point);
                 numbers.comma_scale = numbers.comma_scale.max(comma);
             }
             _ if digits == written.body.len() => {
-                numbers.long_without_groups += u64::from(digits > 3);
-                numbers.leading_zero += u64::from(digits > 1 && written.body.starts_with('0'));
+                numbers.long_without_groups += rows * u64::from(digits > 3);
+                numbers.hundreds += rows * u64::from(digits == 3);
+                numbers.leading_zero +=
+                    rows * u64::from(digits > 1 && written.body.starts_with('0'));
             }
             _ => {}
         }
@@ -298,42 +377,46 @@ impl ColumnProfile {
             numbers.fewest_digits.min(digits)
         };
         numbers.most_digits = numbers.most_digits.max(digits);
-        numbers.all += 1;
-        numbers.negative += u64::from(written.negative);
+        numbers.all += rows;
+        numbers.negative += rows * u64::from(written.negative);
         if let Some(currency) = written.currency {
             *numbers
                 .currencies
                 .entry(currency.to_uppercase())
-                .or_default() += 1;
+                .or_default() += rows;
         }
     }
 
-    fn add_date(&mut self, text: &str) {
+    fn add_date(&mut self, text: &str, rows: u64) {
         let Some(written) = date::written(text) else {
             return;
         };
         let dates = &mut self.dates;
-        dates.all += 1;
-        dates.with_time += u64::from(written.time.is_some_and(|time| time.text() != "00:00:00"));
+        dates.all += rows;
+        if written.short_year {
+            *dates.short_years.entry(written.year).or_default() += rows;
+        }
+        dates.with_time +=
+            rows * u64::from(written.time.is_some_and(|time| time.text() != "00:00:00"));
         match written.shape {
             Shape::YearFirst => {
-                dates.year_first += 1;
-                dates.compact +=
-                    u64::from(text.len() == 8 && text.bytes().all(|byte| byte.is_ascii_digit()));
+                dates.year_first += rows;
+                dates.compact += rows
+                    * u64::from(text.len() == 8 && text.bytes().all(|byte| byte.is_ascii_digit()));
             }
-            Shape::Named => dates.named += 1,
+            Shape::Named => dates.named += rows,
             Shape::Numbers => {
                 let (first, second) = written.parts;
                 match (
                     date::is_day(written.year, second, first),
                     date::is_day(written.year, first, second),
                 ) {
-                    (true, true) if first == second => dates.same_both_ways += 1,
-                    (true, true) => dates.two_ways += 1,
-                    (true, false) => dates.only_day_first += 1,
-                    _ => dates.only_month_first += 1,
+                    (true, true) if first == second => dates.same_both_ways += rows,
+                    (true, true) => dates.two_ways += rows,
+                    (true, false) => dates.only_day_first += rows,
+                    _ => dates.only_month_first += rows,
                 }
-                dates.like_a_version += u64::from(written.short_year && text.contains('.'));
+                dates.like_a_version += rows * u64::from(written.short_year && text.contains('.'));
             }
         }
     }
@@ -348,5 +431,60 @@ impl ColumnProfile {
     #[must_use]
     pub fn plain_values(&self) -> HashSet<String> {
         self.distinct.keys().map(|text| plain(text)).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ColumnProfile;
+    use ds_recipe::reading::Stored;
+
+    #[test]
+    fn a_very_wide_table_remembers_less_and_says_it() {
+        let mut profile = ColumnProfile::of_table(2_000);
+        for number in 0..5_000 {
+            profile.add(
+                &format!("planted {number} {}", "x".repeat(150)),
+                Stored::Text,
+            );
+        }
+        assert!(profile.distinct.len() < 1_000);
+        assert_eq!((profile.different(), profile.values), (None, 5_000));
+        assert!(!format!("{profile:?}").contains("planted"));
+    }
+
+    #[test]
+    fn equal_cells_count_the_same_together_and_alone() {
+        let cells = [
+            ("", Stored::Text),
+            (" N/A", Stored::Text),
+            ("#REF!", Stored::Error),
+            ("1.234,50", Stored::Text),
+            ("1,234", Stored::Text),
+            ("00042", Stored::Text),
+            ("12.5", Stored::Number),
+            ("$ 15%", Stored::Text),
+            ("1.23E+15", Stored::Text),
+            ("12345678901234567000", Stored::Text),
+            ("1,3,7", Stored::Text),
+            ("03/04/2026", Stored::Text),
+            ("25/04/2026", Stored::Text),
+            ("04/25/2026", Stored::Text),
+            ("03/03/2026", Stored::Text),
+            ("3.4.26", Stored::Text),
+            ("20260403", Stored::Text),
+            ("3 abr 2026", Stored::Text),
+            ("2026-04-03 10:30", Stored::DateTime),
+            ("10:30", Stored::Time),
+            ("true", Stored::Boolean),
+            ("no", Stored::Text),
+            ("MarÃ\u{ad}a", Stored::Text),
+        ];
+        let (mut together, mut alone) = (ColumnProfile::default(), ColumnProfile::default());
+        for (text, stored) in cells {
+            together.add_many(text, stored, 3);
+            (0..3).for_each(|_| alone.add(text, stored));
+        }
+        assert_eq!(together, alone);
     }
 }

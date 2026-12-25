@@ -19,6 +19,37 @@ pub enum DateFormat {
     Serial,
 }
 
+/// The hundred years, or less, from which a year with two digits comes: `56` is 1956 when they are 1937 to 2029.
+///
+/// A year outside them does not fit, so a person sees it. Nobody can know the century from the two digits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShortYears {
+    /// The first year.
+    pub first: u16,
+    /// The last year.
+    pub last: u16,
+}
+
+impl ShortYears {
+    /// True when each pair of digits is at most one year.
+    #[must_use]
+    pub const fn is_valid(self) -> bool {
+        self.first >= 1000
+            && self.last <= 9999
+            && self.first <= self.last
+            && self.last - self.first < 100
+    }
+
+    /// The year of two digits.
+    #[must_use]
+    pub fn year(self, digits: u32) -> Option<u32> {
+        let (first, last) = (u32::from(self.first), u32::from(self.last));
+        let year = first + (digits + 100 - first % 100) % 100;
+        (digits < 100 && year <= last).then_some(year)
+    }
+}
+
 /// How the parts are written, before anybody decides which one is the day.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Shape {
@@ -37,7 +68,7 @@ pub struct Written {
     pub shape: Shape,
     /// For `Numbers`, the first two numbers. For the others, the day and the month.
     pub parts: (u32, u32),
-    /// The year with four digits.
+    /// The year as it is written, with two or four digits.
     pub year: u32,
     /// True when the year only had two digits.
     pub short_year: bool,
@@ -166,13 +197,8 @@ fn split_time(text: &str) -> (&str, Option<&str>) {
 fn date_parts(text: &str) -> Option<Written> {
     let build = |shape, parts, year: &str| {
         let short_year = year.len() == 2;
-        let number: u32 = year.parse().ok()?;
-        let year = match (short_year, number) {
-            (true, 0..=68) => 2000 + number,
-            (true, _) => 1900 + number,
-            _ => number,
-        };
-        (1000..=9999).contains(&year).then_some(Written {
+        let year: u32 = year.parse().ok()?;
+        (short_year || (1000..=9999).contains(&year)).then_some(Written {
             shape,
             parts,
             year,
@@ -346,9 +372,10 @@ pub fn time(text: &str) -> Option<Time> {
 }
 
 impl Written {
-    /// The canonical day, such as `2026-03-01`. `None` when the text has another format, or the day does not exist.
+    /// The canonical day, such as `2026-03-01`. `None` when the text has another format, the day does not exist, or
+    /// nobody said from which years two digits come.
     #[must_use]
-    pub fn day(&self, format: DateFormat) -> Option<String> {
+    pub fn day(&self, format: DateFormat, short_years: Option<ShortYears>) -> Option<String> {
         let (day, month) = match (self.shape, format) {
             (Shape::YearFirst, DateFormat::YearFirst)
             | (Shape::Named, DateFormat::Named)
@@ -356,7 +383,12 @@ impl Written {
             (Shape::Numbers, DateFormat::MonthFirst) => (self.parts.1, self.parts.0),
             _ => return None,
         };
-        is_day(self.year, month, day).then(|| format!("{:04}-{month:02}-{day:02}", self.year))
+        let year = if self.short_year {
+            short_years?.year(self.year)?
+        } else {
+            self.year
+        };
+        is_day(year, month, day).then(|| format!("{year:04}-{month:02}-{day:02}"))
     }
 }
 
@@ -420,9 +452,16 @@ pub fn is_serial(text: &str) -> bool {
 
 /// Reads a date with the first format that fits it.
 #[must_use]
-pub fn convert(text: &str, formats: &[DateFormat], with_time: bool) -> Option<String> {
+pub fn convert(
+    text: &str,
+    formats: &[DateFormat],
+    short_years: Option<ShortYears>,
+    with_time: bool,
+) -> Option<String> {
     let known = written(text).and_then(|written| {
-        let day = formats.iter().find_map(|&format| written.day(format))?;
+        let day = formats
+            .iter()
+            .find_map(|&format| written.day(format, short_years))?;
         Some((day, written.time))
     });
     let (day, time) = known.or_else(|| {
@@ -445,11 +484,41 @@ pub fn convert(text: &str, formats: &[DateFormat], with_time: bool) -> Option<St
 
 #[cfg(test)]
 mod tests {
-    use super::{DateFormat, convert, time, written};
+    use super::{DateFormat, ShortYears, convert, time, written};
+
+    const YEARS: Option<ShortYears> = Some(ShortYears {
+        first: 1950,
+        last: 2046,
+    });
+
+    #[test]
+    fn two_digits_are_a_year_of_the_column() {
+        let births = ShortYears {
+            first: 1933,
+            last: 2029,
+        };
+        let read = |text: &str, years| convert(text, &[DateFormat::DayFirst], years, false);
+        for (text, right) in [
+            ("27/04/33", Some("1933-04-27")),
+            ("08/01/56", Some("1956-01-08")),
+            ("31/12/99", Some("1999-12-31")),
+            ("29/02/00", Some("2000-02-29")),
+            ("01/01/29", Some("2029-01-01")),
+            ("01/01/30", None),
+            ("01/01/1930", Some("1930-01-01")),
+        ] {
+            assert_eq!(read(text, Some(births)).as_deref(), right, "{text}");
+        }
+        assert_eq!(read("08/01/56", None), None);
+        assert!(births.is_valid());
+        for (first, last) in [(1933, 2033), (2000, 1999), (0, 50)] {
+            assert!(!ShortYears { first, last }.is_valid());
+        }
+    }
 
     #[test]
     fn dates_have_one_text() {
-        let read = |text: &str, format| convert(text, &[format], false);
+        let read = |text: &str, format| convert(text, &[format], YEARS, false);
         for (text, format) in [
             ("2026-03-01", DateFormat::YearFirst),
             ("2026/3/1", DateFormat::YearFirst),
@@ -468,7 +537,7 @@ mod tests {
 
     #[test]
     fn numbers_of_a_spreadsheet_can_be_dates() {
-        let read = |text: &str, with_time| convert(text, &[DateFormat::Serial], with_time);
+        let read = |text: &str, with_time| convert(text, &[DateFormat::Serial], None, with_time);
         assert_eq!(read("45351", false).as_deref(), Some("2024-02-29"));
         assert_eq!(read("45352", false).as_deref(), Some("2024-03-01"));
         assert_eq!(read("36526", false).as_deref(), Some("2000-01-01"));
@@ -495,7 +564,7 @@ mod tests {
             assert_eq!(written(text), None, "{text}");
         }
         assert_eq!(
-            convert("13/01/2026", &[DateFormat::MonthFirst], false),
+            convert("13/01/2026", &[DateFormat::MonthFirst], None, false),
             None
         );
     }
@@ -507,8 +576,14 @@ mod tests {
         assert_eq!(read("12:30 a. m.").as_deref(), Some("00:30:00"));
         assert_eq!(read("1:30:15.25 PM").as_deref(), Some("13:30:15.25"));
         assert_eq!((read("24:00"), read("8"), read("8:60")), (None, None, None));
-        let moment =
-            |text: &str| convert(text, &[DateFormat::DayFirst, DateFormat::YearFirst], true);
+        let moment = |text: &str| {
+            convert(
+                text,
+                &[DateFormat::DayFirst, DateFormat::YearFirst],
+                None,
+                true,
+            )
+        };
         assert_eq!(
             moment("01/03/2026 8:30 p. m.").as_deref(),
             Some("2026-03-01T20:30:00")
@@ -519,7 +594,7 @@ mod tests {
         );
         assert_eq!(moment("2026-03-01T08:30:00+01:00"), None);
         assert_eq!(
-            convert("2026-03-01 08:30", &[DateFormat::YearFirst], false),
+            convert("2026-03-01 08:30", &[DateFormat::YearFirst], None, false),
             None
         );
     }

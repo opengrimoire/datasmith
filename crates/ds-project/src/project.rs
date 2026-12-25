@@ -8,6 +8,7 @@ use ds_recipe::file::{self, OpenError};
 use ds_recipe::ids::ValueId;
 use ds_recipe::private::{Private, Value};
 use ds_recipe::recipe::Recipe;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -29,6 +30,9 @@ pub enum ProjectError {
     /// Another program changed the recipe while it was open.
     #[error("the recipe changed outside of the app")]
     ChangedOutside,
+    /// Another window or program has it open.
+    #[error("the project is open in another place")]
+    InUse,
     /// The disk has no space.
     #[error("the disk is full")]
     Full,
@@ -47,7 +51,7 @@ impl From<OpenError> for ProjectError {
     }
 }
 
-/// An open project. Each change is on the disk when its function returns.
+/// An open project. Each change is on the disk when its function returns, and only one place can have it open.
 #[derive(Debug)]
 pub struct Project {
     store: Store,
@@ -59,16 +63,18 @@ pub struct Project {
     history: History,
     checked: Checked,
     private: Private,
+    /// The system releases it when the project closes, also after a crash.
+    _lock: File,
 }
 
 impl Project {
     pub(crate) fn start(
+        lock: File,
         store: Store,
         key: Key,
         card: Card,
         path: PathBuf,
-        recipe: Recipe,
-        checked: Checked,
+        (recipe, checked): (Recipe, Checked),
         private: Private,
     ) -> Result<Self, ProjectError> {
         let text = file::write(&recipe).map_err(|_| ProjectError::Storage)?;
@@ -81,6 +87,7 @@ impl Project {
             history: History::new(recipe),
             checked,
             private,
+            _lock: lock,
         })
     }
 
@@ -234,8 +241,9 @@ impl Project {
     ///
     /// # Errors
     ///
-    /// When the disk cannot be written. The old file stays then.
+    /// When another program changed the recipe, or the disk cannot be written. The old file stays then.
     pub fn move_recipe(&mut self, path: &Path) -> Result<(), ProjectError> {
+        self.unchanged_outside()?;
         let path = std::path::absolute(path).map_err(store::missing)?;
         files::replace(&path, self.text.as_bytes(), Readers::Normal).map_err(store::storage)?;
         let card = Card {
@@ -252,12 +260,16 @@ impl Project {
         Ok(())
     }
 
-    /// Closes the project, and forgets the values that no step uses.
+    /// Closes the project, and forgets the values that no step uses. When another program changed the recipe, all values
+    /// stay, because its steps can need them.
     ///
     /// # Errors
     ///
     /// When the disk cannot be written.
     pub fn close(mut self) -> Result<(), ProjectError> {
+        if self.unchanged_outside().is_err() {
+            return Ok(());
+        }
         let used = used_values(self.recipe());
         self.change_private(|private| private.keep_only(&used))
     }
@@ -312,6 +324,7 @@ mod tests {
                         hidden_rows: RowChoice::Keep,
                         doubtful_totals: RowChoice::Keep,
                         single_cells: RowChoice::Keep,
+                        open: Vec::new(),
                     }],
                 });
                 recipe.tables.push(Table {
@@ -328,6 +341,7 @@ mod tests {
                     steps: vec![Step {
                         id: StepId(ids[5]),
                         off: false,
+                        open: false,
                         action: Action::Missing {
                             column: ColumnId(ids[4]),
                             words,
@@ -365,6 +379,7 @@ mod tests {
         assert_eq!(*project.recipe(), recipe);
         assert_eq!(project.recipe().name, "Ventas");
         assert!(project.private().values.contains_key(&words));
+        drop(project);
         assert!(!has_planted(home.folder.path()));
     }
 
@@ -422,7 +437,47 @@ mod tests {
             Err(ProjectError::ChangedOutside)
         );
         assert_eq!(project.recipe().name, "b");
+        let next = home.folder.path().join(format!("next{ENDING}"));
+        assert_eq!(
+            project.move_recipe(&next),
+            Err(ProjectError::ChangedOutside)
+        );
+        assert!(!next.exists());
+        // Its steps can use a value that the steps here do not have.
+        let value = project.add_value(Value::Text("x".to_owned())).unwrap();
+        project.change_private(|_| {}).unwrap();
+        let key = project.key().clone();
+        project.close().unwrap();
         assert!(fs::read_to_string(&path).unwrap().contains("other"));
+        let project = home.store.open(&key, NOW).unwrap();
+        assert!(project.private().values.contains_key(&value));
+    }
+
+    #[test]
+    fn only_one_place_has_a_project_open() {
+        let home = home();
+        let project = home.store.create("a", NOW).unwrap();
+        let key = project.key().clone();
+        let refused = Some(ProjectError::InUse);
+        assert_eq!(home.store.open(&key, NOW).err(), refused);
+        assert_eq!(home.store.delete(&key, NOW).err(), refused);
+        home.store.tidy(NOW).unwrap();
+        assert_eq!(home.store.list().unwrap().len(), 1);
+        project.close().unwrap();
+        assert!(home.store.open(&key, NOW).is_ok());
+    }
+
+    #[test]
+    fn a_project_that_was_never_complete_does_not_stay() {
+        let home = home();
+        let project = home.store.create("a", NOW).unwrap();
+        let folder = home.store.folder(project.key());
+        fs::remove_file(folder.join("project.json")).unwrap();
+        home.store.tidy(NOW).unwrap();
+        assert!(folder.exists());
+        drop(project);
+        home.store.tidy(NOW).unwrap();
+        assert!(!folder.exists());
     }
 
     #[test]
@@ -493,6 +548,7 @@ mod tests {
         assert_ne!(copy.recipe().id, project.recipe().id);
         assert_eq!(copy.recipe().tables, project.recipe().tables);
         let key = project.key().clone();
+        project.close().unwrap();
         fs::create_dir_all(home.store.working(&key)).unwrap();
         home.store.delete(&key, NOW).unwrap();
         assert!(!home.store.working(&key).exists());

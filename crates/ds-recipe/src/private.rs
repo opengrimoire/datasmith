@@ -3,6 +3,7 @@
 
 use crate::ids::{AreaId, SourceId, ValueId};
 use crate::reading::Stored;
+use crate::words::plain;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Formatter};
@@ -56,6 +57,12 @@ impl Debug for Value {
 }
 
 impl Value {
+    /// True for a text with something to look for. An accent or a space alone would be in every text.
+    #[must_use]
+    pub fn can_be_searched(&self) -> bool {
+        matches!(self, Self::Text(text) if !plain(text).is_empty())
+    }
+
     /// The kind of the value.
     #[must_use]
     pub const fn kind(&self) -> ValueKind {
@@ -103,7 +110,7 @@ impl Debug for Pair {
 }
 
 /// What a table of a file looked like, to notice that the next file is different.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Shape {
     /// The headers, in their order.
@@ -112,6 +119,13 @@ pub struct Shape {
     pub rows: u64,
     /// SHA-256 of the file, in hexadecimal.
     pub hash: String,
+}
+
+/// It says the sizes, and never the headers.
+impl Debug for Shape {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        write!(formatter, "Shape({} x {})", self.rows, self.headers.len())
+    }
 }
 
 impl Private {

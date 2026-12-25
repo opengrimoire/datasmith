@@ -7,8 +7,8 @@ use crate::cell::{Cell, Row};
 use crate::sheet::Merge;
 use ds_recipe::reading::{Stored, date, number};
 pub use ds_recipe::rows::RowKind;
-use ds_recipe::words::plain;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use ds_recipe::words::{plain, words};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 /// Rows that are kept from the start of the first segments, and of the later ones.
 const FIRST_HEAD: usize = 40;
@@ -16,10 +16,85 @@ const LATER_HEAD: usize = 8;
 const FIRST_SEGMENTS: usize = 4;
 /// More segments than this are read as one, because then the empty rows mean nothing.
 const MOST_SEGMENTS: usize = 200;
-/// Rows with a label such as "Total" that are kept.
+/// Rows with a label such as "Total" that are kept. The later ones are a question.
 const MOST_LABELLED: usize = 10_000;
+/// Running sums that are kept at the last labels and segments.
+const LAST_MARKS: usize = 48;
+/// The first rows of a segment can be titles and headers, whose numbers do not belong to a sum. The first segments
+/// keep the sums at this many rows, because the first row of the data is not known yet.
+const HEAD_ROWS: u64 = 5;
+/// Rows with a label and a value above a table, such as the holder and the number of an account.
+const MOST_DETAILS: u64 = 20;
 /// Single rows that are kept, because they can be notes.
 const MOST_SINGLE: usize = 1_000;
+
+/// Words that name a column, and that are not a value of a list.
+const NAMES: &[&str] = &[
+    "address",
+    "apellido",
+    "apellidos",
+    "area",
+    "cargo",
+    "categoria",
+    "category",
+    "ciudad",
+    "city",
+    "clave",
+    "client",
+    "cliente",
+    "code",
+    "codigo",
+    "comentario",
+    "comentarios",
+    "comments",
+    "company",
+    "concepto",
+    "correo",
+    "country",
+    "customer",
+    "date",
+    "departamento",
+    "department",
+    "descripcion",
+    "description",
+    "direccion",
+    "email",
+    "empleado",
+    "employee",
+    "empresa",
+    "estado",
+    "estatus",
+    "fecha",
+    "genero",
+    "id",
+    "mail",
+    "municipio",
+    "name",
+    "nombre",
+    "nombres",
+    "notas",
+    "note",
+    "notes",
+    "observaciones",
+    "pais",
+    "product",
+    "producto",
+    "proveedor",
+    "puesto",
+    "region",
+    "role",
+    "sexo",
+    "state",
+    "status",
+    "sucursal",
+    "supplier",
+    "surname",
+    "telefono",
+    "phone",
+    "tipo",
+    "type",
+    "zona",
+];
 
 /// Something that the outline cannot decide alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,8 +105,8 @@ pub enum Doubt {
     NoHeader,
     /// Some rows of the table are hidden.
     HiddenRows(u64),
-    /// This row has the label of a total, but its numbers are not the sum of the others.
-    TotalRow(u64),
+    /// Some rows have the label of a total, but their numbers are not the sum of the others, or the reverse.
+    Totals(u64),
     /// Some rows inside the table only have one value.
     SingleCells(u64),
 }
@@ -59,8 +134,12 @@ pub struct Table {
     /// The text of the header without case and accents, to find it again.
     repeated: Vec<String>,
     totals: HashSet<u64>,
-    /// Rows with the label of a total, whose numbers are not the sum of the others.
+    /// Rows that can be totals or data.
     doubtful: HashSet<u64>,
+    /// From this row on, the labels were not compared with the sums.
+    unchecked: Option<u64>,
+    /// Places that almost every row fills. A total does not fill all of them.
+    always: Vec<usize>,
     outside: HashSet<u64>,
     /// True with more than one usual column. Then a row with one value is strange.
     wide: bool,
@@ -86,7 +165,12 @@ impl Table {
         if self.totals.contains(&row.number) {
             return RowKind::Total;
         }
-        if self.doubtful.contains(&row.number) {
+        let is_unchecked = || {
+            self.unchecked.is_some_and(|first| row.number >= first)
+                && label_of(row)
+                    .is_some_and(|strong| strong || self.always.iter().any(|&place| !filled(place)))
+        };
+        if self.doubtful.contains(&row.number) || is_unchecked() {
             return RowKind::DoubtfulTotal;
         }
         let same = !self.repeated.is_empty()
@@ -122,8 +206,16 @@ struct Counts {
     beside_others: u64,
     first: u64,
     last: u64,
-    /// Sums, for both decimal marks. They only confirm a total, so they do not need to be exact.
-    sums: (f64, f64),
+}
+
+/// A row with the label of a total.
+#[derive(Clone, Debug)]
+struct Labelled {
+    row: Row,
+    /// True when it adds up the rows after another label, or after the start of a segment.
+    adds: bool,
+    /// The first rows from which it adds up everything.
+    from: Vec<u64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -137,6 +229,55 @@ struct Segment {
     columns: Vec<Counts>,
 }
 
+/// Running sums of the columns, to know if a row with the label of a total adds up the rows above it.
+///
+/// A subtotal adds the rows after another label, and a grand total adds all of them, so the sums are kept at the
+/// first rows and at the last labels.
+#[derive(Clone, Debug, Default)]
+struct Sums {
+    /// For each column, with a decimal point and with a decimal comma. They only confirm a total, so they do not
+    /// need to be exact.
+    now: Vec<(f64, f64)>,
+    /// The sums before each of the first rows.
+    first: Vec<(u64, Vec<(f64, f64)>)>,
+    last: VecDeque<Vec<(f64, f64)>>,
+}
+
+impl Sums {
+    fn mark(&mut self) {
+        if self.last.len() == LAST_MARKS {
+            self.last.pop_front();
+        }
+        self.last.push_back(self.now.clone());
+    }
+
+    fn add(&mut self, row: &Row) {
+        if self.now.len() < row.cells.len() {
+            self.now.resize(row.cells.len(), (0.0, 0.0));
+        }
+        for (cell, sum) in row.cells.iter().zip(&mut self.now) {
+            let (point, comma) = amounts(&cell.text);
+            sum.0 += point.unwrap_or(0.0);
+            sum.1 += comma.unwrap_or(0.0);
+        }
+    }
+
+    /// True when a number of a row is the sum of the rows between a mark and it.
+    fn has(&self, mark: &[(f64, f64)], numbers: &[Amounts]) -> bool {
+        let close = |sum: f64, value: f64| {
+            value != 0.0 && (sum - value).abs() <= (value.abs() * 1e-7).max(0.011)
+        };
+        numbers.iter().any(|&(place, point, comma)| {
+            let now = self.now.get(place).copied().unwrap_or_default();
+            let before = mark.get(place).copied().unwrap_or_default();
+            point.is_some_and(|value| close(now.0 - before.0, value))
+                || comma.is_some_and(|value| close(now.1 - before.1, value))
+        })
+    }
+}
+
+/// The place of a cell and its number, with a decimal point and with a decimal comma.
+type Amounts = (usize, Option<f64>, Option<f64>);
 /// Where a table starts, when a person or the headers of an earlier file say it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Start {
@@ -150,7 +291,10 @@ pub struct Start {
 #[derive(Clone, Debug, Default)]
 pub struct Outline {
     segments: Vec<Segment>,
-    labelled: Vec<Row>,
+    labelled: Vec<Labelled>,
+    /// Labelled rows that were not kept: the first one, and how many.
+    unchecked: Option<(u64, u64)>,
+    sums: Sums,
     single: Vec<(u64, usize)>,
     many_single: bool,
     after_blank: bool,
@@ -191,11 +335,8 @@ impl Outline {
             });
         }
         self.after_blank = false;
-        let head = if self.segments.len() <= FIRST_SEGMENTS {
-            FIRST_HEAD
-        } else {
-            LATER_HEAD
-        };
+        let is_early = self.segments.len() <= FIRST_SEGMENTS;
+        let head = if is_early { FIRST_HEAD } else { LATER_HEAD };
         let Some(segment) = self.segments.last_mut() else {
             return;
         };
@@ -209,12 +350,17 @@ impl Outline {
         if segment.columns.len() < row.cells.len() {
             segment.columns.resize(row.cells.len(), Counts::default());
         }
-        for (place, cell) in row
+        if is_early && segment.rows <= HEAD_ROWS {
+            self.sums.first.push((row.number, self.sums.now.clone()));
+        } else if !is_early && segment.rows <= 2 {
+            self.sums.mark();
+        }
+        let filled_places = row
             .cells
             .iter()
             .enumerate()
-            .filter(|(_, cell)| !cell.is_blank())
-        {
+            .filter(|(_, cell)| !cell.is_blank());
+        for (place, _) in filled_places {
             let Some(counts) = segment.columns.get_mut(place) else {
                 continue;
             };
@@ -224,9 +370,6 @@ impl Outline {
             counts.filled += 1;
             counts.beside_others += u64::from(filled > 1);
             counts.last = row.number;
-            let (point, comma) = amounts(&cell.text);
-            counts.sums.0 += point.unwrap_or(0.0);
-            counts.sums.1 += comma.unwrap_or(0.0);
             if filled == 1 {
                 if self.single.len() < MOST_SINGLE {
                     self.single.push((row.number, place));
@@ -235,12 +378,46 @@ impl Outline {
                 }
             }
         }
-        let first = row.cells.iter().filter(|cell| !cell.is_blank()).take(3);
-        if self.labelled.len() < MOST_LABELLED
-            && (is_average(row) || first.into_iter().any(|cell| label(&cell.text).is_some()))
-        {
-            self.labelled.push(row.clone());
+        self.add_label(row);
+    }
+
+    /// Keeps a row with a label, and says if it adds up the rows above it.
+    fn add_label(&mut self, row: &Row) {
+        let is_average = is_average(row);
+        if !is_average && label_of(row).is_none() {
+            self.sums.add(row);
+            return;
         }
+        if self.labelled.len() == MOST_LABELLED {
+            self.unchecked.get_or_insert((row.number, 0)).1 += 1;
+            return;
+        }
+        let sums = &self.sums;
+        let numbers: Vec<Amounts> = row
+            .cells
+            .iter()
+            .enumerate()
+            .filter(|_| !is_average)
+            .map(|(place, cell)| (place, amounts(&cell.text)))
+            .filter(|(_, (point, comma))| point.is_some() || comma.is_some())
+            .map(|(place, (point, comma))| (place, point, comma))
+            .collect();
+        let adds = sums.last.iter().any(|mark| sums.has(mark, &numbers));
+        let first = sums
+            .first
+            .iter()
+            .filter(|(_, mark)| sums.has(mark, &numbers));
+        let from: Vec<u64> = first.map(|(start, _)| *start).collect();
+        // Without the sum it can be data, such as a company with the name "Total", so a later total has it too.
+        if !adds && from.is_empty() && !is_average {
+            self.sums.add(row);
+        }
+        self.sums.mark();
+        self.labelled.push(Labelled {
+            row: row.clone(),
+            adds,
+            from,
+        });
     }
 
     /// Finds the tables. A sheet that only has notes gives none.
@@ -348,6 +525,16 @@ impl Outline {
                     .map(|place| texts(segment.head.get(place), block))
             });
             let numbers = shape.as_ref().is_some_and(|shape| !shape.values.is_empty());
+            // `Holder | Ana Ruiz` and `Period | March` above a wider table are its details, and not a table.
+            let is_details = header.is_none()
+                && !numbers
+                && segment.most_filled == 2
+                && segment.rows <= MOST_DETAILS
+                && self
+                    .segments
+                    .get(index + 1)
+                    .is_some_and(|next| next.most_filled > 2 && next.rows > segment.rows);
+            let names = names.filter(|_| !is_details);
             let new = match (&header, &names) {
                 (_, None) => false,
                 (None, Some(_)) => true,
@@ -385,8 +572,6 @@ impl Outline {
             let total = counts.entry(place).or_default();
             total.filled += found.filled;
             total.beside_others += found.beside_others;
-            total.sums.0 += found.sums.0;
-            total.sums.1 += found.sums.1;
             total.last = total.last.max(found.last);
         }
         let fullest = counts.values().map(|counts| counts.beside_others).max()?;
@@ -434,7 +619,6 @@ impl Outline {
             ..Table::default()
         };
 
-        // Rows with only one value: after the last complete row they are notes.
         let last_wide = if wide {
             block
                 .iter()
@@ -443,35 +627,6 @@ impl Outline {
         } else {
             segments.last()?.last
         };
-        table.rows = (first_data, last_wide);
-        table.wide = wide;
-        if wide {
-            let inside = |row: u64| row >= first_data && row <= last_wide;
-            let single = self
-                .single
-                .iter()
-                .filter(|(row, place)| inside(*row) && block.contains(place));
-            let mut loose = 0;
-            for &(row, _) in single {
-                let alone = segments.iter().any(|segment| {
-                    segment.first <= row && row <= segment.last && segment.most_filled == 1
-                });
-                if alone && !self.many_single {
-                    table.outside.insert(row);
-                } else {
-                    loose += 1;
-                }
-            }
-            if loose > 0 {
-                doubts.push(Doubt::SingleCells(loose));
-            }
-        }
-
-        let labelled: Vec<&Row> = self
-            .labelled
-            .iter()
-            .filter(|row| row.number >= first_data && row.number <= last_wide)
-            .collect();
         let before = segments
             .iter()
             .flat_map(|segment| &segment.head)
@@ -482,51 +637,28 @@ impl Outline {
             .map(|segment| segment.rows)
             .sum::<u64>()
             .saturating_sub(before as u64);
-        let ordinary = rows.saturating_sub(labelled.len() as u64);
-        let always: Vec<usize> = counts
-            .iter()
-            .filter(|(place, found)| {
-                let labelled_here = labelled
-                    .iter()
-                    .filter(|row| is_filled(row, **place))
-                    .count() as u64;
-                let header_here = u64::from(names.is_some());
-                let here = found.filled.saturating_sub(labelled_here + header_here);
-                ordinary > 0 && here * 20 >= ordinary * 19
-            })
-            .map(|(&place, _)| place)
-            .collect();
-        for row in &labelled {
-            let strong = row
-                .cells
-                .iter()
-                .filter_map(|cell| label(&cell.text))
-                .any(|strong| strong);
-            let blank = always.iter().any(|&place| !is_filled(row, place));
-            if strong || (blank && !is_average(row)) {
-                table.totals.insert(row.number);
-            }
+        table.rows = (first_data, last_wide);
+        table.wide = wide;
+        let unsure = self.find_totals(&mut table, &counts, rows);
+        if unsure > 0 {
+            doubts.push(Doubt::Totals(unsure));
         }
-        // The last rows can be totals and averages, one below the other.
-        let mut end = last_wide;
-        for row in labelled.iter().rev().take_while(|row| {
-            let is_end = row.number == end;
-            end = row.number.saturating_sub(1);
-            is_end
-        }) {
-            if table.totals.contains(&row.number) {
-                continue;
-            }
-            let not_data = |row: u64| table.totals.contains(&row) || table.doubtful.contains(&row);
-            let others: Vec<&&Row> = labelled
+        if wide {
+            // Rows with one value directly below the last complete row can be data without its other values. Below
+            // a total or an empty row they are notes.
+            let end = segments
                 .iter()
-                .filter(|other| other.number != row.number && not_data(other.number))
-                .collect();
-            if adds_up(row, &others, &counts) {
-                table.totals.insert(row.number);
-            } else {
-                table.doubtful.insert(row.number);
-                doubts.push(Doubt::TotalRow(row.number));
+                .find(|segment| segment.first <= last_wide && last_wide <= segment.last);
+            if let Some(end) = end.filter(|_| !table.totals.contains(&last_wide)) {
+                table.rows.1 = end.last;
+            }
+            let header = names.as_ref().map(|names| {
+                let row = head.iter().find(|row| row.number == names.rows.1);
+                texts(row.copied(), block)
+            });
+            let loose = self.find_loose(&mut table, &segments, block, header.as_deref());
+            if loose > 0 {
+                doubts.push(Doubt::SingleCells(loose));
             }
         }
 
@@ -555,6 +687,109 @@ impl Outline {
         }
         table.doubts = doubts;
         Some(table)
+    }
+
+    /// Finds the rows that add up others, and gives how many can also be data.
+    fn find_totals(&self, table: &mut Table, counts: &BTreeMap<usize, Counts>, rows: u64) -> u64 {
+        let (first, last) = table.rows;
+        let labelled: Vec<&Labelled> = self
+            .labelled
+            .iter()
+            .filter(|labelled| labelled.row.number >= first && labelled.row.number <= last)
+            .collect();
+        let unchecked = self.unchecked.filter(|(row, _)| *row <= last);
+        let unchecked_rows = unchecked.map_or(0, |(_, count)| count);
+        let ordinary = rows.saturating_sub(labelled.len() as u64 + unchecked_rows);
+        let always = counts.iter().filter(|(place, found)| {
+            let labelled_here = labelled
+                .iter()
+                .filter(|labelled| is_filled(&labelled.row, **place))
+                .count() as u64;
+            let header_here = u64::from(table.header.is_some());
+            let here = found.filled.saturating_sub(labelled_here + header_here);
+            ordinary > 0 && here * 20 >= ordinary * 19
+        });
+        table.always = always.map(|(&place, _)| place).collect();
+        table.unchecked = unchecked.map(|(row, _)| row);
+        // The last rows can be totals and averages, one below the other.
+        let mut end = last;
+        let mut ends = HashSet::new();
+        for labelled in labelled.iter().rev() {
+            if labelled.row.number != end {
+                break;
+            }
+            ends.insert(end);
+            end = end.saturating_sub(1);
+        }
+        let has_blank = |row: &Row| table.always.iter().any(|&place| !is_filled(row, place));
+        // A complete row with a name that comes again is a thing, such as a supplier with the name "Total Limpieza".
+        let mut names: BTreeMap<String, u64> = BTreeMap::new();
+        for labelled in &labelled {
+            if !has_blank(&labelled.row)
+                && let Some(name) = name_like_total(&labelled.row)
+            {
+                *names.entry(name).or_default() += 1;
+            }
+        }
+        for Labelled { row, adds, from } in labelled {
+            let is_start = |row: &u64| {
+                *row == first || self.segments.iter().any(|segment| segment.first == *row)
+            };
+            let adds = *adds || from.iter().any(is_start);
+            let has_blank = has_blank(row);
+            let is_name = !has_blank
+                && !adds
+                && name_like_total(row)
+                    .is_some_and(|name| names.get(&name).is_some_and(|&count| count > 1));
+            if is_name {
+                continue;
+            }
+            let is_labelled = label_of(row)
+                .is_some_and(|strong| strong || has_blank || ends.contains(&row.number));
+            if is_labelled && adds {
+                table.totals.insert(row.number);
+            } else if is_labelled
+                || adds
+                || (is_average(row) && (has_blank || ends.contains(&row.number)))
+            {
+                table.doubtful.insert(row.number);
+            }
+        }
+        table.doubtful.len() as u64 + unchecked_rows
+    }
+
+    /// Finds the rows inside the table with only one value. A title above a header that repeats is not data, and the
+    /// others need a person, so this gives how many there are.
+    fn find_loose(
+        &self,
+        table: &mut Table,
+        segments: &[&Segment],
+        block: &[usize],
+        header: Option<&[String]>,
+    ) -> u64 {
+        let repeats = |segment: &Segment| {
+            let mut rows = segment.head.iter();
+            header.is_some_and(|header| rows.any(|row| texts(Some(row), block) == header))
+        };
+        let (first, last) = table.rows;
+        let mut loose = 0;
+        for &(row, _) in self
+            .single
+            .iter()
+            .filter(|(row, place)| *row >= first && *row <= last && block.contains(place))
+        {
+            let after = segments.iter().skip_while(|segment| segment.last < row);
+            let mut wide = after.skip_while(|segment| segment.most_filled == 1);
+            let alone = segments.iter().any(|segment| {
+                segment.first <= row && row <= segment.last && segment.most_filled == 1
+            });
+            if alone && !self.many_single && wide.next().is_some_and(|segment| repeats(segment)) {
+                table.outside.insert(row);
+            } else if !table.totals.contains(&row) && !table.doubtful.contains(&row) {
+                loose += 1;
+            }
+        }
+        loose
     }
 
     fn last_beside_others(&self, place: usize, group: &[usize]) -> Option<u64> {
@@ -696,14 +931,18 @@ impl Shape {
             (None, Some(below)) => (Some(row), *below),
             (None, None) => (None, row),
         };
-        let titles = head
+        let titles: Vec<usize> = head
             .get(..place)
             .unwrap_or_default()
             .iter()
-            .filter(|other| parent.is_none_or(|parent| parent.number != other.number));
-        let clear = titles
+            .filter(|other| parent.is_none_or(|parent| parent.number != other.number))
             .map(|title| width(title, block))
-            .all(|title| title <= 2 && title * 5 < block.len() * 4);
+            .collect();
+        // Two or more rows with two values can also be a small table of their own.
+        let clear = titles.iter().filter(|&&title| title == 2).count() < 2
+            && titles
+                .iter()
+                .all(|&title| title <= 2 && title * 5 < block.len() * 4);
         let mut columns = Vec::with_capacity(block.len());
         let mut group: Option<(usize, String)> = None;
         for &column in block {
@@ -740,7 +979,12 @@ impl Shape {
                 _ => String::new(),
             });
         }
-        let sure = lines.is_some() || (clear && parent.is_none_or(|parent| beside(parent.number)));
+        let below = head.iter().filter(|other| other.number > child.number);
+        let below: Vec<&Row> = below.copied().collect();
+        let sure = lines.is_some()
+            || (clear
+                && parent.is_none_or(|parent| beside(parent.number))
+                && (!self.values.is_empty() || is_named(child, &below, block)));
         Some(Names {
             rows: (
                 parent.map_or(child.number, |parent| parent.number),
@@ -830,6 +1074,37 @@ fn is_header(row: &Row, block: &[usize], values: &[usize]) -> bool {
     numbers == 0 && named && words * 5 >= values.len() * 3
 }
 
+/// True when a row above columns of text is different from them. The first person of a list without a header looks
+/// like a header too.
+fn is_named(row: &Row, below: &[&Row], block: &[usize]) -> bool {
+    let has_mark =
+        |text: &str| text.contains(|letter: char| letter.is_ascii_digit() || letter == '@');
+    block.iter().any(|&place| {
+        let name = plain(&cell(row, place).text);
+        if name.is_empty() {
+            return false;
+        }
+        if words(&cell(row, place).text)
+            .iter()
+            .any(|word| NAMES.contains(&word.as_str()))
+        {
+            return true;
+        }
+        let texts: Vec<String> = below
+            .iter()
+            .map(|row| plain(&cell(row, place).text))
+            .filter(|text| !is_missing(text))
+            .collect();
+        let different: HashSet<&String> = texts.iter().collect();
+        let marked = texts.iter().filter(|text| has_mark(text)).count();
+        // Codes and addresses below a word, or a few values that repeat and are not the name.
+        (texts.len() >= 2 && marked * 10 >= texts.len() * 9 && !has_mark(&name))
+            || (texts.len() >= 6
+                && different.len() * 3 <= texts.len()
+                && !different.contains(&name))
+    })
+}
+
 /// A text that is not a value, and not a word for a missing value.
 fn is_word(cell: &Cell) -> bool {
     !cell.is_blank() && !is_value(cell) && !is_missing(&cell.text)
@@ -909,6 +1184,21 @@ fn is_average(row: &Row) -> bool {
     })
 }
 
+/// The label of a total in the first values of a row, as [`label`] says it.
+fn label_of(row: &Row) -> Option<bool> {
+    let first = row.cells.iter().filter(|cell| !cell.is_blank()).take(3);
+    first.filter_map(|cell| label(&cell.text)).max()
+}
+
+/// The words of a label that can also be the name of a thing: more than "Total", and not the words of a grand total.
+fn name_like_total(row: &Row) -> Option<String> {
+    let first = row.cells.iter().filter(|cell| !cell.is_blank()).take(3);
+    let mut names = first.filter(|cell| label(&cell.text) == Some(false));
+    let name = plain(&names.next()?.text);
+    (label_of(row) == Some(false) && name.trim_end_matches([':', '.']).contains(' '))
+        .then_some(name)
+}
+
 /// The label of a total. `Some(true)` when the words cannot be a value of the data.
 fn label(text: &str) -> Option<bool> {
     if text.len() > 60 {
@@ -949,26 +1239,6 @@ fn amounts(text: &str) -> (Option<f64>, Option<f64>) {
     }
     let read = |mark| number::convert(text, mark).and_then(|number| number.parse().ok());
     (read(number::Mark::Point), read(number::Mark::Comma))
-}
-
-/// True when a number of the row is the sum of the rows above it.
-fn adds_up(row: &Row, others: &[&&Row], counts: &BTreeMap<usize, Counts>) -> bool {
-    let close = |sum: f64, value: f64| {
-        value != 0.0 && (sum - value).abs() <= (value.abs() * 1e-7).max(0.011)
-    };
-    counts.iter().any(|(&place, counts)| {
-        let (point, comma) = amounts(&cell(row, place).text);
-        let others = others.iter().map(|other| amounts(&cell(other, place).text));
-        let (points, commas) = others.fold((0.0, 0.0), |sum, other| {
-            (
-                sum.0 + other.0.unwrap_or(0.0),
-                sum.1 + other.1.unwrap_or(0.0),
-            )
-        });
-        // The sum of the column has the total row too, so the rest must be the same as the total.
-        point.is_some_and(|value| close(counts.sums.0 - value - points, value))
-            || comma.is_some_and(|value| close(counts.sums.1 - value - commas, value))
-    })
 }
 
 /// Gives a number to columns without a name, and makes every name different.
@@ -1063,7 +1333,7 @@ mod tests {
         let found = tables(picture, &[]);
         assert_eq!(numbers(&found[0], picture, RowKind::Total), [4]);
         assert_eq!(numbers(&found[0], picture, RowKind::DoubtfulTotal), [5]);
-        assert_eq!(found[0].doubts, [Doubt::TotalRow(5)]);
+        assert_eq!(found[0].doubts, [Doubt::Totals(1)]);
     }
 
     #[test]
@@ -1073,12 +1343,103 @@ mod tests {
         assert_eq!(numbers(&found[0], sum, RowKind::Total), [4]);
         assert!(found[0].doubts.is_empty());
         let other = "Producto|Enero|Febrero\nA|1|2\nB|3|4\nTotal|9|9";
-        assert_eq!(tables(other, &[])[0].doubts, [Doubt::TotalRow(4)]);
+        assert_eq!(tables(other, &[])[0].doubts, [Doubt::Totals(1)]);
         let middle = "Sexo|Personas\nTotal|7\nHombres|3\nMujeres|4";
         assert_eq!(
             numbers(&tables(middle, &[])[0], middle, RowKind::Data),
             [2, 3, 4]
         );
+    }
+
+    #[test]
+    fn the_last_rows_with_one_value_need_a_person() {
+        let picture = "Nombre|Tel\nAna|1\nLuis|2\nEva|\nJuan|";
+        let found = tables(picture, &[]);
+        assert_eq!(found[0].doubts, [Doubt::SingleCells(2)]);
+        assert_eq!(numbers(&found[0], picture, RowKind::Single), [4, 5]);
+        let block = "Nombre|Tel\nAna|1\n\nEva|\nJuan|\n\nLuis|2";
+        let found = tables(block, &[]);
+        assert_eq!(found[0].doubts, [Doubt::SingleCells(2)]);
+        let pages = "Fecha|Importe\n01/01/2026|5\n\nPágina 2\n\nFecha|Importe\n02/01/2026|6";
+        let found = tables(pages, &[]);
+        assert!(found[0].doubts.is_empty());
+        assert!(numbers(&found[0], pages, RowKind::Outside).contains(&4));
+    }
+
+    #[test]
+    fn a_list_of_texts_without_names_asks_for_its_header() {
+        let doubts = |picture: &str| tables(picture, &[]).remove(0).doubts;
+        let people = "Ana Ruiz|Toluca\nLuis Mora|León\nEva Paz|Puebla\nJuan Gil|Mérida";
+        assert_eq!(doubts(people), [Doubt::HeaderRow]);
+        assert!(doubts(&format!("Nombre|Lugar\n{people}")).is_empty());
+        assert!(doubts("Quién|Contacto\nAna|a@example.com\nLuis|l@example.com").is_empty());
+    }
+
+    #[test]
+    fn details_above_a_table_are_not_a_table() {
+        let picture = "Estado de cuenta
+            Titular|Ana Ruiz
+            CLABE|002000000000000001
+            Periodo|enero
+
+            Fecha|Concepto|Cargo|Abono
+            01/01/2026|Pago|5|
+            02/01/2026|Retiro|6|
+            03/01/2026|Nómina||7
+            04/01/2026|Pago|8|
+            05/01/2026|Pago|9|";
+        let found = tables(picture, &[]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (found[0].header, &found[0].doubts[..]),
+            (Some((6, 6)), &[Doubt::HeaderRow][..])
+        );
+    }
+
+    #[test]
+    fn subtotals_add_their_own_group() {
+        let picture = "Obra|Partida|2026|Importe
+            1|Muro|1|10.5
+            1|Piso|1|20
+            Subtotal obra 1|||30.5
+            2|Muro|2|7
+            Subtotal obra 2|||7
+            Total|||37.5";
+        let found = tables(picture, &[]);
+        assert_eq!(numbers(&found[0], picture, RowKind::Total), [4, 6, 7]);
+        assert!(found[0].doubts.is_empty());
+    }
+
+    #[test]
+    fn a_label_of_a_total_that_adds_nothing_needs_a_person() {
+        let picture = "Cliente|Zona|Importe\nAcme|Norte|10\nTotal Play||20\nBeta|Sur|5\nSubtotal obra 3|Sur|8\nGama|Sur|1";
+        let found = tables(picture, &[]);
+        assert_eq!(found[0].doubts, [Doubt::Totals(2)]);
+        assert_eq!(numbers(&found[0], picture, RowKind::DoubtfulTotal), [3, 5]);
+    }
+
+    #[test]
+    fn a_complete_row_with_a_name_that_comes_again_is_data() {
+        let picture = "Proveedor|Folio|Importe\nAcme|A1|10\nTotal Limpieza|A2|7\nBeta|A3|5\nTotal Limpieza|A4|9";
+        let found = tables(picture, &[]);
+        assert_eq!(found[0].doubts, []);
+        assert_eq!(numbers(&found[0], picture, RowKind::Data), [2, 3, 4, 5]);
+        let once = "Proveedor|Folio|Importe\nAcme|A1|10\nBeta|A3|5\nTotal Limpieza|A4|9";
+        assert_eq!(tables(once, &[])[0].doubts, [Doubt::Totals(1)]);
+        let bare = "Zona|Enero\nA|1\nTotal|9\nB|3\nTotal|8";
+        assert_eq!(tables(bare, &[])[0].doubts, [Doubt::Totals(1)]);
+    }
+
+    #[test]
+    fn labels_after_the_limit_need_a_person() {
+        let mut picture = String::from("Obra|Importe\n");
+        for _ in 0..=super::MOST_LABELLED {
+            picture.push_str("Muro|5\nSubtotal|5\n");
+        }
+        let found = tables(&picture, &[]);
+        assert_eq!(found[0].doubts, [Doubt::Totals(1)]);
+        let last = super::MOST_LABELLED as u64 * 2 + 3;
+        assert_eq!(numbers(&found[0], &picture, RowKind::DoubtfulTotal), [last]);
     }
 
     #[test]

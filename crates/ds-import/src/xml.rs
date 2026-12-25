@@ -10,7 +10,7 @@ use std::io::BufRead;
 const LARGEST_PIECE: usize = 16 * 1024 * 1024;
 
 /// One piece of a document.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub enum Piece<'a> {
     /// `<name a="b">`. The flag is true for `<name/>`, and then no `Close` follows.
     Open(Tag<'a>, bool),
@@ -21,7 +21,7 @@ pub enum Piece<'a> {
 }
 
 /// An element with its attributes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Tag<'a> {
     /// The name, with its prefix.
     pub name: &'a str,
@@ -31,6 +31,10 @@ pub struct Tag<'a> {
 impl Tag<'_> {
     /// The value of an attribute.
     pub fn attribute(&self, name: &str) -> Option<String> {
+        self.find(|key| key == name)
+    }
+
+    fn find(&self, is_it: impl Fn(&str) -> bool) -> Option<String> {
         let mut rest = self.attributes;
         while let Some((key, after)) = rest.split_once('=') {
             let after = after.trim_start();
@@ -39,12 +43,17 @@ impl Tag<'_> {
                 .next()
                 .filter(|letter| matches!(letter, '"' | '\''))?;
             let (value, next) = after.get(1..)?.split_once(quote)?;
-            if key.trim() == name {
+            if is_it(key.trim()) {
                 return Some(resolve(value));
             }
             rest = next;
         }
         None
+    }
+
+    /// The value of an attribute that has this name after any prefix, such as `r:id` for `id`.
+    pub fn prefixed(&self, name: &str) -> Option<String> {
+        self.find(|key| key.rsplit_once(':').is_some_and(|(_, local)| local == name))
     }
 
     /// The value of an attribute that is a whole number.
@@ -101,7 +110,8 @@ impl<R: BufRead> Xml<R> {
                 continue;
             }
             // A quoted value can have the end mark of a tag inside.
-            while complete && open_quote(&self.buffer) {
+            let mut quote = open_quote(None, &self.buffer);
+            while complete && quote.is_some() {
                 self.buffer.push(b'>');
                 let before = self.buffer.len();
                 self.read_until(b'>')?;
@@ -109,6 +119,7 @@ impl<R: BufRead> Xml<R> {
                 if complete {
                     self.buffer.pop();
                 }
+                quote = open_quote(quote, self.buffer.get(before..).unwrap_or_default());
             }
             if !complete {
                 return Err(ReadError::Broken);
@@ -160,19 +171,18 @@ impl<R: BufRead> Xml<R> {
                 .extend_from_slice(available.get(..used).unwrap_or_default());
             self.input.consume(used);
             total += used;
-            if found.is_some() {
-                return Ok(total);
-            }
             if self.buffer.len() > LARGEST_PIECE {
                 return Err(ReadError::TooLarge);
+            }
+            if found.is_some() {
+                return Ok(total);
             }
         }
     }
 }
 
-/// True when an attribute value starts and does not end.
-fn open_quote(text: &[u8]) -> bool {
-    let mut open = None;
+/// The quote of an attribute value that starts and does not end. `open` is the one from before the text.
+fn open_quote(mut open: Option<u8>, text: &[u8]) -> Option<u8> {
     for &byte in text {
         match open {
             None if matches!(byte, b'"' | b'\'') => open = Some(byte),
@@ -180,7 +190,7 @@ fn open_quote(text: &[u8]) -> bool {
             _ => {}
         }
     }
-    open.is_some()
+    open
 }
 
 fn tag(text: &str) -> Piece<'_> {
@@ -277,6 +287,19 @@ mod tests {
             read("<t><![CDATA[a > b & c]]></t>"),
             ["t None", "a > b & c", "/t"]
         );
+    }
+
+    #[test]
+    fn a_quoted_value_with_many_end_marks_does_not_take_long() {
+        let marks = ">".repeat(4_000_000);
+        let text = format!("<r a=\"{marks}\"/>");
+        assert_eq!(read(&text).len(), 1);
+        let comment = format!("<r a=\"{}\"/>", marks.repeat(5));
+        let mut xml = Xml::new(comment.as_bytes());
+        assert!(matches!(
+            xml.piece(),
+            Err(crate::error::ReadError::TooLarge)
+        ));
     }
 
     #[test]

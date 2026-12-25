@@ -304,6 +304,11 @@ const fn few(exceptions: u64, rows: u64) -> bool {
     exceptions * 50 <= rows || (exceptions == 1 && rows >= 10)
 }
 
+/// Pairs of a column and a key that are compared in a database. After them, only the ones with the same name are.
+const MOST_OVERLAPS: usize = 10_000;
+/// Pairs of columns that are compared in one table. With 50 columns, it is every pair.
+const MOST_PAIRS: usize = 2_500;
+
 /// Proposes tables to take out of a table, because their columns repeat together.
 ///
 /// # Errors
@@ -314,12 +319,16 @@ pub fn splits<E: Evidence>(
     table: &TableFacts,
     evidence: &mut E,
 ) -> Result<Vec<Split>, E::Error> {
+    // The best names come first, so a very wide table only loses the ones that nobody would choose.
+    let mut names: Vec<usize> = (0..table.columns.len())
+        .filter(|&place| table.columns.get(place).is_some_and(can_name))
+        .collect();
+    names.sort_by_key(|&place| table.columns.get(place).map(|column| rank(place, column)));
+    names.truncate((MOST_PAIRS / table.columns.len().max(1)).max(1));
+    names.sort_unstable();
     // For each column that repeats: the columns that it decides.
     let mut deciding: Vec<(usize, u64, BTreeMap<usize, u64>)> = Vec::new();
-    for (by, column) in table.columns.iter().enumerate() {
-        if !can_name(column) {
-            continue;
-        }
+    for by in names {
         let spread = evidence.spread(&Place {
             table: table_place,
             columns: vec![by],
@@ -423,6 +432,7 @@ pub fn relations<E: Evidence>(
     evidence: &mut E,
 ) -> Result<Vec<Relation>, E::Error> {
     let mut found: Vec<Relation> = Vec::new();
+    let mut compared = 0;
     for (to_table, key) in keys.iter().enumerate() {
         let (Some(key), Some(target)) = (key, tables.get(to_table)) else {
             continue;
@@ -436,12 +446,16 @@ pub fn relations<E: Evidence>(
                 continue;
             }
             for columns in partners(table, target, &key.columns) {
+                let named = is_named(table, target, &columns, &key.columns);
+                compared += 1;
+                if compared > MOST_OVERLAPS && !named {
+                    continue;
+                }
                 let from = Place {
                     table: from_table,
                     columns,
                 };
                 let overlap = evidence.overlap(&from, &to)?;
-                let named = is_named(table, target, &from.columns, &key.columns);
                 if is_relation(table, &from.columns, overlap, named) {
                     found.push(Relation {
                         from,

@@ -25,6 +25,7 @@ pub struct Source {
     content: Content,
     stamp: Stamp,
     watch: Arc<Watch>,
+    sure_letters: bool,
 }
 
 /// What a file has.
@@ -85,11 +86,13 @@ impl Source {
         if watch.is_stopped() {
             return Err(ReadError::Stopped);
         }
+        let (content, sure_letters) = content?;
         Ok(Self {
             path: path.to_owned(),
-            content: content?,
+            content,
             stamp,
             watch,
+            sure_letters,
         })
     }
 
@@ -97,6 +100,12 @@ impl Source {
     #[must_use]
     pub const fn content(&self) -> &Content {
         &self.content
+    }
+
+    /// False when some letters of a text file can be wrong, because it does not say its alphabet.
+    #[must_use]
+    pub const fn is_sure_of_letters(&self) -> bool {
+        self.sure_letters
     }
 
     /// The sheets. A text file has one without a name.
@@ -208,7 +217,7 @@ fn find_content(
     format: Option<TextFormat>,
     limits: &Limits,
     watch: &Arc<Watch>,
-) -> Result<Content, ReadError> {
+) -> Result<(Content, bool), ReadError> {
     let mut start = Vec::new();
     File::open(path)
         .and_then(|file| file.take(512).read_to_end(&mut start))
@@ -218,30 +227,30 @@ fn find_content(
             let names = check_archive(path, limits)?;
             let has = |name: &str| names.iter().any(|other| other.eq_ignore_ascii_case(name));
             if has("xl/workbook.xml") {
-                Ok(Content::Book(Book::xlsx(path)?))
+                Ok((Content::Book(Book::xlsx(path)?), true))
             } else if has("content.xml") {
-                Ok(Content::Book(Book::Ods(Ods::open(path)?)))
+                Ok((Content::Book(Book::Ods(Ods::open(path, limits)?)), true))
             } else {
                 Err(ReadError::Unsupported)
             }
         }
-        Signature::OldOffice => Ok(Content::Book(Book::xls(path)?)),
+        Signature::OldOffice => Ok((Content::Book(Book::xls(path)?), true)),
         Signature::Web => Err(ReadError::Broken),
         Signature::Other => Err(ReadError::Unsupported),
         Signature::Text => match format {
-            Some(format) => Ok(Content::Text(format)),
-            None => Ok(Content::Text(guess_format(path, watch)?)),
+            Some(format) => Ok((Content::Text(format), true)),
+            None => guess_format(path, watch).map(|(format, sure)| (Content::Text(format), sure)),
         },
     }
 }
 
-fn guess_format(path: &Path, watch: &Arc<Watch>) -> Result<TextFormat, ReadError> {
+fn guess_format(path: &Path, watch: &Arc<Watch>) -> Result<(TextFormat, bool), ReadError> {
     let open = || {
         File::open(path)
             .map(|file| BufReader::new(Watched::new(file, Arc::clone(watch))))
             .map_err(|error| ReadError::from(&error))
     };
-    let encoding = text::find_encoding(open()?)?;
+    let (encoding, sure) = text::find_encoding(open()?)?;
     let (sample, complete) = text::sample(open()?, encoding, SAMPLE_BYTES)?;
     if sample.trim().is_empty() {
         return Err(ReadError::NoTable);
@@ -251,10 +260,11 @@ fn guess_format(path: &Path, watch: &Arc<Watch>) -> Result<TextFormat, ReadError
         .strip_prefix("sep=")
         .and_then(|rest| rest.chars().next())
         .filter(char::is_ascii);
-    Ok(TextFormat {
+    let format = TextFormat {
         encoding,
         separator: told.or_else(|| text::find_separator(&sample, complete)),
-    })
+    };
+    Ok((format, sure))
 }
 
 /// What the first bytes of a file say.
