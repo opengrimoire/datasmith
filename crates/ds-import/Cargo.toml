@@ -14,8 +14,12 @@ chardetng.workspace = true
 ds-recipe.workspace = true
 encoding_rs.workspace = true
 serde.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 zip.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

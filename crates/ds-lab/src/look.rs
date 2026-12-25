@@ -41,7 +41,7 @@ fn describe(
     let mut kinds = [0_u64; 4];
     source.read_rows(sheet, limits, |row| {
         match table.kind(&row) {
-            RowKind::Data => {
+            RowKind::Data | RowKind::Single => {
                 kinds[0] += 1;
                 for (column, profile) in table.columns.iter().zip(&mut profiles) {
                     match row.cells.get(column.place) {
@@ -51,8 +51,8 @@ fn describe(
                 }
             }
             RowKind::RepeatedHeader => kinds[1] += 1,
-            RowKind::Total => kinds[2] += 1,
-            RowKind::SetAside => kinds[3] += 1,
+            RowKind::Total | RowKind::DoubtfulTotal => kinds[2] += 1,
+            RowKind::Broken => kinds[3] += 1,
             RowKind::Outside => {}
         }
         ControlFlow::Continue(())

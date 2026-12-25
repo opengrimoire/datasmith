@@ -28,6 +28,8 @@ pub mod limits {
     pub const DEPTH: usize = 8;
     /// Digits of an exact number.
     pub const DIGITS: u8 = 18;
+    /// Rows of a header.
+    pub const HEADER: u8 = 2;
 }
 
 /// The type of a column at some step.
@@ -324,6 +326,7 @@ impl<'a> Checker<'a> {
                 self.areas.insert(area.id, area);
                 let good = !area.columns.is_empty() && area.columns.len() <= limits::COLUMNS;
                 self.need(good, place, Reason::TooMany);
+                self.need(area.header_rows <= limits::HEADER, place, Reason::TooMany);
                 for column in &area.columns {
                     self.new_column(column.id, place);
                     let short = column.header.chars().count() <= limits::TEXT;

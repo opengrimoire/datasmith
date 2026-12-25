@@ -6,6 +6,7 @@
 use crate::cell::{Cell, Row};
 use crate::sheet::Merge;
 use ds_recipe::reading::{Stored, date, number};
+pub use ds_recipe::rows::RowKind;
 use ds_recipe::words::plain;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -19,21 +20,6 @@ const MOST_SEGMENTS: usize = 200;
 const MOST_LABELLED: usize = 10_000;
 /// Single rows that are kept, because they can be notes.
 const MOST_SINGLE: usize = 1_000;
-
-/// What a row is for a table.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RowKind {
-    /// A row of the table.
-    Data,
-    /// The header again, inside the table.
-    RepeatedHeader,
-    /// A row that adds others.
-    Total,
-    /// A row whose cells do not match the columns, or whose quote never closes. A person must look at it.
-    SetAside,
-    /// Not part of the table: a title, a note, the header, or an empty row.
-    Outside,
-}
 
 /// Something that the outline cannot decide alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,7 +59,11 @@ pub struct Table {
     /// The text of the header without case and accents, to find it again.
     repeated: Vec<String>,
     totals: HashSet<u64>,
+    /// Rows with the label of a total, whose numbers are not the sum of the others.
+    doubtful: HashSet<u64>,
     outside: HashSet<u64>,
+    /// True with more than one usual column. Then a row with one value is strange.
+    wide: bool,
     /// Places without a column between or after the columns. A value there does not belong to the table.
     strange: Vec<usize>,
 }
@@ -88,13 +78,16 @@ impl Table {
         }
         let filled = |place: usize| row.cells.get(place).is_some_and(|cell| !cell.is_blank());
         if row.broken || self.strange.iter().any(|&place| filled(place)) {
-            return RowKind::SetAside;
+            return RowKind::Broken;
         }
         if !self.columns.iter().any(|column| filled(column.place)) {
             return RowKind::Outside;
         }
         if self.totals.contains(&row.number) {
             return RowKind::Total;
+        }
+        if self.doubtful.contains(&row.number) {
+            return RowKind::DoubtfulTotal;
         }
         let same = !self.repeated.is_empty()
             && self
@@ -108,8 +101,12 @@ impl Table {
                         .unwrap_or_default()
                         == *header
                 });
+        // The same rule as the count of the outline, which looks at the complete row.
+        let is_single = || row.cells.iter().filter(|cell| !cell.is_blank()).count() == 1;
         if same {
             RowKind::RepeatedHeader
+        } else if self.wide && is_single() {
+            RowKind::Single
         } else {
             RowKind::Data
         }
@@ -140,6 +137,15 @@ struct Segment {
     columns: Vec<Counts>,
 }
 
+/// Where a table starts, when a person or the headers of an earlier file say it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Start {
+    /// The first row of the header, or of the data when there is no header.
+    pub row: u64,
+    /// Rows of the header, at most two.
+    pub header_rows: u8,
+}
+
 /// The outline of a sheet, built row by row.
 #[derive(Clone, Debug, Default)]
 pub struct Outline {
@@ -148,11 +154,25 @@ pub struct Outline {
     single: Vec<(u64, usize)>,
     many_single: bool,
     after_blank: bool,
+    /// The first row, when it is known.
+    start: Option<Start>,
 }
 
 impl Outline {
+    /// An outline for a table whose start is known. It does not look at the rows above.
+    #[must_use]
+    pub fn starting_at(start: Start) -> Self {
+        Self {
+            start: Some(start),
+            ..Self::default()
+        }
+    }
+
     /// Adds the next row.
     pub fn add(&mut self, row: &Row) {
+        if self.start.is_some_and(|start| row.number < start.row) {
+            return;
+        }
         let filled = row.cells.iter().filter(|cell| !cell.is_blank()).count();
         if filled == 0 {
             self.after_blank = true;
@@ -229,8 +249,15 @@ impl Outline {
         let blocks = self.blocks();
         let mut tables = Vec::new();
         for block in &blocks {
-            for group in self.groups(block) {
-                tables.extend(self.table(block, &group, merges));
+            let groups = self.groups(block);
+            // A known start is the start of one table. Other tables below it are not a part of it.
+            let most = if self.start.is_some() {
+                1
+            } else {
+                groups.len()
+            };
+            for group in groups.iter().take(most) {
+                tables.extend(self.table(block, group, merges));
             }
         }
         tables
@@ -309,19 +336,24 @@ impl Outline {
     /// Splits the segments where one table stands below another.
     fn groups(&self, block: &[usize]) -> Vec<Vec<usize>> {
         let mut groups: Vec<Vec<usize>> = Vec::new();
-        let mut header: Option<Vec<String>> = None;
+        let mut header: Option<Vec<String>> = self.start.and_then(|start| {
+            let place = usize::from(start.header_rows).checked_sub(1)?;
+            Some(texts(self.segments.first()?.head.get(place), block))
+        });
         for (index, segment) in self.segments.iter().enumerate() {
-            let start = Start::find(&segment.head, block);
-            let names = start.as_ref().and_then(|start| {
-                start
+            let shape = Shape::find(&segment.head, block);
+            let names = shape.as_ref().and_then(|shape| {
+                shape
                     .header
                     .map(|place| texts(segment.head.get(place), block))
             });
-            let numbers = start.as_ref().is_some_and(|start| !start.values.is_empty());
+            let numbers = shape.as_ref().is_some_and(|shape| !shape.values.is_empty());
             let new = match (&header, &names) {
                 (_, None) => false,
                 (None, Some(_)) => true,
-                (Some(old), Some(new)) => old != new && segment.rows > 1 && numbers,
+                (Some(old), Some(new)) => {
+                    !groups.is_empty() && old != new && segment.rows > 1 && numbers
+                }
             };
             if new && header.is_some() {
                 groups.push(vec![index]);
@@ -372,17 +404,30 @@ impl Outline {
             return None;
         }
         let head: Vec<&Row> = segments.iter().flat_map(|segment| &segment.head).collect();
-        let start = Start::find_wide(&head, block, &usual)?;
+        let shape = match self.start {
+            Some(start) => Shape {
+                row: 0,
+                header: (start.header_rows > 0).then_some(0),
+                values: Vec::new(),
+                usual,
+            },
+            None => Shape::find_wide(&head, block, &usual)?,
+        };
         let mut doubts = Vec::new();
-        let names = start.names(&head, block, merges);
+        let names = shape.names(
+            &head,
+            block,
+            merges,
+            self.start.map(|start| start.header_rows),
+        );
         match &names {
-            None => doubts.push(Doubt::NoHeader),
+            None if self.start.is_none() => doubts.push(Doubt::NoHeader),
             Some(names) if !names.sure => doubts.push(Doubt::HeaderRow),
-            Some(_) => {}
+            _ => {}
         }
         let first_data = match &names {
             Some(names) => names.rows.1 + 1,
-            None => head.get(start.row)?.number,
+            None => head.get(shape.row)?.number,
         };
         let mut table = Table {
             header: names.as_ref().map(|names| names.rows),
@@ -399,6 +444,7 @@ impl Outline {
             segments.last()?.last
         };
         table.rows = (first_data, last_wide);
+        table.wide = wide;
         if wide {
             let inside = |row: u64| row >= first_data && row <= last_wide;
             let single = self
@@ -471,12 +517,15 @@ impl Outline {
             if table.totals.contains(&row.number) {
                 continue;
             }
+            let not_data = |row: u64| table.totals.contains(&row) || table.doubtful.contains(&row);
             let others: Vec<&&Row> = labelled
                 .iter()
-                .filter(|other| other.number != row.number && table.totals.contains(&other.number))
+                .filter(|other| other.number != row.number && not_data(other.number))
                 .collect();
-            table.totals.insert(row.number);
-            if !adds_up(row, &others, &counts) {
+            if adds_up(row, &others, &counts) {
+                table.totals.insert(row.number);
+            } else {
+                table.doubtful.insert(row.number);
                 doubts.push(Doubt::TotalRow(row.number));
             }
         }
@@ -526,7 +575,7 @@ impl Outline {
 }
 
 /// Where a table starts in the first rows of a segment.
-struct Start {
+struct Shape {
     /// Place of the first wide row.
     row: usize,
     /// Place of the row with the header.
@@ -543,7 +592,7 @@ struct Names {
     sure: bool,
 }
 
-impl Start {
+impl Shape {
     fn find(head: &[Row], block: &[usize]) -> Option<Self> {
         let head: Vec<&Row> = head.iter().collect();
         let filled = |place: usize| head.iter().filter(|row| is_filled(row, place)).count();
@@ -591,7 +640,13 @@ impl Start {
     }
 
     /// Joins the rows of the header.
-    fn names(&self, head: &[&Row], block: &[usize], merges: &[Merge]) -> Option<Names> {
+    fn names(
+        &self,
+        head: &[&Row],
+        block: &[usize],
+        merges: &[Merge],
+        lines: Option<u8>,
+    ) -> Option<Names> {
         let place = self.header?;
         let row = *head.get(place)?;
         let beside = |number: u64| {
@@ -630,7 +685,13 @@ impl Start {
                     && width(above, block) > 1
                     && (beside(above.number) || different.len() < names.len())
             });
+        let child_below = || head.get(place + 1).copied();
         let (parent, child) = match (above, below) {
+            _ if lines.is_some_and(|lines| lines > 1) => match child_below() {
+                Some(child) => (Some(row), child),
+                None => (None, row),
+            },
+            _ if lines.is_some() => (None, row),
             (Some(above), _) => (Some(*above), row),
             (None, Some(below)) => (Some(row), *below),
             (None, None) => (None, row),
@@ -679,7 +740,7 @@ impl Start {
                 _ => String::new(),
             });
         }
-        let sure = clear && parent.is_none_or(|parent| beside(parent.number));
+        let sure = lines.is_some() || (clear && parent.is_none_or(|parent| beside(parent.number)));
         Some(Names {
             rows: (
                 parent.map_or(child.number, |parent| parent.number),
@@ -1000,7 +1061,8 @@ mod tests {
     fn averages_at_the_end_are_not_data() {
         let picture = "Name|Score\nA|1\nB|3\nTotal|4\nAverage|2";
         let found = tables(picture, &[]);
-        assert_eq!(numbers(&found[0], picture, RowKind::Total), [4, 5]);
+        assert_eq!(numbers(&found[0], picture, RowKind::Total), [4]);
+        assert_eq!(numbers(&found[0], picture, RowKind::DoubtfulTotal), [5]);
         assert_eq!(found[0].doubts, [Doubt::TotalRow(5)]);
     }
 
@@ -1108,7 +1170,7 @@ mod tests {
         let picture = "A|B\nx|1\ny|2\nz|3|4\nw|5";
         let found = tables(picture, &[]);
         assert_eq!(names(&found[0]), ["A", "B"]);
-        assert_eq!(numbers(&found[0], picture, RowKind::SetAside), [4]);
+        assert_eq!(numbers(&found[0], picture, RowKind::Broken), [4]);
     }
 
     #[test]

@@ -215,10 +215,14 @@ impl Run<'_> {
                     let kind = table.kind(&row);
                     self.counts.read += usize::from(kind != RowKind::Outside);
                     match kind {
-                        RowKind::Data if row.hidden && !keep_hidden => self.counts.removed += 1,
-                        RowKind::Data => rows.push(row),
-                        RowKind::RepeatedHeader | RowKind::Total => self.counts.removed += 1,
-                        RowKind::SetAside => self.counts.set_aside += 1,
+                        RowKind::Data | RowKind::Single if row.hidden && !keep_hidden => {
+                            self.counts.removed += 1;
+                        }
+                        RowKind::Data | RowKind::Single => rows.push(row),
+                        RowKind::RepeatedHeader | RowKind::Total | RowKind::DoubtfulTotal => {
+                            self.counts.removed += 1;
+                        }
+                        RowKind::Broken => self.counts.set_aside += 1,
                         RowKind::Outside => {}
                     }
                     ControlFlow::Continue(())

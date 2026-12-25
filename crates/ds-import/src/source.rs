@@ -6,10 +6,15 @@ use crate::limits::Limits;
 use crate::ods::Ods;
 use crate::sheet::{Book, Merge, Sheet, check_archive};
 use crate::text::{self, TextFormat};
+use crate::watch::{Watch, Watched};
+use sha2::{Digest, Sha256};
+use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
 
 /// Bytes of the file that decide the separator.
 const SAMPLE_BYTES: usize = 512 * 1024;
@@ -18,6 +23,8 @@ const SAMPLE_BYTES: usize = 512 * 1024;
 pub struct Source {
     path: PathBuf,
     content: Content,
+    stamp: Stamp,
+    watch: Arc<Watch>,
 }
 
 /// What a file has.
@@ -28,52 +35,62 @@ pub enum Content {
     Book(Book),
 }
 
-impl Source {
-    /// Opens a file, and finds what it is.
-    pub fn open(path: &Path, limits: &Limits) -> Result<Self, ReadError> {
-        let mut file = File::open(path).map_err(|_| ReadError::Unreadable)?;
-        let information = file.metadata().map_err(|_| ReadError::Unreadable)?;
+/// The size and the time of a file. When one is different, another program wrote the file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    bytes: u64,
+    changed: Option<SystemTime>,
+}
+
+impl Stamp {
+    fn of(path: &Path) -> Result<Self, ReadError> {
+        let information = std::fs::metadata(path).map_err(|error| ReadError::from(&error))?;
         if !information.is_file() {
             return Err(ReadError::Unsupported);
         }
-        if information.len() > limits.file_bytes {
-            return Err(ReadError::TooLarge);
-        }
-        let mut start = Vec::new();
-        file.by_ref()
-            .take(512)
-            .read_to_end(&mut start)
-            .map_err(|_| ReadError::Unreadable)?;
-        let content = match Signature::of(&start) {
-            Signature::Archive => {
-                let names = check_archive(path, limits)?;
-                let has = |name: &str| names.iter().any(|other| other.eq_ignore_ascii_case(name));
-                if has("xl/workbook.xml") {
-                    Content::Book(Book::xlsx(path)?)
-                } else if has("content.xml") {
-                    Content::Book(Book::Ods(Ods::open(path)?))
-                } else {
-                    return Err(ReadError::Unsupported);
-                }
-            }
-            Signature::OldOffice => Content::Book(Book::xls(path)?),
-            Signature::Web => return Err(ReadError::Broken),
-            Signature::Other => return Err(ReadError::Unsupported),
-            Signature::Text => Content::Text(guess_format(path)?),
-        };
         Ok(Self {
-            path: path.to_owned(),
-            content,
+            bytes: information.len(),
+            changed: information.modified().ok(),
         })
     }
+}
 
-    /// Opens a text file with a format that the person chose.
-    #[must_use]
-    pub fn text(path: &Path, format: TextFormat) -> Self {
-        Self {
-            path: path.to_owned(),
-            content: Content::Text(format),
+impl Source {
+    /// Opens a file, and finds what it is.
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be read, is over a limit, or is not a table.
+    pub fn open(path: &Path, limits: &Limits) -> Result<Self, ReadError> {
+        Self::open_watched(path, None, limits, Arc::default())
+    }
+
+    /// Opens a file that a person can stop. `format` says how to read a text file, and nothing is guessed then.
+    ///
+    /// # Errors
+    ///
+    /// As [`Source::open`], and [`ReadError::Stopped`].
+    pub fn open_watched(
+        path: &Path,
+        format: Option<TextFormat>,
+        limits: &Limits,
+        watch: Arc<Watch>,
+    ) -> Result<Self, ReadError> {
+        let stamp = Stamp::of(path)?;
+        if stamp.bytes > limits.file_bytes {
+            return Err(ReadError::TooLarge);
         }
+        watch.begin(stamp.bytes);
+        let content = find_content(path, format, limits, &watch);
+        if watch.is_stopped() {
+            return Err(ReadError::Stopped);
+        }
+        Ok(Self {
+            path: path.to_owned(),
+            content: content?,
+            stamp,
+            watch,
+        })
     }
 
     /// What the file has.
@@ -95,6 +112,10 @@ impl Source {
     }
 
     /// The merged cells of a sheet.
+    ///
+    /// # Errors
+    ///
+    /// When the file is damaged.
     pub fn merges(&mut self, sheet: &str) -> Result<Vec<Merge>, ReadError> {
         match &mut self.content {
             Content::Text(_) => Ok(Vec::new()),
@@ -103,27 +124,122 @@ impl Source {
     }
 
     /// Reads the rows of a sheet. Spreadsheets leave out rows without a value, and text files give them.
+    ///
+    /// # Errors
+    ///
+    /// When the file is damaged or over a limit, when it changed since it was opened, or when a person stopped it.
     pub fn read_rows(
         &mut self,
         sheet: &str,
         limits: &Limits,
-        sink: impl FnMut(Row) -> ControlFlow<()>,
+        mut sink: impl FnMut(Row) -> ControlFlow<()>,
     ) -> Result<(), ReadError> {
-        match &mut self.content {
-            Content::Text(format) => {
-                let file = File::open(&self.path).map_err(|_| ReadError::Unreadable)?;
-                text::read_rows(file, *format, limits, sink)
+        let watch = Arc::clone(&self.watch);
+        let sink = |row| {
+            watch.row();
+            if watch.is_stopped() {
+                return ControlFlow::Break(());
             }
-            Content::Book(book) => book.read_rows(sheet, limits, sink),
+            sink(row)
+        };
+        let result = match &mut self.content {
+            Content::Text(format) => {
+                watch.begin(self.stamp.bytes);
+                let file = File::open(&self.path).map_err(|error| ReadError::from(&error))?;
+                let input = Watched::new(file, Arc::clone(&watch));
+                text::read_rows(input, *format, limits, sink)
+            }
+            Content::Book(book) => {
+                watch.begin(0);
+                book.read_rows(sheet, limits, sink)
+            }
+        };
+        if self.watch.is_stopped() {
+            return Err(ReadError::Stopped);
+        }
+        // A file that changed can look damaged, so the change is the better answer.
+        self.check_unchanged()?;
+        result
+    }
+
+    /// The SHA-256 of the file, in hexadecimal.
+    ///
+    /// # Errors
+    ///
+    /// As [`Source::read_rows`].
+    pub fn hash(&self) -> Result<String, ReadError> {
+        self.watch.begin(self.stamp.bytes);
+        let file = File::open(&self.path).map_err(|error| ReadError::from(&error))?;
+        let mut input = Watched::new(file, Arc::clone(&self.watch));
+        let mut hash = Sha256::new();
+        let mut piece = vec![0; 256 * 1024];
+        loop {
+            match input.read(&mut piece) {
+                Ok(0) => break,
+                Ok(count) => hash.update(piece.get(..count).unwrap_or_default()),
+                Err(_) if self.watch.is_stopped() => return Err(ReadError::Stopped),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(ReadError::from(&error)),
+            }
+        }
+        self.check_unchanged()?;
+        Ok(hash
+            .finalize()
+            .iter()
+            .fold(String::new(), |mut text, byte| {
+                // Writing to a text cannot fail.
+                let _ = write!(text, "{byte:02x}");
+                text
+            }))
+    }
+
+    /// Several passes over a file are only right when they read the same content.
+    fn check_unchanged(&self) -> Result<(), ReadError> {
+        if Stamp::of(&self.path)? == self.stamp {
+            Ok(())
+        } else {
+            Err(ReadError::Changed)
         }
     }
 }
 
-fn guess_format(path: &Path) -> Result<TextFormat, ReadError> {
+fn find_content(
+    path: &Path,
+    format: Option<TextFormat>,
+    limits: &Limits,
+    watch: &Arc<Watch>,
+) -> Result<Content, ReadError> {
+    let mut start = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(512).read_to_end(&mut start))
+        .map_err(|error| ReadError::from(&error))?;
+    match Signature::of(&start) {
+        Signature::Archive => {
+            let names = check_archive(path, limits)?;
+            let has = |name: &str| names.iter().any(|other| other.eq_ignore_ascii_case(name));
+            if has("xl/workbook.xml") {
+                Ok(Content::Book(Book::xlsx(path)?))
+            } else if has("content.xml") {
+                Ok(Content::Book(Book::Ods(Ods::open(path)?)))
+            } else {
+                Err(ReadError::Unsupported)
+            }
+        }
+        Signature::OldOffice => Ok(Content::Book(Book::xls(path)?)),
+        Signature::Web => Err(ReadError::Broken),
+        Signature::Other => Err(ReadError::Unsupported),
+        Signature::Text => match format {
+            Some(format) => Ok(Content::Text(format)),
+            None => Ok(Content::Text(guess_format(path, watch)?)),
+        },
+    }
+}
+
+fn guess_format(path: &Path, watch: &Arc<Watch>) -> Result<TextFormat, ReadError> {
     let open = || {
         File::open(path)
-            .map(BufReader::new)
-            .map_err(|_| ReadError::Unreadable)
+            .map(|file| BufReader::new(Watched::new(file, Arc::clone(watch))))
+            .map_err(|error| ReadError::from(&error))
     };
     let encoding = text::find_encoding(open()?)?;
     let (sample, complete) = text::sample(open()?, encoding, SAMPLE_BYTES)?;

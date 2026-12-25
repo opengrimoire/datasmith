@@ -9,4 +9,5 @@ pub mod ids;
 pub mod private;
 pub mod reading;
 pub mod recipe;
+pub mod rows;
 pub mod words;
