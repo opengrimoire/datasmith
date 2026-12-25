@@ -24,6 +24,8 @@ pub(crate) fn archive(files: &[(&str, String)], stored: &[&str]) -> Vec<u8> {
             .compression_method(method)
             // This level uses a compressor whose result does not depend on the processor.
             .compression_level((method == zip::CompressionMethod::Deflated).then_some(10))
+            // Without it, the archive says on which system it was made.
+            .system(zip::System::Unix)
             .last_modified_time(zip::DateTime::default());
         // A writer in memory cannot fail, so an error here is a mistake in the lab.
         assert!(
