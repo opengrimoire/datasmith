@@ -538,8 +538,47 @@ fn count_bytes(input: &mut impl BufRead, allowed: u64) -> Result<u64, ReadError>
 
 #[cfg(test)]
 mod tests {
-    use super::{clock, code_digits, duration_cell, iso_cell, number_cell, number_text};
+    use super::{
+        check_archive, clock, code_digits, duration_cell, iso_cell, number_cell, number_text,
+    };
     use crate::cell::Stored;
+    use crate::error::ReadError;
+    use crate::limits::Limits;
+    use std::io::Write;
+
+    #[test]
+    fn an_archive_that_grows_too_much_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("book.xlsx");
+        let mut archive = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        archive.start_file("xl/workbook.xml", options).unwrap();
+        let zeros = vec![b'0'; 1 << 20];
+        for _ in 0..8 {
+            archive.write_all(&zeros).unwrap();
+        }
+        archive.finish().unwrap();
+        let limits = Limits::default();
+        let refused = [
+            Limits {
+                expansion: 10,
+                ..limits
+            },
+            Limits {
+                unpacked_bytes: 1 << 20,
+                ..limits
+            },
+        ];
+        for limits in refused {
+            assert_eq!(check_archive(&path, &limits), Err(ReadError::TooLarge));
+        }
+        let limits = Limits {
+            expansion: 10_000,
+            ..limits
+        };
+        assert_eq!(check_archive(&path, &limits).unwrap().len(), 1);
+    }
 
     #[test]
     fn numbers_lose_the_noise_of_the_binary_format() {

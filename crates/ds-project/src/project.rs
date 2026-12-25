@@ -525,6 +525,31 @@ mod tests {
     }
 
     #[test]
+    fn a_step_that_does_not_exist_is_refused() {
+        let home = home();
+        let mut project = home.store.create("a", NOW).unwrap();
+        fill(&mut project);
+        let recipe = fs::read_to_string(project.path()).unwrap();
+        project.close().unwrap();
+        let path = home.folder.path().join("x.json");
+        for (from, to) in [
+            ("\"missing\"", "\"runSql\""),
+            (
+                "\"type\": \"missing\"",
+                "\"type\": \"missing\", \"sql\": \"\"",
+            ),
+        ] {
+            let hostile = recipe.replacen(from, to, 1);
+            assert_ne!(hostile, recipe);
+            fs::write(&path, hostile).unwrap();
+            let result = home.store.open_file(&path, NOW);
+            assert_eq!(result.err(), Some(ProjectError::Damaged));
+        }
+        fs::write(&path, recipe).unwrap();
+        assert!(home.store.open_file(&path, NOW).is_ok());
+    }
+
+    #[test]
     fn damaged_values_are_said_and_not_replaced() {
         let home = home();
         let mut project = home.store.create("a", NOW).unwrap();
