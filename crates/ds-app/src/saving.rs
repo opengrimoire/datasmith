@@ -411,7 +411,7 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
                 ended: record.ended.map(|ended| ended.to_string()),
                 outcome: record.outcome.into(),
                 cause: record.cause.map(Into::into),
-                destination: record.destination.to_string_lossy().into_owned(),
+                destination: written(&record.destination),
                 tables: record
                     .tables
                     .into_iter()
@@ -577,9 +577,21 @@ impl App {
     }
 }
 
+/// A place as a person writes it. Windows starts the real place of a file with `\\?\`, which nobody types.
+fn written(place: &Path) -> String {
+    let text = place.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) => match rest.strip_prefix(r"UNC\") {
+            Some(share) => format!(r"\\{share}"),
+            None => rest.to_owned(),
+        },
+        None => text.into_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{chosen, file_name};
+    use super::{chosen, file_name, written};
     use crate::Problem;
     use std::path::Path;
 
@@ -591,6 +603,18 @@ mod tests {
         assert_eq!(file_name("com1"), "_com1.sqlite");
         assert_eq!(file_name("Company"), "company.sqlite");
         assert_eq!(file_name("../.."), "database.sqlite");
+    }
+
+    #[test]
+    fn a_place_is_shown_as_a_person_writes_it() {
+        let shown = |place: &str| written(Path::new(place));
+        assert_eq!(shown(r"\\?\C:\Sales\a.sqlite"), r"C:\Sales\a.sqlite");
+        assert_eq!(
+            shown(r"\\?\UNC\server\all\a.sqlite"),
+            r"\\server\all\a.sqlite"
+        );
+        assert_eq!(shown(r"\\server\all\a.sqlite"), r"\\server\all\a.sqlite");
+        assert_eq!(shown("/home/sales/a.sqlite"), "/home/sales/a.sqlite");
     }
 
     #[test]

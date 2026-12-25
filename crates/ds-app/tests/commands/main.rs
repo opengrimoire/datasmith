@@ -127,14 +127,16 @@ fn number(place: &Path, sql: &str) -> i64 {
     })
 }
 
-/// The files below a folder that have a text.
+/// The files below a folder that have a text. Windows does not let anybody read the empty file that locks a project.
 fn files_with(folder: &Path, text: &str) -> Vec<String> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
             found.extend(files_with(&path, text));
-        } else if String::from_utf8_lossy(&std::fs::read(&path).unwrap()).contains(text) {
+        } else if path.metadata().unwrap().len() > 0
+            && String::from_utf8_lossy(&std::fs::read(&path).unwrap()).contains(text)
+        {
             found.push(path.file_name().unwrap().to_string_lossy().into_owned());
         }
     }

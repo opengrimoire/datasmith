@@ -51,7 +51,11 @@ fn a_project_is_saved_beside_its_file_and_is_the_same_the_next_day() {
     assert_eq!(after["tables"][0]["key"], table["key"]);
     let run = &after["runs"][0];
     assert_eq!(run["outcome"], "saved");
-    assert_eq!(run["destination"], json!(place));
+    // The record has the real place, without links and short names of folders, as a person writes it.
+    let real = place.canonicalize().unwrap();
+    let real = real.to_string_lossy();
+    let shown = run["destination"].as_str().unwrap();
+    assert_eq!(shown, real.strip_prefix(r"\\?\").unwrap_or(&real));
     assert_eq!(run["tables"][0]["count"]["saved"], 40);
     let name = settled(&first)["tables"][0]["name"].clone();
     assert_eq!(run["tables"][0]["name"], name);
@@ -124,7 +128,10 @@ fn leaving_stops_a_run_and_nothing_of_it_stays() {
     // The project opens again as it was.
     call(&app, "open_project", json!({ "key": project["key"] }));
     assert_eq!(settled(&app)["tables"][0]["name"], "orders");
-    assert_eq!(saving(&app)["runs"][0]["outcome"], "cancelled");
+    // A run that did not begin yet has no record.
+    let runs = saving(&app)["runs"].clone();
+    let outcomes = runs.as_array().unwrap().iter().map(|run| &run["outcome"]);
+    assert!(outcomes.eq(["cancelled"]) || runs == json!([]), "{runs}");
 }
 
 #[test]

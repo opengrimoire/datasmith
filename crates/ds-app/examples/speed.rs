@@ -139,7 +139,7 @@ fn main() -> Outcome<()> {
     path.wait(|status| status["busy"] == false)?;
     path.say("key proposed");
     let revision = path.call("project", json!({}))?["status"]["revision"].clone();
-    let input = json!({ "revision": revision, "accept": false, "number": "Number" });
+    let input = json!({ "revision": revision, "accept": null, "number": "Number" });
     path.call("save", input)?;
     path.call("saving", json!({}))?;
     path.wait(|status| status["busy"] == false)?;
