@@ -26,6 +26,7 @@ ds-engine = { path = "crates/ds-engine" }
 ds-import = { path = "crates/ds-import" }
 ds-lab = { path = "crates/ds-lab" }
 ds-model = { path = "crates/ds-model" }
+ds-output = { path = "crates/ds-output" }
 ds-project = { path = "crates/ds-project" }
 ds-recipe = { path = "crates/ds-recipe" }
 ds-run = { path = "crates/ds-run" }
@@ -45,9 +46,10 @@ sha2 = "0.11.3"
 tauri = "~2.13.1"
 tauri-build = "~2.8.1"
 tauri-plugin-dialog = "2.9.0"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio"] }
 tempfile = "3.27.0"
 thiserror = "2.0.24"
-tokio = { version = "1.55.0", default-features = false, features = ["net", "rt-multi-thread"] }
+tokio = { version = "1.55.0", default-features = false, features = ["rt"] }
 ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
 unicode-normalization = "0.1.26"
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }

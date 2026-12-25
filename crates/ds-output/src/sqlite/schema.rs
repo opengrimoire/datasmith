@@ -1,0 +1,130 @@
+//! The only place that writes names and comments into the SQL of SQLite.
+
+use crate::table::{Column, Table};
+use ds_recipe::check::ColumnType;
+
+/// Digits of a number that SQLite gives back exactly. It keeps decimals as binary numbers.
+const EXACT_DIGITS: u8 = 15;
+
+/// Quotes a name of a table or a column.
+pub(super) fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// Writes a text as a comment until the end of the line.
+fn comment(text: &str) -> String {
+    let clean = text.replace(
+        |letter: char| letter.is_control() || matches!(letter, '\u{2028}' | '\u{2029}'),
+        " ",
+    );
+    format!(" -- {}", clean.trim())
+}
+
+/// How SQLite keeps a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kept {
+    Text,
+    Integer,
+    Real,
+    /// 0 or 1.
+    Boolean,
+}
+
+impl Kept {
+    pub(super) const fn of(column: &Column) -> Self {
+        match column.kind {
+            ColumnType::Integer => Self::Integer,
+            ColumnType::Decimal { .. } if column.digits <= EXACT_DIGITS => Self::Real,
+            ColumnType::Boolean => Self::Boolean,
+            _ => Self::Text,
+        }
+    }
+}
+
+/// The type of a column and the condition that all its values meet. The names of the types are the ones that the usual
+/// libraries know, and SQLite itself only looks at the condition.
+fn kind(column: &Column) -> (String, Option<String>) {
+    let name = quoted(&column.name);
+    let fraction = |from: u8| {
+        format!(
+            "(length({name}) = {} OR (substr({name}, {from}) GLOB '.[0-9]*' AND substr({name}, {}) NOT GLOB '*[^0-9]*'))",
+            from - 1,
+            from + 1
+        )
+    };
+    match (column.kind, Kept::of(column)) {
+        (ColumnType::Raw | ColumnType::Text, _) => ("TEXT".to_owned(), None),
+        (ColumnType::Integer, _) => (
+            "INTEGER".to_owned(),
+            Some(format!("typeof({name}) IN ('integer', 'null')")),
+        ),
+        (ColumnType::Decimal { scale }, Kept::Real) => (
+            format!("DECIMAL({EXACT_DIGITS}, {scale})"),
+            Some(format!("typeof({name}) IN ('real', 'integer', 'null')")),
+        ),
+        // SQLite would lose the last digits of these numbers.
+        (ColumnType::Decimal { .. }, _) => ("TEXT".to_owned(), None),
+        (ColumnType::Date, _) => ("DATE".to_owned(), Some(format!("{name} IS date({name})"))),
+        (ColumnType::DateTime, _) => (
+            "DATETIME".to_owned(),
+            Some(format!(
+                "substr({name}, 1, 19) IS strftime('%Y-%m-%dT%H:%M:%S', substr({name}, 1, 19)) AND {}",
+                fraction(20)
+            )),
+        ),
+        (ColumnType::Time, _) => (
+            "TIME".to_owned(),
+            Some(format!(
+                "substr({name}, 1, 8) IS time(substr({name}, 1, 8)) AND {}",
+                fraction(9)
+            )),
+        ),
+        (ColumnType::Boolean, _) => ("BOOLEAN".to_owned(), Some(format!("{name} IN (0, 1)"))),
+    }
+}
+
+/// The statement that creates a table. SQLite has no comments of its own, but it keeps this text with the ones inside.
+pub(super) fn create(table: &Table) -> String {
+    let mut lines: Vec<(String, Option<String>)> = Vec::with_capacity(table.columns.len() + 2);
+    if let Some(name) = &table.generated {
+        let note = "a number that DataSmith gave to each row".to_owned();
+        lines.push((format!("{} INTEGER NOT NULL", quoted(name)), Some(note)));
+    }
+    for (place, column) in table.columns.iter().enumerate() {
+        let (kind, check) = kind(column);
+        let mut line = format!("{} {kind}", quoted(&column.name));
+        // SQLite accepts empty cells in most keys if nobody says this.
+        if column.required || table.key.contains(&place) {
+            line.push_str(" NOT NULL");
+        }
+        if let Some(check) = check {
+            line.push_str(&format!(" CHECK ({check})"));
+        }
+        lines.push((line, column.comment.clone()));
+    }
+    let key: Vec<String> = match &table.generated {
+        Some(name) => vec![quoted(name)],
+        None => {
+            let columns = table
+                .key
+                .iter()
+                .filter_map(|place| table.columns.get(*place));
+            columns.map(|column| quoted(&column.name)).collect()
+        }
+    };
+    if !key.is_empty() {
+        lines.push((format!("PRIMARY KEY ({})", key.join(", ")), None));
+    }
+    let mut sql = format!("CREATE TABLE {} (\n", quoted(&table.name));
+    if let Some(text) = &table.comment {
+        sql.push_str(&format!(" {}\n", comment(text)));
+    }
+    let last = lines.len().saturating_sub(1);
+    for (place, (line, note)) in lines.iter().enumerate() {
+        let end = if place == last { "" } else { "," };
+        let note = note.as_deref().map(comment).unwrap_or_default();
+        sql.push_str(&format!("  {line}{end}{note}\n"));
+    }
+    sql.push(')');
+    sql
+}
