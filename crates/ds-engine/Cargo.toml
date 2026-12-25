@@ -13,4 +13,7 @@ workspace = true
 
 [dependencies]
 duckdb.workspace = true
+ds-recipe.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true

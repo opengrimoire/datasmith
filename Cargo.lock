@@ -988,7 +988,10 @@ dependencies = [
 name = "ds-engine"
 version = "0.1.0"
 dependencies = [
+ "ds-recipe",
  "duckdb",
+ "serde_json",
+ "sha2",
  "thiserror 2.0.24",
 ]
 
@@ -1011,12 +1014,15 @@ dependencies = [
 name = "ds-lab"
 version = "0.1.0"
 dependencies = [
+ "ds-engine",
  "ds-import",
  "ds-model",
  "ds-recipe",
+ "ds-run",
  "encoding_rs",
  "serde",
  "serde_json",
+ "tempfile",
  "zip",
 ]
 
@@ -1048,6 +1054,20 @@ dependencies = [
  "serde",
  "serde_json",
  "unicode-normalization",
+]
+
+[[package]]
+name = "ds-run"
+version = "0.1.0"
+dependencies = [
+ "ds-engine",
+ "ds-import",
+ "ds-model",
+ "ds-recipe",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
 ]
 
 [[package]]

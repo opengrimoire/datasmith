@@ -1,10 +1,23 @@
 //! The only crate that knows DuckDB.
 
+mod batch;
+pub mod cache;
+pub mod column;
 mod connection;
 mod error;
+pub mod export;
+mod filter;
 pub mod pages;
+pub mod preview;
 pub mod quote;
+pub mod rows;
+pub mod source;
+pub mod table;
+#[cfg(test)]
+mod tests;
+mod work;
 
 pub use connection::{Resources, open};
 pub use duckdb;
 pub use error::EngineError;
+pub use work::{Stopper, Work};

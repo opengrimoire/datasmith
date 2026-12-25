@@ -1,0 +1,50 @@
+//! Failures of a run. They never have a value.
+
+use ds_engine::EngineError;
+use ds_engine::rows::Problem;
+use ds_import::ReadError;
+use ds_recipe::ids::StepId;
+
+/// Why a file or a table cannot be prepared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RunError {
+    /// The file.
+    #[error(transparent)]
+    Read(#[from] ReadError),
+    /// The engine.
+    #[error(transparent)]
+    Engine(#[from] EngineError),
+    /// The values of a step are not on this computer.
+    #[error("a step needs its values")]
+    NeedsValues(StepId),
+    /// A limit or a list of a step has a value that is not of the type of the column.
+    #[error("a value of a step does not fit the type of its column")]
+    Value(StepId),
+    /// The recipe names something that the files or the working data do not have.
+    #[error("the recipe and the files do not match")]
+    Unknown,
+    /// The computer cannot give a random number.
+    #[error("the system cannot make a random number")]
+    Random,
+}
+
+impl RunError {
+    /// True when a person stopped the work, so nothing is wrong.
+    #[must_use]
+    pub const fn is_stopped(self) -> bool {
+        matches!(
+            self,
+            Self::Read(ReadError::Stopped) | Self::Engine(EngineError::Interrupted)
+        )
+    }
+}
+
+impl From<Problem> for RunError {
+    fn from(problem: Problem) -> Self {
+        match problem {
+            Problem::Engine(error) => Self::Engine(error),
+            Problem::NeedsValues(step) => Self::NeedsValues(step),
+            Problem::Value(step) => Self::Value(step),
+        }
+    }
+}

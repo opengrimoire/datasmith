@@ -2,7 +2,7 @@
 
 use crate::{EngineError, quote};
 use duckdb::{Config, Connection};
-use std::path::Path;
+use std::path::{Component, Path};
 
 /// What the engine can use of the computer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,7 +24,16 @@ pub struct Resources {
 ///
 /// When the file cannot be opened, or when a setting is not accepted. A connection is never returned half closed.
 pub fn open(folder: &Path, file: &str, resources: Resources) -> Result<Connection, EngineError> {
+    if !is_file_name(file) {
+        return Err(EngineError::Query);
+    }
     Ok(connect(folder, file, resources)?)
+}
+
+/// True for one name, so that a file of the engine is never outside of its folder.
+fn is_file_name(file: &str) -> bool {
+    let mut parts = Path::new(file).components();
+    matches!(parts.next(), Some(Component::Normal(name)) if name == file) && parts.next().is_none()
 }
 
 fn connect(folder: &Path, file: &str, resources: Resources) -> Result<Connection, duckdb::Error> {
@@ -42,7 +51,7 @@ fn connect(folder: &Path, file: &str, resources: Resources) -> Result<Connection
     connection.execute_batch(&format!(
         "SET temp_directory = {};
          SET max_temp_directory_size = '{}MB';
-         SET preserve_insertion_order = false;
+         SET preserve_insertion_order = true;
          SET allowed_directories = [{}];
          SET enable_external_access = false;
          SET lock_configuration = true;",
@@ -55,9 +64,17 @@ fn connect(folder: &Path, file: &str, resources: Resources) -> Result<Connection
 
 #[cfg(test)]
 mod tests {
-    use super::{Resources, open};
+    use super::{Resources, is_file_name, open};
     use duckdb::Connection;
     use std::path::PathBuf;
+
+    #[test]
+    fn a_file_of_the_engine_stays_in_its_folder() {
+        assert!(is_file_name("work.duckdb"));
+        for file in ["", ".", "..", "../x", "/x", "a/b", "a/", ":memory:/../x"] {
+            assert!(!is_file_name(file), "{file}");
+        }
+    }
 
     const SMALL: Resources = Resources {
         memory_mb: 256,

@@ -28,6 +28,7 @@ ds-lab = { path = "crates/ds-lab" }
 ds-model = { path = "crates/ds-model" }
 ds-project = { path = "crates/ds-project" }
 ds-recipe = { path = "crates/ds-recipe" }
+ds-run = { path = "crates/ds-run" }
 
 # The default features include a downloader, so they stay off.
 duckdb = { version = "=1.20001.0", default-features = false, features = ["appender-arrow", "bundled", "json", "parquet"] }

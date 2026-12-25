@@ -1,0 +1,344 @@
+//! What happens to each row of a table: it stays, or one step or decision takes it.
+
+use crate::filter::{Sql, condition, sql_type};
+use crate::pages::{POSITION, column, count};
+use crate::source::{HIDDEN, KIND};
+use crate::table::{Maker, Part, Plan};
+use crate::work::{Work, unfinished};
+use crate::{EngineError, cache, quote};
+use ds_recipe::cells::State;
+use ds_recipe::ids::{ColumnId, StepId};
+use ds_recipe::recipe::{Action, Area, Misfits, RowChoice};
+use ds_recipe::rows::RowKind;
+use duckdb::params_from_iter;
+
+/// The column that says what took a row: 0 when it stays, or the place of the reason from 1.
+const GONE: &str = "gone";
+/// The place of the source table in the plan.
+pub(crate) const PART: &str = "part";
+/// The position of the row in its source table, or in all of them for a final table.
+pub const ORIGIN: &str = "origin";
+
+/// Why a table cannot be prepared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Problem {
+    /// The engine failed, or somebody stopped the work.
+    #[error(transparent)]
+    Engine(#[from] EngineError),
+    /// The values of a step are not in the private part.
+    #[error("a step needs its values")]
+    NeedsValues(StepId),
+    /// A limit or a list of a step has a value that is not of the type of the column.
+    #[error("a value of a step does not fit the type of its column")]
+    Value(StepId),
+}
+
+/// Who took a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// A decision about how to read the file: removed, or set aside.
+    Read(RowChoice),
+    /// A filter removed it.
+    Filter(StepId),
+    /// A value does not fit the type that this step gives. With [`Misfits::Stop`] the run must stop.
+    Misfit(StepId, Misfits),
+    /// A column that needs a value has none.
+    Required(ColumnId),
+}
+
+/// The rows of a table after all decisions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rows {
+    /// For each source table, the working table with the fate of its rows, and its number of rows.
+    pub parts: Vec<(String, u64)>,
+    /// What took rows, in order, with the number of rows.
+    pub reasons: Vec<(Reason, u64)>,
+    /// Rows that stay.
+    pub kept: u64,
+}
+
+impl Rows {
+    /// All rows of the source tables.
+    #[must_use]
+    pub fn all(&self) -> u64 {
+        self.parts.iter().map(|(_, rows)| rows).sum()
+    }
+}
+
+/// Finds out what happens to each row, and counts it.
+///
+/// # Errors
+///
+/// When a step has no values, the work was stopped, the engine fails, or the count does not balance.
+pub fn rows(work: &Work, plan: &Plan<'_>) -> Result<Rows, Problem> {
+    let mut parts = Vec::with_capacity(plan.parts.len());
+    let mut reasons: Vec<(Reason, u64)> = Vec::new();
+    let mut kept = 0;
+    for part in &plan.parts {
+        let all = count(work.connection(), &part.source)?;
+        let (sql, found) = fates(work, plan, part)?;
+        let table = write(work, "o", &sql, all)?;
+        if reasons.is_empty() {
+            reasons = found.into_iter().map(|reason| (reason, 0)).collect();
+        }
+        let mut total = 0;
+        for (gone, rows) in counts(work, &table)? {
+            total += rows;
+            match gone.checked_sub(1) {
+                None => kept += rows,
+                Some(place) => {
+                    let reason = reasons.get_mut(place).ok_or(EngineError::Query)?;
+                    reason.1 += rows;
+                }
+            }
+        }
+        if total != all {
+            return Err(EngineError::Query.into());
+        }
+        parts.push((table, all));
+    }
+    Ok(Rows {
+        parts,
+        reasons,
+        kept,
+    })
+}
+
+fn counts(work: &Work, table: &str) -> Result<Vec<(usize, u64)>, EngineError> {
+    let sql = format!(
+        "SELECT CAST({GONE} AS UBIGINT), CAST(count(*) AS UBIGINT) FROM {} GROUP BY 1 ORDER BY 1",
+        quote::name(table)
+    );
+    let mut read = work.connection().prepare(&sql)?;
+    let rows = read.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The query with the first reason that takes each row of a part. The list of reasons is the same for every part.
+fn fates(work: &Work, plan: &Plan<'_>, part: &Part<'_>) -> Result<(Sql, Vec<Reason>), Problem> {
+    let mut maker = Maker::new(work, plan, part);
+    let mut reasons = Vec::new();
+    let mut cases = Sql::default();
+    let mut add = |reason: Reason, when: &Sql| {
+        reasons.push(reason);
+        cases.push(" WHEN ");
+        cases.add(when);
+        cases.push(&format!(" THEN {}", reasons.len()));
+    };
+    for choice in [RowChoice::Remove, RowChoice::SetAside] {
+        add(Reason::Read(choice), &read(part.area, choice).into());
+    }
+    for (place, step) in plan.table.steps.iter().enumerate() {
+        if step.off {
+            continue;
+        }
+        match &step.action {
+            Action::SetType {
+                column, misfits, ..
+            } if *misfits != Misfits::Empty => {
+                maker.steps = place + 1;
+                let state = maker.cell(*column)?.state;
+                let when = format!("({state} = {})", State::Misfit.number());
+                add(Reason::Misfit(step.id, *misfits), &when.into());
+            }
+            Action::Filter {
+                keep,
+                condition: when,
+            } => {
+                maker.steps = place;
+                let mut sql = Sql::from(if *keep { "(NOT " } else { "(" }.to_owned());
+                sql.add(&condition(when, step.id, &mut maker)?);
+                sql.push(")");
+                add(Reason::Filter(step.id), &sql);
+            }
+            _ => {}
+        }
+    }
+    maker.steps = plan.table.steps.len();
+    for column in &plan.table.required {
+        // The number that the app gives always has a value.
+        if plan
+            .columns(maker.steps)
+            .iter()
+            .any(|known| known.id == *column)
+        {
+            let state = maker.cell(*column)?.state;
+            let when = format!("({state} <> {})", State::Value.number());
+            add(Reason::Required(*column), &when.into());
+        }
+    }
+    let mut sql = Sql::from(format!("SELECT s.{POSITION}, CAST(CASE"));
+    sql.add(&cases);
+    sql.push(&format!(
+        " ELSE 0 END AS UINTEGER) AS {GONE} FROM {}",
+        maker.from()
+    ));
+    Ok((sql, reasons))
+}
+
+/// A condition for the rows of a source table, named `s`, that a decision about reading takes.
+pub(crate) fn read(area: &Area, choice: RowChoice) -> String {
+    let mut when = Vec::new();
+    for kind in RowKind::STORED {
+        for hidden in [false, true] {
+            if let Some(number) = kind.number()
+                && area.choice(kind, hidden) == choice
+            {
+                when.push(format!("(s.{KIND} = {number} AND s.{HIDDEN} = {hidden})"));
+            }
+        }
+    }
+    if when.is_empty() {
+        "false".to_owned()
+    } else {
+        format!("({})", when.join(" OR "))
+    }
+}
+
+/// Writes the result of a query as a table whose name says its content.
+fn write(work: &Work, prefix: &str, sql: &Sql, rows: u64) -> Result<String, EngineError> {
+    let mut parts = vec![sql.text.as_bytes()];
+    parts.extend(sql.values.iter().map(String::as_bytes));
+    let name = cache::name(prefix, &parts);
+    if work.has(&name)? {
+        return Ok(name);
+    }
+    work.check()?;
+    let new = quote::name(&unfinished(&name));
+    work.remove(&unfinished(&name))?;
+    work.connection().execute(
+        &format!("CREATE TABLE {new} AS {}", sql.text),
+        params_from_iter(&sql.values),
+    )?;
+    work.keep(&name, rows)?;
+    Ok(name)
+}
+
+/// Writes the order of the rows that are there after some steps, for pages. Without steps, only the decisions about
+/// reading count.
+///
+/// # Errors
+///
+/// When the engine fails or the work was stopped.
+pub fn order(work: &Work, plan: &Plan<'_>, rows: &Rows, steps: usize) -> Result<Order, Problem> {
+    let last = rows.reasons.iter().rposition(|(reason, _)| match reason {
+        Reason::Read(_) => true,
+        Reason::Filter(step) | Reason::Misfit(step, _) => {
+            plan.steps_until(*step).is_some_and(|place| place <= steps)
+        }
+        Reason::Required(_) => false,
+    });
+    let gone = last.map_or(0, |place| place + 1);
+    let taken: u64 = rows.reasons.iter().take(gone).map(|(_, rows)| rows).sum();
+    list(
+        work,
+        rows,
+        &format!("{GONE} = 0 OR {GONE} > {gone}"),
+        rows.all() - taken,
+    )
+}
+
+/// Writes the order of the rows that one reason took, so a person can look at them.
+///
+/// # Errors
+///
+/// When the engine fails or the work was stopped.
+pub fn taken(work: &Work, rows: &Rows, reason: Reason) -> Result<Order, Problem> {
+    let known = |(known, _): &(Reason, u64)| *known == reason;
+    let place = rows
+        .reasons
+        .iter()
+        .position(known)
+        .ok_or(EngineError::Query)?;
+    let expected = rows.reasons.get(place).map_or(0, |(_, rows)| *rows);
+    list(work, rows, &format!("{GONE} = {}", place + 1), expected)
+}
+
+fn list(work: &Work, rows: &Rows, when: &str, expected: u64) -> Result<Order, Problem> {
+    let parts: Vec<String> = rows
+        .parts
+        .iter()
+        .enumerate()
+        .map(|(part, (table, _))| {
+            format!(
+                "SELECT CAST({part} AS UINTEGER) AS {PART}, {POSITION} AS {ORIGIN} FROM {} WHERE {when}",
+                quote::name(table)
+            )
+        })
+        .collect();
+    let sql = format!(
+        "SELECT CAST(row_number() OVER (ORDER BY {PART}, {ORIGIN}) - 1 AS UBIGINT) AS {POSITION}, {PART}, {ORIGIN}
+         FROM ({}) ORDER BY {POSITION}",
+        parts.join(" UNION ALL ")
+    );
+    let table = write(work, "i", &sql.into(), expected)?;
+    Ok(Order {
+        table,
+        rows: expected,
+    })
+}
+
+/// Rows in the order that a person sees.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Order {
+    pub(crate) table: String,
+    /// The number of rows.
+    pub rows: u64,
+}
+
+/// Writes the final rows with their types, in the order of the files. Column `c0` is the first one of the result.
+///
+/// # Errors
+///
+/// When the engine fails, the work was stopped, or a value is not what its state says.
+pub fn finish(work: &Work, plan: &Plan<'_>, rows: &Rows) -> Result<String, Problem> {
+    let steps = plan.table.steps.len();
+    let mut all = Sql::default();
+    let mut before = 0;
+    for (place, (part, (fates, count))) in plan.parts.iter().zip(&rows.parts).enumerate() {
+        let mut maker = Maker::new(work, plan, part);
+        maker.steps = steps;
+        if place > 0 {
+            all.push(" UNION ALL ");
+        }
+        let mut cells = Sql::default();
+        for (index, known) in plan.columns(steps).iter().enumerate() {
+            let cell = maker.cell(known.id)?;
+            cells.push(", CAST(");
+            cells.add(&cell.value);
+            // A text that its type cannot hold is a mistake of the program here, so the error of the cast is right.
+            cells.push(&format!(
+                " AS {}) AS {}",
+                sql_type(known.kind),
+                column(index)
+            ));
+        }
+        all.push(&format!("SELECT s.{POSITION} + {before} AS {ORIGIN}"));
+        all.add(&cells);
+        all.push(&format!(
+            " FROM {} POSITIONAL JOIN {} AS o WHERE o.{GONE} = 0",
+            maker.from(),
+            quote::name(fates)
+        ));
+        before += count;
+    }
+    let mut sql = Sql::from(format!(
+        "SELECT CAST(row_number() OVER () - 1 AS UBIGINT) AS {POSITION}, * FROM ("
+    ));
+    sql.add(&all);
+    sql.push(")");
+    let table = write(work, "t", &sql, rows.kept)?;
+    let wrong = format!(
+        "SELECT count(*) FROM (SELECT {ORIGIN} > lag({ORIGIN}) OVER (ORDER BY {POSITION}) AS later FROM {}) WHERE NOT later",
+        quote::name(&table)
+    );
+    let wrong: u64 = work
+        .connection()
+        .query_row(&wrong, [], |row| row.get(0))
+        .map_err(EngineError::from)?;
+    if wrong > 0 {
+        work.remove(&table)?;
+        return Err(EngineError::Query.into());
+    }
+    Ok(table)
+}

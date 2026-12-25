@@ -1,0 +1,130 @@
+//! A page of a table after some of its steps.
+//!
+//! It takes the raw cells of the page and runs the same programs as the complete run, so it is fast before anything
+//! was converted, and a person never sees another value than the one that is saved.
+
+use crate::pages::{LIMITS, POSITION, column};
+use crate::rows::{ORIGIN, Order, PART, Problem};
+use crate::source::{LINE, stored};
+use crate::table::Plan;
+use crate::work::Work;
+use crate::{EngineError, quote};
+use ds_recipe::cells::{Program, State};
+use ds_recipe::ids::ColumnId;
+use ds_recipe::reading::Stored;
+use duckdb::params;
+use std::ops::Range;
+
+/// A cell of a page.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PageCell {
+    /// Its text, cut when it is very long.
+    pub text: Option<String>,
+    /// What it is.
+    pub state: State,
+}
+
+/// It says the state, and never the text.
+impl std::fmt::Debug for PageCell {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "PageCell({:?})", self.state)
+    }
+}
+
+/// A row of a page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageRow {
+    /// The place of its source table in the plan.
+    pub part: usize,
+    /// The number of the row in the file.
+    pub line: u64,
+    /// The cells, in the order of the columns that were asked.
+    pub cells: Vec<PageCell>,
+}
+
+/// Reads some rows and columns after the first steps. Ranges beyond the limits are cut.
+///
+/// # Errors
+///
+/// When a step has no values, or the engine fails.
+pub fn page(
+    work: &Work,
+    plan: &Plan<'_>,
+    order: &Order,
+    steps: usize,
+    rows: Range<u64>,
+    columns: &[ColumnId],
+) -> Result<Vec<PageRow>, Problem> {
+    let end = rows.end.min(rows.start.saturating_add(LIMITS.rows));
+    let columns = columns.get(..LIMITS.columns).unwrap_or(columns);
+    let programs = columns
+        .iter()
+        .map(|column| plan.program(*column, steps))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut page = Vec::new();
+    for (place, part) in plan.parts.iter().enumerate() {
+        let places: Vec<Option<usize>> = columns
+            .iter()
+            .map(|column| plan.place(part, *column))
+            .collect();
+        let mut cells = String::new();
+        for place in places.iter().flatten() {
+            cells.push_str(&format!(", s.{}", quote::name(&column(*place))));
+            if part.shape.with_stored {
+                cells.push_str(&format!(", s.{}", quote::name(&stored(*place))));
+            }
+        }
+        let sql = format!(
+            "SELECT s.{LINE}{cells} FROM {} AS i JOIN {} AS s ON s.{POSITION} = i.{ORIGIN}
+             WHERE i.{POSITION} >= ? AND i.{POSITION} < ? AND i.{PART} = ? ORDER BY i.{POSITION}",
+            quote::name(&order.table),
+            quote::name(&part.source),
+        );
+        let mut read = work.connection().prepare(&sql).map_err(EngineError::from)?;
+        let mut found = read
+            .query(params![rows.start, end, place as u64])
+            .map_err(EngineError::from)?;
+        while let Some(row) = found.next().map_err(EngineError::from)? {
+            let mut next = 1;
+            let mut cells = Vec::with_capacity(columns.len());
+            for (place, program) in places.iter().zip(&programs) {
+                if place.is_none() {
+                    cells.push(show(program, None));
+                    continue;
+                }
+                let text: Option<String> = row.get(next).map_err(EngineError::from)?;
+                next += 1;
+                let mut kind = Stored::Text;
+                if part.shape.with_stored {
+                    let number = row.get(next).map_err(EngineError::from)?;
+                    kind = Stored::of_number(number).ok_or(EngineError::Storage)?;
+                    next += 1;
+                }
+                cells.push(show(program, Some((text.as_deref().unwrap_or(""), kind))));
+            }
+            page.push(PageRow {
+                part: place,
+                line: row.get(0).map_err(EngineError::from)?,
+                cells,
+            });
+        }
+    }
+    Ok(page)
+}
+
+fn show(program: &Program, cell: Option<(&str, Stored)>) -> PageCell {
+    let outcome = match cell {
+        Some((text, stored)) => program.run(text, stored),
+        None => program.absent(),
+    };
+    let most = LIMITS.characters as usize;
+    PageCell {
+        text: outcome
+            .text
+            .map(|text| match text.char_indices().nth(most) {
+                Some((end, _)) => text[..end].to_owned(),
+                None => text.into_owned(),
+            }),
+        state: outcome.state,
+    }
+}
