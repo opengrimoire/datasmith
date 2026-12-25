@@ -12,7 +12,7 @@
   import { type Anchor, point } from "../ui/floating.ts";
   import { scale } from "../ui/scale.svelte.ts";
   import type { Cells } from "./cells.svelte.ts";
-  import { type TableColumn, limitWidth } from "./columns.ts";
+  import { type TableColumn, gutterWidth, limitWidth } from "./columns.ts";
   import { isNumber, show } from "./format.ts";
   import { areaHeight, clamp, columnEdges, ratio, visibleColumns, visibleRows } from "./scroll.ts";
   import { type Place, type Range, contains, moveInTable, rangeOf, reveal } from "./select.ts";
@@ -23,6 +23,8 @@
     cells: Cells;
     /** Which rows these are. Other rows start at the first one. */
     subject: string;
+    /** About how many lines the largest file has. The line numbers get enough space for it. */
+    lines: number;
     columns: readonly TableColumn[];
     /** The names of the files, by their place in the table. */
     files: readonly string[];
@@ -45,6 +47,7 @@
     label,
     cells,
     subject,
+    lines,
     columns,
     files,
     open,
@@ -60,9 +63,11 @@
   /** Sizes in pixels. They are whole, so that every line has the same width. */
   const ROW = $derived(Math.round(28 * scale.value));
   const STRIP = $derived(Math.round(8 * scale.value));
-  const GUTTER = $derived(Math.round(64 * scale.value));
+  const GUTTER = $derived(Math.round(gutterWidth(lines) * scale.value));
   /** Rows that are ready above and below the visible ones. */
   const EXTRA = 8;
+  /** How long the old rows stay when the new ones are not here yet, in milliseconds. */
+  const HOLD = 100;
 
   const id = $props.id();
   const t = $derived(preferences.t);
@@ -75,15 +80,30 @@
   let layer = $state<HTMLDivElement>();
   let viewWidth = $state(0);
   let viewHeight = $state(0);
+  /** Where the person wants to look. */
   let wantedTop = $state(0);
-  let left = $state(0);
+  let wantedLeft = $state(0);
+  let isLate = $state(false);
   /** Where the selection started, and the cell of the keyboard. */
   let start = $state.raw<Place | null>(null);
   let active = $state.raw<Place | null>(null);
 
   const extent = $derived({ content: rows * ROW, view: Math.max(0, viewHeight - head) });
   const step = $derived(ratio(extent));
-  const top = $derived(clamp(wantedTop, extent));
+  const goal = $derived({ top: clamp(wantedTop, extent), left: wantedLeft });
+  const goalRows = $derived(visibleRows(goal.top, extent.view, ROW, rows, EXTRA));
+  const goalColumns = $derived(visibleColumns(edges, goal.left, Math.max(0, viewWidth - GUTTER)));
+  const isHere = $derived(cells.has(goalRows, goalColumns));
+
+  // The table moves when the cells of the new place are here. Without this it would draw empty cells first, and then
+  // everything again, which takes twice as long and blinks.
+  let last = { top: 0, left: 0 };
+  const drawnAt = $derived.by(() => {
+    if (isHere || isLate) last = goal;
+    return last;
+  });
+  const top = $derived(clamp(drawnAt.top, extent));
+  const left = $derived(drawnAt.left);
   const shownRows = $derived(visibleRows(top, extent.view, ROW, rows, EXTRA));
   const shownColumns = $derived(visibleColumns(edges, left, Math.max(0, viewWidth - GUTTER)));
   const rowList = $derived(list(shownRows.start, shownRows.end));
@@ -108,7 +128,18 @@
   });
 
   $effect(() => {
-    cells.want(shownRows, shownColumns);
+    cells.want(goalRows, goalColumns);
+  });
+
+  $effect(() => {
+    if (isHere) {
+      isLate = false;
+      return;
+    }
+    const timer = setTimeout(() => (isLate = true), HOLD);
+    return () => {
+      clearTimeout(timer);
+    };
   });
 
   $effect(() => {
@@ -116,7 +147,7 @@
     untrack(() => {
       start = null;
       active = null;
-      scrollTo(0, left);
+      scrollTo(0, goal.left);
     });
   });
 
@@ -128,7 +159,7 @@
     const [place, view] = [openAt, viewWidth - GUTTER];
     if (place === -1 || view <= 0) return;
     untrack(() => {
-      scrollTo(top, reveal(edges[place] ?? 0, edges[place + 1] ?? 0, left, view));
+      scrollTo(goal.top, reveal(edges[place] ?? 0, edges[place + 1] ?? 0, goal.left, view));
     });
   });
 
@@ -149,8 +180,8 @@
   /** The scroll bar moved. Our own moves are ignored, because they already have an exact position. */
   function scrolled(): void {
     if (area === undefined) return;
-    left = area.scrollLeft;
-    if (Math.abs(area.scrollTop - top / step) >= 1) wantedTop = area.scrollTop * step;
+    wantedLeft = area.scrollLeft;
+    if (Math.abs(area.scrollTop - goal.top / step) >= 1) wantedTop = area.scrollTop * step;
   }
 
   function scrollTo(nextTop: number, nextLeft: number): void {
@@ -166,7 +197,7 @@
       if (step === 1 || event.ctrlKey || event.deltaY === 0) return;
       event.preventDefault();
       const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? ROW : 1;
-      scrollTo(top + event.deltaY * unit, node.scrollLeft + event.deltaX * unit);
+      scrollTo(goal.top + event.deltaY * unit, node.scrollLeft + event.deltaX * unit);
     };
     node.addEventListener("wheel", turn, { passive: false });
     return () => {
@@ -179,8 +210,8 @@
     if (!extend || start === null) start = place;
     active = place;
     scrollTo(
-      reveal(place.row * ROW, (place.row + 1) * ROW, top, extent.view),
-      reveal(edges[place.column] ?? 0, edges[place.column + 1] ?? 0, left, viewWidth - GUTTER),
+      reveal(place.row * ROW, (place.row + 1) * ROW, goal.top, extent.view),
+      reveal(edges[place.column] ?? 0, edges[place.column + 1] ?? 0, goal.left, viewWidth - GUTTER),
     );
   }
 

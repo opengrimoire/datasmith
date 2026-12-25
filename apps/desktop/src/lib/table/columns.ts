@@ -28,6 +28,10 @@ const WIDTHS: Record<ColumnKind["type"], number> = {
 const LETTER = 7.8;
 const HEADER_LETTER = 7.6;
 const SPACE = 24;
+/** The width of a digit in a line number, the space around it, and the digits that always have space. */
+const DIGIT = 8;
+const DIGIT_SPACE = 16;
+const DIGITS = 6;
 /** The widest column that the app makes. */
 const MOST = 280;
 const LEAST = 72;
@@ -38,6 +42,11 @@ export function widthOf({ name, kind }: Pick<ColumnHead, "name" | "kind">, longe
   const values = isText && longest !== null ? longest * LETTER + SPACE : WIDTHS[kind.type];
   const width = Math.max(values, name.length * HEADER_LETTER + SPACE, LEAST);
   return Math.round(Math.min(width, MOST));
+}
+
+/** The width of the line numbers. It has space for one more digit, because a file also has lines without data. */
+export function gutterWidth(lines: number): number {
+  return Math.max(String(lines).length + 1, DIGITS) * DIGIT + DIGIT_SPACE;
 }
 
 /** Keeps a width that a person makes with the pointer inside its limits. */

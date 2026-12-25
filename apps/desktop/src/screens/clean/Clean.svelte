@@ -196,6 +196,7 @@
           label={title === null ? table.name : `${table.name}: ${title}`}
           {cells}
           subject={viewKey}
+          lines={table.count?.read ?? cells.total ?? 0}
           {columns}
           {files}
           open={place.column}

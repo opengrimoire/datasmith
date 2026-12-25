@@ -138,3 +138,18 @@ it("asks no more when nobody looks at the table", async () => {
   expect(asked).toBe(1);
   vi.useRealTimers();
 });
+
+it("says when all cells of a place are here", async () => {
+  const cells = new Cells((block) => Promise.resolve(page(block)));
+  const [rows, columns] = [
+    { start: 90, end: 110 },
+    { start: 0, end: 4 },
+  ];
+  expect(cells.has(rows, columns)).toBe(false);
+  cells.want(rows, columns);
+  await settle();
+  expect(cells.has(rows, columns)).toBe(true);
+  expect(cells.has({ start: 190, end: 210 }, columns)).toBe(false);
+  cells.renew();
+  expect(cells.has(rows, columns)).toBe(true);
+});

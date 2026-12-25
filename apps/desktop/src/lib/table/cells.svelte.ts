@@ -75,15 +75,13 @@ export class Cells {
 
   /** Says which cells are visible. */
   want(rows: Span, columns: Span): void {
-    this.#wanted = [];
-    // The first page also says how many rows there are, so it is necessary for an empty table too.
-    const end = Math.max(rows.end, rows.start + 1);
-    for (let row = Math.floor(rows.start / ROWS); row * ROWS < end; row += 1) {
-      for (let column = Math.floor(columns.start / COLUMNS); column * COLUMNS < columns.end; column += 1) {
-        this.#wanted.push({ row: row * ROWS, rows: ROWS, column: column * COLUMNS, columns: COLUMNS });
-      }
-    }
+    this.#wanted = blocksOf(rows, columns);
     this.#go();
+  }
+
+  /** True when all these cells are here, also when they are from before the last decision. */
+  has(rows: Span, columns: Span): boolean {
+    return blocksOf(rows, columns).every((block) => this.#blocks.has(nameOf(block)));
   }
 
   /** Asks for everything again after a decision. */
@@ -206,6 +204,19 @@ export class Cells {
       if (!visible.includes(name)) this.#blocks.delete(name);
     }
   }
+}
+
+/** The blocks that have these cells. */
+function blocksOf(rows: Span, columns: Span): Block[] {
+  const blocks: Block[] = [];
+  // The first page also says how many rows there are, so it is necessary for an empty table too.
+  const end = Math.max(rows.end, rows.start + 1);
+  for (let row = Math.floor(rows.start / ROWS); row * ROWS < end; row += 1) {
+    for (let column = Math.floor(columns.start / COLUMNS); column * COLUMNS < columns.end; column += 1) {
+      blocks.push({ row: row * ROWS, rows: ROWS, column: column * COLUMNS, columns: COLUMNS });
+    }
+  }
+  return blocks;
 }
 
 function nameOf(block: Block): string {
