@@ -1,0 +1,64 @@
+<!--
+  @component
+  A field for a value of the data, which can have several lines. A problem stands below it, in words.
+-->
+<script lang="ts">
+  interface Props {
+    label: string;
+    value: string;
+    disabled?: boolean;
+    note?: string | undefined;
+    problem?: string | undefined;
+    element?: HTMLTextAreaElement | undefined;
+  }
+
+  let {
+    label,
+    value = $bindable(),
+    disabled = false,
+    note,
+    problem,
+    element = $bindable(),
+  }: Props = $props();
+
+  /** Letters that fit in a line of the narrowest field, and the most lines before it scrolls. */
+  const LINE = 32;
+  const MOST_LINES = 8;
+
+  const id = $props.id();
+  const below = $derived(problem ?? note);
+  const rows = $derived.by(() => {
+    let rows = 0;
+    for (const line of value.split("\n")) {
+      rows += Math.max(1, Math.ceil(line.length / LINE));
+      if (rows >= MOST_LINES) return MOST_LINES;
+    }
+    return rows;
+  });
+</script>
+
+<div class="flex min-w-0 flex-col gap-1">
+  <label for={id} class="text-text-2">{label}</label>
+  <textarea
+    {id}
+    {rows}
+    {disabled}
+    autocomplete="off"
+    spellcheck="false"
+    bind:value
+    bind:this={element}
+    aria-invalid={problem === undefined ? undefined : "true"}
+    aria-describedby={below === undefined ? undefined : `${id}-below`}
+    class={[
+      "w-full min-w-0 resize-none rounded border bg-raised px-2 py-[0.3125rem] font-mono text-[0.8125rem] leading-5 text-text transition-colors duration-120 focus:border-accent disabled:text-text-3",
+      problem === undefined ? "border-rule-strong" : "border-problem",
+    ]}></textarea>
+  {#if below !== undefined}
+    <p
+      id="{id}-below"
+      class={["text-[0.78125rem] leading-4", problem === undefined ? "text-text-3" : "text-problem"]}
+    >
+      {below}
+    </p>
+  {/if}
+</div>

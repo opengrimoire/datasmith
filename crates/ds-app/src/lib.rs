@@ -74,16 +74,40 @@ impl App {
     }
 
     /// Closes the open project, and puts another one in its place.
+    ///
+    /// The decisions are on the disk before this. A project that cannot tidy up is closed too, so its problem does not
+    /// keep the person from the next one.
     pub(crate) fn switch(
         &self,
-        next: impl FnOnce() -> Result<Option<Session>, Problem>,
+        next: impl FnOnce() -> Result<Session, Problem>,
     ) -> Result<(), Problem> {
         let mut open = self.open.write().unwrap_or_else(PoisonError::into_inner);
         if let Some(session) = open.take() {
-            session.close()?;
+            let _ = session.close();
         }
-        *open = next()?;
+        *open = Some(next()?);
         Ok(())
+    }
+
+    /// Closes the open project, if there is one. A problem says what could not be put in order; the project is closed
+    /// in any case.
+    ///
+    /// # Errors
+    ///
+    /// When the folder of the project cannot be written, or the work ended with an error of the app.
+    pub fn close(&self) -> Result<(), Problem> {
+        let mut open = self.open.write().unwrap_or_else(PoisonError::into_inner);
+        open.take().map_or(Ok(()), Session::close)
+    }
+
+    /// True when a run waits or works. It never waits for a project that opens or closes.
+    #[must_use]
+    pub fn is_saving(&self) -> bool {
+        let open = self.open.try_read();
+        open.is_ok_and(|open| {
+            open.as_ref()
+                .is_some_and(|session| session.state().is_saving())
+        })
     }
 }
 
@@ -91,6 +115,6 @@ impl App {
 impl Drop for App {
     fn drop(&mut self) {
         // Nobody is there to hear about a problem. The decisions are on the disk already.
-        let _ = self.switch(|| Ok(None));
+        let _ = self.close();
     }
 }

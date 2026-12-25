@@ -8,13 +8,19 @@
   import { problemText } from "../text/problem.ts";
   import Button from "./Button.svelte";
 
-  interface Props {
-    problem: Problem;
-    /** Tries it again. */
-    onretry?: (() => void) | undefined;
-    /** Hides the problem. */
-    onclose?: (() => void) | undefined;
-  }
+  /** Every problem has at least one way to go on. */
+  type Props = { problem: Problem } & (
+    | {
+        /** Tries it again. */
+        onretry: () => void;
+        onclose?: undefined;
+      }
+    | {
+        /** Hides the problem. */
+        onclose: () => void;
+        onretry?: undefined;
+      }
+  );
 
   const { problem, onretry, onclose }: Props = $props();
   const t = $derived(preferences.t);

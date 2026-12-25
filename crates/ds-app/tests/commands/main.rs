@@ -89,6 +89,17 @@ fn named<'a>(items: &'a Value, name: &str) -> &'a Value {
     items.find(|item| item["name"] == name).unwrap()
 }
 
+/// Opens a cell as the editor does, and changes it.
+fn repair(app: &App, project: &Value, cell: &Value, to: &str) {
+    let mut input = cell.clone();
+    input["revision"] = project["status"]["revision"].clone();
+    let opened = call(app, "cell", input.clone());
+    input["from"] = opened["from"].clone();
+    input["stored"] = opened["stored"].clone();
+    input["to"] = to.into();
+    call(app, "repair", input);
+}
+
 fn step_of<'a>(table: &'a Value, column: &Value, kind: &str) -> &'a Value {
     let mut steps = table["steps"].as_array().unwrap().iter();
     let is_it = |step: &&Value| step["action"]["type"] == kind && step["columns"][0] == *column;

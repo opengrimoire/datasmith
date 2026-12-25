@@ -51,6 +51,8 @@
   const chosen = new SvelteMap<number, ChosenTable | null>();
   let shown = $state(0);
   let from = $state<number | null>(null);
+  /** True while the file enters the project. */
+  let adds = $state(false);
 
   /** The tables of the file, and the sheets without one. */
   const parts = $derived.by(() => {
@@ -97,11 +99,20 @@
 
   $effect(() => {
     dependOn(changes);
-    void answer.ask(() => call("draft", { draft: id }));
+    askDraft();
   });
 
   $effect(() => {
     dependOn(changes);
+    askRows();
+  });
+
+  function askDraft(): void {
+    const input = { draft: id };
+    void answer.ask(() => call("draft", input));
+  }
+
+  function askRows(): void {
     const sheet = part?.sheet;
     if (sheet === undefined) return;
     const row = first;
@@ -112,7 +123,7 @@
       const before = raw.value?.sheet === sheet ? raw.value.rows : null;
       return { sheet, rows: rows ?? before };
     });
-  });
+  }
 
   /** What happens with a table: the choice of the person, or the proposal. */
   function entry(index: number): ChosenTable | null {
@@ -144,7 +155,10 @@
   async function add(): Promise<void> {
     const before = project.tables.map((table) => table.id);
     const into = entering.find((one) => one.into !== null)?.into ?? null;
-    if (!(await workbench.act("add_draft", { draft: id, tables: entering }))) return;
+    adds = true;
+    const isDone = await workbench.act("add_draft", { draft: id, tables: entering });
+    adds = false;
+    if (!isDone) return;
     const now = workbench.project;
     if (now === null || now.drafts.length > 0) return;
     const table = now.tables.find((table) => !before.includes(table.id))?.id ?? into ?? now.tables[0]?.id;
@@ -209,7 +223,7 @@
         {#if draft.tables.length > 0}
           <Button
             kind="main"
-            disabled={busy || needsHeader || entering.length === 0 || workbench.attempt.busy}
+            disabled={busy || needsHeader || entering.length === 0 || adds}
             onclick={() => void add()}
           >
             {verb}
@@ -220,7 +234,7 @@
   </header>
 
   {#if answer.problem !== null}
-    <div class="px-6"><Trouble problem={answer.problem} /></div>
+    <div class="px-6"><Trouble problem={answer.problem} onretry={askDraft} /></div>
   {/if}
   {#if draft !== null}
     {#if draft.problem !== null}
@@ -399,7 +413,7 @@
     </div>
 
     {#if raw.problem !== null && draft.problem === null}
-      <div class="px-6"><Trouble problem={raw.problem} /></div>
+      <div class="px-6"><Trouble problem={raw.problem} onretry={askRows} /></div>
     {:else if lines !== null}
       <RawRows label={t.files.rawRows} rows={lines} {table} disabled={busy} onstart={start} />
       {#if first > 1 || lines.length === PAGE}

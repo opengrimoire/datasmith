@@ -8,9 +8,12 @@
   import type {
     CellKind,
     ColumnHead,
+    OpenedCell,
     ProjectView,
+    RepairInput,
     TablePageInput,
     TableView,
+    View,
   } from "../../lib/api/generated/commands.ts";
   import type { Place as Where } from "../../lib/project/place.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
@@ -45,10 +48,14 @@
   const earlier = new Latest<{ key: string; heads: ColumnHead[] }>();
   $effect(() => {
     dependOn(revision);
+    askEarlier();
+  });
+
+  function askEarlier(): void {
     if (!isEarlier) return;
     const [key, input] = [viewKey, { table: table.id, view }];
     void earlier.ask(async () => ({ key, heads: await call("columns", input) }));
-  });
+  }
 
   /** The columns of the view, or `null` until they are known. */
   const heads = $derived<readonly ColumnHead[] | null>(
@@ -123,7 +130,16 @@
   }
 
   let menu = $state.raw<{ place: Place; anchor: Anchor } | null>(null);
-  let edited = $state.raw<{ place: Place; anchor: Anchor; revision: number } | null>(null);
+  /** The cell that a person changes. It stays the same one, whatever the table shows after that. */
+  interface Edited {
+    anchor: Anchor;
+    revision: number;
+    table: string;
+    view: View;
+    row: number;
+    column: ColumnHead;
+  }
+  let edited = $state.raw<Edited | null>(null);
   let selected = $state.raw<Range | null>(null);
 
   /** Copies cells as a spreadsheet does. The clipboard takes a promise, because the click must not get old. */
@@ -134,7 +150,7 @@
       column: range.from.column,
       columns: range.to.column - range.from.column + 1,
     };
-    void workbench.attempt.run(async () => {
+    void workbench.beside(async () => {
       const text = call("copy_cells", { cells: request(table.id, view, block), names });
       const item = new ClipboardItem({
         "text/plain": text.then((text) => new Blob([text], { type: "text/plain" })),
@@ -149,7 +165,31 @@
   const canEdit = $derived(view.type !== "after");
 
   function edit(at: Place, anchor: Anchor): void {
-    if (canEdit) edited = { place: at, anchor, revision };
+    const column = heads?.[at.column];
+    if (!canEdit || column === undefined) return;
+    edited = { anchor, revision, table: table.id, view, row: at.row, column };
+  }
+
+  /** Asks something about the cell. After a problem, the next try is about the present project. */
+  async function about<Answer>(cell: Edited, question: () => Promise<Answer>): Promise<Answer> {
+    try {
+      return await question();
+    } catch (error) {
+      await workbench.look();
+      if (edited === cell) edited = { ...cell, revision: workbench.revision };
+      throw error;
+    }
+  }
+
+  function openCell(cell: Edited): Promise<OpenedCell> {
+    const { revision, table, view, row, column } = cell;
+    return about(cell, () => call("cell", { revision, table, view, row, column: column.id }));
+  }
+
+  /** Changes a cell. Rust refuses it when the cell has another value than the one that was opened. */
+  function saveCell(cell: Edited, repair: Pick<RepairInput, "from" | "stored" | "to">): Promise<void> {
+    const { revision, table, view, row, column } = cell;
+    return about(cell, () => workbench.repair({ revision, table, view, row, column: column.id, ...repair }));
   }
 
   function filter(column: string, kind: CellKind): void {
@@ -212,7 +252,7 @@
           }}
         />
       {:else if earlier.problem !== null}
-        <div class="px-4"><Trouble problem={earlier.problem} /></div>
+        <div class="px-4"><Trouble problem={earlier.problem} onretry={askEarlier} /></div>
       {/if}
     </div>
     {#if place.column !== null}
@@ -249,24 +289,14 @@
   />
 {/if}
 
-{#if edited !== null && cells !== null}
-  {const { place: at, anchor, revision: seen } = $derived(edited)}
-  {const head = $derived(columns[at.column])}
-  {const cell = $derived(cells.at(at.row, at.column))}
-  {#if head !== undefined && cell !== undefined && seen === revision}
-    <CellEditor
-      {anchor}
-      column={head}
-      {cell}
-      table={table.id}
-      read={() =>
-        call("copy_cells", {
-          cells: request(table.id, view, { row: at.row, rows: 1, column: at.column, columns: 1 }),
-          names: false,
-        })}
-      onsave={(to: string | null) =>
-        void workbench.repair({ table: table.id, view, row: at.row, column: head.id, to })}
-      onclose={() => (edited = null)}
-    />
-  {/if}
+{#if edited !== null}
+  {const cell = $derived(edited)}
+  <CellEditor
+    anchor={cell.anchor}
+    table={cell.table}
+    column={cell.column}
+    open={() => openCell(cell)}
+    onsave={(repair: Pick<RepairInput, "from" | "stored" | "to">) => saveCell(cell, repair)}
+    onclose={() => (edited = null)}
+  />
 {/if}

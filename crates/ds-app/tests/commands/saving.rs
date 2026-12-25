@@ -1,8 +1,8 @@
 //! Saving a project into its database, through the commands.
 
 use crate::{
-    add_all, app, balances, call, change, files_with, named, number, page, saving, settled, start,
-    step_of, write,
+    add_all, app, balances, call, change, files_with, named, number, page, repair, saving, settled,
+    start, step_of, write,
 };
 use ds_app::{App, DestinationProblem, Problem};
 use serde_json::{Value, json};
@@ -105,6 +105,26 @@ fn a_decision_during_a_run_does_not_stop_it() {
     let place = home.path().join("orders_of_2026.sqlite");
     assert_eq!(number(&place, "SELECT count(*) FROM orders"), 4000);
     assert_eq!(settled(&app)["tables"][0]["name"], "C");
+}
+
+#[test]
+fn leaving_stops_a_run_and_nothing_of_it_stays() {
+    let home = tempfile::tempdir().unwrap();
+    let app = app(home.path());
+    let file = write(home.path(), "orders.csv", &orders(20_000));
+    let project = project(&app, &[file]);
+    saving(&app);
+    assert!(!app.is_saving());
+    start(&app, false);
+    assert!(app.is_saving());
+    app.close().unwrap();
+    assert!(!app.is_saving());
+    let files = files_with(home.path(), "SQLite format 3");
+    assert_eq!(files, Vec::<String>::new());
+    // The project opens again as it was.
+    call(&app, "open_project", json!({ "key": project["key"] }));
+    assert_eq!(settled(&app)["tables"][0]["name"], "orders");
+    assert_eq!(saving(&app)["runs"][0]["outcome"], "cancelled");
 }
 
 #[test]
@@ -246,14 +266,10 @@ fn a_repair_is_saved_and_its_texts_stay_in_the_private_file() {
     let file = write(home.path(), "orders.csv", &orders(40));
     let project = project(&app, &[file]);
     let table = &project["tables"][0];
-    call(
-        &app,
-        "repair",
-        json!({
-            "revision": project["status"]["revision"], "table": table["id"], "view": { "type": "all" },
-            "row": 6, "column": table["columns"][1]["id"], "to": "Repaired person",
-        }),
-    );
+    let customer = &table["columns"][1]["id"];
+    let cell =
+        json!({ "table": table["id"], "view": { "type": "all" }, "row": 6, "column": customer });
+    repair(&app, &project, &cell, "Repaired person");
     settled(&app);
     saving(&app);
     start(&app, false);
@@ -304,11 +320,8 @@ fn an_example_is_corrected_and_saved_and_is_the_same_the_next_day() {
     let view = json!({ "type": "taken", "by": { "type": "step", "step": step } });
     let project = settled(&first);
     assert_eq!(page(&first, &project, &table, &view)["total"], 2);
-    let repair = json!({
-        "revision": project["status"]["revision"], "table": table["id"], "view": view,
-        "row": 0, "column": quantity, "to": "6",
-    });
-    call(&first, "repair", repair);
+    let cell = json!({ "table": table["id"], "view": view, "row": 0, "column": quantity });
+    repair(&first, &project, &cell, "6");
     for table in settled(&first)["tables"].as_array().unwrap() {
         for step in table["steps"].as_array().unwrap() {
             if step["open"] == true {

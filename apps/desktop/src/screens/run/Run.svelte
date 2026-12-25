@@ -12,10 +12,11 @@
     TableKeyView,
     TableView,
   } from "../../lib/api/generated/commands.ts";
-  import { system } from "../../lib/api/system.ts";
+  import type { System } from "../../lib/api/system.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
+  import { Attempt } from "../../lib/ui/attempt.svelte.ts";
   import Button from "../../lib/ui/Button.svelte";
   import { dependOn } from "../../lib/ui/depend.ts";
   import { Latest } from "../../lib/ui/latest.svelte.ts";
@@ -27,7 +28,7 @@
   const { project, place }: { project: ProjectView; place: Place } = $props();
 
   const WORD =
-    "rounded font-semibold text-accent underline decoration-dotted underline-offset-4 hover:decoration-solid disabled:text-text-3 disabled:no-underline";
+    "rounded font-semibold text-accent underline decoration-dotted underline-offset-4 hover:decoration-solid";
   /** The parts of a count, in the order of the sum. */
   const PARTS = ["saved", "joined", "setAside", "removed"] as const;
 
@@ -45,8 +46,10 @@
   /** Rows that a key does not tell apart. It is a question before the run starts. */
   const repeats = $derived(tables.some(({ key }) => key.repeated !== null && key.repeated > 0));
   const isSaving = $derived(project.status.work?.saving === true);
+  /** Starts a run. The window says that it saves only after the answer. */
+  const starting = new Attempt();
   const canSave = $derived(
-    saving?.ready === true && project.questions === 0 && !repeats && !isSaving && !workbench.attempt.busy,
+    saving?.ready === true && project.questions === 0 && !repeats && !isSaving && !starting.busy,
   );
   /** A question that is already visible does not appear two times. */
   const decision = $derived.by(() => {
@@ -72,17 +75,19 @@
   }
 
   function save(accept: number | null): void {
-    const input = { revision: workbench.revision, accept, number: t.run.numberName };
-    void workbench.tell(() => call("save", input));
+    const number = t.run.numberName;
+    void starting.run(() =>
+      workbench.tell(() => call("save", { revision: workbench.revision, accept, number })),
+    );
   }
 
   function choosePlace(): void {
     const now = saving?.place;
     if (now === undefined) return;
-    void workbench.tell(async () => {
-      const path = await (await system).chooseDestination(now);
-      if (path !== null) await call("save_to", { path });
-    });
+    void workbench.choose(
+      (system: System) => system.chooseDestination(now),
+      (path: string) => workbench.tell(() => call("save_to", { path })),
+    );
   }
 
   function setKey(table: string, key: KeyChoice): void {
@@ -129,7 +134,6 @@
         <button
           type="button"
           title={t.run.choosePlace}
-          disabled={workbench.attempt.busy}
           onclick={choosePlace}
           class={[WORD, "text-left break-all"]}
         >
@@ -150,7 +154,6 @@
                 type="button"
                 aria-haspopup="menu"
                 title={t.run.changeKey(table.name)}
-                disabled={workbench.attempt.busy}
                 onclick={(event: MouseEvent) => openMenu(table, event)}
                 class={WORD}
               >
@@ -160,13 +163,13 @@
               <span class="text-text-2">{t.run.looking}</span>
             {/if}
           </p>
-          {#if key.problem !== null}<Trouble problem={key.problem} />{/if}
+          {#if key.problem !== null}
+            <Trouble problem={key.problem} onretry={() => void workbench.act("prepare", {})} />
+          {/if}
           {#if key.repeated !== null && key.repeated > 0}
             <div class="flex flex-col items-start gap-2 border-l-2 border-problem pl-3">
               <p>{repeated(table, key)}</p>
-              <Button disabled={workbench.attempt.busy} onclick={() => useNumber(table.id)}>
-                {t.run.useNumber}
-              </Button>
+              <Button onclick={() => useNumber(table.id)}>{t.run.useNumber}</Button>
             </div>
           {/if}
         </li>
@@ -185,7 +188,7 @@
         onnumber={useNumber}
       />
     {/if}
-    {#if saving.problem !== null}<Trouble problem={saving.problem} />{/if}
+    {#if saving.problem !== null}<Trouble problem={saving.problem} onretry={() => save(null)} />{/if}
 
     <div class="flex flex-wrap items-center gap-3">
       <Button kind="main" title="Ctrl+Enter" disabled={!canSave} onclick={() => save(null)}>

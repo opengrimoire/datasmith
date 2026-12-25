@@ -260,6 +260,14 @@ fn a_key_names_every_row_or_the_run_waits() {
     saving.test.recipe.set_key(table, key(client)).unwrap();
     assert_eq!(saving.waits(), Decision::Key { table, rows: 1 });
     saving.test.recipe.set_key(table, key(folio)).unwrap();
+    // A row without a name waits for a person, and the count says it.
+    let (first, rest) = PLAIN.split_once("\nA-1").unwrap();
+    let source = saving.test.folder.path().join("ventas.csv");
+    fs::write(&source, format!("{first}\n{rest}")).unwrap();
+    saving.saves();
+    let count = saving.last().tables[0].clone();
+    assert_eq!((count.read, count.saved, count.set_aside), (4, 3, 1));
+    fs::write(&source, PLAIN).unwrap();
     saving.saves();
     let sql = "SELECT name FROM pragma_table_info('ventas_csv') WHERE pk = 1";
     assert_eq!(saving.rows(sql), [cells(["folio"])]);

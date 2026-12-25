@@ -113,7 +113,7 @@ impl App {
     ) -> Result<ProjectView, Problem> {
         self.switch(|| {
             let project = next(Timestamp::now())?;
-            Session::open(project, self.resources).map(Some)
+            Session::open(project, self.resources)
         })?;
         self.project(Nothing {})
     }
@@ -151,7 +151,7 @@ impl App {
     }
 
     pub(crate) fn close_project(&self, _: Nothing) -> Result<Done, Problem> {
-        self.switch(|| Ok(None))?;
+        self.close()?;
         Ok(Done {})
     }
 

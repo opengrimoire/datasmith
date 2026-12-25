@@ -78,7 +78,7 @@
     label={t.clean.rename}
     value={table.name}
     look="font-semibold"
-    onchange={(name: string) => void workbench.change({ type: "renameTable", table: table.id, name })}
+    onchange={(name: string) => workbench.change({ type: "renameTable", table: table.id, name })}
   />
   <ol class="mt-2 flex flex-col" aria-label={t.steps.label}>
     <li class="flex min-h-8 items-center justify-between gap-2">

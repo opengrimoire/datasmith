@@ -87,4 +87,7 @@ export const bridge: System = {
       stop.abort();
     });
   },
+  // A browser closes its own tabs.
+  onLeave: () => Promise.resolve(() => undefined),
+  leave: () => Promise.resolve(),
 };

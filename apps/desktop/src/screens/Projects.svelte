@@ -90,6 +90,9 @@
       {#if attempt.problem !== null}
         <Trouble problem={attempt.problem} onclose={() => (attempt.problem = null)} />
       {/if}
+      {#if workbench.attempt.problem !== null}
+        <Trouble problem={workbench.attempt.problem} onclose={() => (workbench.attempt.problem = null)} />
+      {/if}
       {#if listProblem !== null}<Trouble problem={listProblem} onretry={() => void list()} />{/if}
     </div>
 

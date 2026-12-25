@@ -254,11 +254,33 @@ impl Reading {
         };
         converted.ok_or(DoesNotFit)
     }
+
+    /// Writes a canonical value as a person writes it in a column of this type, so that the same reading gives the
+    /// value again. `None` when there is no such text.
+    #[must_use]
+    pub fn write(&self, value: &str) -> Option<String> {
+        let text = match self {
+            Self::Text | Self::Time | Self::Boolean { values: None } => Some(value.to_owned()),
+            Self::Integer { mark, unit } | Self::Decimal { mark, unit, .. } => {
+                Some(number::write(value, *mark, *unit))
+            }
+            Self::Date { formats, .. } | Self::DateTime { formats, .. } => {
+                date::write(value, formats)
+            }
+            Self::Boolean {
+                values: Some(values),
+            } => match value {
+                "true" => Some(values.yes.clone()),
+                _ => values.no.clone(),
+            },
+        };
+        text.filter(|text| self.convert(text, Stored::Text).as_deref() == Ok(value))
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{DateFormat, DoesNotFit, Mark, Reading, Stored};
+    use super::{DateFormat, DoesNotFit, Mark, Reading, ShortYears, Stored, Unit};
 
     #[test]
     fn a_kind_of_cell_keeps_its_number() {
@@ -303,6 +325,89 @@ mod tests {
             Reading::Text.convert(" a ", Stored::Text),
             Ok(" a ".to_owned())
         );
+    }
+
+    #[test]
+    fn a_written_value_is_read_as_the_same_value() {
+        let mut readings = Vec::new();
+        for mark in [Mark::Point, Mark::Comma] {
+            for unit in [None, Unit::of("%"), Unit::of("MXN")] {
+                let numbers = ["0", "7", "-12", "1255", "1234567", "9007199254740993"];
+                readings.push((Reading::Integer { mark, unit }, numbers.to_vec()));
+                let numbers = [
+                    "0", "-3", "0.15", "1.255", "-0.005", "1255", "1234.5", "12.3456", "100",
+                ];
+                let scale = 4;
+                readings.push((Reading::Decimal { mark, scale, unit }, numbers.to_vec()));
+            }
+        }
+        let every = [
+            DateFormat::YearFirst,
+            DateFormat::DayFirst,
+            DateFormat::MonthFirst,
+            DateFormat::Named,
+            DateFormat::Serial,
+        ];
+        let both = [
+            vec![DateFormat::MonthFirst, DateFormat::DayFirst],
+            vec![DateFormat::Serial, DateFormat::Named],
+        ];
+        for formats in every.into_iter().map(|format| vec![format]).chain(both) {
+            for short_years in [
+                None,
+                Some(ShortYears {
+                    first: 1950,
+                    last: 2040,
+                }),
+            ] {
+                let days = ["1900-03-01", "2000-02-29", "2024-12-31", "2026-03-01"];
+                let formats = formats.clone();
+                let reading = Reading::Date {
+                    formats: formats.clone(),
+                    short_years,
+                };
+                readings.push((reading, days.to_vec()));
+                let times = [
+                    "2026-01-02T00:00:00",
+                    "2024-02-29T08:30:01",
+                    "1999-12-31T23:59:59",
+                ];
+                readings.push((
+                    Reading::DateTime {
+                        formats,
+                        short_years,
+                    },
+                    times.to_vec(),
+                ));
+            }
+        }
+        readings.push((Reading::Time, vec!["00:00:00", "08:30:00", "23:59:59.25"]));
+        readings.push((Reading::Text, vec!["1.255", " a "]));
+        readings.push((Reading::Boolean { values: None }, vec!["true", "false"]));
+        let words = |no: Option<&str>| Reading::Boolean {
+            values: Some(super::YesNo {
+                yes: "x".to_owned(),
+                no: no.map(str::to_owned),
+            }),
+        };
+        readings.push((words(Some("-1")), vec!["true", "false"]));
+        readings.push((words(None), vec!["true"]));
+        for (reading, values) in readings {
+            for value in values {
+                let text = reading
+                    .write(value)
+                    .unwrap_or_else(|| panic!("{reading:?} {value}"));
+                assert_eq!(reading.convert(&text, Stored::Text).as_deref(), Ok(value));
+            }
+        }
+        assert_eq!(words(None).write("false"), None);
+        let percent = Reading::Decimal {
+            mark: Mark::Comma,
+            scale: 3,
+            unit: Unit::of("%"),
+        };
+        assert_eq!(percent.write("0.155").as_deref(), Some("15,5%"));
+        assert_eq!(percent.write("-0.05").as_deref(), Some("-5%"));
     }
 
     #[test]

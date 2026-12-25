@@ -10,6 +10,10 @@ export interface System {
   chooseDestination: (place: string) => Promise<string | null>;
   /** Listens to files that somebody drags over the window. It gives a function that stops it. */
   onDrop: (listener: DropListener) => Promise<() => void>;
+  /** Listens to a person who closes the window while a run saves. The window waits. It gives a function that stops it. */
+  onLeave: (listener: () => void) => Promise<() => void>;
+  /** Closes the window, also during a run. */
+  leave: () => Promise<void>;
 }
 
 /** Hears about dragged files. */

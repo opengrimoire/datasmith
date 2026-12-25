@@ -9,7 +9,8 @@
     /** What the name is of, and what a click does. */
     label: string;
     value: string;
-    onchange: (value: string) => void;
+    /** Saves another name, and says whether it worked. The field stays when it did not. */
+    onchange: (value: string) => Promise<boolean>;
     /** The look of the name. */
     look?: string;
   }
@@ -18,22 +19,38 @@
 
   let text = $state<string | null>(null);
   let element = $state<HTMLInputElement>();
+  let sends = false;
+  /** True when the field had the focus at its end, so the name gets it back. */
+  let keepsFocus = false;
 
   function edit(): void {
     text = value;
   }
 
-  function finish(): void {
-    const name = text?.trim() ?? "";
+  function close(): void {
+    keepsFocus = element !== undefined && document.activeElement === element;
     text = null;
-    if (name !== "" && name !== value) onchange(name);
+  }
+
+  async function finish(): Promise<void> {
+    if (text === null || sends) return;
+    const name = text.trim();
+    sends = true;
+    const isDone = name === "" || name === value || (await onchange(name));
+    sends = false;
+    if (isDone) close();
   }
 
   function pressed(event: KeyboardEvent): void {
-    if (event.key === "Enter") finish();
-    else if (event.key === "Escape") text = null;
+    if (event.key === "Enter" && !event.isComposing) void finish();
+    else if (event.key === "Escape") close();
     else return;
     event.stopPropagation();
+  }
+
+  function takeFocus(node: HTMLElement): void {
+    if (keepsFocus) node.focus();
+    keepsFocus = false;
   }
 
   $effect(() => {
@@ -47,6 +64,7 @@
     title={label}
     aria-label="{value}. {label}"
     onclick={edit}
+    {@attach takeFocus}
     class={[
       "block max-w-full min-w-0 truncate rounded text-left hover:underline hover:decoration-dotted hover:underline-offset-4",
       look,
@@ -55,5 +73,12 @@
     {value}
   </button>
 {:else}
-  <Field {label} showLabel={false} bind:value={text} bind:element onblur={finish} onkeydown={pressed} />
+  <Field
+    {label}
+    showLabel={false}
+    bind:value={text}
+    bind:element
+    onblur={() => void finish()}
+    onkeydown={pressed}
+  />
 {/if}

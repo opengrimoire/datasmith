@@ -8,11 +8,13 @@
   import SettingsIcon from "@lucide/svelte/icons/settings-2";
   import Undo from "@lucide/svelte/icons/undo-2";
   import type { ProjectView } from "../lib/api/generated/commands.ts";
+  import { system } from "../lib/api/system.ts";
   import { Place, type Tab } from "../lib/project/place.svelte.ts";
   import { workbench } from "../lib/project/workbench.svelte.ts";
   import Settings from "../lib/settings/Settings.svelte";
   import { preferences } from "../lib/settings/preferences.svelte.ts";
   import Button from "../lib/ui/Button.svelte";
+  import Dialog from "../lib/ui/Dialog.svelte";
   import EditableName from "../lib/ui/EditableName.svelte";
   import IconButton from "../lib/ui/IconButton.svelte";
   import Trouble from "../lib/ui/Trouble.svelte";
@@ -30,8 +32,33 @@
   const t = $derived(preferences.t);
   const tabs = $derived<Tab[]>(project.tables.length > 0 ? ["files", "clean", "run"] : ["files"]);
 
+  const isSaving = $derived(workbench.work?.saving === true);
+
   let settings = $state(false);
+  /** What waits for an answer, because it would stop a run. */
+  let leaving = $state<"project" | "window" | null>(null);
   let tabList = $state<HTMLDivElement>();
+
+  $effect(() => {
+    const stop = system.then((system) => system.onLeave(() => (leaving = "window")));
+    return () => void stop.then((stop) => stop());
+  });
+
+  // A run that ended needs no question.
+  $effect(() => {
+    if (!isSaving) leaving = null;
+  });
+
+  function close(): void {
+    if (isSaving) leaving = "project";
+    else void workbench.close();
+  }
+
+  function leave(): void {
+    if (leaving === "window") void workbench.beside(async () => (await system).leave());
+    else void workbench.close();
+    leaving = null;
+  }
 
   /** Questions that a tab has. */
   function questions(tab: Tab): number {
@@ -45,7 +72,7 @@
   }
 
   function pressed(event: KeyboardEvent): void {
-    if (event.defaultPrevented || settings) return;
+    if (event.defaultPrevented || settings || leaving !== null) return;
     const control = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
     const tab = tabs[Number(event.key) - 1];
@@ -84,7 +111,7 @@
   >
     <div class="flex flex-col gap-1 px-2 pt-2 pb-3">
       <div>
-        <Button kind="quiet" onclick={() => void workbench.close()}>
+        <Button kind="quiet" onclick={close}>
           <ArrowLeft size="1rem" strokeWidth={1.75} aria-hidden="true" />
           {t.projects.title}
         </Button>
@@ -94,7 +121,7 @@
           label={t.project.rename}
           value={project.name}
           look="text-[0.9375rem] leading-[1.375rem] font-semibold"
-          onchange={(name: string) => void workbench.change({ type: "renameProject", name })}
+          onchange={(name: string) => workbench.change({ type: "renameProject", name })}
         />
       </div>
     </div>
@@ -160,6 +187,11 @@
         <Trouble problem={workbench.attempt.problem} onclose={() => (workbench.attempt.problem = null)} />
       </div>
     {/if}
+    {#if workbench.aside !== null}
+      <div class="border-b border-rule px-4">
+        <Trouble problem={workbench.aside} onclose={() => (workbench.aside = null)} />
+      </div>
+    {/if}
     <div class="min-h-0 flex-1">
       {#if place.tab === "files"}
         <Files {project} {place} />
@@ -173,3 +205,12 @@
 </div>
 
 {#if settings}<Settings onclose={() => (settings = false)} />{/if}
+{#if leaving !== null}
+  <Dialog title={t.project.leaving} onclose={() => (leaving = null)}>
+    <p>{t.project.leavingStops}</p>
+    {#snippet actions()}
+      <Button onclick={() => (leaving = null)}>{t.project.stay}</Button>
+      <Button kind="danger" onclick={leave}>{t.project.leave}</Button>
+    {/snippet}
+  </Dialog>
+{/if}

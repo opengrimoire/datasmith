@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { System } from "./system.ts";
 
@@ -14,4 +15,6 @@ export const appWindow: System = {
       listener.over(payload.type === "enter");
       if (payload.type === "drop") listener.drop(payload.paths);
     }),
+  onLeave: (listener) => listen("leave", listener),
+  leave: () => invoke("leave"),
 };

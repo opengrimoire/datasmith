@@ -116,7 +116,7 @@ fn describe(
 pub struct KeyFacts {
     /// The columns.
     pub columns: Vec<ColumnId>,
-    /// Rows with the name of an earlier row.
+    /// Rows with the name of an earlier row, or without a complete name when nobody chose the key yet.
     pub repeated: u64,
 }
 

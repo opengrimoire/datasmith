@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Reading } from "../../lib/api/generated/commands.ts";
-import { orderOf, withFirstYear, withOrder, wordsOf } from "./readings.ts";
+import { orderOf, withFirstYear, withOrder } from "./readings.ts";
 
 const date: Reading = { type: "date", formats: ["yearFirst", "dayFirst"], shortYears: [1950, 2049] };
 
@@ -23,9 +23,4 @@ test("a reading without an order does not change", () => {
 
 test("two digits cover one hundred years", () => {
   expect(withFirstYear(date, 1930)).toEqual({ ...date, shortYears: [1930, 2029] });
-});
-
-test("a list of words has each word one time", () => {
-  expect(wordsOf(" N/A, -, ,N/A,s/d ")).toEqual(["N/A", "-", "s/d"]);
-  expect(wordsOf("")).toEqual([]);
 });

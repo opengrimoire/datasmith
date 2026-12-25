@@ -137,6 +137,10 @@ export const es: Catalog = {
     clean: "Limpiar",
     run: "Guardar",
     questions: (count) => some(count, "pregunta abierta", "preguntas abiertas"),
+    leaving: "La base de datos todavía no se guarda",
+    leavingStops: "Si sales ahora, el proceso se detiene y la base de datos queda como estaba antes.",
+    stay: "Seguir guardando",
+    leave: "Detener y salir",
     work: {
       reading: "Leyendo",
       preparing: "Preparando la tabla",
@@ -313,7 +317,8 @@ export const es: Catalog = {
       stop: "Detenerse y preguntarme",
     },
     words: "Palabras para un valor que falta",
-    wordsNote: "Sepáralas con una coma.",
+    wordsNote: "Escribe una y presiona Enter.",
+    dropWord: (word) => `Quitar ${word}`,
     noWord: "Es un valor",
     isMissing: "Significa que falta",
     common: "Valores más comunes",
@@ -338,7 +343,7 @@ export const es: Catalog = {
     questions: (count) => `Hay ${some(count, "pregunta abierta", "preguntas abiertas")}.`,
     answer: "Responder",
     repeated: (count, table, columns) =>
-      `${some(count, "fila", "filas")} de ${table} ${count === 1 ? "repite" : "repiten"} el valor de ${columns} de otra fila.`,
+      `${some(count, "fila", "filas")} de ${table} no ${count === 1 ? "tiene" : "tienen"} valor en ${columns}, o ${count === 1 ? "repite" : "repiten"} el de otra fila.`,
     repeatedRows: (count, table) =>
       `${some(count, "fila", "filas")} de ${table} no se ${count === 1 ? "distingue" : "distinguen"} de otra fila.`,
     useNumber: "Dar un número a cada fila",
@@ -425,6 +430,7 @@ export const es: Catalog = {
       "Algunos valores de este proyecto no están en esta computadora. Alguien tiene que escribirlos de nuevo.",
     bad_value: "Un valor no tiene la forma correcta.",
     too_many: "Es demasiado a la vez. Selecciona menos celdas.",
+    too_large: "El proyecto sería demasiado grande para abrirlo de nuevo, así que nada cambió.",
     storage: "No se pudieron leer o guardar los datos de trabajo. Tus archivos no cambiaron.",
     resources: "Faltó memoria o espacio en el disco. Tus archivos no cambiaron.",
     stopped: "Detenido.",

@@ -325,6 +325,12 @@ pub fn time(text: &str) -> Option<Time> {
         .find(|letter: char| letter.is_ascii_alphabetic())
         .unwrap_or(text.len());
     let (clock, half) = text.split_at_checked(end)?;
+    // `8:30 am - 9:30 am` is two times, and one of them would be lost.
+    let is_mark =
+        |letter: char| letter.is_ascii_alphabetic() || letter == '.' || letter.is_whitespace();
+    if !half.chars().all(is_mark) {
+        return None;
+    }
     let half: String = half
         .chars()
         .filter(char::is_ascii_alphabetic)
@@ -344,9 +350,11 @@ pub fn time(text: &str) -> Option<Time> {
         Some(rest) => match rest.split_once(['.', ',']) {
             None => (number(Some(rest))?, 0),
             Some((second, digits)) => {
+                // A database keeps six digits, and the others would be lost.
                 if digits.is_empty()
                     || digits.len() > 9
                     || !digits.bytes().all(|byte| byte.is_ascii_digit())
+                    || digits.bytes().skip(6).any(|byte| byte != b'0')
                 {
                     return None;
                 }
@@ -485,6 +493,50 @@ pub fn convert(
     }
 }
 
+/// Writes a canonical day, or a day with a time, as a column with these formats reads it. `None` when it is not one.
+#[must_use]
+pub fn write(value: &str, formats: &[DateFormat]) -> Option<String> {
+    let (day, time) = match value.split_once('T') {
+        Some((day, time)) => (day, Some(time)),
+        None => (value, None),
+    };
+    let mut parts = day.split('-').map(str::parse::<u32>);
+    let mut part = || parts.next()?.ok();
+    let (year, month, date) = (part()?, part()?, part()?);
+    let is_written = |format: &&DateFormat| **format != DateFormat::Serial;
+    let text = match formats.iter().find(is_written).or(formats.first())? {
+        DateFormat::YearFirst => day.to_owned(),
+        DateFormat::DayFirst => format!("{date:02}/{month:02}/{year:04}"),
+        DateFormat::MonthFirst => format!("{month:02}/{date:02}/{year:04}"),
+        DateFormat::Named => {
+            let names = MONTHS.get(usize::try_from(month.checked_sub(1)?).ok()?)?;
+            format!("{date} {} {year:04}", names[1])
+        }
+        DateFormat::Serial => return write_serial(year, month, date, time),
+    };
+    Some(match time {
+        Some(time) => format!("{text} {time}"),
+        None => text,
+    })
+}
+
+/// The number of a spreadsheet for a day. It is the other direction of [`serial`].
+fn write_serial(year: u32, month: u32, day: u32, time: Option<&str>) -> Option<String> {
+    let year = year - u32::from(month <= 2);
+    let (era, year) = (year / 400, year % 400);
+    let shifted = if month > 2 { month - 3 } else { month + 9 };
+    let of_year = (153 * shifted + 2) / 5 + day - 1;
+    let of_era = year * 365 + year / 4 - year / 100 + of_year;
+    let days = (era * 146_097 + of_era).checked_sub(693_899)?;
+    let Some(time) = time else {
+        return Some(days.to_string());
+    };
+    let time = self::time(time)?;
+    let seconds = u64::from(time.hour * 3600 + time.minute * 60 + time.second);
+    let part = (seconds * 1_000_000_000 + 43_200) / 86_400;
+    Some(format!("{days}.{part:09}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{DateFormat, ShortYears, convert, time, written};
@@ -579,6 +631,15 @@ mod tests {
         assert_eq!(read("12:30 a. m.").as_deref(), Some("00:30:00"));
         assert_eq!(read("1:30:15.25 PM").as_deref(), Some("13:30:15.25"));
         assert_eq!((read("24:00"), read("8"), read("8:60")), (None, None, None));
+        for lost in [
+            "8:30 am - 9:30 am",
+            "8:30 a 9:30",
+            "8:30 - 9:30",
+            "8:30:15.1234567",
+        ] {
+            assert_eq!(read(lost), None, "{lost}");
+        }
+        assert_eq!(read("8:30:15.120000000").as_deref(), Some("08:30:15.12"));
         let moment = |text: &str| {
             convert(
                 text,
@@ -596,6 +657,7 @@ mod tests {
             Some("2026-03-01T08:30:00")
         );
         assert_eq!(moment("2026-03-01T08:30:00+01:00"), None);
+        assert_eq!(moment("01/03/2026 8:30 am - 9:30 am"), None);
         assert_eq!(
             convert("2026-03-01 08:30", &[DateFormat::YearFirst], None, false),
             None

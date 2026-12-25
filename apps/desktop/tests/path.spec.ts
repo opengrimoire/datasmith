@@ -252,3 +252,49 @@ test("a second file with the same columns goes to the same table", async ({ page
   await look(page, "joined-en-light");
   expect(problems).toEqual([]);
 });
+
+test("each question about a column keeps its own answer, also when the person is quick", async ({ page }) => {
+  const t = en;
+  const problems = problemsOf(page);
+  await prefer(page, "en", "light");
+  await page.goto("/");
+
+  // Nobody can know the order of these dates, or the century of these years.
+  const dates = ["04/05/33", "06/07/56", "08/09/99", "10/11/05"];
+  const lines = Array.from({ length: 24 }, (_, row) => `N-${row + 101},${dates[row % 4]}`);
+  const text = ["Folio,Registered", ...lines, ""].join("\n");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: t.files.choose }).click();
+  await (await chooser).setFiles([{ name: "members.csv", mimeType: "text/csv", buffer: Buffer.from(text) }]);
+  await page.getByRole("button", { name: t.files.add(1) }).click();
+  const steps = page.getByRole("list", { name: t.steps.label });
+  await steps.getByRole("button", { name: /^Registered:/ }).click();
+  const panel = page.getByRole("complementary");
+  await expect(panel.getByText(t.asks.dateOrder())).toBeVisible();
+  await expect(panel.getByText(t.asks.century())).toBeVisible();
+  await expect(panel.getByRole("button", { name: t.column.confirm })).toHaveCount(0);
+
+  // Three decisions without a pause: all of them stay, and only the question about the order has an answer.
+  await panel.getByLabel(t.column.name).fill("Date");
+  await page.keyboard.press("Enter");
+  await panel.getByRole("button", { name: t.formats.monthFirst }).click();
+  await panel.getByLabel(t.column.firstYear).focus();
+  await expect(panel.getByText(t.asks.dateOrder())).toHaveCount(0);
+  await expect(panel.getByText(t.asks.century())).toBeVisible();
+  await expect(panel.getByLabel(t.column.name)).toHaveValue("Date");
+  await expect(panel.getByLabel(t.column.order)).toContainText(t.formats.monthFirst);
+  await look(page, "century-en-light");
+
+  // After an undo the question is there again.
+  await page.getByRole("button", { name: t.common.undo }).click();
+  await expect(panel.getByText(t.asks.dateOrder())).toBeVisible();
+  await page.getByRole("button", { name: t.common.redo }).click();
+  await expect(panel.getByText(t.asks.dateOrder())).toHaveCount(0);
+
+  await panel.getByLabel(t.column.firstYear).fill("1933");
+  await page.keyboard.press("Enter");
+  await expect(panel.getByText(t.asks.century())).toHaveCount(0);
+  await expect(panel.getByLabel(t.column.firstYear)).toHaveValue("1933");
+  await expect(steps).toContainText(saved(24));
+  expect(problems).toEqual([]);
+});

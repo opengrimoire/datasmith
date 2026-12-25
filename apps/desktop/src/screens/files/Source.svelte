@@ -5,7 +5,7 @@
 <script lang="ts">
   import type { AreaDoubt, ProjectView, RowChoice, SourceView } from "../../lib/api/generated/commands.ts";
   import { call } from "../../lib/api/client.ts";
-  import { system } from "../../lib/api/system.ts";
+  import type { System } from "../../lib/api/system.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
@@ -27,18 +27,20 @@
   }
 
   function choose(): void {
-    void workbench.attempt.run(async () => {
-      const [path] = await (await system).chooseFiles();
-      if (path !== undefined) await workbench.ask("place_source", { source: source.id, path });
-    });
+    const { id } = source;
+    void workbench.choose(
+      async (system: System) => (await system.chooseFiles())[0],
+      (path: string) => workbench.act("place_source", { source: id, path }),
+    );
   }
 
-  function readAgain(): void {
-    void workbench.attempt.run(async () => {
-      const draft = await call("read_again", { source: source.id });
-      await workbench.refresh();
-      place.file = { type: "draft", id: draft };
+  async function readAgain(): Promise<void> {
+    const { id } = source;
+    let draft = null as number | null;
+    await workbench.tell(async () => {
+      draft = await call("read_again", { source: id });
     });
+    if (draft !== null) place.file = { type: "draft", id: draft };
   }
 
   const reading = $derived(
@@ -63,9 +65,7 @@
         <p class="text-[0.78125rem] leading-4 break-all text-text-3">{source.place}</p>
       {/if}
     </div>
-    <Button disabled={workbench.attempt.busy || source.place === null} onclick={readAgain}>
-      {t.files.readAgain}
-    </Button>
+    <Button disabled={source.place === null} onclick={() => void readAgain()}>{t.files.readAgain}</Button>
   </header>
 
   {#if isLost}
@@ -98,7 +98,7 @@
           open={area.open}
           choices={area.rows}
           counts={null}
-          disabled={workbench.attempt.busy}
+          disabled={false}
           onanswer={(doubt: AreaDoubt, choice: RowChoice) =>
             void workbench.change({ type: "answerArea", area: area.id, doubt, choice })}
         />

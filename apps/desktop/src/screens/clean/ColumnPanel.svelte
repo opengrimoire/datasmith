@@ -3,6 +3,7 @@
   One column: its name and type, the values that fit, why it is read in this way, and what the app asks.
 -->
 <script lang="ts">
+  import X from "@lucide/svelte/icons/x";
   import { SvelteMap } from "svelte/reactivity";
   import { call } from "../../lib/api/client.ts";
   import type {
@@ -19,12 +20,13 @@
   import { formatsText } from "../../lib/text/step.ts";
   import Button from "../../lib/ui/Button.svelte";
   import { dependOn } from "../../lib/ui/depend.ts";
-  import Field from "../../lib/ui/Field.svelte";
+  import IconButton from "../../lib/ui/IconButton.svelte";
   import Panel from "../../lib/ui/Panel.svelte";
   import Select from "../../lib/ui/Select.svelte";
+  import SendField from "../../lib/ui/SendField.svelte";
   import Trouble from "../../lib/ui/Trouble.svelte";
   import { Latest } from "../../lib/ui/latest.svelte.ts";
-  import { type Order, ORDERS, orderOf, withFirstYear, withOrder, wordsOf } from "./readings.ts";
+  import { type Order, ORDERS, orderOf, withFirstYear, withOrder } from "./readings.ts";
 
   interface Props {
     table: TableView;
@@ -46,6 +48,8 @@
   const MISFITS: readonly Misfits[] = ["setAside", "empty", "stop"];
   const CELLS: readonly CellKind[] = ["fits", "doesNotFit", "missing"];
   const MOST_SCALE = 18;
+  /** The first and the last year that can start a century of two digits. */
+  const FIRST_YEARS = [1000, 9000] as const;
 
   const t = $derived(preferences.t);
   const answer = new Latest<ColumnDetail>();
@@ -53,33 +57,37 @@
   const view = $derived(table.columns.find((one) => one.id === column));
   const strip = $derived(view?.strip ?? null);
   const shown = $derived(detail?.shown ?? null);
-  const reading = $derived<Reading>(detail?.typeStep?.to ?? { type: "text" });
-  const misfits = $derived(detail?.typeStep?.misfits ?? "setAside");
+  /** What the person chose last, until the details have it. A quick second choice starts from here. */
+  let chosenType = $state.raw<{ to: Reading; misfits: Misfits } | null>(null);
+  let chosenWords = $state.raw<string[] | null>(null);
+  const reading = $derived<Reading>(chosenType?.to ?? detail?.typeStep?.to ?? { type: "text" });
+  const misfits = $derived(chosenType?.misfits ?? detail?.typeStep?.misfits ?? "setAside");
   const order = $derived(orderOf(reading));
   const scale = $derived(reading.type === "decimal" ? reading.scale : null);
-  const words = $derived(detail?.missingStep?.words ?? null);
+  const words = $derived(chosenWords ?? detail?.missingStep?.words ?? []);
 
   type WordAsk = Extract<ColumnAsk, { type: "missingWord" }>;
   const isWordAsk = (ask: ColumnAsk): ask is WordAsk => ask.type === "missingWord";
   const wordAsks = $derived(detail?.missingStep?.open === true ? (shown?.asks.filter(isWordAsk) ?? []) : []);
+  /** What the column had when a question was answered. After an undo it is another value, so the question comes back. */
+  const typeAnswers = new SvelteMap<ColumnAsk["type"], string>();
   const typeAsks = $derived(
     detail?.typeStep?.open === true
-      ? (shown?.asks.flatMap((ask) => (isWordAsk(ask) ? [] : (present(ask) ?? []))) ?? [])
+      ? (shown?.asks.flatMap((ask) => (isWordAsk(ask) || isAnswered(ask) ? [] : (present(ask) ?? []))) ?? [])
       : [],
   );
   /** A decision about one word also closes the others, so all of them are sent together. */
   const wordAnswers = new SvelteMap<string, boolean>();
 
-  /** What the person writes, before the field is left. */
-  let name = $state<string | null>(null);
-  let list = $state<string | null>(null);
-  let year = $state<string | null>(null);
-
   $effect(() => {
     dependOn(changes);
-    const input = { table: table.id, column };
-    void answer.ask(() => call("column", input));
+    void ask();
   });
+
+  function ask(): Promise<void> {
+    const input = { table: table.id, column };
+    return answer.ask(() => call("column", input));
+  }
 
   /** The question was made for the file, and repairs change how many values do not fit. */
   function present(ask: ColumnAsk): ColumnAsk | null {
@@ -87,56 +95,85 @@
     return strip.doesNotFit === 0 ? null : { ...ask, rows: strip.doesNotFit };
   }
 
-  function setType(to: Reading, then: Misfits = misfits): void {
-    void workbench.change({ type: "setType", table: table.id, column, to, misfits: then });
+  /** The part of a type that a question is about. */
+  function part(ask: ColumnAsk["type"], of: Reading, then: Misfits): string {
+    if (ask === "dateOrder") return orderOf(of) ?? "";
+    if (ask === "decimalMark") return "mark" in of ? of.mark : "";
+    if (ask === "century") return "shortYears" in of ? String(of.shortYears) : "";
+    return ask === "misfits" ? then : "";
+  }
+
+  function isAnswered(ask: ColumnAsk): boolean {
+    return typeAnswers.get(ask.type) === part(ask.type, reading, misfits);
+  }
+
+  /** Changes a part of the type. The questions about the other parts stay open. */
+  async function setPart(
+    answers: ColumnAsk["type"] | null,
+    to: Reading,
+    then: Misfits = misfits,
+  ): Promise<boolean> {
+    const settles = typeAsks.every((ask) => ask.type === answers);
+    if (answers !== null) typeAnswers.set(answers, part(answers, to, then));
+    const isDone = await setType(to, then, settles);
+    if (!isDone && answers !== null) typeAnswers.delete(answers);
+    return isDone;
+  }
+
+  async function setType(to: Reading, then: Misfits = misfits, settles = true): Promise<boolean> {
+    const mine = { to, misfits: then };
+    chosenType = mine;
+    const isDone = await workbench.change({ type: "setType", table: table.id, column, ...mine, settles });
+    await ask();
+    if (chosenType === mine) chosenType = null;
+    return isDone;
   }
 
   function chooseKind(kind: Reading["type"]): void {
     const choice = shown?.choices.find((one) => one.type === kind);
-    if (choice !== undefined) setType(choice);
+    if (choice !== undefined) void setType(choice);
   }
 
   function accept(step: string): void {
     void workbench.change({ type: "accept", table: table.id, step });
   }
 
-  function setWords(words: string[]): void {
-    void workbench.change({ type: "setMissing", table: table.id, column, words });
+  async function setWords(words: string[]): Promise<boolean> {
+    chosenWords = words;
+    const isDone = await workbench.change({ type: "setMissing", table: table.id, column, words });
+    await ask();
+    if (chosenWords === words) chosenWords = null;
+    return isDone;
   }
 
-  function answerWord(word: string, isMissing: boolean): void {
+  async function answerWord(word: string, isMissing: boolean): Promise<void> {
     wordAnswers.set(word, isMissing);
     if (wordAsks.some((ask) => !wordAnswers.has(ask.word))) return;
-    const others = (words ?? []).filter((known) => !wordAnswers.has(known));
+    const others = words.filter((known) => !wordAnswers.has(known));
     const missing = wordAsks.map((ask) => ask.word).filter((word) => wordAnswers.get(word) === true);
-    setWords([...others, ...missing]);
-    wordAnswers.clear();
+    if (await setWords([...others, ...missing])) wordAnswers.clear();
   }
 
-  function finishName(): void {
-    const next = name?.trim() ?? "";
-    name = null;
-    if (next !== "" && next !== view?.name) {
-      void workbench.change({ type: "renameColumn", table: table.id, column, name: next });
-    }
+  async function addWord(word: string): Promise<boolean> {
+    return word === "" || words.includes(word) || setWords([...words, word]);
   }
 
-  function finishWords(): void {
-    if (list !== null) setWords(wordsOf(list));
-    list = null;
+  function dropWord(word: string, event: MouseEvent): void {
+    // The button goes away, so the keyboard goes on in the field above it.
+    const button = event.currentTarget;
+    if (button instanceof HTMLElement) button.closest("section")?.querySelector("input")?.focus();
+    void setWords(words.filter((one) => one !== word));
   }
 
-  function finishYear(): void {
-    const first = Number(year);
-    if (year !== null && Number.isInteger(first) && first >= 1000 && first <= 9000) {
-      setType(withFirstYear(reading, first));
-    }
-    year = null;
+  async function rename(name: string): Promise<boolean> {
+    return name === "" || workbench.change({ type: "renameColumn", table: table.id, column, name });
   }
 
-  /** Enter does the same as leaving the field. */
-  function leave(event: KeyboardEvent): void {
-    if (event.key === "Enter" && event.currentTarget instanceof HTMLElement) event.currentTarget.blur();
+  /** A text that is not a possible year goes away, and the field shows the present one. */
+  async function setFirstYear(text: string): Promise<boolean> {
+    const first = Number(text);
+    const isYear = Number.isInteger(first) && first >= FIRST_YEARS[0] && first <= FIRST_YEARS[1];
+    return !isYear || setPart("century", withFirstYear(reading, first));
   }
 
   /** Why the column is read in this way. The types of the messages are the same as the types of the texts. */
@@ -155,7 +192,7 @@
 
 <Panel title={view?.name ?? ""} {onclose}>
   {#if answer.problem !== null}
-    <Trouble problem={answer.problem} />
+    <Trouble problem={answer.problem} onretry={() => void ask()} />
   {:else if detail !== null && view !== undefined}
     <div class="flex flex-col gap-5 pb-4">
       {#if wordAsks.length > 0 || typeAsks.length > 0 || detail.typeStep?.open === true}
@@ -166,13 +203,13 @@
               <div class="flex flex-wrap gap-1">
                 <Button
                   aria-pressed={wordAnswers.get(ask.word) === true}
-                  onclick={() => answerWord(ask.word, true)}
+                  onclick={() => void answerWord(ask.word, true)}
                 >
                   {t.column.isMissing}
                 </Button>
                 <Button
                   aria-pressed={wordAnswers.get(ask.word) === false}
-                  onclick={() => answerWord(ask.word, false)}
+                  onclick={() => void answerWord(ask.word, false)}
                 >
                   {t.column.noWord}
                 </Button>
@@ -190,14 +227,18 @@
               {#if order !== null && typeAsks.some((ask) => ask.type === "dateOrder")}
                 <div class="flex flex-wrap gap-1">
                   {#each ORDERS as one (one)}
-                    <Button onclick={() => setType(withOrder(reading, one))}>{t.formats[one]}</Button>
+                    <Button onclick={() => void setPart("dateOrder", withOrder(reading, one))}>
+                      {t.formats[one]}
+                    </Button>
                   {/each}
                 </div>
               {:else if "mark" in reading && typeAsks.some((ask) => ask.type === "decimalMark")}
                 {const now = $derived(reading)}
                 <div class="flex flex-wrap gap-1">
                   {#each MARKS as mark (mark)}
-                    <Button onclick={() => setType({ ...now, mark })}>{t.column.markExample[mark]}</Button>
+                    <Button onclick={() => void setPart("decimalMark", { ...now, mark })}>
+                      {t.column.markExample[mark]}
+                    </Button>
                   {/each}
                 </div>
               {:else}
@@ -209,12 +250,7 @@
       {/if}
 
       <section class="flex flex-col gap-3">
-        <Field
-          label={t.column.name}
-          bind:value={() => name ?? view.name, (value) => (name = value)}
-          onblur={finishName}
-          onkeydown={leave}
-        />
+        <SendField label={t.column.name} value={view.name} onsend={rename} />
         <Select
           label={t.column.type}
           value={reading.type}
@@ -227,20 +263,19 @@
             label={t.column.order}
             value={order}
             options={ORDERS.map((value) => ({ value, label: t.formats[value] }))}
-            onchange={(value: Order) => setType(withOrder(reading, value))}
+            onchange={(value: Order) => void setPart("dateOrder", withOrder(reading, value))}
           />
         {:else if "formats" in reading}
           <p class="text-text-2">{t.column.written(formatsText(t, reading.formats))}</p>
         {/if}
         {#if "shortYears" in reading && reading.shortYears !== null}
           {const years = $derived(reading.shortYears)}
-          <Field
+          <SendField
             label={t.column.firstYear}
             inputmode="numeric"
-            bind:value={() => year ?? String(years[0]), (value) => (year = value)}
+            value={String(years[0])}
             note={t.column.years(years[0], years[1])}
-            onblur={finishYear}
-            onkeydown={leave}
+            onsend={setFirstYear}
           />
         {/if}
         {#if "mark" in reading}
@@ -249,7 +284,7 @@
             label={t.column.mark}
             value={now.mark}
             options={MARKS.map((value) => ({ value, label: EXAMPLES[now.type][value] }))}
-            onchange={(mark: Mark) => setType({ ...now, mark })}
+            onchange={(mark: Mark) => void setPart("decimalMark", { ...now, mark })}
           />
           {#if now.type === "decimal" && scale !== null}
             <Select
@@ -259,7 +294,7 @@
                 value,
                 label: preferences.count(value),
               }))}
-              onchange={(scale: number) => setType({ ...now, scale })}
+              onchange={(scale: number) => void setPart(null, { ...now, scale })}
             />
           {/if}
         {/if}
@@ -304,17 +339,25 @@
             label={t.column.misfits}
             value={misfits}
             options={MISFITS.map((value) => ({ value, label: t.column.misfitChoices[value] }))}
-            onchange={(value: Misfits) => setType(reading, value)}
+            onchange={(value: Misfits) => void setPart("misfits", reading, value)}
           />
         {/if}
-        <Field
-          label={t.column.words}
-          note={t.column.wordsNote}
-          data
-          bind:value={() => list ?? (words ?? []).join(", "), (value) => (list = value)}
-          onblur={finishWords}
-          onkeydown={leave}
-        />
+      </section>
+
+      <section>
+        <SendField label={t.column.words} note={t.column.wordsNote} data value="" onsend={addWord} />
+        <ul class="mt-1">
+          {#each words as word (word)}
+            <li class="flex h-8 items-center justify-between gap-2">
+              <span class="min-w-0 truncate font-mono text-[0.8125rem]" title={word}>{word}</span>
+              <IconButton
+                label={t.column.dropWord(word)}
+                icon={X}
+                onclick={(event: MouseEvent) => dropWord(word, event)}
+              />
+            </li>
+          {/each}
+        </ul>
       </section>
 
       {#if shown !== null && shown.common.length > 0}

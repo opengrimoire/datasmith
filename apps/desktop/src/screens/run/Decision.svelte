@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
   import type { DecisionView, ProjectView } from "../../lib/api/generated/commands.ts";
-  import { system } from "../../lib/api/system.ts";
+  import type { System } from "../../lib/api/system.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
@@ -30,7 +30,6 @@
   const { decision, asked, project, place, database, onsave, onplace, onnumber }: Props = $props();
 
   const t = $derived(preferences.t);
-  const busy = $derived(workbench.attempt.busy);
   const source = $derived(sourceOf(decision));
   const table = $derived(
     "table" in decision ? project.tables.find((table) => table.id === decision.table) : undefined,
@@ -118,10 +117,10 @@
   function chooseFile(): void {
     const id = source?.id;
     if (id === undefined) return;
-    void workbench.attempt.run(async () => {
-      const [path] = await (await system).chooseFiles();
-      if (path !== undefined) await workbench.ask("place_source", { source: id, path });
-    });
+    void workbench.choose(
+      async (system: System) => (await system.chooseFiles())[0],
+      (path: string) => workbench.act("place_source", { source: id, path }),
+    );
   }
 </script>
 
@@ -129,26 +128,26 @@
   <p role="status">{text}</p>
   <div class="flex flex-wrap gap-1">
     {#if decision.type === "file"}
-      <Button disabled={busy} onclick={() => onsave(null)}>{t.common.retry}</Button>
-      <Button disabled={busy} onclick={chooseFile}>{t.files.choosePlace}</Button>
+      <Button onclick={() => onsave(null)}>{t.common.retry}</Button>
+      <Button onclick={chooseFile}>{t.files.choosePlace}</Button>
     {:else if decision.type === "noTable" || decision.type === "noColumns" || decision.type === "unclear"}
       <Button onclick={seeFile}>{t.run.seeFile}</Button>
     {:else if accept !== null}
-      <Button disabled={busy} onclick={() => onsave(asked)}>{accept}</Button>
+      <Button onclick={() => onsave(asked)}>{accept}</Button>
       <Button onclick={seeFile}>{t.run.seeFile}</Button>
     {:else if decision.type === "otherWay"}
       {const step = $derived(decision.step)}
       <Button onclick={() => seeRows(step)}>{t.run.seeRows}</Button>
-      <Button disabled={busy} onclick={() => onsave(asked)}>{t.run.readAsBefore}</Button>
+      <Button onclick={() => onsave(asked)}>{t.run.readAsBefore}</Button>
     {:else if decision.type === "misfits"}
       {const step = $derived(decision.step)}
       <Button onclick={() => seeRows(step)}>{t.run.seeRows}</Button>
     {:else if decision.type === "key"}
       {const id = $derived(decision.table)}
-      <Button disabled={busy} onclick={() => onnumber(id)}>{t.run.useNumber}</Button>
+      <Button onclick={() => onnumber(id)}>{t.run.useNumber}</Button>
     {:else if decision.type === "destination"}
-      <Button kind="danger" disabled={busy} onclick={() => onsave(asked)}>{t.run.replace}</Button>
-      <Button disabled={busy} onclick={onplace}>{t.run.otherPlace}</Button>
+      <Button kind="danger" onclick={() => onsave(asked)}>{t.run.replace}</Button>
+      <Button onclick={onplace}>{t.run.otherPlace}</Button>
     {:else}
       <Button onclick={() => place.openQuestion()}>{t.run.answer}</Button>
     {/if}

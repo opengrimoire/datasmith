@@ -372,6 +372,35 @@ pub fn stored(text: &str) -> Option<String> {
     written(text)?.value(Mark::Point)
 }
 
+/// Writes a canonical number as a column with this mark and this unit reads it: `0.155` is `15,5%` in a column of
+/// percentages with a comma.
+#[must_use]
+pub fn write(value: &str, mark: Mark, unit: Option<Unit>) -> String {
+    let (sign, digits) = match value.strip_prefix('-') {
+        Some(digits) => ("-", digits),
+        None => ("", value),
+    };
+    let (whole, end) = digits.split_once('.').unwrap_or((digits, ""));
+    let is_percent = unit == Some(Unit::PERCENT);
+    let (whole, end) = if is_percent {
+        let end = format!("{end:0<2}");
+        let (moved, end) = end.split_at(2);
+        let whole = format!("{whole}{moved}");
+        let whole = whole.trim_start_matches('0');
+        let whole = if whole.is_empty() { "0" } else { whole };
+        (whole.to_owned(), end.to_owned())
+    } else {
+        (whole.to_owned(), end.to_owned())
+    };
+    let mark = match mark {
+        _ if end.is_empty() => "",
+        Mark::Point => ".",
+        Mark::Comma => ",",
+    };
+    let sign_after = if is_percent { "%" } else { "" };
+    format!("{sign}{whole}{mark}{end}{sign_after}")
+}
+
 /// True for a number whose digits a spreadsheet already lost, such as `1.23457E+15`.
 #[must_use]
 pub fn is_damaged(text: &str) -> bool {

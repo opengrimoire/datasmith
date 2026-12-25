@@ -48,6 +48,31 @@ start: number | null,
 problem: Problem | null, };
 
 /**
+ * A cell that a person opens to change it.
+ */
+export type CellInput = { 
+/**
+ * The revision that the person sees.
+ */
+revision: number, 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The rows that the person looks at.
+ */
+view: View, 
+/**
+ * The place of the row in them, from 0.
+ */
+row: number, 
+/**
+ * The column.
+ */
+column: string, };
+
+/**
  * The kinds of cells that the strip under a header shows.
  */
 export type CellKind = "fits" | "doesNotFit" | "missing";
@@ -100,7 +125,11 @@ to: Reading,
 /**
  * What happens with values that do not fit.
  */
-misfits: Misfits, } | { "type": "setMissing", 
+misfits: Misfits, 
+/**
+ * False when the person still has to answer another question about the column, so its step stays open.
+ */
+settles: boolean, } | { "type": "setMissing", 
 /**
  * The table.
  */
@@ -905,6 +934,23 @@ words: Array<string> | null, };
 export type Nothing = Record<symbol, never>;
 
 /**
+ * The complete cell that a person changes.
+ */
+export type OpenedCell = { 
+/**
+ * The text to change, in the form of the column.
+ */
+text: string, 
+/**
+ * The text that the steps have there. A repair sends it back, so it never changes another value.
+ */
+from: string, 
+/**
+ * How the file stored it.
+ */
+stored: string, };
+
+/**
  * A cell of a table.
  */
 export type PageCell = { 
@@ -958,7 +1004,7 @@ why: FileProblem, } | { "code": "destination",
 /**
  * Why.
  */
-why: DestinationProblem, } | { "code": "too_many" } | { "code": "storage" } | { "code": "resources" } | { "code": "stopped" } | { "code": "internal" };
+why: DestinationProblem, } | { "code": "too_many" } | { "code": "too_large" } | { "code": "storage" } | { "code": "resources" } | { "code": "stopped" } | { "code": "internal" };
 
 /**
  * A project in the list.
@@ -1155,6 +1201,14 @@ row: number,
  * The column.
  */
 column: string, 
+/**
+ * The text that the cell had when the person opened it.
+ */
+from: string, 
+/**
+ * How it was stored.
+ */
+stored: string, 
 /**
  * The new text, or nothing for no value.
  */
@@ -1820,6 +1874,8 @@ export interface Commands {
   place_source: { input: PlaceInput; output: ProjectView };
   /** Makes a decision. */
   change: { input: ChangeInput; output: ProjectView };
+  /** Reads a cell to change it. */
+  cell: { input: CellInput; output: OpenedCell };
   /** Changes the text of a cell, and of all equal cells of its column. */
   repair: { input: RepairInput; output: ProjectView };
   /** Says what a text becomes in a column, before it replaces a cell. */

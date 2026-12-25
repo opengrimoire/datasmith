@@ -1,6 +1,6 @@
 //! The path of a person through the commands: files, decisions, rows, and the same project the next day.
 
-use crate::{add_all, app, balances, call, named, page, settled, step_of, write};
+use crate::{add_all, app, balances, call, named, page, repair, settled, step_of, write};
 use ds_app::{App, Problem};
 use serde_json::{Value, json};
 
@@ -57,23 +57,48 @@ fn from_an_empty_home_to_a_corrected_table() {
 
     // A repair changes every equal cell, and the row comes back.
     let before = table["count"]["saved"].as_u64().unwrap();
-    call(
-        &app,
-        "repair",
-        json!({
-            "revision": project["status"]["revision"], "table": table["id"], "view": view,
-            "row": 0, "column": quantity["id"], "to": "6",
-        }),
-    );
+    let cell = json!({ "table": table["id"], "view": view, "row": 0, "column": quantity["id"] });
+
+    // The cell that the person opened is not there any more, so nothing changes.
+    let mut other = cell.clone();
+    other["revision"] = project["status"]["revision"].clone();
+    other["from"] = "7 pcs of another row".into();
+    other["stored"] = "text".into();
+    other["to"] = "6".into();
+    assert_eq!(app.call("repair", other), Err(Problem::Stale));
+
+    repair(&app, &project, &cell, "6");
     let project = settled(&app);
     let table = named(&project["tables"], "sales");
     balances(&table["count"]);
     assert!(table["count"]["saved"].as_u64().unwrap() > before);
 
+    // An answer to one question leaves the step open for the others.
+    let step = step_of(table, &quantity["id"], "setType");
+    assert_eq!(step["open"], true);
+    let mut answer = json!({
+        "type": "setType", "table": table["id"], "column": quantity["id"],
+        "to": step["action"]["to"], "misfits": "empty", "settles": false,
+    });
+    for open in [true, false] {
+        answer["settles"] = (!open).into();
+        let changed = change(&app, &settled(&app), &answer);
+        let table = named(&changed["tables"], "sales");
+        assert_eq!(
+            step_of(table, &quantity["id"], "setType")["open"],
+            open,
+            "{table}"
+        );
+        call(&app, "undo", json!({}));
+        settled(&app);
+    }
+    let project = settled(&app);
+    let table = named(&project["tables"], "sales");
+
     // One change of a type, and back.
     let to_text = json!({
         "type": "setType", "table": table["id"], "column": quantity["id"],
-        "to": { "type": "text" }, "misfits": "setAside",
+        "to": { "type": "text" }, "misfits": "setAside", "settles": true,
     });
     let old = project["status"]["revision"].clone();
     let changed = change(&app, &project, &to_text);

@@ -34,6 +34,9 @@ pub enum ProjectError {
     /// Another window or program has it open.
     #[error("the project is open in another place")]
     InUse,
+    /// The project would be larger than what the app can read again. Nothing changed.
+    #[error("the project is too large")]
+    TooLarge,
     /// The disk has no space.
     #[error("the disk is full")]
     Full,
@@ -193,6 +196,9 @@ impl Project {
         let checked = check(history.now()).map_err(ProjectError::Faults)?;
         let text = file::write(history.now()).map_err(|_| ProjectError::Storage)?;
         if text != self.text {
+            if text.len() > ds_recipe::check::limits::FILE {
+                return Err(ProjectError::TooLarge);
+            }
             self.unchanged_outside()?;
             // The values come first, so that a recipe on the disk never waits for one.
             self.store.save_private(&self.key, &self.private)?;
@@ -511,6 +517,18 @@ mod tests {
         assert_ne!(*copy.key(), key);
         assert!(copy.private().values.contains_key(&words));
         assert_eq!(home.store.list().unwrap().len(), 2);
+        // Both have the same number inside, and each one finds its own project after a move.
+        let keys = [project.key().clone(), copy.key().clone()];
+        drop((project, copy));
+        for (name, key) in ["two", "three"].into_iter().zip(keys) {
+            let moved = place(&format!("{name} moved"));
+            fs::rename(place(name), &moved).unwrap();
+            let project = home.store.open_file(&moved, NOW).unwrap();
+            assert_eq!(*project.key(), key);
+            drop(project);
+            fs::rename(&moved, place(name)).unwrap();
+            assert_eq!(*home.store.open_file(&place(name), NOW).unwrap().key(), key);
+        }
         // On another computer there are no values.
         let other = Store::new(home.folder.path().join("x"), home.folder.path().join("y"));
         let project = other.open_file(&place("three"), NOW).unwrap();
@@ -554,6 +572,23 @@ mod tests {
         }
         fs::write(&path, recipe).unwrap();
         assert!(home.store.open_file(&path, NOW).is_ok());
+    }
+
+    #[test]
+    fn a_project_that_could_not_be_read_again_is_not_written() {
+        let home = home();
+        let mut project = home.store.create("a", NOW).unwrap();
+        let words = fill(&mut project);
+        let key = project.key().clone();
+        let large = Value::Text("x".repeat(65 * 1024 * 1024));
+        let result = project.change_private(|private| {
+            private.values.insert(ValueId(900), large);
+        });
+        assert_eq!(result, Err(ProjectError::TooLarge));
+        assert!(!project.private().values.contains_key(&ValueId(900)));
+        drop(project);
+        let project = home.store.open(&key, NOW).unwrap();
+        assert!(project.private().values.contains_key(&words));
     }
 
     #[test]

@@ -27,9 +27,3 @@ export function withOrder(reading: Reading, order: Order): Reading {
 export function withFirstYear(reading: Reading, first: number): Reading {
   return "shortYears" in reading ? { ...reading, shortYears: [first, first + CENTURY - 1] } : reading;
 }
-
-/** The words of a list that a person wrote. */
-export function wordsOf(text: string): string[] {
-  const words = text.split(",").map((word) => word.trim());
-  return words.filter((word, place) => word !== "" && words.indexOf(word) === place);
-}

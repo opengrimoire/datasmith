@@ -11,19 +11,25 @@ export class Latest<Value> {
   /** Why the last question has no answer. */
   problem = $state.raw<Problem | null>(null);
 
-  #asked = 0;
+  #last: Promise<void> = Promise.resolve();
 
-  /** Asks a question. */
-  async ask(question: () => Promise<Value>): Promise<void> {
-    this.#asked += 1;
-    const mine = this.#asked;
+  /** Asks a question. It ends when the last question has its answer, also when that is a later one. */
+  ask(question: () => Promise<Value>): Promise<void> {
+    const mine: Promise<void> = this.#answer(question, () => mine === this.#last).then(() =>
+      mine === this.#last ? undefined : this.#last,
+    );
+    this.#last = mine;
+    return mine;
+  }
+
+  async #answer(question: () => Promise<Value>, isLast: () => boolean): Promise<void> {
     try {
       const value = await question();
-      if (mine !== this.#asked) return;
+      if (!isLast()) return;
       this.value = value;
       this.problem = null;
     } catch (error) {
-      if (mine === this.#asked) this.problem = problemOf(error);
+      if (isLast()) this.problem = problemOf(error);
     }
   }
 }

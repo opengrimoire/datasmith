@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
   import { type Anchor, floating, outside } from "./floating.ts";
+  import { holdFocus } from "./focus.ts";
   import { moveInList } from "./list.ts";
 
   interface Action {
@@ -28,16 +29,6 @@
 
   let surface = $state<HTMLElement>();
   let active = $state(-1);
-
-  /** Takes the focus while the menu exists, and gives it back. */
-  function focus(node: HTMLElement): () => void {
-    const before = document.activeElement;
-    node.focus();
-    return () => {
-      const lost = document.activeElement === document.body || document.activeElement === null;
-      if (lost && before instanceof HTMLElement) before.focus();
-    };
-  }
 
   function run(index: number): void {
     const action = actions[index];
@@ -69,7 +60,7 @@
 <div
   bind:this={surface}
   {@attach floating(anchor, "bottom-start")}
-  {@attach focus}
+  {@attach holdFocus}
   role="menu"
   aria-label={label}
   aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined}

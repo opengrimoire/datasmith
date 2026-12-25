@@ -189,6 +189,10 @@ impl Store {
             private,
         };
         let content = serde_json::to_vec(&file).map_err(|_| ProjectError::Storage)?;
+        // A file that nobody can read again must not take the place of a good one.
+        if content.len() > LARGEST_PRIVATE {
+            return Err(ProjectError::TooLarge);
+        }
         files::replace(&self.folder(key).join(PRIVATE), &content, Readers::Owner).map_err(storage)
     }
 
@@ -311,14 +315,18 @@ impl Store {
         {
             return self.open(key, now);
         }
-        let mut same = projects
-            .iter()
-            .filter(|(_, card)| card.project == recipe.id);
+        let same = || {
+            projects
+                .iter()
+                .filter(|(_, card)| card.project == recipe.id)
+        };
+        // The file of any of them can be the one that moved.
+        let is_gone = |card: &Card| card.recipe.as_ref().is_some_and(|old| !old.exists());
+        if let Some((key, _)) = same().find(|(_, card)| is_gone(card)) {
+            return self.open_at(key, Some(path), now);
+        }
         let mut private = Private::default();
-        if let Some((key, card)) = same.next() {
-            if card.recipe.as_ref().is_some_and(|old| !old.exists()) {
-                return self.open_at(key, Some(path), now);
-            }
+        if let Some((key, _)) = same().next() {
             private = self.private(key)?;
             private.keep_only(&ds_recipe::check::used_values(&recipe));
             let sources: Vec<SourceId> = recipe.sources.iter().map(|source| source.id).collect();

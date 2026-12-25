@@ -141,6 +141,10 @@ export const en = {
     clean: "Clean",
     run: "Run",
     questions: (count: number) => some(count, "open question", "open questions"),
+    leaving: "The database is not saved yet",
+    leavingStops: "If you leave now, the run stops and the database stays as it was before.",
+    stay: "Keep saving",
+    leave: "Stop and leave",
     work: {
       reading: "Reading",
       preparing: "Preparing the table",
@@ -317,7 +321,8 @@ export const en = {
       stop: "Stop, and ask me",
     },
     words: "Words for a missing value",
-    wordsNote: "Separate them with a comma.",
+    wordsNote: "Write one and press Enter.",
+    dropWord: (word: string) => `Remove ${word}`,
     noWord: "It is a value",
     isMissing: "It means missing",
     common: "Most common values",
@@ -342,7 +347,7 @@ export const en = {
     questions: (count: number) => `${some(count, "question is", "questions are")} open.`,
     answer: "Answer",
     repeated: (count: number, table: string, columns: string) =>
-      `${some(count, "row", "rows")} of ${table} ${count === 1 ? "has" : "have"} the same ${columns} as another row.`,
+      `${some(count, "row", "rows")} of ${table} ${count === 1 ? "has" : "have"} no ${columns}, or the same as another row.`,
     repeatedRows: (count: number, table: string) =>
       `${some(count, "row", "rows")} of ${table} cannot be told apart from another row.`,
     useNumber: "Give each row a number",
@@ -429,6 +434,7 @@ export const en = {
     needs_values: "Some values of this project are not on this computer. Somebody has to enter them again.",
     bad_value: "A value has the wrong form.",
     too_many: "This is too much at once. Select fewer cells.",
+    too_large: "The project would be too large to open again, so nothing changed.",
     storage: "The working data could not be read or written. Your files were not changed.",
     resources: "There was not enough memory or disk space. Your files were not changed.",
     stopped: "Stopped.",

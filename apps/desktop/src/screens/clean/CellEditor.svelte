@@ -3,60 +3,60 @@
   Changes a value over its cell. Before it is saved, it says what the text becomes in this column.
 -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import { call } from "../../lib/api/client.ts";
-  import type { ColumnHead, PageCell } from "../../lib/api/generated/commands.ts";
+  import type { ColumnHead, OpenedCell, PageCell, RepairInput } from "../../lib/api/generated/commands.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import { show } from "../../lib/table/format.ts";
+  import { Attempt } from "../../lib/ui/attempt.svelte.ts";
   import Button from "../../lib/ui/Button.svelte";
-  import Field from "../../lib/ui/Field.svelte";
-  import Trouble from "../../lib/ui/Trouble.svelte";
   import { type Anchor, floating, outside } from "../../lib/ui/floating.ts";
+  import { holdFocus } from "../../lib/ui/focus.ts";
   import { Latest } from "../../lib/ui/latest.svelte.ts";
+  import TextArea from "../../lib/ui/TextArea.svelte";
+  import Trouble from "../../lib/ui/Trouble.svelte";
+  import { asWritten, inField } from "./lines.ts";
 
   interface Props {
     anchor: Anchor;
     table: string;
     column: ColumnHead;
-    cell: PageCell;
-    /** Reads the complete text, because a page has only the start of a long one. */
-    read: () => Promise<string>;
-    onsave: (text: string | null) => void;
+    /** Reads the complete value, because a page has only the start of a long one. */
+    open: () => Promise<OpenedCell>;
+    /** Saves another value. It throws when it does not work, and the editor stays. */
+    onsave: (repair: Pick<RepairInput, "from" | "stored" | "to">) => Promise<void>;
     onclose: () => void;
   }
 
-  const { anchor, table, column, cell, read, onsave, onclose }: Props = $props();
+  const { anchor, table, column, open, onsave, onclose }: Props = $props();
 
-  /** The longest text of a cell in a page. */
-  const CUT = 300;
   /** Time without a key before the app tries the text, in milliseconds. */
   const PAUSE = 120;
 
   const t = $derived(preferences.t);
-  // The editor lives as long as one cell is open, so the first text is the one to change.
-  // svelte-ignore state_referenced_locally
-  let text = $state(cell.text ?? "");
-  // svelte-ignore state_referenced_locally
-  let isWhole = $state(text.length < CUT);
+  let text = $state("");
   let surface = $state<HTMLElement>();
-  let element = $state<HTMLInputElement>();
-  const whole = new Latest<string>();
+  let element = $state<HTMLTextAreaElement>();
+  const opened = new Latest<OpenedCell>();
   const outcome = new Latest<PageCell>();
+  const saving = new Attempt();
+  const first = $derived(opened.value === null ? "" : inField(opened.value.text));
+  const isChanged = $derived(opened.value !== null && text !== first);
+
+  function read(): void {
+    void opened.ask(open).then(() => {
+      text = first;
+    });
+  }
+  // The editor lives as long as one cell is open.
+  untrack(read);
 
   $effect(() => {
-    if (!isWhole) {
-      void whole.ask(read).then(() => {
-        if (whole.value === null) return;
-        text = unquoted(whole.value);
-        isWhole = true;
-      });
-    }
+    if (opened.value !== null) element?.select();
   });
 
   $effect(() => {
-    if (isWhole) element?.select();
-  });
-
-  $effect(() => {
+    if (opened.value === null) return;
     const input = { table, column: column.id, text };
     const timer = setTimeout(() => void outcome.ask(() => call("try_text", input)), PAUSE);
     return () => {
@@ -64,26 +64,35 @@
     };
   });
 
-  $effect(() => outside(() => [surface], onclose));
+  // A press beside the editor does not lose what the person wrote.
+  $effect(() =>
+    outside(
+      () => [surface],
+      () => {
+        if (!isChanged) onclose();
+      },
+    ),
+  );
 
-  /** A copied cell with a line break or a quote stands in quotes. */
-  function unquoted(copied: string): string {
-    return copied.startsWith('"') && copied.endsWith('"') && copied.length > 1
-      ? copied.slice(1, -1).replaceAll('""', '"')
-      : copied;
-  }
-
-  function save(): void {
-    if (!isWhole) return;
-    // The place of the cell is gone when the editor closes.
-    if (text !== (whole.value ?? cell.text ?? "")) onsave(text === "" ? null : text);
-    onclose();
+  async function save(): Promise<void> {
+    const cell = opened.value;
+    if (cell === null) return;
+    if (!isChanged) {
+      onclose();
+      return;
+    }
+    const to = text === "" ? null : asWritten(text, cell.text);
+    if (await saving.run(() => onsave({ from: cell.from, stored: cell.stored, to }))) onclose();
   }
 
   function pressed(event: KeyboardEvent): void {
     event.stopPropagation();
-    if (event.key === "Enter") save();
-    else if (event.key === "Escape") onclose();
+    if (event.key === "Escape") {
+      onclose();
+    } else if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.target === element) {
+      event.preventDefault();
+      void save();
+    }
   }
 
   const said = $derived.by(() => {
@@ -99,25 +108,34 @@
 <div
   bind:this={surface}
   {@attach floating(anchor, "bottom-start")}
+  {@attach holdFocus}
   role="dialog"
   aria-label={t.clean.edit}
   tabindex="-1"
   onkeydown={pressed}
-  class="fixed m-0 flex w-80 flex-col gap-2 rounded-md border border-rule bg-raised p-3 text-text shadow-float"
+  class="fixed m-0 flex w-80 flex-col gap-2 overflow-y-auto rounded-md border border-rule bg-raised p-3 text-text shadow-float focus-visible:outline-none"
 >
-  <Field
+  <TextArea
     label="{t.editor.label}, {column.name}"
-    data
-    disabled={!isWhole}
+    disabled={opened.value === null}
     bind:value={text}
     bind:element
     problem={isMisfit ? said : undefined}
     note={isMisfit ? undefined : said}
   />
-  {#if whole.problem !== null}<Trouble problem={whole.problem} />{/if}
+  {#if opened.problem !== null}<Trouble problem={opened.problem} onretry={read} />{/if}
+  {#if outcome.problem !== null}
+    <Trouble
+      problem={outcome.problem}
+      onretry={() => void outcome.ask(() => call("try_text", { table, column: column.id, text }))}
+    />
+  {/if}
+  {#if saving.problem !== null}<Trouble problem={saving.problem} onretry={() => void save()} />{/if}
   <p class="text-[0.78125rem] leading-4 text-text-2">{t.editor.every}</p>
   <div class="flex justify-end gap-2">
     <Button kind="quiet" onclick={onclose}>{t.common.cancel}</Button>
-    <Button kind="main" disabled={!isWhole} onclick={save}>{t.editor.save}</Button>
+    <Button kind="main" disabled={opened.value === null || saving.busy} onclick={() => void save()}>
+      {t.editor.save}
+    </Button>
   </div>
 </div>

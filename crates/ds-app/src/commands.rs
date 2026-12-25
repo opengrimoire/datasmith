@@ -1,6 +1,6 @@
 //! The list of commands. Types for the interface come from the same list.
 
-use crate::changes::{ChangeInput, PlaceInput, RepairInput, TryTextInput};
+use crate::changes::{CellInput, ChangeInput, OpenedCell, PlaceInput, RepairInput, TryTextInput};
 use crate::column::{ColumnDetail, ColumnInput};
 use crate::drafts::{
     AddDraftInput, DraftChangeInput, DraftId, DraftView, FilePaths, RawRowView, RawRowsInput,
@@ -84,6 +84,8 @@ commands! {
     place_source(PlaceInput) -> ProjectView;
     /// Makes a decision.
     change(ChangeInput) -> ProjectView;
+    /// Reads a cell to change it.
+    cell(CellInput) -> OpenedCell;
     /// Changes the text of a cell, and of all equal cells of its column.
     repair(RepairInput) -> ProjectView;
     /// Says what a text becomes in a column, before it replaces a cell.

@@ -73,6 +73,9 @@ pub enum Problem {
     /// More cells than another program can take.
     #[error("there are too many cells")]
     TooMany,
+    /// The project would be larger than what the app can read again.
+    #[error("the project is too large")]
+    TooLarge,
     /// The working data cannot be read.
     #[error("the working data cannot be read")]
     Storage,
@@ -212,6 +215,7 @@ impl From<ProjectError> for Problem {
             ProjectError::Faults(_) => Self::DoesNotFit,
             ProjectError::ChangedOutside => Self::ChangedOutside,
             ProjectError::InUse => Self::InUse,
+            ProjectError::TooLarge => Self::TooLarge,
             ProjectError::Full => Self::DiskFull,
             ProjectError::Storage => Self::Folder,
         }

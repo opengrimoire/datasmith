@@ -5,7 +5,7 @@ use crate::session::{Session, State, lock};
 use crate::table::{Found, PageCell, find, steps_of, table_of};
 use crate::view::{AreaDoubt, KeyChoice, Misfits, ProjectView, Reading, RowChoice, View};
 use crate::{App, Problem, overview};
-use ds_engine::preview;
+use ds_engine::{Work, preview};
 use ds_recipe::cells::Program;
 use ds_recipe::check::check;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
@@ -15,7 +15,7 @@ use ds_recipe::reading::Stored;
 use ds_recipe::recipe::{Action, Key, NewColumn, Recipe, Step};
 use ds_run::propose::Keep;
 use ds_run::tables::plan;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -76,6 +76,8 @@ pub enum Change {
         to: Reading,
         /// What happens with values that do not fit.
         misfits: Misfits,
+        /// False when the person still has to answer another question about the column, so its step stays open.
+        settles: bool,
     },
     /// The words that mean that there is no value. Without words, every text is a value.
     SetMissing {
@@ -154,8 +156,45 @@ pub struct RepairInput {
     /// The column.
     #[cfg_attr(test, ts(as = "String"))]
     pub column: ColumnId,
+    /// The text that the cell had when the person opened it.
+    pub from: String,
+    /// How it was stored.
+    #[cfg_attr(test, ts(type = "string"))]
+    pub stored: Stored,
     /// The new text, or nothing for no value.
     pub to: Option<String>,
+}
+
+/// A cell that a person opens to change it.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct CellInput {
+    /// The revision that the person sees.
+    pub revision: u64,
+    /// The table.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub table: TableId,
+    /// The rows that the person looks at.
+    pub view: View,
+    /// The place of the row in them, from 0.
+    pub row: u64,
+    /// The column.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub column: ColumnId,
+}
+
+/// The complete cell that a person changes.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct OpenedCell {
+    /// The text to change, in the form of the column.
+    pub text: String,
+    /// The text that the steps have there. A repair sends it back, so it never changes another value.
+    pub from: String,
+    /// How the file stored it.
+    #[cfg_attr(test, ts(type = "string"))]
+    pub stored: Stored,
 }
 
 /// A text that a person writes for a cell.
@@ -185,6 +224,13 @@ pub struct PlaceInput {
     pub path: PathBuf,
 }
 
+/// The steps of a table with an open question.
+fn open_steps(recipe: &Recipe, table: TableId) -> Vec<StepId> {
+    let table = recipe.tables.iter().find(|known| known.id == table);
+    let steps = table.into_iter().flat_map(|table| &table.steps);
+    steps.filter(|step| step.open).map(|step| step.id).collect()
+}
+
 fn apply(change: Change, recipe: &mut Recipe, keep: &mut Keep<'_>) -> Result<(), Problem> {
     match change {
         Change::RenameProject { name } => name.trim().clone_into(&mut recipe.name),
@@ -209,9 +255,18 @@ fn apply(change: Change, recipe: &mut Recipe, keep: &mut Keep<'_>) -> Result<(),
             column,
             to,
             misfits,
+            settles,
         } => {
             let to = to.choice(keep)?;
-            recipe.set_type(table, column, to, misfits.into())?;
+            let before = open_steps(recipe, table);
+            let id = recipe.set_type(table, column, to, misfits.into())?;
+            if !settles && before.contains(&id) {
+                let mut steps = recipe.tables.iter_mut().flat_map(|table| &mut table.steps);
+                steps
+                    .find(|step| step.id == id)
+                    .ok_or(Problem::NotThere)?
+                    .open = true;
+            }
         }
         Change::SetMissing {
             table,
@@ -301,44 +356,46 @@ fn try_text(state: &State, input: &TryTextInput) -> Result<PageCell, Problem> {
     })
 }
 
-/// The place of the repairs of a column in the steps, with the repairs that are there.
-fn repairs(state: &State, input: &RepairInput) -> Result<(usize, Vec<Pair>), Problem> {
-    let (place, _) = around_repairs(state, input.table, input.column)?;
-    let now = table_of(state, input.table)?;
-    let known = match now.steps.get(place).map(|step| &step.action) {
-        Some(Action::Replace { column, pairs }) if *column == input.column => {
-            match state.snapshot.private.values.get(pairs) {
-                Some(Value::Pairs(pairs)) => pairs.clone(),
-                _ => return Err(Problem::NeedsValues),
-            }
-        }
-        _ => Vec::new(),
-    };
-    Ok((place, known))
+/// The repairs of a column that are there.
+fn repairs(state: &State, table: TableId, column: ColumnId) -> Result<Vec<Pair>, Problem> {
+    let (place, _) = around_repairs(state, table, column)?;
+    let now = table_of(state, table)?;
+    match now.steps.get(place).map(|step| &step.action) {
+        Some(Action::Replace {
+            column: known,
+            pairs,
+        }) if *known == column => match state.snapshot.private.values.get(pairs) {
+            Some(Value::Pairs(pairs)) => Ok(pairs.clone()),
+            _ => Err(Problem::NeedsValues),
+        },
+        _ => Ok(Vec::new()),
+    }
 }
 
-fn repair(session: &Session, input: &RepairInput) -> Result<(), Problem> {
-    let desk = lock(&session.desk);
-    let mut state = session.state();
-    state.is_current(input.revision)?;
-    steps_of(table_of(&state, input.table)?, input.view)?;
-    let Found::Rows(listed, true) = find(&mut state, input.table, input.view)? else {
+/// Reads the cell that a repair changes: its text at the place of the repairs, and how it was stored.
+fn opened(
+    state: &mut State,
+    desk: &Work,
+    (table, view, row): (TableId, View, u64),
+    column: ColumnId,
+) -> Result<(String, Stored), Problem> {
+    steps_of(table_of(state, table)?, view)?;
+    let Found::Rows(listed, true) = find(state, table, view)? else {
         return Err(Problem::Stale);
     };
-    let (place, mut pairs) = repairs(&state, input)?;
+    let (place, _) = around_repairs(state, table, column)?;
     let snapshot = state.snapshot.clone();
     let plan = plan(
         &snapshot.recipe,
         &snapshot.checked,
         &snapshot.private,
         &state.areas,
-        input.table,
+        table,
     )?;
-    if !listed.fits(&plan) || input.row >= listed.order.rows {
+    if !listed.fits(&plan) || row >= listed.order.rows {
         return Err(Problem::Stale);
     }
-    let (from, stored) =
-        preview::cell(&desk, &plan, &listed.order, place, input.row, input.column)?;
+    let (from, stored) = preview::cell(desk, &plan, &listed.order, place, row, column)?;
     let from = from.unwrap_or_default();
     // An empty cell has no kind.
     let stored = if from.is_empty() {
@@ -346,6 +403,35 @@ fn repair(session: &Session, input: &RepairInput) -> Result<(), Problem> {
     } else {
         stored
     };
+    Ok((from, stored))
+}
+
+fn open_cell(session: &Session, input: &CellInput) -> Result<OpenedCell, Problem> {
+    let desk = lock(&session.desk);
+    let mut state = session.state();
+    state.is_current(input.revision)?;
+    let place = (input.table, input.view, input.row);
+    let (from, stored) = opened(&mut state, &desk, place, input.column)?;
+    let (_, after) = around_repairs(&state, input.table, input.column)?;
+    let program = Program::of(&after, input.column, &state.snapshot.private)
+        .map_err(|_| Problem::NeedsValues)?;
+    Ok(OpenedCell {
+        text: program.write(&from, stored).into_owned(),
+        from,
+        stored,
+    })
+}
+
+fn repair(session: &Session, input: &RepairInput) -> Result<(), Problem> {
+    let desk = lock(&session.desk);
+    let mut state = session.state();
+    state.is_current(input.revision)?;
+    let place = (input.table, input.view, input.row);
+    let (from, stored) = opened(&mut state, &desk, place, input.column)?;
+    if (&from, stored) != (&input.from, input.stored) {
+        return Err(Problem::Stale);
+    }
+    let mut pairs = repairs(&state, input.table, input.column)?;
     pairs.retain(|pair| (&pair.from, pair.stored) != (&from, stored));
     pairs.push(Pair {
         from,
@@ -367,6 +453,10 @@ impl App {
             })?;
             Ok(overview::project(&session.state()))
         })
+    }
+
+    pub(crate) fn cell(&self, input: CellInput) -> Result<OpenedCell, Problem> {
+        self.with(|session| open_cell(session, &input))
     }
 
     pub(crate) fn repair(&self, input: RepairInput) -> Result<ProjectView, Problem> {

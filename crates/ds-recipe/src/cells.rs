@@ -189,6 +189,36 @@ impl Program {
         self.run_from(text, stored, state)
     }
 
+    /// The text that a person can change in a cell.
+    ///
+    /// A person writes text in the form of the column, but a spreadsheet stores a number or a day in its own form. A
+    /// stored `1.255` is `1,255` in a column with a decimal comma, because there `1.255` means another number.
+    #[must_use]
+    pub fn write<'a>(&self, text: &'a str, stored: Stored) -> Cow<'a, str> {
+        let same = Cow::Borrowed(text);
+        if stored == Stored::Text {
+            return same;
+        }
+        let mut readings = self.changes.iter().filter_map(|change| match change {
+            Change::Type { reading, .. } => Some(reading),
+            _ => None,
+        });
+        let written = readings.next().and_then(|reading| {
+            let value = reading.convert(text, stored).ok()?;
+            reading.write(&value)
+        });
+        let result = |text, stored| {
+            let outcome = self.run(text, stored);
+            (outcome.state, outcome.text.map(Cow::into_owned))
+        };
+        match written {
+            Some(written) if result(&written, Stored::Text) == result(text, stored) => {
+                Cow::Owned(written)
+            }
+            _ => same,
+        }
+    }
+
     /// The result for the rows of an area that does not have the column.
     ///
     /// Nobody could write anything there, so it is not the same as an empty cell: it never means no.
@@ -417,6 +447,17 @@ mod tests {
             (Some("n/a".to_owned()), State::Misfit)
         );
         assert_eq!(see(&program, "1.234,5", Stored::Text), value("1234.5"));
+    }
+
+    #[test]
+    fn a_stored_value_is_changed_in_the_form_of_its_column() {
+        let decimals = program(vec![typed(COMMA, Misfits::SetAside)], Vec::new());
+        assert_eq!(decimals.write("1.2", Stored::Number), "1,2");
+        assert_eq!(decimals.write("1.2", Stored::Text), "1.2");
+        // What does not fit stays as it is.
+        assert_eq!(decimals.write("2026-03-01", Stored::Date), "2026-03-01");
+        let none = program(Vec::new(), Vec::new());
+        assert_eq!(none.write("1.2", Stored::Number), "1.2");
     }
 
     #[test]
