@@ -13,16 +13,13 @@ use ds_recipe::names::Names;
 use ds_recipe::private::Value;
 use ds_recipe::reading::Reading;
 use ds_recipe::reading::date::DateFormat;
-use ds_recipe::reading::number::Mark;
+use ds_recipe::reading::number::{Mark, Unit};
 use ds_recipe::recipe::{
     Action, Area, AreaColumn, Input, InputColumn, Key, Recipe, Step, Table, TypeChoice,
 };
 use ds_recipe::words::plain;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-
-/// What the values of the columns of the project show, as far as somebody looked at them.
-pub type Known = BTreeMap<ColumnId, ColumnSummary>;
 
 /// How the columns of a table of a file go with a table of the project.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,12 +46,7 @@ impl Fitting {
 
 /// The tables of the project that share at least half of the columns with a table of a file, the best one first.
 #[must_use]
-pub fn fittings(
-    recipe: &Recipe,
-    known: &Known,
-    headers: &[String],
-    studies: &[ColumnStudy],
-) -> Vec<Fitting> {
+pub fn fittings(recipe: &Recipe, headers: &[String], studies: &[ColumnStudy]) -> Vec<Fitting> {
     let fitting = |table: &Table| {
         let Input::Areas { columns, .. } = &table.input else {
             return None;
@@ -74,7 +66,7 @@ pub fn fittings(
             };
             fitting.same += 1;
             let to = type_of(table, column.id);
-            if to.is_some_and(|to| is_other_way(to, study, known.get(&column.id))) {
+            if to.is_some_and(|to| is_other_way(to, study)) {
                 fitting.other_ways.push(header.clone());
             }
         }
@@ -136,7 +128,7 @@ fn type_of(table: &Table, column: ColumnId) -> Option<&TypeChoice> {
 }
 
 /// True when the values can mean something else than what the type of the table reads.
-fn is_other_way(to: &TypeChoice, study: &ColumnStudy, known: Option<&ColumnSummary>) -> bool {
+fn is_other_way(to: &TypeChoice, study: &ColumnStudy) -> bool {
     let ColumnStudy { summary, guess } = study;
     let asks = |questions: &[ColumnQuestion]| {
         let mut asked = guess.questions.iter();
@@ -162,9 +154,9 @@ fn is_other_way(to: &TypeChoice, study: &ColumnStudy, known: Option<&ColumnSumma
                 ])
                 || is_other_order(order_of(formats), guessed, summary)
         }
-        TypeChoice::Integer { mark } | TypeChoice::Decimal { mark, .. } => {
+        TypeChoice::Integer { mark, unit } | TypeChoice::Decimal { mark, unit, .. } => {
             let guessed = match guess.reading {
-                Reading::Integer { mark } | Reading::Decimal { mark, .. } => Some(mark),
+                Reading::Integer { mark, .. } | Reading::Decimal { mark, .. } => Some(mark),
                 _ => None,
             };
             asks(&[
@@ -172,7 +164,7 @@ fn is_other_way(to: &TypeChoice, study: &ColumnStudy, known: Option<&ColumnSumma
                 ColumnQuestion::Percentages,
                 ColumnQuestion::Currencies,
             ]) || is_other_mark(*mark, guessed, summary)
-                || is_other_unit(summary, known)
+                || is_other_unit(*unit, summary)
         }
         TypeChoice::Text {} | TypeChoice::Time {} | TypeChoice::Boolean { .. } => false,
     }
@@ -209,15 +201,33 @@ fn is_other_mark(mark: Mark, guessed: Option<Mark>, summary: &ColumnSummary) -> 
     proof > 0 || (two_ways > 0 && guessed.is_some_and(|guessed| guessed != mark))
 }
 
-/// True when only one of the two has percentages, or when they have other currencies.
-fn is_other_unit(new: &ColumnSummary, known: Option<&ColumnSummary>) -> bool {
-    let Some(known) = known.filter(|known| known.numbers.all > 0) else {
-        return new.numbers.percent > 0;
+/// True when some numbers have a unit that the column does not accept, or miss the percent sign that it needs.
+fn is_other_unit(unit: Option<Unit>, new: &ColumnSummary) -> bool {
+    let numbers = &new.numbers;
+    let has_other = numbers
+        .currencies
+        .keys()
+        .any(|&currency| Some(currency) != unit);
+    if unit == Some(Unit::PERCENT) {
+        numbers.percent < numbers.all
+    } else {
+        has_other || numbers.percent > 0
+    }
+}
+
+/// Gives a column of numbers without a unit the only currency of the new ones. The step is open, so a person says
+/// whether the other numbers have it too.
+fn take_unit(to: &mut TypeChoice, study: &ColumnStudy) {
+    let numbers = &study.summary.numbers;
+    let mut currencies = numbers.currencies.keys();
+    let (TypeChoice::Integer { unit, .. } | TypeChoice::Decimal { unit, .. }) = to else {
+        return;
     };
-    let (new, known) = (&new.numbers, &known.numbers);
-    let has_others = || !new.currencies.keys().eq(known.currencies.keys());
-    (new.all > 0 && (new.percent > 0) != (known.percent > 0))
-        || (!new.currencies.is_empty() && !known.currencies.is_empty() && has_others())
+    if let (None, Some(&only), None, 0) =
+        (*unit, currencies.next(), currencies.next(), numbers.percent)
+    {
+        *unit = Some(only);
+    }
 }
 
 /// Everything that a change of the recipe needs.
@@ -228,8 +238,6 @@ pub struct Target<'a, 'k> {
     pub keep: &'a mut Keep<'k>,
     /// The values that are there already.
     pub values: &'a BTreeMap<ValueId, Value>,
-    /// What the columns of the project show.
-    pub known: &'a Known,
 }
 
 /// Puts a table of a file into a table of the project. Columns that the project does not have come at its end, with
@@ -332,13 +340,15 @@ fn ask_again(
 ) -> Result<(), RunError> {
     let is_word = |question: &ColumnQuestion| matches!(question, ColumnQuestion::MissingWord(_));
     let asks_word = study.guess.questions.iter().any(is_word);
-    let before = target.known.get(&column);
     let mut has_words = false;
     for step in &mut table.steps {
         match &mut step.action {
             Action::SetType {
                 column: known, to, ..
-            } if *known == column => step.open |= is_other_way(to, study, before),
+            } if *known == column => {
+                step.open |= is_other_way(to, study);
+                take_unit(to, study);
+            }
             Action::Missing {
                 column: known,
                 words,

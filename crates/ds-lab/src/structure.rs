@@ -112,10 +112,14 @@ fn facts(table: &Table) -> TableFacts {
             header: column.header.clone(),
             reading: match column.kind {
                 Kind::Text => Reading::Text,
-                Kind::Integer => Reading::Integer { mark: Mark::Point },
+                Kind::Integer => Reading::Integer {
+                    mark: Mark::Point,
+                    unit: None,
+                },
                 Kind::Decimal => Reading::Decimal {
                     mark: Mark::Point,
                     scale: 2,
+                    unit: None,
                 },
                 Kind::Date => Reading::Date {
                     formats: Vec::new(),

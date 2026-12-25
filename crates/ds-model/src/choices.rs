@@ -1,6 +1,6 @@
 //! The best way to read a column as each type, for a person who wants another type than the proposed one.
 
-use crate::guess::{percent_scale, scale, short_years_of};
+use crate::guess::{percent_scale, scale, short_years_of, unit};
 use crate::names::when;
 use crate::{ColumnGuess, ColumnSummary};
 use ds_recipe::reading::date::DateFormat;
@@ -29,6 +29,7 @@ pub fn readings(
             u8::try_from(scale.min(MOST_SCALE)).unwrap_or(0)
         }
     };
+    let unit = unit(&summary.numbers);
     let (formats, short_years) = match &guess.reading {
         Reading::Date {
             formats,
@@ -49,8 +50,8 @@ pub fn readings(
     };
     vec![
         Reading::Text,
-        Reading::Integer { mark },
-        Reading::Decimal { mark, scale },
+        Reading::Integer { mark, unit },
+        Reading::Decimal { mark, scale, unit },
         Reading::Date {
             formats: formats.clone(),
             short_years,
@@ -66,7 +67,7 @@ pub fn readings(
 
 /// The decimal mark that most values show. `1.234` alone is more often one thousand and something.
 fn mark(summary: &ColumnSummary, guess: &Reading) -> Mark {
-    if let Reading::Integer { mark } | Reading::Decimal { mark, .. } = guess {
+    if let Reading::Integer { mark, .. } | Reading::Decimal { mark, .. } = guess {
         return *mark;
     }
     let numbers = &summary.numbers;
@@ -123,7 +124,7 @@ mod tests {
     use super::readings;
     use crate::{ColumnProfile, ColumnSummary, guess_columns};
     use ds_recipe::reading::date::DateFormat;
-    use ds_recipe::reading::number::Mark;
+    use ds_recipe::reading::number::{Mark, Unit};
     use ds_recipe::reading::{Reading, Stored};
 
     fn all(header: &str, values: &[&str]) -> (Reading, Vec<Reading>) {
@@ -142,8 +143,18 @@ mod tests {
         assert!(found.contains(&guess));
         assert!(found.contains(&Reading::Decimal {
             mark: Mark::Comma,
-            scale: 2
+            scale: 2,
+            unit: None
         }));
+
+        // Most values say the unit, so the numbers keep it. The others do not fit.
+        for (values, unit) in [(["$5", "$7", "€3"], "$"), (["15%", "16%", "0.2"], "%")] {
+            let (guess, found) = all("Dato", &values);
+            assert_eq!(guess, Reading::Text);
+            let unit = Unit::of(unit);
+            let has_unit = |reading: &&Reading| matches!(reading, Reading::Decimal { unit: found, .. } if *found == unit);
+            assert_eq!(found.iter().filter(has_unit).count(), 1);
+        }
 
         // Dates of three places, which stay text until a person decides.
         let (_, found) = all("Nota", &["31/01/2026", "ayer", "15/02/2026", "luego", "x"]);

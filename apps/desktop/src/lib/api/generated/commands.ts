@@ -1089,7 +1089,11 @@ export type Reading = { "type": "text", } | { "type": "integer",
 /**
  * The mark of decimals in the file.
  */
-mark: Mark, } | { "type": "decimal", 
+mark: Mark, 
+/**
+ * The currency or the percent sign that the values can have.
+ */
+unit: string | null, } | { "type": "decimal", 
 /**
  * The mark of decimals in the file.
  */
@@ -1097,7 +1101,11 @@ mark: Mark,
 /**
  * The number of decimals.
  */
-scale: number, } | { "type": "date", 
+scale: number, 
+/**
+ * The currency or the percent sign that the values can have.
+ */
+unit: string | null, } | { "type": "date", 
 /**
  * The ways to write it, the first one that fits wins.
  */

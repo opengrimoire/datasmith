@@ -266,7 +266,10 @@ mod tests {
 
     const TABLE: TableId = TableId(1);
     const COLUMN: ColumnId = ColumnId(2);
-    const INTEGER: TypeChoice = TypeChoice::Integer { mark: Mark::Point };
+    const INTEGER: TypeChoice = TypeChoice::Integer {
+        mark: Mark::Point,
+        unit: None,
+    };
 
     fn recipe(actions: Vec<Action>) -> Recipe {
         let mut recipe = Recipe::new(ProjectId(1), "Ventas".to_owned());

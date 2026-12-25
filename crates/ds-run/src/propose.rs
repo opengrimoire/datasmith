@@ -557,10 +557,14 @@ pub fn steps_of(
 pub fn type_choice(reading: &Reading, keep: &mut Keep<'_>) -> Result<TypeChoice, RunError> {
     Ok(match reading {
         Reading::Text => TypeChoice::Text {},
-        Reading::Integer { mark } => TypeChoice::Integer { mark: *mark },
-        Reading::Decimal { mark, scale } => TypeChoice::Decimal {
+        Reading::Integer { mark, unit } => TypeChoice::Integer {
+            mark: *mark,
+            unit: *unit,
+        },
+        Reading::Decimal { mark, scale, unit } => TypeChoice::Decimal {
             mark: *mark,
             scale: *scale,
+            unit: *unit,
         },
         Reading::Date {
             formats,

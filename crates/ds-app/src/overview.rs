@@ -11,7 +11,6 @@ use ds_recipe::cells::State as Cell;
 use ds_recipe::check::Column;
 use ds_recipe::ids::{AreaId, ColumnId, StepId};
 use ds_recipe::recipe::{Input, RowChoice, Table};
-use ds_run::join::Known;
 use ds_run::propose::ColumnStudy;
 use std::collections::HashMap;
 
@@ -125,13 +124,6 @@ pub(crate) fn studies(state: &State, table: &Table) -> HashMap<ColumnId, ColumnS
             Some((column.id, all))
         })
         .collect()
-}
-
-/// What the values of all columns of the project show.
-pub(crate) fn known(state: &State) -> Known {
-    let tables = state.snapshot.recipe.tables.iter();
-    let studies = tables.flat_map(|table| studies(state, table));
-    studies.map(|(id, study)| (id, study.summary)).collect()
 }
 
 fn strip(fit: &Fit) -> Strip {

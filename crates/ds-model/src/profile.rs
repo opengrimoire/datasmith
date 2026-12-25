@@ -2,7 +2,7 @@
 
 use crate::checks::{self, Identifier};
 use ds_recipe::reading::date::{self, Shape};
-use ds_recipe::reading::number;
+use ds_recipe::reading::number::{self, Unit};
 use ds_recipe::reading::{Stored, common_yes_no};
 use ds_recipe::words::{is_hidden, plain, trimmed};
 use serde::{Deserialize, Serialize};
@@ -65,7 +65,7 @@ pub struct Numbers {
     /// Numbers with a sign below zero.
     pub negative: u64,
     /// The currencies, with how often each one is there.
-    pub currencies: BTreeMap<String, u64>,
+    pub currencies: BTreeMap<Unit, u64>,
 }
 
 /// Counts of the dates of a column.
@@ -122,7 +122,7 @@ impl Numbers {
         self.one_decimal += other.one_decimal;
         self.negative += other.negative;
         for (currency, count) in &other.currencies {
-            *self.currencies.entry(currency.clone()).or_default() += count;
+            *self.currencies.entry(*currency).or_default() += count;
         }
     }
 }
@@ -382,14 +382,14 @@ impl ColumnProfile {
             return;
         };
         let allowed = written.allowed();
-        self.numbers.percent += rows * u64::from(written.percent);
+        self.numbers.percent += rows * u64::from(written.unit.is_some_and(Unit::is_percent));
         if let Some((_, end)) = written.body.rsplit_once(['.', ',']) {
             self.numbers.trailing_zero += rows * u64::from(end.len() > 1 && end.ends_with('0'));
             self.numbers.one_decimal += rows * u64::from(end.len() == 1);
         }
         let digits = written.body.bytes().filter(u8::is_ascii_digit).count();
         let both = written.body.contains('.') && written.body.contains(',');
-        let sure = both || written.currency.is_some();
+        let sure = both || written.unit.is_some_and(|unit| !unit.is_percent());
         let numbers = &mut self.numbers;
         match (allowed.point, allowed.comma) {
             (None, None) => return,
@@ -431,11 +431,8 @@ impl ColumnProfile {
         numbers.most_digits = numbers.most_digits.max(digits);
         numbers.all += rows;
         numbers.negative += rows * u64::from(written.negative);
-        if let Some(currency) = written.currency {
-            *numbers
-                .currencies
-                .entry(currency.to_uppercase())
-                .or_default() += rows;
+        if let Some(currency) = written.unit.filter(|unit| !unit.is_percent()) {
+            *numbers.currencies.entry(currency).or_default() += rows;
         }
     }
 

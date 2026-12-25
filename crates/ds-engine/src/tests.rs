@@ -184,6 +184,7 @@ fn amounts(misfits: Misfits) -> Action {
         to: TypeChoice::Decimal {
             mark: Mark::Comma,
             scale: 2,
+            unit: None,
         },
         misfits,
     }

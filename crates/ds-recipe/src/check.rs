@@ -891,6 +891,7 @@ pub(crate) mod tests {
                                 to: TypeChoice::Decimal {
                                     mark: Mark::Comma,
                                     scale: 2,
+                                    unit: None,
                                 },
                                 misfits: Misfits::SetAside,
                             },

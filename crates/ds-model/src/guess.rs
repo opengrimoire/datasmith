@@ -7,7 +7,7 @@ use crate::checks::Identifier;
 use crate::names::{Hint, When, hint, when};
 use crate::profile::{ColumnProfile, Dates, Numbers};
 use ds_recipe::reading::date::{DateFormat, ShortYears};
-use ds_recipe::reading::number::Mark;
+use ds_recipe::reading::number::{Mark, Unit};
 use ds_recipe::reading::{Reading, YesNo};
 use ds_recipe::words::{plain, words};
 use serde::{Deserialize, Serialize};
@@ -121,10 +121,10 @@ impl Debug for ColumnGuess {
 /// The reading of a column of numbers after a person chose the decimal mark.
 #[must_use]
 pub fn reading_with_mark(numbers: &Numbers, mark: Mark) -> Reading {
-    let scale = scale(numbers, mark) + percent_scale(numbers);
+    let (scale, unit) = (scale(numbers, mark) + percent_scale(numbers), unit(numbers));
     match u8::try_from(scale) {
-        Ok(0) | Err(_) => Reading::Integer { mark },
-        Ok(scale) => Reading::Decimal { mark, scale },
+        Ok(0) | Err(_) => Reading::Integer { mark, unit },
+        Ok(scale) => Reading::Decimal { mark, scale, unit },
     }
 }
 
@@ -537,6 +537,7 @@ fn choose_number(guess: &mut ColumnGuess, hint: Hint, profile: &ColumnProfile, h
         (false, false) => two_ways_mark(guess, profile, habits),
     };
     let scale = scale(&profile.numbers, mark);
+    let unit = unit(numbers);
 
     // More digits than an exact decimal can hold.
     if numbers.most_digits > 38 || scale > 18 {
@@ -551,13 +552,14 @@ fn choose_number(guess: &mut ColumnGuess, hint: Hint, profile: &ColumnProfile, h
         guess.reading = Reading::Decimal {
             mark,
             scale: u8::try_from(scale).unwrap_or(18),
+            unit,
         };
         return;
     }
     if numbers.most_digits > 18 {
         return;
     }
-    guess.reading = Reading::Integer { mark };
+    guess.reading = Reading::Integer { mark, unit };
     let doubtful = match hint {
         Hint::None => looks_like_identifier(profile),
         Hint::IdentifierOrQuantity => numbers.currencies.is_empty() && numbers.negative == 0,
@@ -628,7 +630,20 @@ pub(crate) fn scale(numbers: &Numbers, mark: Mark) -> usize {
 
 /// Decimals that the percent sign adds.
 pub(crate) fn percent_scale(numbers: &Numbers) -> usize {
-    if numbers.percent > 0 { 2 } else { 0 }
+    if unit(numbers).is_some_and(Unit::is_percent) {
+        2
+    } else {
+        0
+    }
+}
+
+/// The unit that most numbers of a column have. A number with another one does not fit, so a person sees it.
+pub(crate) fn unit(numbers: &Numbers) -> Option<Unit> {
+    if numbers.percent * 2 > numbers.all {
+        return Some(Unit::PERCENT);
+    }
+    let most = numbers.currencies.iter().max_by_key(|&(_, &rows)| rows);
+    most.map(|(&unit, _)| unit)
 }
 
 fn missing_words(guess: &mut ColumnGuess, profile: &ColumnProfile) {
@@ -723,7 +738,7 @@ mod tests {
     use super::{ColumnGuess, ColumnQuestion, ColumnWarning, guess_columns};
     use crate::profile::ColumnProfile;
     use ds_recipe::reading::date::DateFormat;
-    use ds_recipe::reading::number::Mark;
+    use ds_recipe::reading::number::{Mark, Unit};
     use ds_recipe::reading::{Reading, Stored};
 
     fn profile(values: &[&str]) -> ColumnProfile {
@@ -773,20 +788,25 @@ mod tests {
     fn numbers_are_exact() {
         assert_eq!(
             sure("Piezas", &["5", "1,200,000", "17"]),
-            Reading::Integer { mark: Mark::Point }
+            Reading::Integer {
+                mark: Mark::Point,
+                unit: None
+            }
         );
         assert_eq!(
             sure("Importe", &["$1,200.50", "($3.10)", ""]),
             Reading::Decimal {
                 mark: Mark::Point,
-                scale: 2
+                scale: 2,
+                unit: Unit::of("$")
             }
         );
         assert_eq!(
             sure("Importe", &["1.200,50", "3,1", "-"]),
             Reading::Decimal {
                 mark: Mark::Comma,
-                scale: 2
+                scale: 2,
+                unit: None
             }
         );
         assert_eq!(
@@ -811,7 +831,8 @@ mod tests {
             sure.reading,
             Reading::Decimal {
                 mark: Mark::Comma,
-                scale: 3
+                scale: 3,
+                unit: None
             }
         );
         assert_eq!(mixed("1.234").questions, [ColumnQuestion::DecimalMark]);
@@ -830,13 +851,17 @@ mod tests {
             weight.reading,
             Reading::Decimal {
                 mark: point,
-                scale: 3
+                scale: 3,
+                unit: None
             }
         );
         // The price of fuel has three decimals.
         let fuel = guess("Precio", &["1,459 €", "1,512 €"]);
         assert_eq!(fuel.questions, [ColumnQuestion::DecimalMark]);
-        let whole = Reading::Integer { mark: point };
+        let whole = Reading::Integer {
+            mark: point,
+            unit: Unit::of("$"),
+        };
         assert_eq!(sure("Importe", &["$950", "$1,200"]), whole);
     }
 
@@ -846,7 +871,10 @@ mod tests {
         let beside = |header: &str, values: &[&str]| {
             guess_columns(&[(header, &profile(values)), ("Piezas", &units)], 2026).remove(1)
         };
-        let whole = Reading::Integer { mark: Mark::Comma };
+        let whole = Reading::Integer {
+            mark: Mark::Comma,
+            unit: None,
+        };
         let strong = beside("Precio", &["1.234,50", "2.100,00", "12,5", "3.000,10"]);
         assert_eq!((&strong.reading, strong.questions.len()), (&whole, 0));
         let weak = beside("Precio", &["1.234,50"]);
@@ -978,7 +1006,13 @@ mod tests {
         let staff = guess("Staff", &["NA", "5", "8"]);
         assert_eq!(
             (staff.reading, staff.questions.len()),
-            (Reading::Integer { mark: Mark::Point }, 0)
+            (
+                Reading::Integer {
+                    mark: Mark::Point,
+                    unit: None
+                },
+                0
+            )
         );
         let age = guess("Edad", &["31", "22", "40", "999", "999"]);
         assert_eq!(
@@ -1003,7 +1037,8 @@ mod tests {
             money,
             Reading::Decimal {
                 mark: Mark::Point,
-                scale: 2
+                scale: 2,
+                unit: None
             }
         );
         assert_eq!(
@@ -1014,7 +1049,8 @@ mod tests {
             sure("Ticket", &["$120.50", "$80.00"]),
             Reading::Decimal {
                 mark: Mark::Point,
-                scale: 2
+                scale: 2,
+                unit: Unit::of("$")
             }
         );
         assert_eq!(sure("Cliente", &["12", "7", "12"]), Reading::Text);
@@ -1065,7 +1101,10 @@ mod tests {
         );
         assert_eq!(
             sure("Cajas", &["45321", "45322", "45322"]),
-            Reading::Integer { mark: Mark::Point }
+            Reading::Integer {
+                mark: Mark::Point,
+                unit: None
+            }
         );
     }
 

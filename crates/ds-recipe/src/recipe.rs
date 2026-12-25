@@ -5,7 +5,7 @@
 use crate::check::limits;
 use crate::ids::{AreaId, ColumnId, ProjectId, RelationId, SourceId, StepId, TableId, ValueId};
 use crate::reading::date::{DateFormat, ShortYears};
-use crate::reading::number::Mark;
+use crate::reading::number::{Mark, Unit};
 use crate::reading::text::TextFormat;
 use serde::{Deserialize, Serialize};
 
@@ -458,6 +458,9 @@ pub enum TypeChoice {
     Integer {
         /// The decimal mark. The other one groups thousands.
         mark: Mark,
+        /// The currency or the percent sign that the values can have. Without it, a value with one does not fit.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit: Option<Unit>,
     },
     /// An exact number with decimals.
     Decimal {
@@ -465,6 +468,9 @@ pub enum TypeChoice {
         mark: Mark,
         /// The number of decimals.
         scale: u8,
+        /// The currency or the percent sign that the values can have. Without it, a value with one does not fit.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit: Option<Unit>,
     },
     /// A day.
     Date {
@@ -511,13 +517,16 @@ impl TypeChoice {
             has_order.then(|| formats.iter().map(other).collect::<Vec<_>>())
         };
         match self {
-            Self::Integer { mark } | Self::Decimal { mark, .. } => Some(Self::Decimal {
-                mark: match mark {
-                    Mark::Point => Mark::Comma,
-                    Mark::Comma => Mark::Point,
-                },
-                scale: limits::DIGITS,
-            }),
+            Self::Integer { mark, unit } | Self::Decimal { mark, unit, .. } => {
+                Some(Self::Decimal {
+                    mark: match mark {
+                        Mark::Point => Mark::Comma,
+                        Mark::Comma => Mark::Point,
+                    },
+                    scale: limits::DIGITS,
+                    unit: *unit,
+                })
+            }
             Self::Date {
                 formats,
                 short_years,

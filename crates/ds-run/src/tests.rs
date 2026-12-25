@@ -2,7 +2,7 @@
 
 use crate::RunError;
 use crate::files::{FileTables, Opened, Placed};
-use crate::join::{Fitting, Known, Target, fittings};
+use crate::join::{Fitting, Target, fittings};
 use crate::prepare::{Context, Ready, Snapshot, prepare};
 use crate::propose::{Added, Chosen, Draft, study};
 use crate::run::{Run, State};
@@ -14,7 +14,8 @@ use ds_import::{Limits, ReadError, Watch};
 use ds_recipe::check::check;
 use ds_recipe::ids::{ColumnId, ProjectId, SourceId, TableId, ValueId};
 use ds_recipe::private::Private;
-use ds_recipe::recipe::{Action, AreaDoubt, Input, Question, Recipe, RowChoice, Table};
+use ds_recipe::reading::number::Unit;
+use ds_recipe::recipe::{Action, AreaDoubt, Input, Question, Recipe, RowChoice, Table, TypeChoice};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -105,7 +106,6 @@ impl Test {
             recipe: &mut self.recipe,
             keep: &mut keep,
             values: &before,
-            known: &Known::new(),
         };
         draft.add(&self.work, &mut target, name, chosen, again)
     }
@@ -433,8 +433,7 @@ impl Test {
         let file = self.read("otro.csv", text);
         let draft = Draft::new(&self.work, file, 2026).unwrap();
         let only = &draft.tables[0];
-        let known = Known::new();
-        let found = fittings(&self.recipe, &known, &only.loaded.columns, &only.columns);
+        let found = fittings(&self.recipe, &only.loaded.columns, &only.columns);
         let mut chosen = draft.proposed("otro");
         chosen[0].into = into;
         self.add_chosen("otro", &draft, &chosen, again).unwrap();
@@ -473,6 +472,35 @@ fn a_file_with_the_same_columns_goes_below_the_rows_of_a_table() {
     assert_eq!(test.recipe.tables.len(), 1);
     assert_eq!(test.recipe.tables[0].steps, steps);
     assert!(test.columns().iter().all(|(.., files)| *files == 2));
+}
+
+#[test]
+fn a_file_with_another_unit_asks_again() {
+    let mut test = Test::new();
+    let id = test.add_file("norte.csv", NORTH)[0];
+    let unit = |test: &Test| {
+        let steps = test.recipe.tables[0].steps.iter();
+        steps.fold(None, |found, step| match &step.action {
+            Action::SetType {
+                to: TypeChoice::Decimal { unit, .. },
+                ..
+            } => *unit,
+            _ => found,
+        })
+    };
+    assert_eq!(unit(&test), None);
+    let dollars = "Cliente;Fecha;Importe\nEva;13/02/2026;USD 1.234,50\n";
+    let fitting = test.join(dollars, Some(id), None);
+    assert_eq!(fitting.other_ways, ["Importe"]);
+    assert_eq!(test.open_steps(), 1);
+    assert_eq!(unit(&test), Unit::of("USD"));
+
+    // The same currency needs no question, and another one does.
+    let again = test.join(dollars, Some(id), None);
+    assert!(again.other_ways.is_empty());
+    let euros = test.join(&dollars.replace("USD", "EUR"), Some(id), None);
+    assert_eq!(euros.other_ways, ["Importe"]);
+    assert_eq!(unit(&test), Unit::of("USD"));
 }
 
 #[test]

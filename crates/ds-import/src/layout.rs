@@ -1249,7 +1249,7 @@ fn amounts(text: &str) -> (Option<f64>, Option<f64>) {
     };
     let read = |mark| {
         let value: f64 = written.digits(mark)?.parse().ok()?;
-        let value = if written.percent {
+        let value = if written.unit.is_some_and(number::Unit::is_percent) {
             value / 100.0
         } else {
             value

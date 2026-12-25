@@ -11,7 +11,7 @@ use ds_recipe::ids::{SourceId, TableId};
 use ds_recipe::reading::text::TextFormat;
 use ds_recipe::recipe::Source;
 use ds_run::files::{KindCount, Outside, RawRow};
-use ds_run::join::{Known, Target, fittings};
+use ds_run::join::{Target, fittings};
 use ds_run::propose::{Chosen, ColumnStudy, Draft, DraftTable};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -280,9 +280,9 @@ fn column((name, place): (&String, usize), study: &ColumnStudy) -> DraftColumnVi
 }
 
 /// The tables of the project that can take the rows of a table of a file.
-fn similar(state: &State, known: &Known, table: &DraftTable) -> Vec<SimilarTable> {
+fn similar(state: &State, table: &DraftTable) -> Vec<SimilarTable> {
     let recipe = &state.snapshot.recipe;
-    let found = fittings(recipe, known, &table.loaded.columns, &table.columns);
+    let found = fittings(recipe, &table.loaded.columns, &table.columns);
     let named = found.into_iter().filter_map(|fitting| {
         let mut tables = recipe.tables.iter();
         let table = tables.find(|table| table.id == fitting.table)?;
@@ -379,13 +379,12 @@ fn view(state: &State, id: u32, slot: &DraftSlot) -> DraftView {
     });
     let sheets = draft.map_or(&[][..], |draft| &draft.sheets);
     let tables = draft.map_or(&[][..], |draft| &draft.tables);
-    let known = overview::known(state);
     let tables: Vec<DraftTableView> = tables
         .iter()
         .map(|one| {
             let similar = match slot.source {
                 Some(_) => Vec::new(),
-                None => similar(state, &known, one),
+                None => similar(state, one),
             };
             table(one, similar)
         })
@@ -532,7 +531,6 @@ impl App {
             if chosen.is_empty() {
                 return Err(Problem::Request);
             }
-            let known = overview::known(&state);
             let private = Arc::clone(&state.snapshot.private);
             let mut added = None;
             state.change(|recipe, keep| {
@@ -540,7 +538,6 @@ impl App {
                     recipe,
                     keep,
                     values: &private.values,
-                    known: &known,
                 };
                 added = Some(draft.add(&desk, &mut target, &name, &chosen, source)?);
                 Ok(())

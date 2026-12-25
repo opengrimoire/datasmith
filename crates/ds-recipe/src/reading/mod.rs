@@ -8,7 +8,7 @@ use crate::private::{Private, Value};
 use crate::recipe::TypeChoice;
 use crate::words::plain;
 use date::{DateFormat, ShortYears};
-use number::Mark;
+use number::{Mark, Unit};
 use serde::{Deserialize, Serialize};
 use std::fmt::{self, Debug, Formatter};
 
@@ -76,6 +76,8 @@ pub enum Reading {
     Integer {
         /// The decimal mark. The other one groups thousands.
         mark: Mark,
+        /// The currency or the percent sign that the values can have. Without it, a value with one does not fit.
+        unit: Option<Unit>,
     },
     /// An exact number with decimals.
     Decimal {
@@ -83,6 +85,8 @@ pub enum Reading {
         mark: Mark,
         /// The number of decimals.
         scale: u8,
+        /// The currency or the percent sign that the values can have. Without it, a value with one does not fit.
+        unit: Option<Unit>,
     },
     /// A day.
     Date {
@@ -151,10 +155,14 @@ impl Reading {
     pub fn of(choice: &TypeChoice, private: &Private) -> Option<Self> {
         Some(match choice {
             TypeChoice::Text {} => Self::Text,
-            TypeChoice::Integer { mark } => Self::Integer { mark: *mark },
-            TypeChoice::Decimal { mark, scale } => Self::Decimal {
+            TypeChoice::Integer { mark, unit } => Self::Integer {
+                mark: *mark,
+                unit: *unit,
+            },
+            TypeChoice::Decimal { mark, scale, unit } => Self::Decimal {
                 mark: *mark,
                 scale: *scale,
+                unit: *unit,
             },
             TypeChoice::Date {
                 formats,
@@ -204,22 +212,20 @@ impl Reading {
         if stored == Stored::Error {
             return Err(DoesNotFit);
         }
-        let mark_of = |mark| match stored {
-            Stored::Number => Mark::Point,
-            _ => mark,
+        let number = |mark, unit| match stored {
+            Stored::Number => number::stored(text),
+            _ => number::convert(text, mark, unit),
         };
         let converted = match self {
             Self::Text => Some(text.to_owned()),
-            Self::Integer { mark } => {
-                number::convert(text, mark_of(*mark)).filter(|number| !number.contains('.'))
+            Self::Integer { mark, unit } => {
+                number(*mark, *unit).filter(|number| !number.contains('.'))
             }
-            Self::Decimal { mark, scale } => {
-                number::convert(text, mark_of(*mark)).filter(|number| {
-                    number
-                        .split_once('.')
-                        .is_none_or(|(_, end)| end.len() <= usize::from(*scale))
-                })
-            }
+            Self::Decimal { mark, scale, unit } => number(*mark, *unit).filter(|number| {
+                number
+                    .split_once('.')
+                    .is_none_or(|(_, end)| end.len() <= usize::from(*scale))
+            }),
             Self::Date {
                 formats,
                 short_years,
@@ -265,17 +271,26 @@ mod tests {
     #[test]
     fn a_value_that_does_not_fit_is_never_changed() {
         assert_eq!(
-            Reading::Integer { mark: Mark::Point }.convert("12.5", Stored::Text),
+            Reading::Integer {
+                mark: Mark::Point,
+                unit: None
+            }
+            .convert("12.5", Stored::Text),
             Err(DoesNotFit)
         );
         assert_eq!(
-            Reading::Integer { mark: Mark::Point }.convert("12.0", Stored::Text),
+            Reading::Integer {
+                mark: Mark::Point,
+                unit: None
+            }
+            .convert("12.0", Stored::Text),
             Ok("12".to_owned())
         );
         assert_eq!(
             Reading::Decimal {
                 mark: Mark::Point,
-                scale: 2
+                scale: 2,
+                unit: None
             }
             .convert("1.005", Stored::Text),
             Err(DoesNotFit)
@@ -295,6 +310,7 @@ mod tests {
         let weight = Reading::Decimal {
             mark: Mark::Comma,
             scale: 3,
+            unit: None,
         };
         assert_eq!(weight.convert("1.234", Stored::Text), Ok("1234".to_owned()));
         assert_eq!(

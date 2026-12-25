@@ -734,16 +734,24 @@ fn all_there(work: &Work, tables: &[Loaded]) -> Result<bool, RunError> {
     Ok(true)
 }
 
-/// A note that cannot be read is from another version, and is written again.
+/// A number that changes when the same file gives other notes, for example after a fix of a guess. Notes of another
+/// version are not found, so they are written again.
+const NOTES: u8 = 2;
+
+fn note_name(name: &str) -> String {
+    format!("{NOTES} {name}")
+}
+
+/// Reads a note of this version.
 pub(crate) fn read_note<T: for<'a> Deserialize<'a>>(
     work: &Work,
     name: &str,
 ) -> Result<Option<T>, RunError> {
-    let note = work.note(name)?;
+    let note = work.note(&note_name(name))?;
     Ok(note.and_then(|note| serde_json::from_str(&note).ok()))
 }
 
 pub(crate) fn write_note(work: &Work, name: &str, note: &impl Serialize) -> Result<(), RunError> {
     let note = serde_json::to_string(note).map_err(|_| RunError::Unknown)?;
-    Ok(work.write_note(name, &note)?)
+    Ok(work.write_note(&note_name(name), &note)?)
 }

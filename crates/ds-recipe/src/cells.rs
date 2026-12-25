@@ -396,6 +396,7 @@ mod tests {
     const COMMA: TypeChoice = TypeChoice::Decimal {
         mark: Mark::Comma,
         scale: 3,
+        unit: None,
     };
 
     #[test]
@@ -437,7 +438,10 @@ mod tests {
 
     #[test]
     fn a_repair_can_be_repaired_with_what_the_result_says() {
-        let whole = TypeChoice::Integer { mark: Mark::Point };
+        let whole = TypeChoice::Integer {
+            mark: Mark::Point,
+            unit: None,
+        };
         let replace = |values| Action::Replace {
             column: COLUMN,
             pairs: ValueId(values),
@@ -510,7 +514,10 @@ mod tests {
 
     #[test]
     fn a_value_that_the_database_cannot_hold_does_not_fit() {
-        let whole = TypeChoice::Integer { mark: Mark::Point };
+        let whole = TypeChoice::Integer {
+            mark: Mark::Point,
+            unit: None,
+        };
         let set_aside = program(vec![typed(whole.clone(), Misfits::SetAside)], vec![]);
         let long = "9223372036854775808";
         assert_eq!(see(&set_aside, long, Stored::Text).1, State::Misfit);

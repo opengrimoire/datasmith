@@ -74,10 +74,14 @@ impl Evidence for Tables<'_> {
 const fn reading(kind: ColumnType) -> Reading {
     match kind {
         ColumnType::Raw | ColumnType::Text => Reading::Text,
-        ColumnType::Integer => Reading::Integer { mark: Mark::Point },
+        ColumnType::Integer => Reading::Integer {
+            mark: Mark::Point,
+            unit: None,
+        },
         ColumnType::Decimal { scale } => Reading::Decimal {
             mark: Mark::Point,
             scale,
+            unit: None,
         },
         ColumnType::Date | ColumnType::DateTime => Reading::Date {
             formats: Vec::new(),

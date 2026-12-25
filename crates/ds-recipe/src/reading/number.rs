@@ -3,7 +3,8 @@
 //! A number stays text with digits and a point until it is an exact decimal of the database. It never becomes a
 //! binary float.
 
-use serde::{Deserialize, Serialize};
+use serde::de::Error;
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// The sign between the whole part and the decimals.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,32 +37,107 @@ impl Mark {
     }
 }
 
-/// A text that looks like a number, without its sign and its currency.
+/// What a number can have beside its digits: a currency or the percent sign. It is always one of a known list, so a
+/// recipe never has a text of the file here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(into = "&'static str")]
+pub struct Unit(&'static str);
+
+impl Unit {
+    /// `15%`. The value is a hundredth: `0.15`, as in a spreadsheet.
+    pub const PERCENT: Self = Self("%");
+
+    /// The unit with exactly this text, when it is a known one.
+    #[must_use]
+    pub fn of(text: &str) -> Option<Self> {
+        let mut known = SYMBOLS.iter().chain(&CURRENCIES).map(|&(_, unit)| unit);
+        known.find(|unit| unit.0 == text)
+    }
+
+    /// The unit as people write it, such as `$`, `USD` or `%`.
+    #[must_use]
+    pub const fn text(self) -> &'static str {
+        self.0
+    }
+
+    /// True for a code with letters, such as `USD`.
+    fn is_code(self) -> bool {
+        self.0.bytes().all(|byte| byte.is_ascii_alphabetic())
+    }
+
+    /// True for the percent sign.
+    #[must_use]
+    pub fn is_percent(self) -> bool {
+        self == Self::PERCENT
+    }
+}
+
+impl<'de> Deserialize<'de> for Unit {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::of(&text).ok_or_else(|| D::Error::custom("not a known currency or the percent sign"))
+    }
+}
+
+impl From<Unit> for &'static str {
+    fn from(unit: Unit) -> Self {
+        unit.0
+    }
+}
+
+/// A text that looks like a number, without its sign and its unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Written<'a> {
     /// True below zero: `-5`, `5-` and `(5)`.
     pub negative: bool,
-    /// The currency, such as `$`, `€` or `MXN`.
-    pub currency: Option<&'a str>,
-    /// True for a percentage, such as `15%`. Its value is a hundredth: `0.15`, as in a spreadsheet.
-    pub percent: bool,
+    /// The currency or the percent sign, when the text has one.
+    pub unit: Option<Unit>,
     /// Digits and marks, such as `1.234,56`.
     pub body: &'a str,
 }
 
-/// Codes of currencies that can stand beside a number. Others are ordinary text.
-const CURRENCIES: [&str; 22] = [
-    "MXN", "USD", "EUR", "GBP", "CAD", "ARS", "CLP", "COP", "PEN", "BRL", "UYU", "BOB", "PYG",
-    "CRC", "GTQ", "CHF", "JPY", "CNY", "INR", "AUD", "M.N.", "US",
+/// Codes of currencies that can stand beside a number, with their usual code. Others are ordinary text.
+const CURRENCIES: [(&str, Unit); 22] = [
+    ("MXN", Unit("MXN")),
+    ("USD", Unit("USD")),
+    ("EUR", Unit("EUR")),
+    ("GBP", Unit("GBP")),
+    ("CAD", Unit("CAD")),
+    ("ARS", Unit("ARS")),
+    ("CLP", Unit("CLP")),
+    ("COP", Unit("COP")),
+    ("PEN", Unit("PEN")),
+    ("BRL", Unit("BRL")),
+    ("UYU", Unit("UYU")),
+    ("BOB", Unit("BOB")),
+    ("PYG", Unit("PYG")),
+    ("CRC", Unit("CRC")),
+    ("GTQ", Unit("GTQ")),
+    ("CHF", Unit("CHF")),
+    ("JPY", Unit("JPY")),
+    ("CNY", Unit("CNY")),
+    ("INR", Unit("INR")),
+    ("AUD", Unit("AUD")),
+    ("M.N.", Unit("MXN")),
+    ("US", Unit("USD")),
 ];
 
-const SYMBOLS: [char; 7] = ['$', '€', '£', '¥', '₡', '₲', '₹'];
+const SYMBOLS: [(&str, Unit); 8] = [
+    ("%", Unit::PERCENT),
+    ("$", Unit("$")),
+    ("€", Unit("€")),
+    ("£", Unit("£")),
+    ("¥", Unit("¥")),
+    ("₡", Unit("₡")),
+    ("₲", Unit("₲")),
+    ("₹", Unit("₹")),
+];
 
 const fn is_gap(letter: char) -> bool {
     matches!(letter, ' ' | '\u{a0}' | '\u{202f}' | '\u{2009}')
 }
 
-/// Takes the sign and the currency away. `None` when the rest is not made of digits and marks.
+/// Takes the sign and the unit away. `None` when the rest is not made of digits and marks.
 #[must_use]
 pub fn written(text: &str) -> Option<Written<'_>> {
     if !text.bytes().any(|byte| byte.is_ascii_digit()) {
@@ -74,8 +150,7 @@ pub fn written(text: &str) -> Option<Written<'_>> {
     {
         return Some(Written {
             negative: false,
-            currency: None,
-            percent: false,
+            unit: None,
             body: text,
         });
     }
@@ -88,8 +163,7 @@ pub fn written(text: &str) -> Option<Written<'_>> {
         negative = true;
         rest = inner.trim_matches(is_gap);
     }
-    let mut percent = false;
-    let mut currency = None;
+    let mut unit: Option<Unit> = None;
     // The sign can stand before or after the currency: `-$5`, `$-5`, `$ 5-`.
     for _ in 0..4 {
         let sign = ['-', '\u{2212}'];
@@ -99,18 +173,19 @@ pub fn written(text: &str) -> Option<Written<'_>> {
             }
             negative = true;
             rest = inner.trim_matches(is_gap);
-        } else if let Some(inner) = rest.strip_suffix('%') {
-            if percent {
-                return None;
-            }
-            percent = true;
-            rest = inner.trim_matches(is_gap);
         } else if let Some(inner) = rest.strip_prefix('+') {
             rest = inner;
-        } else if let Some((found, inner)) = currency_of(rest) {
-            // `US$` and `$ 5 MXN` have two parts. The code says more than the symbol.
-            if currency.is_none() || found.len() > 1 {
-                currency = Some(found);
+        } else if let Some((found, inner)) = unit_of(rest) {
+            match unit {
+                // The percent sign stands alone.
+                Some(known) if known.is_percent() || found.is_percent() => return None,
+                // `MXN 5 USD` says two things.
+                Some(known) if known != found && known.is_code() == found.is_code() => {
+                    return None;
+                }
+                // `US$` and `$ 5 MXN` have two parts. The code says more than the symbol.
+                Some(_) if !found.is_code() => {}
+                _ => unit = Some(found),
             }
             rest = inner.trim_matches(is_gap);
         } else {
@@ -121,44 +196,37 @@ pub fn written(text: &str) -> Option<Written<'_>> {
     let known = rest.chars().all(|letter| {
         letter.is_ascii_digit() || matches!(letter, '.' | ',' | '\'') || is_gap(letter)
     });
-    (digits > 0 && known && !(percent && currency.is_some())).then_some(Written {
+    (digits > 0 && known).then_some(Written {
         negative,
-        currency,
-        percent,
+        unit,
         body: rest,
     })
 }
 
-fn currency_of(text: &str) -> Option<(&str, &str)> {
+fn unit_of(text: &str) -> Option<(Unit, &str)> {
     let (first, last) = (*text.as_bytes().first()?, *text.as_bytes().last()?);
     // This runs for every value of a file, so the letters at the ends decide first what is worth a search.
-    let can_be_symbol = |byte: u8| byte == b'$' || !byte.is_ascii();
+    let can_be_symbol = |byte: u8| matches!(byte, b'$' | b'%') || !byte.is_ascii();
     if can_be_symbol(first) || can_be_symbol(last) {
-        for symbol in SYMBOLS {
-            if let Some(rest) = text.strip_prefix(symbol) {
-                return Some((text.get(..symbol.len_utf8())?, rest));
-            }
-            if let Some(rest) = text.strip_suffix(symbol) {
-                return Some((text.get(rest.len()..)?, rest));
+        for (symbol, unit) in SYMBOLS {
+            // The percent sign only stands at the end.
+            let start = (!unit.is_percent()).then(|| text.strip_prefix(symbol));
+            if let Some(rest) = start.flatten().or_else(|| text.strip_suffix(symbol)) {
+                return Some((unit, rest));
             }
         }
     }
-    CURRENCIES.iter().find_map(|code| {
+    CURRENCIES.iter().find_map(|&(code, unit)| {
         let code_ends = (code.as_bytes().first()?, code.as_bytes().last()?);
         if !first.eq_ignore_ascii_case(code_ends.0) && !last.eq_ignore_ascii_case(code_ends.1) {
             return None;
         }
-        let start = text
-            .get(..code.len())
-            .filter(|start| start.eq_ignore_ascii_case(code));
-        if let Some(start) = start {
-            return Some((start, text.get(code.len()..)?));
+        let is_code = |part: Option<&str>| part.is_some_and(|part| part.eq_ignore_ascii_case(code));
+        if is_code(text.get(..code.len())) {
+            return Some((unit, text.get(code.len()..)?));
         }
         let place = text.len().checked_sub(code.len())?;
-        let end = text
-            .get(place..)
-            .filter(|end| end.eq_ignore_ascii_case(code))?;
-        Some((end, text.get(..place)?))
+        is_code(text.get(place..)).then_some((unit, text.get(..place)?))
     })
 }
 
@@ -204,6 +272,31 @@ impl Written<'_> {
             result.push_str(end);
         }
         (!result.is_empty()).then_some(result)
+    }
+
+    /// The canonical text of the number, without its unit.
+    #[must_use]
+    pub fn value(&self, mark: Mark) -> Option<String> {
+        let mut digits = self.digits(mark)?;
+        if self.unit.is_some_and(Unit::is_percent) {
+            digits = hundredth(&digits);
+        }
+        let (whole, end) = digits.split_once('.').unwrap_or((digits.as_str(), ""));
+        let whole = match whole.trim_start_matches('0') {
+            "" => "0",
+            whole => whole,
+        };
+        let end = end.trim_end_matches('0');
+        let mut result = String::with_capacity(digits.len() + 1);
+        if self.negative && (whole != "0" || !end.is_empty()) {
+            result.push('-');
+        }
+        result.push_str(whole);
+        if !end.is_empty() {
+            result.push('.');
+            result.push_str(end);
+        }
+        Some(result)
     }
 }
 
@@ -257,30 +350,26 @@ fn hundredth(digits: &str) -> String {
     format!("{start}.{moved}{end}")
 }
 
-/// Turns a number into its canonical text: `(1.234,50)` with a comma gives `-1234.5`.
+/// Turns a number of a column with this mark and this unit into its canonical text: `(1.234,50)` with a comma gives
+/// `-1234.5`.
+///
+/// `USD 100` only fits a column of that currency, because in another one the unit would be lost without a warning. A
+/// number without a currency fits all of them. `15` and `15%` are different values, so a column of percentages has the
+/// sign in all its values and other columns in none.
 #[must_use]
-pub fn convert(text: &str, mark: Mark) -> Option<String> {
+pub fn convert(text: &str, mark: Mark, unit: Option<Unit>) -> Option<String> {
     let written = written(text)?;
-    let mut digits = written.digits(mark)?;
-    if written.percent {
-        digits = hundredth(&digits);
-    }
-    let (whole, end) = digits.split_once('.').unwrap_or((digits.as_str(), ""));
-    let whole = match whole.trim_start_matches('0') {
-        "" => "0",
-        whole => whole,
+    let fits = match written.unit {
+        None => unit != Some(Unit::PERCENT),
+        found => found == unit,
     };
-    let end = end.trim_end_matches('0');
-    let mut result = String::with_capacity(digits.len() + 1);
-    if written.negative && (whole != "0" || !end.is_empty()) {
-        result.push('-');
-    }
-    result.push_str(whole);
-    if !end.is_empty() {
-        result.push('.');
-        result.push_str(end);
-    }
-    Some(result)
+    if fits { written.value(mark) } else { None }
+}
+
+/// The canonical text of a number that a spreadsheet stored. Its form never depends on the column.
+#[must_use]
+pub fn stored(text: &str) -> Option<String> {
+    written(text)?.value(Mark::Point)
 }
 
 /// True for a number whose digits a spreadsheet already lost, such as `1.23457E+15`.
@@ -306,10 +395,11 @@ pub fn is_damaged(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Allowed, Mark, convert, is_damaged, written};
+    use super::{Allowed, Mark, Unit, convert, is_damaged, stored, written};
 
     fn point(text: &str) -> Option<String> {
-        convert(text, Mark::Point)
+        // The unit has its own tests.
+        convert(text, Mark::Point, written(text)?.unit)
     }
 
     #[test]
@@ -337,7 +427,7 @@ mod tests {
             assert_eq!(point(text).as_deref(), Some(right), "{text}");
         }
         assert_eq!(
-            convert("1.234.567,8", Mark::Comma).as_deref(),
+            convert("1.234.567,8", Mark::Comma, None).as_deref(),
             Some("1234567.8")
         );
     }
@@ -357,11 +447,47 @@ mod tests {
             "(5",
             "5%%",
             "$5%",
+            "%5",
+            "MXN 5 USD",
             "--5",
         ] {
             assert_eq!(point(text), None, "{text}");
         }
         assert_eq!(point("1.234,56"), None);
+    }
+
+    #[test]
+    fn a_unit_is_never_lost() {
+        let dollars = Some(Unit("USD"));
+        let percent = Some(Unit::PERCENT);
+        for (text, unit, right) in [
+            ("100", None, Some("100")),
+            ("USD 100", None, None),
+            ("USD 100", dollars, Some("100")),
+            ("US$ 100", dollars, Some("100")),
+            ("100", dollars, Some("100")),
+            ("MXN 100", dollars, None),
+            ("$100", dollars, None),
+            ("15%", None, None),
+            ("15%", dollars, None),
+            ("15%", percent, Some("0.15")),
+            ("15", percent, None),
+        ] {
+            let found = convert(text, Mark::Point, unit);
+            assert_eq!(found.as_deref(), right, "{text} {unit:?}");
+        }
+        // A spreadsheet stores 15% as 0.15.
+        assert_eq!(stored("0.15").as_deref(), Some("0.15"));
+    }
+
+    #[test]
+    fn a_recipe_only_has_known_units() {
+        let read = |text: &str| serde_json::from_str::<Unit>(text);
+        assert_eq!(read("\"%\"").unwrap(), Unit::PERCENT);
+        assert_eq!(serde_json::to_string(&Unit("€")).unwrap(), "\"€\"");
+        for text in ["\"usd\"", "\"Ana\"", "\"\"", "\"M.N.\"", "5"] {
+            assert!(read(text).is_err(), "{text}");
+        }
     }
 
     #[test]

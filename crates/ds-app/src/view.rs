@@ -9,7 +9,8 @@ use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
 use ds_recipe::private::{Private, Value};
 use ds_recipe::reading::date::{self, ShortYears};
-use ds_recipe::reading::{number, text};
+use ds_recipe::reading::number::{self, Unit};
+use ds_recipe::reading::text;
 use ds_recipe::recipe::{self, Action, TypeChoice};
 use ds_run::propose::Keep;
 use ds_run::{RunError, run, tables};
@@ -252,6 +253,9 @@ pub enum Reading {
     Integer {
         /// The mark of decimals in the file.
         mark: Mark,
+        /// The currency or the percent sign that the values can have.
+        #[cfg_attr(test, ts(as = "Option<String>"))]
+        unit: Option<Unit>,
     },
     /// An exact number.
     Decimal {
@@ -259,6 +263,9 @@ pub enum Reading {
         mark: Mark,
         /// The number of decimals.
         scale: u8,
+        /// The currency or the percent sign that the values can have.
+        #[cfg_attr(test, ts(as = "Option<String>"))]
+        unit: Option<Unit>,
     },
     /// A day.
     Date {
@@ -292,12 +299,14 @@ impl Reading {
         let years = |years: &Option<ShortYears>| years.map(|years| (years.first, years.last));
         match choice {
             TypeChoice::Text {} => Self::Text {},
-            TypeChoice::Integer { mark } => Self::Integer {
+            TypeChoice::Integer { mark, unit } => Self::Integer {
                 mark: (*mark).into(),
+                unit: *unit,
             },
-            TypeChoice::Decimal { mark, scale } => Self::Decimal {
+            TypeChoice::Decimal { mark, scale, unit } => Self::Decimal {
                 mark: (*mark).into(),
                 scale: *scale,
+                unit: *unit,
             },
             TypeChoice::Date {
                 formats,
@@ -335,12 +344,14 @@ impl Reading {
         let years = |years: &Option<ShortYears>| years.map(|years| (years.first, years.last));
         match reading {
             Guess::Text => Self::Text {},
-            Guess::Integer { mark } => Self::Integer {
+            Guess::Integer { mark, unit } => Self::Integer {
                 mark: (*mark).into(),
+                unit: *unit,
             },
-            Guess::Decimal { mark, scale } => Self::Decimal {
+            Guess::Decimal { mark, scale, unit } => Self::Decimal {
                 mark: (*mark).into(),
                 scale: *scale,
+                unit: *unit,
             },
             Guess::Date {
                 formats,
@@ -371,10 +382,14 @@ impl Reading {
             |years: Option<(u16, u16)>| years.map(|(first, last)| ShortYears { first, last });
         Ok(match self {
             Self::Text {} => TypeChoice::Text {},
-            Self::Integer { mark } => TypeChoice::Integer { mark: mark.into() },
-            Self::Decimal { mark, scale } => TypeChoice::Decimal {
+            Self::Integer { mark, unit } => TypeChoice::Integer {
+                mark: mark.into(),
+                unit,
+            },
+            Self::Decimal { mark, scale, unit } => TypeChoice::Decimal {
                 mark: mark.into(),
                 scale,
+                unit,
             },
             Self::Date {
                 formats,
