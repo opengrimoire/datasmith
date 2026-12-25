@@ -64,7 +64,7 @@ jobs:
       # The engine is built first and stored, so that a failed test does not cost the build again. The complete workspace
       # is built, because one package alone gives the engine other features, and it would compile two times.
       - name: Build dependencies
-        run: cargo test --workspace --locked --no-run --keep-going
+        run: cargo build --workspace --tests --locked --keep-going
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
@@ -113,7 +113,7 @@ jobs:
         run: pnpm install --frozen-lockfile && pnpm run build:web
 
       - name: Build dependencies
-        run: cargo test --workspace --locked --no-run --keep-going
+        run: cargo build --workspace --tests --locked --keep-going
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
