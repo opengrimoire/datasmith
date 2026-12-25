@@ -126,6 +126,12 @@ fn from_an_empty_home_to_a_corrected_table() {
     let text = taken["rows"][0]["cells"][4]["text"].as_str().unwrap();
     assert!(text.ends_with(" pcs"), "{text}");
 
+    // The person sees what a text becomes before it replaces a cell.
+    for (text, state) in [("6", "value"), ("6 pcs", "misfit"), (" ", "blank")] {
+        let input = json!({ "table": table["id"], "column": quantity["id"], "text": text });
+        assert_eq!(call(&app, "try_text", input)["state"], state);
+    }
+
     // A repair changes every equal cell, and the row comes back.
     let before = table["count"]["saved"].as_u64().unwrap();
     call(

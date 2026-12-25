@@ -1,6 +1,6 @@
 //! The list of commands. Types for the interface come from the same list.
 
-use crate::changes::{ChangeInput, PlaceInput, RepairInput};
+use crate::changes::{ChangeInput, PlaceInput, RepairInput, TryTextInput};
 use crate::column::{ColumnDetail, ColumnInput};
 use crate::drafts::{
     AddDraftInput, DraftChangeInput, DraftId, DraftView, FilePaths, RawRowView, RawRowsInput,
@@ -9,7 +9,7 @@ use crate::drafts::{
 use crate::projects::{
     CopyInput, Done, ExampleInput, FilePath, Nothing, ProjectCard, ProjectKey, ProjectName,
 };
-use crate::table::{ColumnHead, CopyCellsInput, TablePage, TablePageInput, ViewInput};
+use crate::table::{ColumnHead, CopyCellsInput, PageCell, TablePage, TablePageInput, ViewInput};
 use crate::view::{ProjectView, Status};
 use crate::{App, Problem};
 use serde_json::Value;
@@ -85,6 +85,8 @@ commands! {
     change(ChangeInput) -> ProjectView;
     /// Changes the text of a cell, and of all equal cells of its column.
     repair(RepairInput) -> ProjectView;
+    /// Says what a text becomes in a column, before it replaces a cell.
+    try_text(TryTextInput) -> PageCell;
     /// Takes the last decision back.
     undo(Nothing) -> ProjectView;
     /// Makes the decision again that was taken back.

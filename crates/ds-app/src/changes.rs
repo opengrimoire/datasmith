@@ -2,14 +2,16 @@
 
 use crate::projects::Nothing;
 use crate::session::{Session, State, lock};
-use crate::table::{Found, find, steps_of, table_of};
+use crate::table::{Found, PageCell, find, steps_of, table_of};
 use crate::view::{AreaDoubt, Misfits, ProjectView, Reading, RowChoice, View};
 use crate::{App, Problem, overview};
 use ds_engine::preview;
+use ds_recipe::cells::Program;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
 use ds_recipe::names::Names;
 use ds_recipe::private::{Pair, Value};
-use ds_recipe::recipe::{Action, Recipe};
+use ds_recipe::reading::Stored;
+use ds_recipe::recipe::{Action, Recipe, Step};
 use ds_run::propose::Keep;
 use ds_run::tables::plan;
 use serde::Deserialize;
@@ -147,6 +149,21 @@ pub struct RepairInput {
     pub to: Option<String>,
 }
 
+/// A text that a person writes for a cell.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct TryTextInput {
+    /// The table.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub table: TableId,
+    /// The column.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub column: ColumnId,
+    /// The text.
+    pub text: String,
+}
+
 /// A new place for a file.
 #[derive(Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -211,16 +228,39 @@ fn apply(change: Change, recipe: &mut Recipe, keep: &mut Keep<'_>) -> Result<(),
     Ok(())
 }
 
-/// The place of the repairs of a column in the steps, with the repairs that are there. A new step goes to the same
-/// place where the recipe puts it.
-fn repairs(state: &State, input: &RepairInput) -> Result<(usize, Vec<Pair>), Problem> {
+/// The place of the repairs of a column in the steps, and the steps after it. A new step goes to the same place where
+/// the recipe puts it.
+fn around_repairs(
+    state: &State,
+    table: TableId,
+    column: ColumnId,
+) -> Result<(usize, Vec<Step>), Problem> {
     let mut trial = Recipe::clone(&state.snapshot.recipe);
-    let step = trial.replace(input.table, input.column, ValueId(0))?;
-    let mut tables = trial.tables.iter();
-    let table = tables.find(|table| table.id == input.table);
-    let steps = &table.ok_or(Problem::NotThere)?.steps;
+    let step = trial.replace(table, column, ValueId(0))?;
+    let mut tables = trial.tables.into_iter();
+    let table = tables.find(|known| known.id == table);
+    let mut steps = table.ok_or(Problem::NotThere)?.steps;
     let place = steps.iter().position(|known| known.id == step);
     let place = place.ok_or(Problem::NotThere)?;
+    let after = steps.split_off(place + 1);
+    Ok((place, after))
+}
+
+/// What a text becomes when it replaces a cell. The steps after the repairs read it like a text of the file.
+fn try_text(state: &State, input: &TryTextInput) -> Result<PageCell, Problem> {
+    let (_, after) = around_repairs(state, input.table, input.column)?;
+    let program = Program::of(&after, input.column, &state.snapshot.private)
+        .map_err(|_| Problem::NeedsValues)?;
+    let outcome = program.run(&input.text, Stored::Text);
+    Ok(PageCell {
+        text: outcome.text.map(Into::into),
+        state: outcome.state.into(),
+    })
+}
+
+/// The place of the repairs of a column in the steps, with the repairs that are there.
+fn repairs(state: &State, input: &RepairInput) -> Result<(usize, Vec<Pair>), Problem> {
+    let (place, _) = around_repairs(state, input.table, input.column)?;
     let now = table_of(state, input.table)?;
     let known = match now.steps.get(place).map(|step| &step.action) {
         Some(Action::Replace { column, pairs }) if *column == input.column => {
@@ -259,7 +299,7 @@ fn repair(session: &Session, input: &RepairInput) -> Result<(), Problem> {
     let from = from.unwrap_or_default();
     // An empty cell has no kind.
     let stored = if from.is_empty() {
-        ds_recipe::reading::Stored::Text
+        Stored::Text
     } else {
         stored
     };
@@ -292,6 +332,10 @@ impl App {
             session.shared.wake.notify_all();
             Ok(overview::project(&session.state()))
         })
+    }
+
+    pub(crate) fn try_text(&self, input: TryTextInput) -> Result<PageCell, Problem> {
+        self.with(|session| try_text(&session.state(), &input))
     }
 
     pub(crate) fn undo(&self, _: Nothing) -> Result<ProjectView, Problem> {
