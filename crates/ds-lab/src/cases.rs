@@ -1,0 +1,68 @@
+//! The cases of development.
+
+mod cleaning;
+mod one_table;
+mod open_data;
+mod people;
+mod several_tables;
+
+use crate::case::Case;
+use crate::random::Random;
+
+/// A function that makes one case.
+pub type Make = fn(&mut Random) -> Case;
+
+/// Makes every case of development.
+#[must_use]
+pub fn all(seed: u64) -> Vec<Case> {
+    [
+        one_table::CASES,
+        open_data::CASES,
+        cleaning::CASES,
+        several_tables::CASES,
+        people::CASES,
+    ]
+    .into_iter()
+    .flatten()
+    .map(|&(name, make)| make(&mut Random::new(seed, name)))
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::all;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn every_case_is_correct_in_itself() {
+        let cases = all(crate::SEED);
+        let names: BTreeSet<&str> = cases.iter().map(|case| case.truth.id.as_str()).collect();
+        assert_eq!(names.len(), cases.len(), "two cases have the same name");
+        assert!(cases.len() >= 36);
+        for case in &cases {
+            assert_eq!(case.mistakes(), Vec::<String>::new(), "{}", case.truth.id);
+        }
+    }
+
+    #[test]
+    fn the_same_seed_gives_the_same_bytes() {
+        for (first, again) in all(5).iter().zip(&all(5)) {
+            assert_eq!(first.files, again.files);
+            assert_eq!(first.truth, again.truth);
+        }
+    }
+
+    #[test]
+    fn other_seeds_give_correct_cases_too() {
+        for seed in 1..5 {
+            for case in all(seed) {
+                assert_eq!(
+                    case.mistakes(),
+                    Vec::<String>::new(),
+                    "{} with seed {seed}",
+                    case.truth.id
+                );
+            }
+        }
+    }
+}
