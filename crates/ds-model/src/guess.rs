@@ -181,8 +181,8 @@ fn warnings(header: &str, profile: &ColumnProfile) -> Vec<ColumnWarning> {
     if profile.damaged_text > 0 {
         warnings.push(ColumnWarning::DamagedText(profile.damaged_text));
     }
-    if profile.errors > 0 {
-        warnings.push(ColumnWarning::FormulaErrors(profile.errors));
+    if profile.all_errors > 0 {
+        warnings.push(ColumnWarning::FormulaErrors(profile.all_errors));
     }
     for (&identifier, &(all, wrong)) in &profile.identifiers {
         let name = match identifier {
@@ -463,6 +463,8 @@ fn percent_scale(profile: &ColumnProfile) -> usize {
 }
 
 fn missing_words(guess: &mut ColumnGuess, profile: &ColumnProfile) {
+    // The result of a formula that failed says nothing about the row.
+    guess.missing.extend(profile.errors.keys().cloned());
     for (word, &count) in &profile.missing_words {
         // "Pending" says something, also in a column of dates or of yes and no.
         let says_something =
@@ -559,6 +561,15 @@ mod tests {
         let guess = guess(header, values);
         assert_eq!(guess.questions, [], "{header}");
         guess.reading
+    }
+
+    #[test]
+    fn the_error_of_a_formula_is_a_missing_value_with_a_warning() {
+        let mut profile = profile(&["10.5", "20.25"]);
+        profile.add("#REF!", Stored::Error);
+        let guess = guess_columns(&[("Importe", &profile)]).remove(0);
+        assert_eq!(guess.missing, ["#REF!"]);
+        assert_eq!(guess.warnings, [ColumnWarning::FormulaErrors(1)]);
     }
 
     #[test]

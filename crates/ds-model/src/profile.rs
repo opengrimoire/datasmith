@@ -4,11 +4,14 @@ use crate::checks::{self, Identifier};
 use ds_recipe::reading::date::{self, Shape};
 use ds_recipe::reading::number;
 use ds_recipe::reading::{Stored, common_yes_no};
-use ds_recipe::words::plain;
+use ds_recipe::words::{is_hidden, plain, trimmed};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Different values that a profile remembers. After this, only the counts go on.
 pub const MOST_DISTINCT: usize = 5_000;
+/// Errors of formulas that a column remembers. Spreadsheets only have a few.
+const MOST_ERRORS: usize = 20;
+const LONGEST_ERROR: usize = 40;
 
 /// Counts of the numbers of a column.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -84,8 +87,10 @@ pub struct ColumnProfile {
     pub blank: u64,
     /// Words that can mean a missing value, as they are written, with their counts.
     pub missing_words: BTreeMap<String, u64>,
-    /// Errors of formulas.
-    pub errors: u64,
+    /// Errors of formulas, such as `#REF!`, with their counts. Only the first texts are remembered.
+    pub errors: BTreeMap<String, u64>,
+    /// All the errors of formulas, also the ones that are not remembered.
+    pub all_errors: u64,
     /// Other values. The counts below are about them.
     pub values: u64,
     /// Values that were a number of a spreadsheet.
@@ -170,22 +175,21 @@ impl ColumnProfile {
     /// Adds a value.
     pub fn add(&mut self, text: &str, stored: Stored) {
         self.rows += 1;
-        let hidden = |letter: char| {
-            matches!(
-                letter,
-                '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}'
-            )
-        };
-        let trimmed = text.trim_matches(|letter: char| letter.is_whitespace() || hidden(letter));
+        let trimmed = trimmed(text);
         if trimmed.is_empty() {
             self.blank += 1;
             return;
         }
-        if trimmed.len() != text.len() || trimmed.contains(hidden) || trimmed.contains("  ") {
+        if trimmed.len() != text.len() || trimmed.contains(is_hidden) || trimmed.contains("  ") {
             self.spaces += 1;
         }
         if stored == Stored::Error {
-            self.errors += 1;
+            self.all_errors += 1;
+            if self.errors.contains_key(trimmed)
+                || (self.errors.len() < MOST_ERRORS && trimmed.len() <= LONGEST_ERROR)
+            {
+                *self.errors.entry(trimmed.to_owned()).or_default() += 1;
+            }
             return;
         }
         if stored == Stored::Text && is_missing_word(trimmed) {

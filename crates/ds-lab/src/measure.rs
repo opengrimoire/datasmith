@@ -11,6 +11,7 @@ use ds_model::guess::{reading_with_mark, reading_with_order};
 use ds_model::{ColumnGuess, ColumnProfile, ColumnQuestion, ColumnWarning, guess_columns};
 use ds_recipe::reading::number::Mark;
 use ds_recipe::reading::{Reading, YesNo};
+use ds_recipe::words::trimmed;
 use std::ops::ControlFlow;
 use std::path::Path;
 
@@ -278,8 +279,7 @@ impl Run<'_> {
                 .map(|(column, guess)| {
                     let cell = cell(row, column.place);
                     let missing = cell.is_blank()
-                        || cell.stored == ds_import::Stored::Error
-                        || guess.missing.iter().any(|word| word == cell.text.trim());
+                        || guess.missing.iter().any(|word| word == trimmed(&cell.text));
                     if missing {
                         Some(None)
                     } else {

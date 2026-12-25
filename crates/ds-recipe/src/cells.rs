@@ -62,6 +62,9 @@ impl State {
 pub struct Outcome<'a> {
     /// The text of a value, or the text that does not fit. `None` when the cell is empty.
     pub text: Option<Cow<'a, str>>,
+    /// How the text was stored when the steps ended, or when it did not fit. A repair is about this text and kind,
+    /// which can be different from the cell of the file.
+    pub stored: Stored,
     /// What it is.
     pub state: State,
 }
@@ -165,7 +168,8 @@ impl Program {
 
     /// True when every text stays as it is, so the column does not need a pass.
     ///
-    /// An error of a formula does not fit any type. Only a text file has none, so the caller says it.
+    /// It is only right for a source table that already has nothing in the blank cells, by the rule of
+    /// [`is_blank`]. An error of a formula does not fit any type. Only a text file has none, so the caller says it.
     #[must_use]
     pub fn keeps_all(&self, only_text: bool) -> bool {
         self.changes.iter().all(|change| {
@@ -177,18 +181,36 @@ impl Program {
     /// Runs the steps over a cell.
     #[must_use]
     pub fn run<'a>(&self, text: &'a str, stored: Stored) -> Outcome<'a> {
+        let state = if is_blank(text) {
+            State::Blank
+        } else {
+            State::Value
+        };
+        self.run_from(text, stored, state)
+    }
+
+    /// The result for the rows of an area that does not have the column.
+    ///
+    /// Nobody could write anything there, so it is not the same as an empty cell: it never means no.
+    #[must_use]
+    pub fn absent(&self) -> Outcome<'static> {
+        self.run_from("", Stored::Text, State::Emptied)
+    }
+
+    fn run_from<'a>(&self, text: &'a str, stored: Stored, state: State) -> Outcome<'a> {
         let mut stored = stored;
-        let mut state = State::Value;
+        let mut state = state;
         let mut text = Cow::Borrowed(text);
-        if is_blank(&text) {
-            state = State::Blank;
-        }
         for change in &self.changes {
             let full = state == State::Value;
             match change {
                 Change::Clean(how) if full => {
                     if stored == Stored::Text {
                         text = Cow::Owned(clean(&text, *how));
+                        // A lonely accent leaves nothing.
+                        if is_blank(&text) {
+                            state = State::Emptied;
+                        }
                     }
                 }
                 Change::Missing(words) if full => {
@@ -248,7 +270,11 @@ impl Program {
             }
         }
         let text = matches!(state, State::Value | State::Misfit).then_some(text);
-        Outcome { text, state }
+        Outcome {
+            text,
+            state,
+            stored,
+        }
     }
 }
 
@@ -358,7 +384,7 @@ mod tests {
     }
 
     fn see(program: &Program, text: &str, stored: Stored) -> (Option<String>, State) {
-        let Outcome { text, state } = program.run(text, stored);
+        let Outcome { text, state, .. } = program.run(text, stored);
         (text.map(std::borrow::Cow::into_owned), state)
     }
 
@@ -406,6 +432,62 @@ mod tests {
         assert_eq!(see(&program, "1.234", Stored::Number), value("1500"));
         assert_eq!(see(&program, "1.234", Stored::Text), value("1234"));
         assert_eq!(see(&program, "1.235", Stored::Number), value("1.235"));
+    }
+
+    #[test]
+    fn a_repair_can_be_repaired_with_what_the_result_says() {
+        let whole = TypeChoice::Integer { mark: Mark::Point };
+        let replace = |values| Action::Replace {
+            column: COLUMN,
+            pairs: ValueId(values),
+        };
+        let pair = |from: &str, stored, to: &str| {
+            Value::Pairs(vec![Pair {
+                from: from.to_owned(),
+                stored,
+                to: Some(to.to_owned()),
+            }])
+        };
+        let first = pair("1.5", Stored::Number, "one");
+        let once = program(
+            vec![replace(1), typed(whole.clone(), Misfits::SetAside)],
+            vec![first.clone()],
+        );
+        let wrong = once.run("1.5", Stored::Number);
+        assert_eq!((wrong.state, wrong.stored), (State::Misfit, Stored::Text));
+        let second = pair(&wrong.text.unwrap(), wrong.stored, "2");
+        let twice = program(
+            vec![replace(1), replace(2), typed(whole, Misfits::SetAside)],
+            vec![first, second],
+        );
+        assert_eq!(see(&twice, "1.5", Stored::Number), value("2"));
+    }
+
+    #[test]
+    fn a_column_that_is_not_there_never_means_no() {
+        let words = Some(ValueId(1));
+        let actions = vec![typed(TypeChoice::Boolean { words }, Misfits::SetAside)];
+        let program = program(actions, vec![Value::Texts(vec!["X".to_owned()])]);
+        assert_eq!(see(&program, "", Stored::Text), value("false"));
+        assert_eq!(
+            (program.absent().text, program.absent().state),
+            (None, State::Emptied)
+        );
+    }
+
+    #[test]
+    fn a_text_that_cleaning_leaves_without_letters_is_empty() {
+        let how = Clean {
+            spaces: false,
+            accents: true,
+            case: None,
+        };
+        let columns = vec![COLUMN];
+        let program = program(vec![Action::Clean { columns, how }], vec![]);
+        assert_eq!(
+            see(&program, "\u{301}", Stored::Text),
+            (None, State::Emptied)
+        );
     }
 
     #[test]
