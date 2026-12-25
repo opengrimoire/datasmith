@@ -7,6 +7,7 @@ pub mod choices;
 pub mod guess;
 pub mod names;
 pub mod profile;
+pub mod spellings;
 pub mod structure;
 pub mod summary;
 
