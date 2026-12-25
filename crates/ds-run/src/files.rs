@@ -4,18 +4,20 @@
 //! what a person must see about them.
 
 use crate::RunError;
+use crate::propose::Draft;
 use ds_engine::source::{Shape, SourceRow, SourceWriter};
 use ds_engine::{EngineError, Work, cache};
-use ds_import::area::{self, Found};
+use ds_import::area::{self, Found, Search, Sketch};
 use ds_import::cell::{Cell, Row};
 use ds_import::layout::{Doubt, Start, Table};
 use ds_import::source::Content;
 use ds_import::{Limits, ReadError, Source, Watch};
-use ds_recipe::private;
-use ds_recipe::reading::text::TextFormat;
+use ds_recipe::private::{self, Twin};
+use ds_recipe::reading::text::{Encoding, TextFormat};
 use ds_recipe::recipe::{Area, AreaDoubt, FileFormat};
 use ds_recipe::rows::RowKind;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fmt::{self, Debug, Formatter};
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -75,6 +77,12 @@ impl Loaded {
         }
     }
 
+    /// Its first row and its first column.
+    pub(crate) fn start(&self) -> (u64, usize) {
+        let row = self.header.map_or(self.rows.0, |(first, _)| first);
+        (row, self.places.iter().copied().min().unwrap_or(0))
+    }
+
     /// All rows of the table, also the ones that are not data.
     #[must_use]
     pub fn all_rows(&self) -> u64 {
@@ -131,6 +139,20 @@ pub struct SheetInfo {
     pub hidden: bool,
     /// The rows that no table took.
     pub outside: Outside,
+    /// The tables that the app found alone, also when a person said later where they start.
+    pub guessed: Vec<Sketch>,
+}
+
+/// What the letters of a file show, whatever a person chose. A spreadsheet and a file with only plain letters show
+/// nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Letters {
+    /// The encoding that they show.
+    pub found: Option<Encoding>,
+    /// True when the way to read the file gives the letters that they show.
+    pub fit: bool,
+    /// True when some letters are damaged.
+    pub damaged: bool,
 }
 
 /// What a file has.
@@ -140,6 +162,8 @@ pub struct FileTables {
     pub hash: String,
     /// How it was read.
     pub format: FileFormat,
+    /// What its letters show.
+    pub letters: Letters,
     /// The sheets, in their order.
     pub sheets: Vec<SheetInfo>,
     /// The tables, in the order of the sheets.
@@ -160,11 +184,33 @@ pub struct Opened {
     source: Source,
     hash: String,
     format: FileFormat,
+    letters: Letters,
+    /// True when nobody said how to read the file, and its letters can mean something else.
+    is_doubtful: bool,
     limits: Limits,
 }
 
+/// Compares the way to read a file with its letters.
+fn letters_of(source: &Source) -> Result<Letters, RunError> {
+    let evidence = source.letters().filter(|letters| letters.has_special);
+    let (Some(evidence), Content::Text(read)) = (evidence, source.content()) else {
+        return Ok(Letters {
+            found: None,
+            fit: true,
+            damaged: false,
+        });
+    };
+    let is_same = evidence.encoding == read.encoding;
+    let damaged = is_same && read.encoding == Encoding::Utf8 && !evidence.is_sure;
+    Ok(Letters {
+        found: Some(evidence.encoding),
+        fit: !damaged && (is_same || source.reads_the_same(evidence.encoding)?),
+        damaged,
+    })
+}
+
 impl Opened {
-    /// Opens a file. `format` says how to read a text file, and nothing is guessed then.
+    /// Opens a file. `format` says how to read a text file. What the letters show is known in any case.
     ///
     /// # Errors
     ///
@@ -175,6 +221,7 @@ impl Opened {
         limits: Limits,
         watch: Arc<Watch>,
     ) -> Result<Self, RunError> {
+        let is_guess = format.is_none();
         let source = Source::open_watched(path, format, &limits, watch)?;
         let format = match source.content() {
             Content::Text(read) => FileFormat::Text { read: *read },
@@ -182,6 +229,8 @@ impl Opened {
         };
         Ok(Self {
             hash: source.hash()?,
+            letters: letters_of(&source)?,
+            is_doubtful: is_guess && source.letters().is_some_and(|letters| !letters.is_sure),
             source,
             format,
             limits,
@@ -200,6 +249,12 @@ impl Opened {
         &self.format
     }
 
+    /// What its letters show.
+    #[must_use]
+    pub const fn letters(&self) -> Letters {
+        self.letters
+    }
+
     /// Finds the tables of all sheets and copies them into the working data.
     ///
     /// # Errors
@@ -216,12 +271,13 @@ impl Opened {
         let mut sheets = Vec::new();
         for sheet in self.source.sheets() {
             let found = area::tables(&mut self.source, &sheet.name, &self.limits)?;
-            let stored = self.store(work, &sheet.name, &found)?;
+            let stored = self.store(work, &sheet.name, &found, &[])?;
             tables.extend(stored.tables);
             sheets.push(SheetInfo {
                 name: self.sheet_name(&sheet.name),
                 hidden: sheet.hidden,
                 outside: stored.outside,
+                guessed: found.iter().map(Sketch::of).collect(),
             });
         }
         if tables.is_empty() {
@@ -230,6 +286,7 @@ impl Opened {
         let tables = FileTables {
             hash: self.hash.clone(),
             format: self.format,
+            letters: self.letters,
             sheets,
             tables,
         };
@@ -250,7 +307,7 @@ impl Opened {
     ) -> Result<SheetTables, RunError> {
         let sheet = sheet.unwrap_or_default();
         let found = area::tables_at(&mut self.source, sheet, start, &self.limits)?;
-        self.store(work, sheet, &found)
+        self.store(work, sheet, &found, &[])
     }
 
     /// Gives rows of a sheet as they are in the file, from a number on. There are at most [`RAW_ROWS`].
@@ -284,30 +341,90 @@ impl Opened {
         Ok(rows)
     }
 
-    /// Finds a table of the recipe, and copies it. The places say where each column of the recipe is.
+    /// Finds tables of the recipe, and copies them. Each area has the table that it was among equal ones the last time.
+    /// The areas of one sheet are found together, so that two of them never take the same table.
     ///
     /// # Errors
     ///
     /// As [`Opened::tables`].
-    pub fn area(&mut self, work: &Work, area: &Area) -> Result<Option<FoundArea>, RunError> {
-        if let Some(known) = known(work, &self.hash, &self.format, area)? {
-            return Ok(Some(known));
+    pub fn areas(
+        &mut self,
+        work: &Work,
+        wanted: &[(&Area, Option<Twin>)],
+    ) -> Result<Vec<Placed>, RunError> {
+        let mut all = Vec::with_capacity(wanted.len());
+        for (area, _) in wanted {
+            let known = known(work, &self.hash, &self.format, area)?;
+            all.push(known.map(|found| Placed::Found(Box::new(found))));
         }
-        let sheet = area.sheet.as_deref().unwrap_or_default();
-        if !self.source.sheets().iter().any(|known| known.name == sheet) {
-            return Ok(None);
+        let mut sheets: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (at, (area, _)) in wanted.iter().enumerate() {
+            let sheet = area.sheet.as_deref().unwrap_or_default();
+            sheets.entry(sheet).or_default().push(at);
         }
-        let Some(Found { table, places }) =
-            area::find(&mut self.source, sheet, area, &self.limits)?
-        else {
-            return Ok(None);
-        };
-        let Some(loaded) = self.store(work, sheet, &[table])?.tables.pop() else {
-            return Ok(None);
-        };
-        let found = FoundArea { loaded, places };
-        write_note(work, &area_note(&self.hash, &self.format, area)?, &found)?;
-        Ok(Some(found))
+        for (sheet, places) in sheets {
+            let is_left = places.iter().any(|&at| all[at].is_none());
+            let mut names = self.source.sheets().into_iter();
+            if is_left && names.any(|known| known.name == sheet) {
+                self.search(work, sheet, wanted, &places, &mut all)?;
+            }
+        }
+        let all: Vec<Placed> = all
+            .into_iter()
+            .map(|placed| placed.unwrap_or(Placed::Missing))
+            .collect();
+        Ok(without_doubles(all))
+    }
+
+    /// Finds the areas of one sheet that are not known yet, and writes a note for each one.
+    fn search(
+        &mut self,
+        work: &Work,
+        sheet: &str,
+        wanted: &[(&Area, Option<Twin>)],
+        places: &[usize],
+        all: &mut [Option<Placed>],
+    ) -> Result<(), RunError> {
+        let areas: Vec<(&Area, Option<Twin>)> = places.iter().map(|&at| wanted[at]).collect();
+        let found = area::find(&mut self.source, sheet, &areas, &self.limits)?;
+        let mut new = Vec::new();
+        let mut tables = Vec::new();
+        for (&at, search) in places.iter().zip(found.found) {
+            match search {
+                Search::Found(one) => {
+                    let Found {
+                        table,
+                        places,
+                        twin,
+                    } = *one;
+                    tables.push(table);
+                    new.push((at, places, twin));
+                }
+                Search::Unclear if all[at].is_none() => all[at] = Some(Placed::Unclear),
+                Search::Missing | Search::Unclear => {}
+            }
+        }
+        if new.is_empty() {
+            return Ok(());
+        }
+        let stored = self.store(work, sheet, &tables, &found.others)?;
+        for ((at, places, twin), loaded) in new.into_iter().zip(stored.tables) {
+            if all[at].is_some() {
+                continue;
+            }
+            let one = FoundArea {
+                loaded,
+                places,
+                letters: self.letters,
+                outside: stored.outside.rows,
+                tables: found.guessed.len(),
+                twin,
+            };
+            let note = area_note(&self.hash, &self.format, wanted[at].0)?;
+            write_note(work, &note, &one)?;
+            all[at] = Some(Placed::Found(Box::new(one)));
+        }
+        Ok(())
     }
 
     /// The name of something that the content of the file and `more` decide.
@@ -319,19 +436,25 @@ impl Opened {
         matches!(self.format, FileFormat::Book {}).then(|| sheet.to_owned())
     }
 
-    /// Copies tables of one sheet with one pass. Tables that are there are not written again.
+    /// Copies tables of one sheet with one pass. Tables that are there are not written again. The rows of `others` are
+    /// in a table that nobody wants, so they are not outside of all tables.
     fn store(
         &mut self,
         work: &Work,
         sheet: &str,
         found: &[Table],
+        others: &[Table],
     ) -> Result<SheetTables, RunError> {
         let mut loaded = Vec::with_capacity(found.len());
         for table in found {
             loaded.push(self.describe(sheet, table)?);
         }
         let sources: Vec<&str> = loaded.iter().map(|table| table.source.as_str()).collect();
-        let note = self.name("o", &(sheet, sources))?;
+        let ignored: Vec<_> = others
+            .iter()
+            .map(|table| (table.header, table.rows))
+            .collect();
+        let note = self.name("o", &(sheet, sources, ignored))?;
         if let Some(known) = read_note::<SheetTables>(work, &note)?
             && all_there(work, &known.tables)?
         {
@@ -348,13 +471,17 @@ impl Opened {
             let mut taken = row.is_blank();
             for (table, loaded, writer) in &mut writers {
                 match write(table, loaded, writer, &row) {
-                    Ok(written) => taken |= written || is_header(loaded, row.number),
+                    Ok(written) => taken |= written || is_header(loaded.header, row.number),
                     Err(error) => {
                         failed = Some(error);
                         return ControlFlow::Break(());
                     }
                 }
             }
+            taken = taken
+                || others.iter().any(|table| {
+                    is_header(table.header, row.number) || table.kind(&row) != RowKind::Outside
+                });
             if !taken {
                 outside.rows += 1;
                 if outside.first.len() < MOST_OUTSIDE {
@@ -397,7 +524,7 @@ impl Opened {
                 Doubt::SingleCells(_) => AreaDoubt::SingleCells,
             })
             .collect();
-        if !self.source.is_sure_of_letters() {
+        if self.is_doubtful {
             doubts.push(AreaDoubt::Letters);
         }
         doubts.sort_unstable();
@@ -450,20 +577,27 @@ pub(crate) fn known(
     }
 }
 
-/// Remembers which table of a file a table of the recipe was made from. The file is then not searched again, and a
+/// Remembers which table of a draft a table of the recipe was made from. The file is then not searched again, and a
 /// table that a person chose is found also when another one has the same headers.
 pub(crate) fn remember(
     work: &Work,
-    hash: &str,
-    format: &FileFormat,
+    draft: &Draft,
     area: &Area,
     loaded: &Loaded,
 ) -> Result<FoundArea, RunError> {
+    let mut sheets = draft.sheets.iter();
+    let sheet = sheets.find(|sheet| sheet.name == loaded.sheet);
+    let sheet = sheet.ok_or(RunError::Unknown)?;
+    let (row, place) = loaded.start();
     let found = FoundArea {
         loaded: loaded.clone(),
         places: (0..loaded.columns.len()).map(Some).collect(),
+        letters: draft.letters,
+        outside: sheet.outside.rows,
+        tables: sheet.guessed.len(),
+        twin: area::twin(area, &sheet.guessed, row, place),
     };
-    write_note(work, &area_note(hash, format, area)?, &found)?;
+    write_note(work, &area_note(&draft.hash, &draft.format, area)?, &found)?;
     Ok(found)
 }
 
@@ -474,27 +608,70 @@ pub struct FoundArea {
     pub loaded: Loaded,
     /// For each column of the recipe, its place in the columns of the table.
     pub places: Vec<Option<usize>>,
+    /// What the letters of the file show.
+    pub letters: Letters,
+    /// Rows of the sheet that are in no table.
+    pub outside: u64,
+    /// Tables of the sheet, also the ones that nobody wants.
+    pub tables: usize,
+    /// Which of the tables with the same columns it is.
+    pub twin: Option<Twin>,
+}
+
+/// Where a table of the recipe is in a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Placed {
+    /// Here.
+    Found(Box<FoundArea>),
+    /// The file does not have it.
+    Missing,
+    /// Several tables can be it, and only a person can say which one.
+    Unclear,
+}
+
+/// Two tables of the recipe never read the same table of a file, because its rows would then be there two times.
+fn without_doubles(mut all: Vec<Placed>) -> Vec<Placed> {
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    for placed in &all {
+        if let Placed::Found(found) = placed {
+            *seen.entry(found.loaded.source.clone()).or_default() += 1;
+        }
+    }
+    for placed in &mut all {
+        let is_double = matches!(placed, Placed::Found(found) if seen.get(&found.loaded.source).is_some_and(|times| *times > 1));
+        if is_double {
+            *placed = Placed::Unclear;
+        }
+    }
+    all
 }
 
 impl FoundArea {
     /// What the private part of the project remembers of it, to notice that the next file is different.
     #[must_use]
     pub fn remembered(&self, hash: &str) -> private::Shape {
-        let kinds = self.loaded.kinds.iter();
-        let data = kinds.filter(|count| count.kind == RowKind::Data);
         private::Shape {
             headers: self.loaded.columns.clone(),
-            rows: data.map(|count| count.rows).sum(),
+            rows: self.data_rows(),
             hash: hash.to_owned(),
+            letters: self.letters.found,
+            outside: Some(self.outside),
+            tables: Some(self.tables),
+            twin: self.twin,
         }
+    }
+
+    /// The rows of data.
+    pub(crate) fn data_rows(&self) -> u64 {
+        let kinds = self.loaded.kinds.iter();
+        let data = kinds.filter(|count| count.kind == RowKind::Data);
+        data.map(|count| count.rows).sum()
     }
 }
 
 /// True when the row is in the header of the table.
-fn is_header(table: &Loaded, row: u64) -> bool {
-    table
-        .header
-        .is_some_and(|(first, last)| (first..=last).contains(&row))
+fn is_header(header: Option<(u64, u64)>, row: u64) -> bool {
+    header.is_some_and(|(first, last)| (first..=last).contains(&row))
 }
 
 /// Writes a row when it belongs to the table, and says if it does.

@@ -2,6 +2,7 @@
 //!
 //! A value that a step compares or writes is a [`ValueId`]. Its content is in [`crate::private::Private`].
 
+use crate::check::limits;
 use crate::ids::{AreaId, ColumnId, ProjectId, RelationId, SourceId, StepId, TableId, ValueId};
 use crate::reading::date::{DateFormat, ShortYears};
 use crate::reading::number::Mark;
@@ -490,6 +491,50 @@ pub enum TypeChoice {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         words: Option<ValueId>,
     },
+}
+
+impl TypeChoice {
+    /// The type for values with the other order of the day and the month, or with the other decimal mark. A whole number
+    /// becomes one with decimals, because the other mark can start them.
+    #[must_use]
+    pub fn other_way(&self) -> Option<Self> {
+        let turn = |formats: &[DateFormat]| {
+            let is_order = |format: &DateFormat| {
+                matches!(format, DateFormat::DayFirst | DateFormat::MonthFirst)
+            };
+            let other = |format: &DateFormat| match format {
+                DateFormat::DayFirst => DateFormat::MonthFirst,
+                DateFormat::MonthFirst => DateFormat::DayFirst,
+                format => *format,
+            };
+            let has_order = formats.iter().any(is_order);
+            has_order.then(|| formats.iter().map(other).collect::<Vec<_>>())
+        };
+        match self {
+            Self::Integer { mark } | Self::Decimal { mark, .. } => Some(Self::Decimal {
+                mark: match mark {
+                    Mark::Point => Mark::Comma,
+                    Mark::Comma => Mark::Point,
+                },
+                scale: limits::DIGITS,
+            }),
+            Self::Date {
+                formats,
+                short_years,
+            } => Some(Self::Date {
+                formats: turn(formats)?,
+                short_years: *short_years,
+            }),
+            Self::DateTime {
+                formats,
+                short_years,
+            } => Some(Self::DateTime {
+                formats: turn(formats)?,
+                short_years: *short_years,
+            }),
+            Self::Text {} | Self::Time {} | Self::Boolean { .. } => None,
+        }
+    }
 }
 
 /// What a row must have.

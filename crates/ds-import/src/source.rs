@@ -5,7 +5,7 @@ use crate::error::ReadError;
 use crate::limits::Limits;
 use crate::ods::Ods;
 use crate::sheet::{Book, Merge, Sheet, check_archive};
-use crate::text::{self, TextFormat};
+use crate::text::{self, Encoding, Evidence, TextFormat};
 use crate::watch::{Watch, Watched};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
@@ -25,7 +25,7 @@ pub struct Source {
     content: Content,
     stamp: Stamp,
     watch: Arc<Watch>,
-    sure_letters: bool,
+    letters: Option<Evidence>,
 }
 
 /// What a file has.
@@ -66,7 +66,8 @@ impl Source {
         Self::open_watched(path, None, limits, Arc::default())
     }
 
-    /// Opens a file that a person can stop. `format` says how to read a text file, and nothing is guessed then.
+    /// Opens a file that a person can stop. `format` says how to read a text file. The app looks at its letters
+    /// in any case, because the next file of a person can come from another program.
     ///
     /// # Errors
     ///
@@ -86,13 +87,13 @@ impl Source {
         if watch.is_stopped() {
             return Err(ReadError::Stopped);
         }
-        let (content, sure_letters) = content?;
+        let (content, letters) = content?;
         Ok(Self {
             path: path.to_owned(),
             content,
             stamp,
             watch,
-            sure_letters,
+            letters,
         })
     }
 
@@ -102,10 +103,27 @@ impl Source {
         &self.content
     }
 
-    /// False when some letters of a text file can be wrong, because it does not say its alphabet.
+    /// What the letters of a text file say about its encoding. A spreadsheet always says how to read it.
     #[must_use]
-    pub const fn is_sure_of_letters(&self) -> bool {
-        self.sure_letters
+    pub const fn letters(&self) -> Option<Evidence> {
+        self.letters
+    }
+
+    /// True when a text file has the same text in another encoding.
+    ///
+    /// # Errors
+    ///
+    /// As [`Source::read_rows`].
+    pub fn reads_the_same(&self, other: Encoding) -> Result<bool, ReadError> {
+        let Content::Text(format) = &self.content else {
+            return Ok(true);
+        };
+        self.watch.begin(self.stamp.bytes);
+        let same = text::reads_the_same(opener(&self.path, &self.watch), format.encoding, other);
+        if self.watch.is_stopped() {
+            return Err(ReadError::Stopped);
+        }
+        same
     }
 
     /// The sheets. A text file has one without a name.
@@ -217,7 +235,7 @@ fn find_content(
     format: Option<TextFormat>,
     limits: &Limits,
     watch: &Arc<Watch>,
-) -> Result<(Content, bool), ReadError> {
+) -> Result<(Content, Option<Evidence>), ReadError> {
     let mut start = Vec::new();
     File::open(path)
         .and_then(|file| file.take(512).read_to_end(&mut start))
@@ -227,31 +245,45 @@ fn find_content(
             let names = check_archive(path, limits)?;
             let has = |name: &str| names.iter().any(|other| other.eq_ignore_ascii_case(name));
             if has("xl/workbook.xml") {
-                Ok((Content::Book(Book::xlsx(path)?), true))
+                Ok((Content::Book(Book::xlsx(path)?), None))
             } else if has("content.xml") {
-                Ok((Content::Book(Book::Ods(Ods::open(path, limits)?)), true))
+                Ok((Content::Book(Book::Ods(Ods::open(path, limits)?)), None))
             } else {
                 Err(ReadError::Unsupported)
             }
         }
-        Signature::OldOffice => Ok((Content::Book(Book::xls(path, limits)?), true)),
+        Signature::OldOffice => Ok((Content::Book(Book::xls(path, limits)?), None)),
         Signature::Web => Err(ReadError::Broken),
         Signature::Other => Err(ReadError::Unsupported),
-        Signature::Text => match format {
-            Some(format) => Ok((Content::Text(format), true)),
-            None => guess_format(path, watch).map(|(format, sure)| (Content::Text(format), sure)),
-        },
+        Signature::Text => {
+            let letters = text::find_encoding(opener(path, watch))?;
+            let format = match format {
+                Some(format) => format,
+                None => guess_format(path, watch, letters.encoding)?,
+            };
+            Ok((Content::Text(format), Some(letters)))
+        }
     }
 }
 
-fn guess_format(path: &Path, watch: &Arc<Watch>) -> Result<(TextFormat, bool), ReadError> {
-    let open = || {
+/// Opens a file for one more pass over its bytes.
+fn opener<'a>(
+    path: &'a Path,
+    watch: &'a Arc<Watch>,
+) -> impl Fn() -> Result<BufReader<Watched<File>>, ReadError> + 'a {
+    move || {
         File::open(path)
             .map(|file| BufReader::new(Watched::new(file, Arc::clone(watch))))
             .map_err(|error| ReadError::from(&error))
-    };
-    let (encoding, sure) = text::find_encoding(open)?;
-    let (sample, complete) = text::sample(open()?, encoding, SAMPLE_BYTES)?;
+    }
+}
+
+fn guess_format(
+    path: &Path,
+    watch: &Arc<Watch>,
+    encoding: Encoding,
+) -> Result<TextFormat, ReadError> {
+    let (sample, complete) = text::sample(opener(path, watch)()?, encoding, SAMPLE_BYTES)?;
     if sample.trim().is_empty() {
         return Err(ReadError::NoTable);
     }
@@ -260,11 +292,10 @@ fn guess_format(path: &Path, watch: &Arc<Watch>) -> Result<(TextFormat, bool), R
         .strip_prefix("sep=")
         .and_then(|rest| rest.chars().next())
         .filter(char::is_ascii);
-    let format = TextFormat {
+    Ok(TextFormat {
         encoding,
         separator: told.or_else(|| text::find_separator(&sample, complete)),
-    };
-    Ok((format, sure))
+    })
 }
 
 /// What the first bytes of a file say.

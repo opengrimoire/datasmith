@@ -1,5 +1,6 @@
 //! From the files of a project to its tables. The app and the runner use the same path.
 
+pub mod compare;
 pub mod error;
 pub mod evidence;
 pub mod files;

@@ -344,6 +344,20 @@ export const es: Catalog = {
     useNumber: "Dar un número a cada fila",
     file: (name) => `${name}:`,
     noTable: (name) => `La tabla ya no está en ${name}.`,
+    letters: (name, damaged) =>
+      damaged
+        ? `Algunas letras de ${name} están dañadas, así que puede haber nombres mal escritos.`
+        : `${name} usa otras letras que la última vez, así que los nombres con acentos pueden quedar mal.`,
+    unclear: (name) =>
+      `${name} tiene más de una tabla que puede ser la de este proyecto. Lee el archivo de nuevo para elegir una.`,
+    rowsOutside: (name, now, before) =>
+      `${name} tiene ${rows(now)} fuera de sus tablas y la última vez tenía ${n(before)}. No se guardan.`,
+    moreTables: (name, now, before) =>
+      `${name} tiene ${some(now, "tabla", "tablas")} y la última vez tenía ${n(before)}. Las nuevas no se guardan.`,
+    otherOrder: (name, column) =>
+      `En ${name}, algunas fechas de ${column} solo tienen sentido con el día y el mes al revés, así que las demás también pueden estar mal.`,
+    otherMark: (name, column) =>
+      `En ${name}, algunos números de ${column} solo tienen sentido con el otro signo decimal, así que los demás también pueden estar mal.`,
     noColumns: (name, columns) => `Estas columnas ya no están en ${name}: ${columns}.`,
     fewRows: (name, now, before) => `${name} solo tiene ${rows(now)}. La última vez tenía ${n(before)}.`,
     misfits: (table, count) =>
@@ -354,7 +368,10 @@ export const es: Catalog = {
       `Alguien cambió ${name} después de la última vez. Al guardar se reemplazan esos cambios.`,
     seeFile: "Ver el archivo",
     seeRows: "Ver las filas",
-    saveAnyway: "Guardar de todos modos",
+    saveFewer: "Guardar con menos filas",
+    readAsBefore: "Leerlo como antes",
+    withoutRows: "Guardar sin esas filas",
+    withoutTables: "Guardar sin las nuevas",
     replace: "Reemplazarla",
     otherPlace: "Elegir otro lugar",
     last: "Guardados anteriores",
@@ -403,6 +420,7 @@ export const es: Catalog = {
     folder: "No se pudo usar la carpeta. Revisa que puedas escribir en ella.",
     does_not_fit: "Este cambio no es compatible con los otros pasos, así que nada cambió.",
     needs_header: "Primero indica qué fila tiene los nombres de las columnas.",
+    unclear_table: "Más de una tabla del archivo puede ser esta. Lee el archivo de nuevo para elegir una.",
     needs_values:
       "Algunos valores de este proyecto no están en esta computadora. Alguien tiene que escribirlos de nuevo.",
     bad_value: "Un valor no tiene la forma correcta.",

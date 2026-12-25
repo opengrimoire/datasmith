@@ -1,0 +1,147 @@
+//! A file that is not the one that a person saw: what continues, and what asks first.
+
+use super::{Saving, cells};
+use crate::save::Decision;
+use std::fs;
+
+const NAMES: &str = "Folio;Señor;Importe\nA-1;Muñoz;1,50\nA-2;Peña;2,00\n";
+
+/// Bytes of the encoding of Windows for western languages.
+fn windows(text: &str) -> Vec<u8> {
+    let byte = |letter: char| u8::try_from(u32::from(letter)).unwrap();
+    text.chars().map(byte).collect()
+}
+
+impl Saving {
+    fn write_bytes(&self, bytes: &[u8]) {
+        fs::write(self.test.folder.path().join("ventas.csv"), bytes).unwrap();
+    }
+
+    /// The person says yes, and the run saves.
+    fn accepts(&mut self, decision: &Decision) {
+        assert!(self.accepted.accept(decision), "{decision:?}");
+        self.saves();
+    }
+}
+
+#[test]
+fn other_letters_than_the_last_time_ask_before_a_name_is_wrong() {
+    let mut saving = Saving::new("ventas.csv", NAMES);
+    saving.saves();
+    saving.write_bytes(&windows(&format!("{NAMES}A-3;Núñez;3,00\n")));
+    let decision = saving.waits();
+    let is_right = matches!(decision, Decision::Letters { damaged: false, .. });
+    assert!(is_right, "{decision:?}");
+    // Only plain letters mean the same in both.
+    saving.write("ventas.csv", "Folio;Senor;Importe\nA-1;Ana;1,50\n");
+    saving.saves();
+    // An answer is only good for the file that the person saw.
+    saving.write_bytes(&windows(NAMES));
+    let decision = saving.waits();
+    assert!(saving.accepted.accept(&decision), "{decision:?}");
+    saving.write_bytes(&windows(&NAMES.replace("Peña", "Ibáñez")));
+    let decision = saving.waits();
+    let is_right = matches!(decision, Decision::Letters { .. });
+    assert!(is_right, "{decision:?}");
+}
+
+#[test]
+fn a_file_with_plain_letters_does_not_ask_about_them() {
+    let saving = Saving::new("ventas.csv", &NAMES.replace("Señor", "Cliente"));
+    saving.write(
+        "ventas.csv",
+        "Folio;Cliente;Importe\nA-1;Ana;1,50\nA-2;Luis;2,00\n",
+    );
+    saving.saves();
+}
+
+#[test]
+fn new_rows_below_the_table_are_not_lost_in_silence() {
+    let text = "Folio;Cliente;Importe\nA-1;Ana;1,50\nA-2;Luis;2,00\n";
+    let mut saving = Saving::new("ventas.csv", text);
+    saving.saves();
+    saving.write("ventas.csv", &format!("{text};;\nFuente: caja;;\n"));
+    let decision = saving.waits();
+    let is_right = matches!(
+        decision,
+        Decision::RowsOutside {
+            before: 0,
+            now: 1,
+            ..
+        }
+    );
+    assert!(is_right, "{decision:?}");
+    saving.accepts(&decision);
+}
+
+#[test]
+fn a_new_table_in_the_sheet_asks_and_a_double_one_needs_a_person() {
+    let mut saving = Saving::new("ventas.csv", "Fecha,Importe\n2026-01-01,5\n2026-01-02,6\n");
+    saving.saves();
+    let other = "Fecha,Importe,,Zona,Meta\n2026-01-01,5,,Norte,7\n2026-01-02,6,,Sur,8\n,,,Este,8\n,,,Oeste,8\n,,,Centro,9\n";
+    saving.write("ventas.csv", other);
+    let decision = saving.waits();
+    let is_right = matches!(
+        decision,
+        Decision::MoreTables {
+            before: 1,
+            now: 2,
+            ..
+        }
+    );
+    assert!(is_right, "{decision:?}");
+    saving.accepts(&decision);
+    let two = other.replace("Zona,Meta", "Fecha,Importe");
+    let two = ["Norte", "Sur", "Este", "Oeste", "Centro"]
+        .iter()
+        .enumerate()
+        .fold(two, |text, (day, name)| {
+            text.replace(name, &format!("2026-02-0{}", day + 1))
+        });
+    saving.write("ventas.csv", &two);
+    let decision = saving.waits();
+    assert!(matches!(decision, Decision::Unclear(_)), "{decision:?}");
+    assert!(!saving.accepted.accept(&decision));
+}
+
+#[test]
+fn two_tables_of_a_project_never_read_the_same_rows() {
+    let two = "Fecha,Importe,,Fecha,Importe\n2026-01-01,5,,2026-02-01,7\n2026-01-02,6,,2026-02-02,8\n,,,2026-02-03,8\n,,,2026-02-04,8\n,,,2026-02-05,9\n";
+    let saving = Saving::new("ventas.csv", two);
+    saving.saves();
+    saving.write("ventas.csv", "Fecha,Importe\n2026-01-01,5\n2026-01-02,6\n");
+    let decision = saving.waits();
+    assert!(matches!(decision, Decision::Unclear(_)), "{decision:?}");
+}
+
+#[test]
+fn a_file_with_the_other_order_of_dates_or_the_other_mark_asks() {
+    let saving = Saving::new(
+        "ventas.csv",
+        "Folio;Fecha;Importe\nA-1;31/01/2026;1,50\nA-2;03/02/2026;2,25\nA-3;15/02/2026;3,10\n",
+    );
+    saving.saves();
+    saving.write(
+        "ventas.csv",
+        "Folio;Fecha;Importe\nA-4;03/04/2026;1,50\nA-5;03/31/2026;2,25\nA-6;03/05/2026;3,10\n",
+    );
+    let decision = saving.waits();
+    let Decision::OtherWay { step: first, .. } = decision else {
+        panic!("{decision:?}")
+    };
+    saving.write(
+        "ventas.csv",
+        "Folio;Fecha;Importe\nA-4;03/04/2026;1.50\nA-5;04/04/2026;2,250.25\nA-6;05/04/2026;3.10\n",
+    );
+    let decision = saving.waits();
+    let is_right = matches!(decision, Decision::OtherWay { step, .. } if step != first);
+    assert!(is_right, "{decision:?}");
+    // Values that fit no way are only misfits.
+    saving.write(
+        "ventas.csv",
+        "Folio;Fecha;Importe\nA-4;03/04/2026;1,50\nA-5;pendiente;2,25\nA-6;05/04/2026;3,10\n",
+    );
+    saving.saves();
+    let sql = "SELECT CAST(count(*) AS TEXT) FROM ventas_csv";
+    assert_eq!(saving.rows(sql), [cells(["2"])]);
+}

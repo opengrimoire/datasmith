@@ -1,7 +1,7 @@
 //! From a file to the final rows.
 
 use crate::RunError;
-use crate::files::{FileTables, Opened};
+use crate::files::{FileTables, Opened, Placed};
 use crate::join::{Fitting, Known, Target, fittings};
 use crate::prepare::{Context, Ready, Snapshot, prepare};
 use crate::propose::{Added, Chosen, Draft, study};
@@ -121,6 +121,7 @@ impl Test {
             let shape = found.remembered(&file.hash);
             self.private.shapes.insert(*area, shape);
         }
+        self.private.contents.insert(added.source, file.hash);
         added.tables.into_iter().map(|(table, ..)| table).collect()
     }
 
@@ -160,7 +161,10 @@ impl Test {
         let checked = check(&self.recipe).unwrap();
         let mut areas = Areas::new();
         for area in self.recipe.sources.iter().flat_map(|source| &source.areas) {
-            areas.insert(area.id, file.area(&self.work, area).unwrap().unwrap());
+            let placed = file.areas(&self.work, &[(area, None)]).unwrap().pop();
+            if let Some(Placed::Found(found)) = placed {
+                areas.insert(area.id, *found);
+            }
         }
         let plan = plan(&self.recipe, &checked, &self.private, &areas, table).unwrap();
         let (rows, count) = count(&self.work, &plan).unwrap();
@@ -523,4 +527,48 @@ fn another_reading_of_a_file_keeps_the_steps_of_the_same_columns() {
     assert_eq!(test.recipe.sources.len(), 1);
     assert_eq!(test.recipe.sources[0].areas[0].id, area);
     assert_eq!(test.recipe.tables.len(), 1);
+}
+
+#[test]
+fn another_reading_of_several_tables_keeps_each_one_in_its_place() {
+    let two = |second: &str| {
+        format!(
+            "Folio;Importe;;{second}\nA-1;1,50;;Norte;7\nA-2;2,00;;Sur;8\n;;;Este;8\n;;;Oeste;8\n;;;Centro;9\n"
+        )
+    };
+    let mut test = Test::new();
+    test.add_file("dos.csv", &two("Zona;Meta"));
+    let source = test.recipe.sources[0].id;
+    let headers = |test: &Test| -> Vec<Vec<String>> {
+        let areas = test.recipe.sources[0].areas.iter();
+        let header = |area: &ds_recipe::recipe::Area| {
+            let columns = area.columns.iter();
+            columns.map(|column| column.header.clone()).collect()
+        };
+        areas.map(header).collect()
+    };
+    let before = headers(&test);
+    assert_eq!(before.len(), 2);
+    let ids: Vec<_> = test.recipe.sources[0]
+        .areas
+        .iter()
+        .map(|one| one.id)
+        .collect();
+
+    // Only the second table is chosen again. It does not take the place of the first one.
+    let file = test.read("otro.csv", &two("Zona;Meta nueva"));
+    let draft = Draft::new(&test.work, file, 2026).unwrap();
+    let mut chosen = draft.proposed("otro");
+    chosen.retain(|one| draft.tables[one.table].loaded.columns[0] == "Zona");
+    assert_eq!(chosen.len(), 1);
+    test.add_chosen("otro", &draft, &chosen, Some(source))
+        .unwrap();
+    let now: Vec<_> = test.recipe.sources[0]
+        .areas
+        .iter()
+        .map(|one| one.id)
+        .collect();
+    let after = headers(&test);
+    let kept = now.iter().position(|id| *id == ids[1]).unwrap();
+    assert_eq!(after[kept], ["Zona", "Meta nueva"]);
 }

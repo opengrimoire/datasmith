@@ -9,7 +9,7 @@ use crate::view::{
 use crate::{App, Problem, overview};
 use ds_recipe::ids::{SourceId, TableId};
 use ds_recipe::reading::text::TextFormat;
-use ds_recipe::recipe::Area;
+use ds_recipe::recipe::Source;
 use ds_run::files::{KindCount, Outside, RawRow};
 use ds_run::join::{Known, Target, fittings};
 use ds_run::propose::{Chosen, ColumnStudy, Draft, DraftTable};
@@ -368,18 +368,14 @@ fn proposed(
 fn view(state: &State, id: u32, slot: &DraftSlot) -> DraftView {
     let draft = slot.draft.as_deref();
     let recipe = &state.snapshot.recipe;
-    let shapes = &state.snapshot.private.shapes;
+    let contents = &state.snapshot.private.contents;
     let already = draft.and_then(|draft| {
-        let is_same = |area: &Area| {
-            shapes
-                .get(&area.id)
-                .is_some_and(|one| one.hash == draft.hash)
-        };
+        let is_same = |source: &&Source| contents.get(&source.id) == Some(&draft.hash);
         let mut others = recipe
             .sources
             .iter()
             .filter(|one| Some(one.id) != slot.source);
-        others.find(|source| source.areas.iter().any(is_same))
+        others.find(is_same)
     });
     let sheets = draft.map_or(&[][..], |draft| &draft.sheets);
     let tables = draft.map_or(&[][..], |draft| &draft.tables);
@@ -557,6 +553,7 @@ impl App {
                 .collect();
             state.project.change_private(|private| {
                 private.places.insert(added.source, path);
+                private.contents.insert(added.source, draft.hash.clone());
                 private.shapes.extend(shapes);
             })?;
             state.refresh_private();

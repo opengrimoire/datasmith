@@ -4,7 +4,7 @@
 
 use crate::RunError;
 use crate::files::{
-    FileTables, FoundArea, Loaded, SheetInfo, SheetTables, read_note, remember, write_note,
+    FileTables, FoundArea, Letters, Loaded, SheetInfo, SheetTables, read_note, remember, write_note,
 };
 use crate::join::{self, Target};
 use ds_engine::column::{SourceColumn, different};
@@ -231,6 +231,8 @@ pub struct Draft {
     pub hash: String,
     /// How the file was read.
     pub format: FileFormat,
+    /// What its letters show.
+    pub letters: Letters,
     /// The sheets, with the rows that no table took.
     pub sheets: Vec<SheetInfo>,
     /// The tables.
@@ -271,6 +273,7 @@ impl Draft {
                 .collect::<Result<_, _>>()?,
             hash: file.hash,
             format: file.format,
+            letters: file.letters,
             sheets: file.sheets,
         })
     }
@@ -359,7 +362,9 @@ impl Draft {
             None => add_source(target.recipe, file_name, self.format),
         };
         target.recipe.sources[place].format = self.format;
-        let mut earlier = target.recipe.sources[place].areas.clone();
+        let mut earlier = self
+            .earlier(&target.recipe.sources[place].areas, chosen)?
+            .into_iter();
         let mut tables = Vec::with_capacity(chosen.len());
         for Chosen { table, name, into } in chosen {
             let draft = self.tables.get(*table).ok_or(RunError::Unknown)?;
@@ -368,7 +373,7 @@ impl Draft {
             }
             let mut area = area(target.recipe, draft);
             let mut users: Vec<TableId> = into.iter().copied().collect();
-            if let Some(old) = join::take_earlier(&mut earlier, &area) {
+            if let Some(old) = earlier.next().flatten() {
                 join::replace(target.recipe, &old, &mut area);
                 users = join::users(target.recipe, area.id);
             } else {
@@ -384,11 +389,33 @@ impl Draft {
                     add_table(target.recipe, target.keep, name, &area, guesses)?
                 }
             };
-            let found = remember(work, &self.hash, &self.format, &area, &draft.loaded)?;
+            let found = remember(work, self, &area, &draft.loaded)?;
             tables.push((id, area.id, found));
         }
         let source = target.recipe.sources[place].id;
         Ok(Added { source, tables })
+    }
+
+    /// For each chosen table, the table of the project that it replaces.
+    fn earlier(
+        &self,
+        areas: &[Area],
+        chosen: &[Chosen],
+    ) -> Result<Vec<Option<join::Earlier>>, RunError> {
+        let tables: Vec<join::Reread> = chosen
+            .iter()
+            .map(|chosen| {
+                let loaded = &self.tables.get(chosen.table)?.loaded;
+                let sheets = self.tables.iter().map(|table| &table.loaded.sheet);
+                Some(join::Reread {
+                    sheet: &loaded.sheet,
+                    headers: &loaded.columns,
+                    is_only: sheets.filter(|sheet| **sheet == loaded.sheet).count() == 1,
+                })
+            })
+            .collect::<Option<_>>()
+            .ok_or(RunError::Unknown)?;
+        Ok(join::pairs(areas, &tables))
     }
 }
 

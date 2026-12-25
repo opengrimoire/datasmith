@@ -71,7 +71,7 @@
     }
   }
 
-  function save(accept: boolean): void {
+  function save(accept: number | null): void {
     const input = { revision: workbench.revision, accept, number: t.run.numberName };
     void workbench.tell(() => call("save", input));
   }
@@ -100,7 +100,7 @@
   function pressed(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
     event.preventDefault();
-    if (canSave) save(false);
+    if (canSave) save(null);
   }
 
   /** The columns that a repeated key has, in words. */
@@ -179,6 +179,7 @@
         {project}
         {place}
         {database}
+        asked={saving.asked}
         onsave={save}
         onplace={choosePlace}
         onnumber={useNumber}
@@ -187,7 +188,7 @@
     {#if saving.problem !== null}<Trouble problem={saving.problem} />{/if}
 
     <div class="flex flex-wrap items-center gap-3">
-      <Button kind="main" title="Ctrl+Enter" disabled={!canSave} onclick={() => save(false)}>
+      <Button kind="main" title="Ctrl+Enter" disabled={!canSave} onclick={() => save(null)}>
         {t.run.save}
       </Button>
       {#if project.questions > 0}

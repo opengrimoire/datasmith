@@ -427,7 +427,19 @@ source: string,
 /**
  * Why.
  */
-problem: Problem, } | { "type": "noTable", 
+problem: Problem, } | { "type": "letters", 
+/**
+ * The file.
+ */
+source: string, 
+/**
+ * True when some letters are damaged.
+ */
+damaged: boolean, } | { "type": "noTable", 
+/**
+ * The table of the file.
+ */
+area: string, } | { "type": "unclear", 
 /**
  * The table of the file.
  */
@@ -451,7 +463,43 @@ before: number,
 /**
  * The rows now.
  */
-now: number, } | { "type": "misfits", 
+now: number, } | { "type": "rowsOutside", 
+/**
+ * The table of the file.
+ */
+area: string, 
+/**
+ * The rows of the last time.
+ */
+before: number, 
+/**
+ * The rows now.
+ */
+now: number, } | { "type": "moreTables", 
+/**
+ * The table of the file that the project has.
+ */
+area: string, 
+/**
+ * The tables of the last time.
+ */
+before: number, 
+/**
+ * The tables now.
+ */
+now: number, } | { "type": "otherWay", 
+/**
+ * The table of the file.
+ */
+area: string, 
+/**
+ * The table of the project.
+ */
+table: string, 
+/**
+ * The step.
+ */
+step: string, } | { "type": "misfits", 
 /**
  * The table.
  */
@@ -902,7 +950,7 @@ path: string, };
 /**
  * Why a command did not work. It never has values, names or paths.
  */
-export type Problem = { "code": "request" } | { "code": "nothing_open" } | { "code": "stale" } | { "code": "not_there" } | { "code": "damaged" } | { "code": "newer" } | { "code": "changed_outside" } | { "code": "in_use" } | { "code": "disk_full" } | { "code": "folder" } | { "code": "does_not_fit" } | { "code": "needs_header" } | { "code": "needs_values" } | { "code": "bad_value" } | { "code": "file", 
+export type Problem = { "code": "request" } | { "code": "nothing_open" } | { "code": "stale" } | { "code": "not_there" } | { "code": "damaged" } | { "code": "newer" } | { "code": "changed_outside" } | { "code": "in_use" } | { "code": "disk_full" } | { "code": "folder" } | { "code": "does_not_fit" } | { "code": "needs_header" } | { "code": "unclear_table" } | { "code": "needs_values" } | { "code": "bad_value" } | { "code": "file", 
 /**
  * Which one.
  */
@@ -1187,9 +1235,9 @@ export type SaveInput = {
  */
 revision: number, 
 /**
- * True to accept what the last run asks: fewer rows, or another database at the place.
+ * The number of the decision that the person accepts, or nothing.
  */
-accept: boolean, 
+accept: number | null, 
 /**
  * The name of the column that numbers the rows of a table without a key.
  */
@@ -1219,6 +1267,10 @@ tables: Array<TableKeyView>,
  * What the last run needs. The database did not change.
  */
 decision: DecisionView | null, 
+/**
+ * The number of that decision, when a person can accept it and save anyway.
+ */
+asked: number | null, 
 /**
  * Why the last run failed. The database did not change.
  */

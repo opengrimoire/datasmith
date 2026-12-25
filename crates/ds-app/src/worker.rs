@@ -3,6 +3,7 @@
 //! What a person waits for goes first: files that they add, a run, the tables, and then other rows that they want to
 //! see.
 
+use crate::Problem;
 use crate::session::{
     Current, DraftJob, KeyLook, Listed, SaveRequest, Shared, SheetChoice, State, Subject, lock,
 };
@@ -11,11 +12,11 @@ use ds_engine::Work;
 use ds_engine::fit::with_state;
 use ds_engine::rows::{Rows, order, taken};
 use ds_import::Limits;
-use ds_recipe::ids::TableId;
+use ds_recipe::ids::{AreaId, TableId};
 use ds_recipe::reading::text::TextFormat;
 use ds_run::RunError;
 use ds_run::evidence::{Keys, keys};
-use ds_run::files::{Opened, RawRow};
+use ds_run::files::{FoundArea, Opened, RawRow};
 use ds_run::prepare::{Context, Ready, Snapshot, prepare};
 use ds_run::propose::{Draft, DraftTable};
 use ds_run::run::Run;
@@ -331,6 +332,29 @@ fn finish_draft(shared: &Shared, id: u32, job: DraftJob, result: Result<Studied,
     }
 }
 
+/// Remembers which content of a file the tables show. What a person accepted stays, so that a run can say what changed.
+/// The same content in another reading is accepted already.
+fn remember(state: &mut State, id: AreaId, found: &FoundArea, hash: String) -> Result<(), Problem> {
+    let mut sources = state.snapshot.recipe.sources.iter();
+    let source = sources.find(|source| source.areas.iter().any(|area| area.id == id));
+    let source = source.ok_or(Problem::Internal)?.id;
+    let private = &state.snapshot.private;
+    let shape = found.remembered(&hash);
+    let known = private.shapes.get(&id);
+    let is_other = known.is_some_and(|known| known.hash == hash && *known != shape);
+    if !is_other && private.contents.get(&source) == Some(&hash) {
+        return Ok(());
+    }
+    state.project.change_private(|private| {
+        private.contents.insert(source, hash);
+        if is_other {
+            private.shapes.insert(id, shape);
+        }
+    })?;
+    state.refresh_private();
+    Ok(())
+}
+
 /// Keeps something that became ready, when it still belongs to the present decisions.
 fn see(shared: &Shared, revision: u64, snapshot: &Snapshot, ready: Ready) {
     let mut state = lock(&shared.state);
@@ -341,18 +365,9 @@ fn see(shared: &Shared, revision: u64, snapshot: &Snapshot, ready: Ready) {
     let state = &mut *state;
     match ready {
         Ready::Area(id, found, hash) => {
-            // What the file looked like the last time stays, so that a run can say what changed. The same file in
-            // another reading did not change.
-            let shape = found.remembered(&hash);
-            let known = state.snapshot.private.shapes.get(&id);
-            if known.is_none_or(|known| known.hash == hash && *known != shape) {
-                let kept = state.project.change_private(|private| {
-                    private.shapes.insert(id, shape);
-                });
-                match kept {
-                    Ok(()) => state.refresh_private(),
-                    Err(error) => state.problem = Some(error.into()),
-                }
+            let kept = remember(state, id, &found, hash);
+            if let Err(error) = kept {
+                state.problem = Some(error);
             }
             state.area_problems.remove(&id);
             Arc::make_mut(&mut state.areas).insert(id, *found);
@@ -430,7 +445,7 @@ fn finish_save(shared: &Shared, request: &SaveRequest, result: Result<End, RunEr
         }
         // What the run needs can be decided already.
         Ok(End::Waits(decision)) if state.revision == request.revision => {
-            state.decision = Some(decision);
+            state.ask(decision);
         }
         Ok(End::Waits(_)) => {}
         Err(error) if error.is_stopped() => {}

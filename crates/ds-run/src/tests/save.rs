@@ -2,8 +2,9 @@
 
 use super::{SALES, Test, context};
 use crate::RunError;
+use crate::compare::Accepted;
 use crate::run::{Run, State};
-use crate::save::{Accepted, Decision, End, Target, save, tidy};
+use crate::save::{Decision, End, Target, save, tidy};
 use ds_import::ReadError;
 use ds_output::sqlite::{Found, look};
 use ds_project::runs::{Cause, Outcome, Record, Runs};
@@ -14,6 +15,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteRow};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Row};
 use std::fs;
 use std::path::PathBuf;
+
+mod later;
 
 const PLAIN: &str =
     "Folio;Cliente;Importe\nA-1;Ana;1,50\nA-2;Luis;2,00\nA-3;Eva;3,25\nA-4;Ana;4,00\n";
@@ -208,15 +211,16 @@ fn a_run_reads_the_files_again_and_stops_when_they_are_others() {
     assert!(is_right, "{decision:?} {expected:?}");
     saving.write("ventas.csv", "Folio;Cliente;Importe\nA-1;Ana;1,50\n");
     let decision = saving.waits();
-    let Decision::FewRows {
-        before: 4,
-        now: 1,
-        hash,
-        ..
-    } = decision
-    else {
-        panic!("{decision:?}")
-    };
+    let few = decision.clone();
+    let is_right = matches!(
+        decision,
+        Decision::FewRows {
+            before: 4,
+            now: 1,
+            ..
+        }
+    );
+    assert!(is_right, "{decision:?}");
     assert_eq!(saving.last().cause, Some(Cause::Shape));
     fs::remove_file(saving.test.folder.path().join("ventas.csv")).unwrap();
     let decision = saving.waits();
@@ -230,7 +234,7 @@ fn a_run_reads_the_files_again_and_stops_when_they_are_others() {
     assert!(is_right, "{decision:?}");
     assert_eq!(fs::read(&saving.place).unwrap(), before);
     saving.write("ventas.csv", "Folio;Cliente;Importe\nA-1;Ana;1,50\n");
-    saving.accepted.files.insert(hash);
+    assert!(saving.accepted.accept(&few));
     saving.saves();
 }
 

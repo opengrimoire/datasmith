@@ -17,15 +17,17 @@
     place: Place;
     /** The name of the file of the database. */
     database: string;
-    /** Starts another run. With `true` it accepts what this decision says. */
-    onsave: (accept: boolean) => void;
+    /** The number that accepts this decision, when a person can. */
+    asked: number | null;
+    /** Starts another run. With a number it accepts that decision. */
+    onsave: (accept: number | null) => void;
     /** Chooses another file for the database. */
     onplace: () => void;
     /** Gives each row of a table a number. */
     onnumber: (table: string) => void;
   }
 
-  const { decision, project, place, database, onsave, onplace, onnumber }: Props = $props();
+  const { decision, asked, project, place, database, onsave, onplace, onnumber }: Props = $props();
 
   const t = $derived(preferences.t);
   const busy = $derived(workbench.attempt.busy);
@@ -36,9 +38,34 @@
 
   /** The file that a decision is about. */
   function sourceOf(decision: DecisionView): ProjectView["sources"][number] | undefined {
-    if (decision.type === "file") return project.sources.find((source) => source.id === decision.source);
+    if ("source" in decision) return project.sources.find((source) => source.id === decision.source);
     if (!("area" in decision)) return undefined;
     return project.sources.find((source) => source.areas.some((area) => area.id === decision.area));
+  }
+
+  /** What the button says that accepts a decision about a file. */
+  const accept = $derived.by(() => {
+    switch (decision.type) {
+      case "letters":
+        return t.run.readAsBefore;
+      case "fewRows":
+        return t.run.saveFewer;
+      case "rowsOutside":
+        return t.run.withoutRows;
+      case "moreTables":
+        return t.run.withoutTables;
+      default:
+        return null;
+    }
+  });
+
+  /** Values of a file that only fit the other way to read them. */
+  function otherWay(file: string, id: string): string {
+    const step = table?.steps.find((step) => step.id === id);
+    const type = step?.action.type === "setType" ? step.action.to.type : null;
+    const isDate = type === "date" || type === "dateTime";
+    const column = step?.names[0] ?? "";
+    return isDate ? t.run.otherOrder(file, column) : t.run.otherMark(file, column);
   }
 
   const text = $derived.by(() => {
@@ -49,6 +76,16 @@
         return t.run.questions(decision.count);
       case "file":
         return `${t.run.file(file)} ${problemText(t, decision.problem)}`;
+      case "letters":
+        return t.run.letters(file, decision.damaged);
+      case "unclear":
+        return t.run.unclear(file);
+      case "rowsOutside":
+        return t.run.rowsOutside(file, decision.now, decision.before);
+      case "moreTables":
+        return t.run.moreTables(file, decision.now, decision.before);
+      case "otherWay":
+        return otherWay(file, decision.step);
       case "noTable":
         return t.run.noTable(file);
       case "noColumns":
@@ -92,13 +129,17 @@
   <p role="status">{text}</p>
   <div class="flex flex-wrap gap-1">
     {#if decision.type === "file"}
-      <Button disabled={busy} onclick={() => onsave(false)}>{t.common.retry}</Button>
+      <Button disabled={busy} onclick={() => onsave(null)}>{t.common.retry}</Button>
       <Button disabled={busy} onclick={chooseFile}>{t.files.choosePlace}</Button>
-    {:else if decision.type === "noTable" || decision.type === "noColumns"}
+    {:else if decision.type === "noTable" || decision.type === "noColumns" || decision.type === "unclear"}
       <Button onclick={seeFile}>{t.run.seeFile}</Button>
-    {:else if decision.type === "fewRows"}
-      <Button disabled={busy} onclick={() => onsave(true)}>{t.run.saveAnyway}</Button>
+    {:else if accept !== null}
+      <Button disabled={busy} onclick={() => onsave(asked)}>{accept}</Button>
       <Button onclick={seeFile}>{t.run.seeFile}</Button>
+    {:else if decision.type === "otherWay"}
+      {const step = $derived(decision.step)}
+      <Button onclick={() => seeRows(step)}>{t.run.seeRows}</Button>
+      <Button disabled={busy} onclick={() => onsave(asked)}>{t.run.readAsBefore}</Button>
     {:else if decision.type === "misfits"}
       {const step = $derived(decision.step)}
       <Button onclick={() => seeRows(step)}>{t.run.seeRows}</Button>
@@ -106,7 +147,7 @@
       {const id = $derived(decision.table)}
       <Button disabled={busy} onclick={() => onnumber(id)}>{t.run.useNumber}</Button>
     {:else if decision.type === "destination"}
-      <Button kind="danger" disabled={busy} onclick={() => onsave(true)}>{t.run.replace}</Button>
+      <Button kind="danger" disabled={busy} onclick={() => onsave(asked)}>{t.run.replace}</Button>
       <Button disabled={busy} onclick={onplace}>{t.run.otherPlace}</Button>
     {:else}
       <Button onclick={() => place.openQuestion()}>{t.run.answer}</Button>

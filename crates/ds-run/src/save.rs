@@ -4,9 +4,10 @@
 //! must take, or with an error. Its record says which.
 
 use crate::RunError;
+use crate::compare::{Accepted, Asked, letters, other_way, size};
 use crate::evidence::repeated;
-use crate::files::FoundArea;
-use crate::prepare::{Context, Snapshot, open};
+use crate::files::{FoundArea, Placed};
+use crate::prepare::{Context, Snapshot, open, wanted};
 use crate::run::{Run, State};
 use crate::tables::{Areas, Count, count, plan, stop};
 use ds_engine::Work;
@@ -20,7 +21,7 @@ use ds_output::table::tables;
 use ds_project::runs::{Cause, Outcome, Record, RunId, Runs, TableCount};
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
-use ds_recipe::recipe::{Input, Key};
+use ds_recipe::recipe::{Area, Input, Key};
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -34,15 +35,6 @@ pub struct Target<'a> {
     pub runs: &'a Runs,
     /// What a person accepted already.
     pub accepted: &'a Accepted,
-}
-
-/// Answers of a person that are only good for what they saw.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Accepted {
-    /// Files that can have far fewer rows, by the hash of their content.
-    pub files: BTreeSet<String>,
-    /// The mark of the database that can be replaced.
-    pub database: Option<String>,
 }
 
 /// How a run ends when nothing fails.
@@ -75,8 +67,19 @@ pub enum Decision {
         /// Why.
         error: ReadError,
     },
+    /// The letters of a file show another encoding than the one that the project reads.
+    Letters {
+        /// The file.
+        source: SourceId,
+        /// True when some letters are damaged in the file.
+        damaged: bool,
+        /// The hash of the file, to accept it.
+        hash: String,
+    },
     /// A file does not have a table of the project anymore.
     NoTable(AreaId),
+    /// Several tables of a file can be the one of the project.
+    Unclear(AreaId),
     /// A file does not have columns that the project uses.
     NoColumns {
         /// The table of the file.
@@ -92,6 +95,39 @@ pub enum Decision {
         before: u64,
         /// The rows now.
         now: u64,
+        /// The hash of the file, to accept it.
+        hash: String,
+    },
+    /// A sheet has more rows with a value that are in no table.
+    RowsOutside {
+        /// The table of the file.
+        area: AreaId,
+        /// The rows of the last time.
+        before: u64,
+        /// The rows now.
+        now: u64,
+        /// The hash of the file, to accept it.
+        hash: String,
+    },
+    /// A sheet has more tables.
+    MoreTables {
+        /// The table of the file that the project has.
+        area: AreaId,
+        /// The tables of the last time.
+        before: usize,
+        /// The tables now.
+        now: usize,
+        /// The hash of the file, to accept it.
+        hash: String,
+    },
+    /// Values of a new file only fit the other order of the date, or the other decimal mark.
+    OtherWay {
+        /// The table of the file.
+        area: AreaId,
+        /// The table of the project.
+        table: TableId,
+        /// The step.
+        step: StepId,
         /// The hash of the file, to accept it.
         hash: String,
     },
@@ -121,11 +157,43 @@ pub enum Decision {
 }
 
 impl Decision {
+    /// True when a person can say that the run goes on. For the others, the project or a file has to change.
+    #[must_use]
+    pub fn can_be_accepted(&self) -> bool {
+        matches!(self, Self::Destination { .. }) || self.asked().is_some()
+    }
+
+    /// What a person can accept about a file, with the hash of its content.
+    pub(crate) fn asked(&self) -> Option<(Asked, &str)> {
+        match self {
+            Self::Letters { source, hash, .. } => Some((Asked::Letters(*source), hash)),
+            Self::FewRows { area, hash, .. } => Some((Asked::FewRows(*area), hash)),
+            Self::RowsOutside { area, hash, .. } => Some((Asked::RowsOutside(*area), hash)),
+            Self::MoreTables { area, hash, .. } => Some((Asked::MoreTables(*area), hash)),
+            Self::OtherWay { step, hash, .. } => Some((Asked::OtherWay(*step), hash)),
+            Self::Questions(_)
+            | Self::File { .. }
+            | Self::NoTable(_)
+            | Self::Unclear(_)
+            | Self::NoColumns { .. }
+            | Self::Misfits { .. }
+            | Self::Key { .. }
+            | Self::Destination { .. } => None,
+        }
+    }
+
     const fn cause(&self) -> Cause {
         match self {
             Self::Questions(_) => Cause::Questions,
             Self::File { .. } => Cause::File,
-            Self::NoTable(_) | Self::NoColumns { .. } | Self::FewRows { .. } => Cause::Shape,
+            Self::Letters { .. }
+            | Self::NoTable(_)
+            | Self::Unclear(_)
+            | Self::NoColumns { .. }
+            | Self::FewRows { .. }
+            | Self::RowsOutside { .. }
+            | Self::MoreTables { .. }
+            | Self::OtherWay { .. } => Cause::Shape,
             Self::Misfits { .. } => Cause::Misfits,
             Self::Key { .. } => Cause::Key,
             Self::Destination { .. } => Cause::Destination,
@@ -144,6 +212,7 @@ const fn cause(error: RunError) -> Cause {
         RunError::Output(_) => Cause::Write,
         RunError::Engine(_)
         | RunError::Unknown
+        | RunError::Unclear
         | RunError::Broken
         | RunError::Random
         | RunError::Record => Cause::Program,
@@ -238,7 +307,13 @@ fn job(
     };
     let areas = files.iter().map(|(id, found, _)| (*id, found.clone()));
     let areas: Areas = areas.collect();
-    let finished = match prepare(run, work, snapshot, &areas, book)? {
+    let finished = match prepare(
+        run,
+        work,
+        snapshot,
+        (&areas, &files),
+        (target.accepted, book),
+    )? {
         Ok(finished) => finished,
         Err(decision) => return Ok(End::Waits(decision)),
     };
@@ -311,8 +386,7 @@ fn read(
     }
     let mut files = Vec::with_capacity(used.len());
     for source in &snapshot.recipe.sources {
-        let mut areas = source.areas.iter().filter(|area| used.contains(&area.id));
-        let Some(first) = areas.next() else {
+        let Some(first) = source.areas.iter().find(|area| used.contains(&area.id)) else {
             continue;
         };
         let failed = |error: RunError| match error {
@@ -326,11 +400,24 @@ fn read(
             Ok(opened) => opened,
             Err(error) => return failed(error),
         };
-        for area in std::iter::once(first).chain(areas) {
-            let found = match opened.area(work, area) {
-                Ok(Some(found)) => found,
-                Ok(None) => return Ok(Err(Decision::NoTable(area.id))),
-                Err(error) => return failed(error),
+        let hash = opened.hash().to_owned();
+        let shape = |area: &Area| snapshot.private.shapes.get(&area.id);
+        let seen = (opened.letters(), hash.as_str());
+        if let Some(decision) = letters(source.id, shape(first), seen, accepted) {
+            return Ok(Err(decision));
+        }
+        let placed = match opened.areas(work, &wanted(snapshot, source)) {
+            Ok(placed) => placed,
+            Err(error) => return failed(error),
+        };
+        for (area, placed) in source.areas.iter().zip(placed) {
+            if !used.contains(&area.id) {
+                continue;
+            }
+            let found = match placed {
+                Placed::Found(found) => *found,
+                Placed::Missing => return Ok(Err(Decision::NoTable(area.id))),
+                Placed::Unclear => return Ok(Err(Decision::Unclear(area.id))),
             };
             let gone = area.columns.iter().zip(&found.places);
             let gone =
@@ -342,19 +429,10 @@ fn read(
                     columns: gone,
                 }));
             }
-            let hash = opened.hash().to_owned();
-            let now = found.remembered(&hash).rows;
-            let before = snapshot.private.shapes.get(&area.id);
-            let before = before.map_or(now, |shape| shape.rows);
-            if now < before.div_ceil(2) && !accepted.files.contains(&hash) {
-                return Ok(Err(Decision::FewRows {
-                    area: area.id,
-                    before,
-                    now,
-                    hash,
-                }));
+            if let Some(decision) = size(area.id, shape(area), (&found, &hash), accepted) {
+                return Ok(Err(decision));
             }
-            files.push((area.id, found, hash));
+            files.push((area.id, found, hash.clone()));
         }
     }
     Ok(Ok(files))
@@ -374,8 +452,8 @@ fn prepare(
     run: &Run,
     work: &Work,
     snapshot: &Snapshot,
-    areas: &Areas,
-    book: &mut Book<'_>,
+    (areas, files): (&Areas, &Files),
+    (accepted, book): (&Accepted, &mut Book<'_>),
 ) -> Result<Result<BTreeMap<TableId, Finished>, Decision>, RunError> {
     run.go(State::Preparing);
     let Snapshot {
@@ -398,6 +476,13 @@ fn prepare(
             rows: count.rows,
         });
         counted.push((*id, plan, rows, count));
+    }
+    let sources = recipe.sources.iter().flat_map(|source| &source.areas);
+    let sources: BTreeMap<AreaId, &Area> = sources.map(|area| (area.id, area)).collect();
+    for (_, plan, ..) in &counted {
+        if let Some(decision) = other_way(work, plan.table, &sources, private, files, accepted)? {
+            return Ok(Err(decision));
+        }
     }
     let mut stops = counted
         .iter()

@@ -16,12 +16,13 @@ use ds_recipe::private::Value;
 use ds_recipe::reading::text::TextFormat;
 use ds_recipe::recipe::{Area, AreaColumn, AreaDoubt, FileFormat, Recipe, RowChoice, RowChoices};
 use ds_run::RunError;
+use ds_run::compare::Accepted;
 use ds_run::evidence::Keys;
 use ds_run::files::RawRow;
 use ds_run::prepare::Snapshot;
 use ds_run::propose::{ColumnStudy, Draft, Keep};
 use ds_run::run::Run;
-use ds_run::save::{Accepted, Decision, Saved};
+use ds_run::save::{Decision, Saved};
 use ds_run::tables::{Areas, Count};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -154,7 +155,8 @@ pub(crate) struct State {
     /// What a person accepted for the next runs. Each answer is only good for one content.
     pub(crate) accepted: Accepted,
     /// What the last run needs.
-    pub(crate) decision: Option<Decision>,
+    pub(crate) decision: Option<Asked>,
+    next_decision: u64,
     /// Why the last run failed.
     pub(crate) save_problem: Option<Problem>,
     pub(crate) wanted: VecDeque<(TableId, View)>,
@@ -162,6 +164,12 @@ pub(crate) struct State {
     /// Why the last preparation did not finish.
     pub(crate) problem: Option<Problem>,
     pub(crate) closing: bool,
+}
+
+/// A decision that a run waits for. Its number names it, so an answer is never about another one.
+pub(crate) struct Asked {
+    pub(crate) number: u64,
+    pub(crate) decision: Decision,
 }
 
 /// What the work of this moment is about.
@@ -297,6 +305,7 @@ impl State {
             keys: KeyLook::Unasked,
             accepted: Accepted::default(),
             decision: None,
+            next_decision: 1,
             save_problem: None,
             wanted: VecDeque::new(),
             current: None,
@@ -386,6 +395,13 @@ impl State {
         self.stop(Subject::Tables);
     }
 
+    /// Shows what a run needs from a person.
+    pub(crate) fn ask(&mut self, decision: Decision) {
+        let number = self.next_decision;
+        self.next_decision += 1;
+        self.decision = Some(Asked { number, decision });
+    }
+
     /// Takes what a run found out about the files. A file that changed since the tables were prepared makes them old.
     pub(crate) fn saved(&mut self, before: &Snapshot, saved: Saved) -> Result<(), Problem> {
         let place = |snapshot: &Snapshot, id: AreaId| {
@@ -401,9 +417,18 @@ impl State {
                 && now == reading(&before.recipe, *id)
                 && place(&self.snapshot, *id) == place(before, *id)
         });
+        let sources = &self.snapshot.recipe.sources;
+        let source_of = |id: AreaId| {
+            let mut sources = sources.iter();
+            let source = sources.find(|source| source.areas.iter().any(|area| area.id == id));
+            source.map(|source| source.id)
+        };
         self.project.change_private(|private| {
             for (id, found, hash) in &files {
                 private.shapes.insert(*id, found.remembered(hash));
+                if let Some(source) = source_of(*id) {
+                    private.contents.insert(source, hash.clone());
+                }
             }
         })?;
         self.refresh_private();

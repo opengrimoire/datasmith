@@ -36,6 +36,8 @@ pub struct SavingView {
     pub tables: Vec<TableKeyView>,
     /// What the last run needs. The database did not change.
     pub decision: Option<DecisionView>,
+    /// The number of that decision, when a person can accept it and save anyway.
+    pub asked: Option<u64>,
     /// Why the last run failed. The database did not change.
     pub problem: Option<Problem>,
     /// The last runs, with the newest first.
@@ -95,8 +97,22 @@ pub enum DecisionView {
         /// Why.
         problem: Problem,
     },
+    /// The letters of a file are of another encoding than the project reads. A person can accept it.
+    Letters {
+        /// The file.
+        #[cfg_attr(test, ts(as = "String"))]
+        source: SourceId,
+        /// True when some letters are damaged.
+        damaged: bool,
+    },
     /// A file does not have a table of the project anymore.
     NoTable {
+        /// The table of the file.
+        #[cfg_attr(test, ts(as = "String"))]
+        area: AreaId,
+    },
+    /// Several tables of a file can be the one of the project.
+    Unclear {
         /// The table of the file.
         #[cfg_attr(test, ts(as = "String"))]
         area: AreaId,
@@ -118,6 +134,38 @@ pub enum DecisionView {
         before: u64,
         /// The rows now.
         now: u64,
+    },
+    /// A sheet has more rows outside of its tables. A person can accept it.
+    RowsOutside {
+        /// The table of the file.
+        #[cfg_attr(test, ts(as = "String"))]
+        area: AreaId,
+        /// The rows of the last time.
+        before: u64,
+        /// The rows now.
+        now: u64,
+    },
+    /// A sheet has more tables. A person can accept it.
+    MoreTables {
+        /// The table of the file that the project has.
+        #[cfg_attr(test, ts(as = "String"))]
+        area: AreaId,
+        /// The tables of the last time.
+        before: usize,
+        /// The tables now.
+        now: usize,
+    },
+    /// Values of a new file only fit the other order of the date, or the other decimal mark. A person can accept it.
+    OtherWay {
+        /// The table of the file.
+        #[cfg_attr(test, ts(as = "String"))]
+        area: AreaId,
+        /// The table of the project.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The step.
+        #[cfg_attr(test, ts(as = "String"))]
+        step: StepId,
     },
     /// Values do not fit, and a step says that the run must stop then.
     Misfits {
@@ -180,8 +228,8 @@ pub struct RunTableView {
 pub struct SaveInput {
     /// The revision that the person saw.
     pub revision: u64,
-    /// True to accept what the last run asks: fewer rows, or another database at the place.
-    pub accept: bool,
+    /// The number of the decision that the person accepts, or nothing.
+    pub accept: Option<u64>,
     /// The name of the column that numbers the rows of a table without a key.
     pub number: String,
 }
@@ -193,7 +241,14 @@ fn decision_view(recipe: &Recipe, decision: &Decision) -> DecisionView {
             source: *source,
             problem: (*error).into(),
         },
+        Decision::Letters {
+            source, damaged, ..
+        } => DecisionView::Letters {
+            source: *source,
+            damaged: *damaged,
+        },
         Decision::NoTable(area) => DecisionView::NoTable { area: *area },
+        Decision::Unclear(area) => DecisionView::Unclear { area: *area },
         Decision::NoColumns { area, columns } => {
             let areas = recipe.sources.iter().flat_map(|source| &source.areas);
             let of_area = areas.filter(|known| known.id == *area);
@@ -212,6 +267,27 @@ fn decision_view(recipe: &Recipe, decision: &Decision) -> DecisionView {
             area: *area,
             before: *before,
             now: *now,
+        },
+        Decision::RowsOutside {
+            area, before, now, ..
+        } => DecisionView::RowsOutside {
+            area: *area,
+            before: *before,
+            now: *now,
+        },
+        Decision::MoreTables {
+            area, before, now, ..
+        } => DecisionView::MoreTables {
+            area: *area,
+            before: *before,
+            now: *now,
+        },
+        Decision::OtherWay {
+            area, table, step, ..
+        } => DecisionView::OtherWay {
+            area: *area,
+            table: *table,
+            step: *step,
         },
         Decision::Misfits { table, step, rows } => DecisionView::Misfits {
             table: *table,
@@ -322,7 +398,12 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
         decision: state
             .decision
             .as_ref()
-            .map(|decision| decision_view(recipe, decision)),
+            .map(|asked| decision_view(recipe, &asked.decision)),
+        asked: state
+            .decision
+            .as_ref()
+            .filter(|asked| asked.decision.can_be_accepted())
+            .map(|asked| asked.number),
         problem: state.save_problem,
         runs: runs
             .map(|(_, record)| RunView {
@@ -375,17 +456,13 @@ fn missing_keys(state: &State, number: &str) -> Result<Vec<(TableId, KeyChoice)>
     Ok(keys)
 }
 
-/// Remembers that a person accepts what the last run asked.
-fn accept(state: &mut State) -> Result<(), Problem> {
-    match state.decision.take() {
-        Some(Decision::FewRows { hash, .. }) => {
-            state.accepted.files.insert(hash);
-        }
-        Some(Decision::Destination { mark, .. }) => state.accepted.database = Some(mark),
-        other => {
-            state.decision = other;
-            return Err(Problem::Stale);
-        }
+/// Remembers that a person accepts what the last run asked. An answer about another question is not one about this.
+fn accept(state: &mut State, number: u64) -> Result<(), Problem> {
+    let asked = state.decision.take_if(|asked| asked.number == number);
+    let asked = asked.ok_or(Problem::Stale)?;
+    if !state.accepted.accept(&asked.decision) {
+        state.decision = Some(asked);
+        return Err(Problem::Stale);
     }
     Ok(())
 }
@@ -396,8 +473,8 @@ fn start(state: &mut State, folders: &Folders, input: &SaveInput) -> Result<(), 
     if state.is_saving() {
         return Ok(());
     }
-    if input.accept {
-        accept(state)?;
+    if let Some(number) = input.accept {
+        accept(state, number)?;
     }
     if !is_ready(state) {
         return Err(Problem::Stale);
@@ -406,7 +483,7 @@ fn start(state: &mut State, folders: &Folders, input: &SaveInput) -> Result<(), 
     let keys = match missing_keys(state, &input.number) {
         Ok(keys) => keys,
         Err(decision) => {
-            state.decision = Some(decision);
+            state.ask(decision);
             state.save_problem = None;
             return Ok(());
         }
@@ -486,9 +563,9 @@ impl App {
             state.refresh_private();
             state.changes += 1;
             // What the last run said about another place is not about this one.
-            if matches!(state.decision, Some(Decision::Destination { .. })) {
-                state.decision = None;
-            }
+            state
+                .decision
+                .take_if(|asked| matches!(asked.decision, Decision::Destination { .. }));
             state.save_problem = None;
             saving(&state, &self.folders)
         })

@@ -27,6 +27,9 @@ pub enum RunError {
     /// The recipe names something that the files or the working data do not have.
     #[error("the recipe and the files do not match")]
     Unknown,
+    /// Several tables of a file can be the one of the project.
+    #[error("several tables of the file can be the one of the project")]
+    Unclear,
     /// The program made a mistake.
     #[error("the program made a mistake")]
     Broken,

@@ -383,49 +383,106 @@ const fn own_column(action: &Action) -> Option<ColumnId> {
     }
 }
 
-/// Takes the earlier reading that has most headers of a new one, from the same sheet.
-pub(crate) fn take_earlier(left: &mut Vec<Area>, new: &Area) -> Option<Area> {
-    let headers: BTreeSet<String> = new.columns.iter().map(|one| plain(&one.header)).collect();
-    let same = |area: &Area| {
-        let all = area.columns.iter();
-        all.filter(|column| headers.contains(&plain(&column.header)))
-            .count()
-    };
-    let (place, _) = left
-        .iter()
-        .enumerate()
-        .filter(|(_, area)| area.sheet == new.sheet)
-        .max_by_key(|(place, area)| (same(area), Reverse(*place)))?;
-    Some(left.remove(place))
+/// An earlier table of a file that a new reading replaces.
+pub(crate) struct Earlier {
+    /// The table.
+    pub area: Area,
+    /// True when it is the only one that the new table can be, so columns in the same place are the same ones.
+    pub by_place: bool,
 }
 
-/// Puts a new reading of a table of a file in the place of an earlier one. A column with the same header keeps its id,
-/// so its steps stay. With the same number of columns, a column in the same place is the same one too: other letters
-/// change the header.
-pub(crate) fn replace(recipe: &mut Recipe, old: &Area, new: &mut Area) {
-    new.id = old.id;
-    let mut left: Vec<Option<&AreaColumn>> = old.columns.iter().map(Some).collect();
-    let mut open = Vec::new();
-    for (place, column) in new.columns.iter_mut().enumerate() {
-        let header = plain(&column.header);
-        let is_same =
-            |old: &Option<&AreaColumn>| old.is_some_and(|old| plain(&old.header) == header);
-        match left.iter().position(is_same).and_then(|at| left[at].take()) {
-            Some(old) => column.id = old.id,
-            None => open.push(place),
-        }
-    }
-    let mut renamed = Vec::new();
-    if old.columns.len() == new.columns.len() {
-        for place in open {
-            if let Some(old) = left[place].take() {
-                let column = &mut new.columns[place];
-                column.id = old.id;
-                renamed.push((old.id, plain(&old.header), column.header.clone()));
+/// A table of a new reading.
+pub(crate) struct Reread<'a> {
+    pub sheet: &'a Option<String>,
+    pub headers: &'a [String],
+    /// True when the sheet has no other table.
+    pub is_only: bool,
+}
+
+/// How a header is without the letters that change with the encoding of a file.
+fn bones(header: &str) -> String {
+    let letters = header.chars().filter(char::is_ascii_alphanumeric);
+    letters.map(|letter| letter.to_ascii_lowercase()).collect()
+}
+
+/// For each old header, the place of the new one that is the same.
+fn same_headers(old: &[AreaColumn], new: &[String]) -> Vec<Option<usize>> {
+    let mut found = vec![None; old.len()];
+    let mut free = vec![true; new.len()];
+    for form in [plain, bones] {
+        let new: Vec<String> = new.iter().map(|header| form(header)).collect();
+        for (column, found) in old.iter().zip(&mut found) {
+            let wanted = form(&column.header);
+            if found.is_some() || wanted.is_empty() {
+                continue;
+            }
+            *found = (0..new.len()).find(|&place| free[place] && new[place] == wanted);
+            if let Some(place) = *found {
+                free[place] = false;
             }
         }
     }
-    let gone: Vec<ColumnId> = left.into_iter().flatten().map(|column| column.id).collect();
+    found
+}
+
+/// Says which earlier table of the file each table of a new reading is. The best pairs come first, and a table with
+/// less than half of the headers is another one.
+pub(crate) fn pairs(earlier: &[Area], tables: &[Reread<'_>]) -> Vec<Option<Earlier>> {
+    let mut scores = Vec::new();
+    for (new, table) in tables.iter().enumerate() {
+        let of_sheet = earlier.iter().filter(|area| area.sheet == *table.sheet);
+        let is_only = table.is_only && of_sheet.count() == 1;
+        for (old, area) in earlier.iter().enumerate() {
+            if area.sheet != *table.sheet {
+                continue;
+            }
+            let same = same_headers(&area.columns, table.headers);
+            let same = same.iter().flatten().count();
+            let by_place = is_only && area.columns.len() == table.headers.len();
+            if by_place || (same > 0 && same * 2 >= area.columns.len()) {
+                scores.push((Reverse(same), new, old, by_place));
+            }
+        }
+    }
+    scores.sort_unstable();
+    let mut used = BTreeSet::new();
+    let mut found: Vec<Option<Earlier>> = tables.iter().map(|_| None).collect();
+    for (_, new, old, by_place) in scores {
+        if found[new].is_none() && used.insert(old) {
+            let area = earlier[old].clone();
+            found[new] = Some(Earlier { area, by_place });
+        }
+    }
+    found
+}
+
+/// Puts a new reading of a table of a file in the place of an earlier one. A column with the same header keeps its id,
+/// so its steps stay.
+pub(crate) fn replace(recipe: &mut Recipe, earlier: &Earlier, new: &mut Area) {
+    let old = &earlier.area;
+    new.id = old.id;
+    let headers: Vec<String> = new.columns.iter().map(|one| one.header.clone()).collect();
+    let mut same = same_headers(&old.columns, &headers);
+    if earlier.by_place {
+        for place in 0..same.len() {
+            if same[place].is_none() && !same.contains(&Some(place)) {
+                same[place] = Some(place);
+            }
+        }
+    }
+    let mut renamed = Vec::new();
+    let mut gone = Vec::new();
+    for (column, place) in old.columns.iter().zip(same) {
+        let Some(place) = place else {
+            gone.push(column.id);
+            continue;
+        };
+        let new = &mut new.columns[place];
+        new.id = column.id;
+        if plain(&column.header) != plain(&new.header) {
+            renamed.push((column.id, plain(&column.header), new.header.clone()));
+        }
+    }
     for area in recipe
         .sources
         .iter_mut()

@@ -348,6 +348,20 @@ export const en = {
     useNumber: "Give each row a number",
     file: (name: string) => `${name}:`,
     noTable: (name: string) => `The table is not in ${name} anymore.`,
+    letters: (name: string, damaged: boolean) =>
+      damaged
+        ? `Some letters of ${name} are damaged, so names can be wrong.`
+        : `${name} uses other letters than the last time, so names with accents can be wrong.`,
+    unclear: (name: string) =>
+      `${name} has more than one table that can be the one of this project. Read the file again to choose one.`,
+    rowsOutside: (name: string, now: number, before: number) =>
+      `${name} has ${rows(now)} outside its tables, and the last time it had ${n(before)}. They are not saved.`,
+    moreTables: (name: string, now: number, before: number) =>
+      `${name} has ${some(now, "table", "tables")}, and the last time it had ${n(before)}. The new ones are not saved.`,
+    otherOrder: (name: string, column: string) =>
+      `In ${name}, some dates of ${column} only make sense with the day and the month the other way round, so the rest can be wrong too.`,
+    otherMark: (name: string, column: string) =>
+      `In ${name}, some numbers of ${column} only make sense with the other decimal mark, so the rest can be wrong too.`,
     noColumns: (name: string, columns: string) => `These columns are not in ${name} anymore: ${columns}.`,
     fewRows: (name: string, now: number, before: number) =>
       `${name} has only ${rows(now)}. The last time it had ${n(before)}.`,
@@ -359,7 +373,10 @@ export const en = {
       `Somebody changed ${name} after the last time. Saving replaces those changes.`,
     seeFile: "See the file",
     seeRows: "See the rows",
-    saveAnyway: "Save anyway",
+    saveFewer: "Save with fewer rows",
+    readAsBefore: "Read it as before",
+    withoutRows: "Save without those rows",
+    withoutTables: "Save without the new ones",
     replace: "Replace it",
     otherPlace: "Choose another place",
     last: "Saved before",
@@ -408,6 +425,7 @@ export const en = {
     folder: "The folder could not be used. Check that you can write in it.",
     does_not_fit: "This change does not fit the other steps, so nothing changed.",
     needs_header: "First say which row has the names of the columns.",
+    unclear_table: "More than one table of the file can be this one. Read the file again to choose one.",
     needs_values: "Some values of this project are not on this computer. Somebody has to enter them again.",
     bad_value: "A value has the wrong form.",
     too_many: "This is too much at once. Select fewer cells.",

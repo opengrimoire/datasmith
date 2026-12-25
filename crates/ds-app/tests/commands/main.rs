@@ -56,9 +56,11 @@ fn change(app: &App, change: &Value) -> Value {
     call(app, "change", input)
 }
 
-/// Starts to save. The next call of `saving` waits for the end.
+/// Starts to save, and can accept what the last run asked. The next call of `saving` waits for the end.
 fn start(app: &App, accept: bool) -> Value {
     let revision = call(app, "project", json!({}))["status"]["revision"].clone();
+    let asked = call(app, "saving", json!({}))["asked"].clone();
+    let accept = if accept { asked } else { Value::Null };
     let input = json!({ "revision": revision, "accept": accept, "number": "Number" });
     call(app, "save", input)
 }

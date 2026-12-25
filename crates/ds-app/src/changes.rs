@@ -413,7 +413,7 @@ impl App {
             let areas: Vec<AreaId> = source.areas.iter().map(|area| area.id).collect();
             state.project.change_private(|private| {
                 private.places.insert(input.source, input.path);
-                private.shapes.retain(|id, _| !areas.contains(id));
+                private.contents.remove(&input.source);
             })?;
             Arc::make_mut(&mut state.areas).retain(|id, _| !areas.contains(id));
             state.studies.retain(|id, _| !areas.contains(id));

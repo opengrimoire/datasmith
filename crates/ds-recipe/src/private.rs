@@ -3,6 +3,7 @@
 
 use crate::ids::{AreaId, SourceId, ValueId};
 use crate::reading::Stored;
+use crate::reading::text::Encoding;
 use crate::words::plain;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,7 +18,9 @@ pub struct Private {
     pub values: BTreeMap<ValueId, Value>,
     /// Where the files are.
     pub places: BTreeMap<SourceId, PathBuf>,
-    /// What each table of a file looked like in the last run.
+    /// The SHA-256 of the content of each file that the present tables come from.
+    pub contents: BTreeMap<SourceId, String>,
+    /// What each table of a file looked like when a person accepted it or a run saved it.
     pub shapes: BTreeMap<AreaId, Shape>,
     /// Where the tables go.
     pub destination: Option<PathBuf>,
@@ -122,6 +125,29 @@ pub struct Shape {
     pub rows: u64,
     /// SHA-256 of the file, in hexadecimal.
     pub hash: String,
+    /// The alphabet that the letters of a text file showed, whatever a person chose. A file with only plain letters shows
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letters: Option<Encoding>,
+    /// Rows of the sheet with a value that are in no table. `None` when nobody counted them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outside: Option<u64>,
+    /// Tables of the sheet, also the ones that are not in the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tables: Option<usize>,
+    /// Which of the tables with these columns it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub twin: Option<Twin>,
+}
+
+/// One of the tables of a sheet that have the same columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Twin {
+    /// Its place, from 0.
+    pub place: usize,
+    /// How many there are.
+    pub of: usize,
 }
 
 /// It says the sizes, and never the headers.

@@ -49,6 +49,9 @@ pub enum Problem {
     /// A person has to say which rows are the header.
     #[error("the table needs an answer about its header")]
     NeedsHeader,
+    /// Several tables of a file can be the one of the project.
+    #[error("several tables of the file can be the one of the project")]
+    UnclearTable,
     /// The values of a step are not on this computer.
     #[error("a step needs its values")]
     NeedsValues,
@@ -183,6 +186,7 @@ impl From<RunError> for Problem {
             RunError::NeedsValues(_) => Self::NeedsValues,
             RunError::Value(_) => Self::BadValue,
             RunError::NeedsHeader => Self::NeedsHeader,
+            RunError::Unclear => Self::UnclearTable,
             RunError::Output(error) => error.into(),
             RunError::IsSource => Self::Destination {
                 why: DestinationProblem::IsSource,

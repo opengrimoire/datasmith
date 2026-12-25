@@ -3,7 +3,7 @@
 //! This does not ask and does not save. A file that cannot be read only takes away the tables that need it.
 
 use crate::RunError;
-use crate::files::{FoundArea, Opened, known};
+use crate::files::{FoundArea, Opened, Placed, known};
 use crate::propose::{ColumnStudy, study};
 use crate::run::{Run, State};
 use crate::tables::{Areas, Count, count, plan};
@@ -13,8 +13,8 @@ use ds_engine::rows::{Order, Rows, order, rows};
 use ds_import::{Limits, ReadError};
 use ds_recipe::check::Checked;
 use ds_recipe::ids::{AreaId, TableId};
-use ds_recipe::private::Private;
-use ds_recipe::recipe::{FileFormat, Recipe, Source};
+use ds_recipe::private::{Private, Twin};
+use ds_recipe::recipe::{Area, FileFormat, Recipe, Source};
 use std::sync::Arc;
 
 /// The decisions of a project at one moment. Long work uses them while a person already changes the next ones.
@@ -127,20 +127,20 @@ fn load(
     limits: Limits,
     see: &mut dyn FnMut(Ready),
 ) -> Result<(), RunError> {
+    let content = snapshot.private.contents.get(&source.id);
     let mut missing = Vec::new();
     for area in &source.areas {
         if areas.contains_key(&area.id) {
             continue;
         }
-        let shape = snapshot.private.shapes.get(&area.id);
-        let found = match shape {
-            Some(shape) => known(work, &shape.hash, &source.format, area)?,
+        let found = match content {
+            Some(hash) => known(work, hash, &source.format, area)?,
             None => None,
         };
         match found {
             Some(found) => {
                 areas.insert(area.id, found.clone());
-                let hash = shape.map(|shape| shape.hash.clone());
+                let hash = content.cloned();
                 see(Ready::Area(
                     area.id,
                     Box::new(found),
@@ -160,18 +160,32 @@ fn load(
             return not_there(error, missing.iter().map(|area| area.id), see);
         }
     };
-    for area in missing {
-        match opened.area(work, area) {
-            Ok(Some(found)) => {
-                areas.insert(area.id, found.clone());
-                let hash = opened.hash().to_owned();
-                see(Ready::Area(area.id, Box::new(found), hash));
+    let placed = match opened.areas(work, &wanted(snapshot, source)) {
+        Ok(placed) => placed,
+        Err(error) => return not_there(error, missing.iter().map(|area| area.id), see),
+    };
+    for (area, placed) in source.areas.iter().zip(placed) {
+        if areas.contains_key(&area.id) {
+            continue;
+        }
+        match placed {
+            Placed::Found(found) => {
+                areas.insert(area.id, (*found).clone());
+                see(Ready::Area(area.id, found, opened.hash().to_owned()));
             }
-            Ok(None) => see(Ready::NoArea(area.id, ReadError::NoTable.into())),
-            Err(error) => not_there(error, std::iter::once(area.id), see)?,
+            Placed::Missing => see(Ready::NoArea(area.id, ReadError::NoTable.into())),
+            Placed::Unclear => see(Ready::NoArea(area.id, RunError::Unclear)),
         }
     }
     Ok(())
+}
+
+/// All tables of a source, each with what a person accepted the last time.
+pub(crate) fn wanted<'a>(snapshot: &Snapshot, source: &'a Source) -> Vec<(&'a Area, Option<Twin>)> {
+    let shapes = &snapshot.private.shapes;
+    let twin = |area: &Area| shapes.get(&area.id).and_then(|shape| shape.twin);
+    let areas = source.areas.iter();
+    areas.map(|area| (area, twin(area))).collect()
 }
 
 /// Opens the file of a source as the recipe reads it.

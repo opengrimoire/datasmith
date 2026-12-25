@@ -102,11 +102,22 @@ fn read_some(input: &mut impl Read, buffer: &mut [u8]) -> Result<usize, ReadErro
     Ok(filled)
 }
 
-/// Finds the encoding, and says if it is sure. It reads the whole file, because one letter at the end can decide. A file
+/// What the bytes of a text file say about its letters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Evidence {
+    /// The most probable encoding.
+    pub encoding: Encoding,
+    /// False when another encoding is possible, or when some letters are damaged.
+    pub is_sure: bool,
+    /// False when all letters are plain ones, which are the same in almost every encoding.
+    pub has_special: bool,
+}
+
+/// Finds the encoding. It reads the whole file, because one letter at the end can decide. A file
 /// that is not UTF-8 is read again, because the search for an old encoding is slow.
 pub fn find_encoding<R: Read>(
     mut open: impl FnMut() -> Result<R, ReadError>,
-) -> Result<(Encoding, bool), ReadError> {
+) -> Result<Evidence, ReadError> {
     let mut input = open()?;
     let mut bytes = vec![0; PIECE];
     let mut checker = UTF_8.new_decoder_without_bom_handling();
@@ -119,7 +130,11 @@ pub fn find_encoding<R: Read>(
         if first {
             first = false;
             if let Some(encoding) = wide_encoding(piece)? {
-                return Ok((encoding, true));
+                return Ok(Evidence {
+                    encoding,
+                    is_sure: true,
+                    has_special: true,
+                });
             }
         }
         let last = read < bytes.len();
@@ -143,9 +158,18 @@ pub fn find_encoding<R: Read>(
     }
     // A few damaged letters do not make another encoding of a file that has many correct ones.
     if wrong == 0 || good > wrong * 20 {
-        return Ok((Encoding::Utf8, wrong == 0));
+        return Ok(Evidence {
+            encoding: Encoding::Utf8,
+            is_sure: wrong == 0,
+            has_special: good + wrong > 0,
+        });
     }
-    old_encoding(open()?)
+    let (encoding, is_sure) = old_encoding(open()?)?;
+    Ok(Evidence {
+        encoding,
+        is_sure,
+        has_special: true,
+    })
 }
 
 /// The most text with special letters that the search for an old encoding looks at.
@@ -155,7 +179,7 @@ const OLD_LETTERS: usize = 8 * 1024 * 1024;
 fn old_encoding(input: impl Read) -> Result<(Encoding, bool), ReadError> {
     let mut input = BufReader::with_capacity(PIECE, input);
     let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
-    let mut dos = DosSigns::default();
+    let mut signs = OldSigns::default();
     let mut seen = 0;
     let mut line = Vec::new();
     while seen < OLD_LETTERS {
@@ -170,13 +194,13 @@ fn old_encoding(input: impl Read) -> Result<(Encoding, bool), ReadError> {
         }
         if !line.is_ascii() {
             detector.feed(&line, false);
-            dos.feed(&line);
+            signs.feed(&line);
             seen += read;
         }
     }
     detector.feed(b"", true);
-    if dos.is_likely() {
-        return Ok((Encoding::Dos850, true));
+    if let Some(found) = signs.decide() {
+        return Ok(found);
     }
     let guess = detector.guess(None, chardetng::Utf8Detection::Deny);
     Ok(if guess == encoding_rs::WINDOWS_1250 {
@@ -213,23 +237,32 @@ fn wide_encoding(start: &[u8]) -> Result<Option<Encoding>, ReadError> {
     }
 }
 
-/// Counts bytes that are letters in the page 850 and signs in Windows, and the other way around, when they stand
-/// between two plain letters.
+/// Counts bytes that are letters in one old encoding and signs in the others. A sign between two plain letters is a
+/// strong hint, and at the end of a word it is a weak one.
 #[derive(Default)]
-struct DosSigns {
+struct OldSigns {
     dos: usize,
+    weak_dos: usize,
     windows: usize,
+    macintosh: usize,
+    spaces: usize,
     last: [u8; 2],
 }
 
-impl DosSigns {
+impl OldSigns {
     fn feed(&mut self, piece: &[u8]) {
         for &byte in piece {
             let [before, middle] = self.last;
-            if middle >= 128 && (before.is_ascii_alphabetic() || byte.is_ascii_alphabetic()) {
+            let (left, right) = (before.is_ascii_alphabetic(), byte.is_ascii_alphabetic());
+            if middle >= 128 && (left || right) {
                 match middle {
-                    // á í ó ú ñ Ñ, and é ü ç, which are signs or empty places in Windows.
-                    0xa0..=0xa5 | 0x81 | 0x82 | 0x87 | 0x90 => self.dos += 1,
+                    // The first one is á, and in Windows it is a space that does not break a line.
+                    0xa0 => self.spaces += 1,
+                    // á and é of Macintosh, which are ç and Ä in the page 850.
+                    0x87 | 0x8e if left && right => self.macintosh += 1,
+                    // í ó ú ñ Ñ, and é ü ç, which are signs or empty places in Windows.
+                    0xa1..=0xa5 | 0x81 | 0x82 | 0x87 | 0x90 if left && right => self.dos += 1,
+                    0xa1..=0xa5 | 0x81 | 0x82 | 0x87 | 0x90 => self.weak_dos += 1,
                     // Every letter with an accent in Windows.
                     0xc0..=0xff => self.windows += 1,
                     _ => {}
@@ -239,9 +272,48 @@ impl DosSigns {
         }
     }
 
-    const fn is_likely(&self) -> bool {
-        self.dos > self.windows * 4
+    /// The encoding and if it is sure, or nothing when Windows is more probable.
+    const fn decide(&self) -> Option<(Encoding, bool)> {
+        let dos = self.dos + self.weak_dos;
+        if dos > 0 && dos + self.spaces > self.windows * 4 {
+            Some((Encoding::Dos850, self.dos > 0))
+        } else if self.macintosh > self.windows * 4 {
+            Some((Encoding::Macintosh, false))
+        } else if self.spaces > 0 && self.windows == 0 {
+            Some((Encoding::Windows1252, false))
+        } else {
+            None
+        }
     }
+}
+
+/// True when a file has the same text in two encodings. Only encodings with one byte for each letter are compared.
+pub fn reads_the_same<R: Read>(
+    mut open: impl FnMut() -> Result<R, ReadError>,
+    one: Encoding,
+    other: Encoding,
+) -> Result<bool, ReadError> {
+    let is_wide = |encoding| {
+        matches!(
+            encoding,
+            Encoding::Utf8 | Encoding::Utf16Le | Encoding::Utf16Be
+        )
+    };
+    if one == other || is_wide(one) || is_wide(other) {
+        return Ok(one == other);
+    }
+    let (mut left, mut right) = (Letters::new(open()?, one), Letters::new(open()?, other));
+    let (mut left_text, mut right_text) = (String::new(), String::new());
+    while !left.finished {
+        left_text.clear();
+        right_text.clear();
+        left.read(&mut left_text)?;
+        right.read(&mut right_text)?;
+        if left_text != right_text {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The first part of a file as text, for guesses.
@@ -579,7 +651,9 @@ pub fn read_rows(
 
 #[cfg(test)]
 mod tests {
-    use super::{Encoding, TextFormat, find_encoding, find_separator, read_rows};
+    use super::{
+        Encoding, Evidence, TextFormat, find_encoding, find_separator, read_rows, reads_the_same,
+    };
     use crate::limits::Limits;
     use std::ops::ControlFlow;
 
@@ -679,9 +753,9 @@ mod tests {
     #[test]
     fn encodings_are_found() {
         let guess = |bytes: &[u8]| find_encoding(|| Ok(bytes)).unwrap();
-        let find = |bytes: &[u8]| guess(bytes).0;
+        let find = |bytes: &[u8]| guess(bytes).encoding;
         let greek = b"\xcc\xe1\xf1\xdf\xe1 \xd0\xe1\xf0\xe1\xe4\xef\xf0\xef\xfd\xeb\xef\xf5, \xc1\xe8\xde\xed\xe1, \xc5\xeb\xeb\xdc\xe4\xe1";
-        assert!(!guess(greek).1 && guess(b"A\xf1o,Pe\xf1\xf3n,Garc\xeda").1);
+        assert!(!guess(greek).is_sure && guess(b"A\xf1o,Pe\xf1\xf3n,Garc\xeda").is_sure);
         assert_eq!(find("Año, Peñón".as_bytes()), Encoding::Utf8);
         assert_eq!(find("In\u{fffd}s Garc\u{fffd}a".as_bytes()), Encoding::Utf8);
         assert_eq!(find(b"A\xf1o,Pe\xf1\xf3n,Garc\xeda"), Encoding::Windows1252);
@@ -694,10 +768,42 @@ mod tests {
     #[test]
     fn a_letter_at_the_end_of_a_long_file_decides() {
         let mut bytes = b"1,plain text\n".repeat(60_000);
-        assert_eq!(find_encoding(|| Ok(&bytes[..])).unwrap().0, Encoding::Utf8);
+        let plain = Evidence {
+            encoding: Encoding::Utf8,
+            is_sure: true,
+            has_special: false,
+        };
+        assert_eq!(find_encoding(|| Ok(&bytes[..])).unwrap(), plain);
         bytes.extend(b"2,Pe\xf1\xf3n, A\xf1o, Garc\xeda\n");
         let found = find_encoding(|| Ok(&bytes[..])).unwrap();
-        assert_eq!(found, (Encoding::Windows1252, true));
+        let special = Evidence {
+            encoding: Encoding::Windows1252,
+            is_sure: true,
+            has_special: true,
+        };
+        assert_eq!(found, special);
+    }
+
+    #[test]
+    fn weak_signs_of_an_old_encoding_need_a_person() {
+        let guess = |bytes: &[u8]| {
+            let found = find_encoding(|| Ok(bytes)).unwrap();
+            (found.encoding, found.is_sure)
+        };
+        let space = guess(b"Juan\xa0Perez,Ana\xa0Ruiz\n");
+        assert_eq!(space, (Encoding::Windows1252, false));
+        assert_eq!(guess(b"Jos\x82,1\n"), (Encoding::Dos850, false));
+        assert_eq!(guess(b"Pe\xa4a,1\nM\xa0s,2\n"), (Encoding::Dos850, true));
+        assert_eq!(guess(b"Ju\x87rez,1\n"), (Encoding::Macintosh, false));
+    }
+
+    #[test]
+    fn two_encodings_can_give_the_same_text() {
+        let same = |bytes: &[u8], one, other| reads_the_same(|| Ok(bytes), one, other).unwrap();
+        let (west, center) = (Encoding::Windows1252, Encoding::Windows1250);
+        assert!(same(b"Jos\xe9", west, center));
+        assert!(!same(b"Pe\xf1a", west, center));
+        assert!(!same(b"Jos\xe9", west, Encoding::Utf8));
     }
 
     #[test]

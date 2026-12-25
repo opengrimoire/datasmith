@@ -138,7 +138,7 @@ fn a_database_of_somebody_else_is_only_replaced_after_an_answer() {
     assert_eq!(saved["runs"][0]["outcome"], "saved");
     // Nothing waits for an answer now.
     let revision = settled(&app)["status"]["revision"].clone();
-    let input = json!({ "revision": revision, "accept": true, "number": "Number" });
+    let input = json!({ "revision": revision, "accept": asked["asked"], "number": "Number" });
     assert_eq!(app.call("save", input), Err(Problem::Stale));
 
     // A source file is never the destination, and a text is not a database.
@@ -346,4 +346,41 @@ fn an_example_is_corrected_and_saved_and_is_the_same_the_next_day() {
     for part in ["place", "tables", "runs"] {
         assert_eq!(view[part], saved[part], "{part}");
     }
+}
+
+#[test]
+fn seeing_a_file_that_changed_is_not_the_same_as_accepting_it() {
+    let home = tempfile::tempdir().unwrap();
+    let file = write(home.path(), "orders of 2026.csv", &orders(40));
+    let app = crate::app(home.path());
+    project(&app, std::slice::from_ref(&file));
+    saving(&app);
+    start(&app, false);
+    assert_eq!(saving(&app)["runs"][0]["outcome"], "saved");
+
+    // The file has more rows below the table, and the person chooses it again and looks at it.
+    let more = format!("{};;\nSource: till;;\n", orders(40));
+    let other = write(home.path(), "new.csv", &more);
+    let source = settled(&app)["sources"][0]["id"].clone();
+    call(
+        &app,
+        "place_source",
+        json!({ "source": source, "path": other }),
+    );
+    saving(&app);
+    start(&app, false);
+    let asked = saving(&app);
+    assert_eq!(asked["decision"]["type"], "rowsOutside", "{asked}");
+    assert_eq!(asked["decision"]["before"], 0);
+
+    // An answer about another question changes nothing.
+    let revision = settled(&app)["status"]["revision"].clone();
+    let input = json!({ "revision": revision, "accept": 999, "number": "Number" });
+    assert_eq!(app.call("save", input), Err(Problem::Stale));
+    start(&app, true);
+    assert_eq!(saving(&app)["runs"][0]["outcome"], "saved");
+    // What was saved is accepted.
+    saving(&app);
+    start(&app, false);
+    assert_eq!(saving(&app)["runs"][0]["outcome"], "saved");
 }
