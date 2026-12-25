@@ -1,0 +1,933 @@
+//! What the interface sees. These types are its contract, so a change inside of a recipe does not change a screen.
+
+use ds_engine::rows::Reason;
+use ds_import::layout::Start;
+use ds_model::{ColumnQuestion, ColumnWarning};
+use ds_recipe::cells;
+use ds_recipe::check::ColumnType;
+use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
+use ds_recipe::private::{Private, Value};
+use ds_recipe::reading::date::{self, ShortYears};
+use ds_recipe::reading::{number, text};
+use ds_recipe::recipe::{self, Action, TypeChoice};
+use ds_run::propose::Keep;
+use ds_run::{RunError, run, tables};
+use serde::{Deserialize, Serialize};
+
+/// Copies an enum of another crate, with a way there and back.
+macro_rules! mirror {
+    ($($(#[$note:meta])* $name:ident = $other:path { $($(#[$each:meta])* $variant:ident),+ $(,)? })+) => {$(
+        $(#[$note])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+        #[cfg_attr(test, derive(ts_rs::TS))]
+        #[serde(rename_all = "camelCase")]
+        pub enum $name { $($(#[$each])* $variant),+ }
+
+        impl From<$other> for $name {
+            fn from(other: $other) -> Self {
+                use $other as Other;
+                match other { $(Other::$variant => Self::$variant),+ }
+            }
+        }
+
+        impl From<$name> for $other {
+            fn from(own: $name) -> Self {
+                use $other as Other;
+                match own { $($name::$variant => Other::$variant),+ }
+            }
+        }
+    )+};
+}
+
+mirror! {
+    /// What happens with rows that are perhaps not data.
+    RowChoice = recipe::RowChoice {
+        /// They are data.
+        Keep,
+        /// They are not data.
+        Remove,
+        /// They wait for a person.
+        SetAside,
+    }
+    /// What the reading of a table was not sure about.
+    AreaDoubt = recipe::AreaDoubt {
+        /// The letters.
+        Letters,
+        /// Which rows are the header.
+        Header,
+        /// Rows that the spreadsheet hides.
+        HiddenRows,
+        /// Rows that look like totals.
+        DoubtfulTotals,
+        /// Rows with only one cell.
+        SingleCells,
+    }
+    /// What happens with values that do not fit a type.
+    Misfits = recipe::Misfits {
+        /// Their row waits for a person.
+        SetAside,
+        /// The cell is empty.
+        Empty,
+        /// The run stops.
+        Stop,
+    }
+    /// The mark between a number and its decimals.
+    Mark = number::Mark {
+        /// `1,234.50`
+        Point,
+        /// `1.234,50`
+        Comma,
+    }
+    /// How a date is written.
+    DateFormat = date::DateFormat {
+        /// `2026-01-31`
+        YearFirst,
+        /// `31/01/2026`
+        DayFirst,
+        /// `01/31/2026`
+        MonthFirst,
+        /// `31 ene 2026`
+        Named,
+        /// The number of a spreadsheet.
+        Serial,
+    }
+    /// The letters of a text file.
+    Encoding = text::Encoding {
+        /// UTF-8.
+        Utf8,
+        /// UTF-16, small part first.
+        Utf16Le,
+        /// UTF-16, large part first.
+        Utf16Be,
+        /// Windows in the west of Europe and in America.
+        Windows1252,
+        /// Windows in the center of Europe.
+        Windows1250,
+        /// The old letters of DOS.
+        Dos850,
+        /// Old computers of Apple.
+        Macintosh,
+    }
+    /// What a cell is.
+    CellState = cells::State {
+        /// The file has nothing here.
+        Blank,
+        /// A decision made it empty.
+        Emptied,
+        /// A value.
+        Value,
+        /// It does not fit the type of its column.
+        Misfit,
+        /// It did not fit, and a decision made it empty.
+        MisfitEmptied,
+    }
+    /// Where long work is.
+    WorkState = run::State {
+        /// It reads files.
+        Reading,
+        /// It converts values.
+        Preparing,
+        /// It looks at the result.
+        Checking,
+        /// It writes the database.
+        Saving,
+        /// It is complete.
+        Finished,
+        /// It waits for an answer.
+        NeedsDecision,
+        /// It did not work.
+        Failed,
+        /// A person stopped it.
+        Cancelled,
+    }
+}
+
+/// The type of a column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ColumnKind {
+    /// Nobody gave it a type. It is text.
+    Raw,
+    /// Text.
+    Text,
+    /// A whole number.
+    Integer,
+    /// An exact number.
+    Decimal {
+        /// The number of decimals.
+        scale: u8,
+    },
+    /// A day.
+    Date,
+    /// A day with a time.
+    DateTime,
+    /// A time of the day.
+    Time,
+    /// Yes or no.
+    Boolean,
+}
+
+impl From<ColumnType> for ColumnKind {
+    fn from(kind: ColumnType) -> Self {
+        match kind {
+            ColumnType::Raw => Self::Raw,
+            ColumnType::Text => Self::Text,
+            ColumnType::Integer => Self::Integer,
+            ColumnType::Decimal { scale } => Self::Decimal { scale },
+            ColumnType::Date => Self::Date,
+            ColumnType::DateTime => Self::DateTime,
+            ColumnType::Time => Self::Time,
+            ColumnType::Boolean => Self::Boolean,
+        }
+    }
+}
+
+/// The type that a step gives, with the way to read it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Reading {
+    /// Text.
+    Text {},
+    /// A whole number.
+    Integer {
+        /// The mark of decimals in the file.
+        mark: Mark,
+    },
+    /// An exact number.
+    Decimal {
+        /// The mark of decimals in the file.
+        mark: Mark,
+        /// The number of decimals.
+        scale: u8,
+    },
+    /// A day.
+    Date {
+        /// The ways to write it, the first one that fits wins.
+        formats: Vec<DateFormat>,
+        /// First and last year that two digits can mean.
+        short_years: Option<(u16, u16)>,
+    },
+    /// A day with a time.
+    DateTime {
+        /// The ways to write it.
+        formats: Vec<DateFormat>,
+        /// First and last year that two digits can mean.
+        short_years: Option<(u16, u16)>,
+    },
+    /// A time of the day.
+    Time {},
+    /// Yes or no.
+    Boolean {
+        /// The word for yes, or nothing for the common words.
+        yes: Option<String>,
+        /// The word for no. Without it, an empty cell means no.
+        no: Option<String>,
+    },
+}
+
+impl Reading {
+    /// The type of a step. A word that is not on this computer is not there.
+    pub(crate) fn of(choice: &TypeChoice, private: &Private) -> Self {
+        let own = |formats: &[date::DateFormat]| formats.iter().map(|&one| one.into()).collect();
+        let years = |years: &Option<ShortYears>| years.map(|years| (years.first, years.last));
+        match choice {
+            TypeChoice::Text {} => Self::Text {},
+            TypeChoice::Integer { mark } => Self::Integer {
+                mark: (*mark).into(),
+            },
+            TypeChoice::Decimal { mark, scale } => Self::Decimal {
+                mark: (*mark).into(),
+                scale: *scale,
+            },
+            TypeChoice::Date {
+                formats,
+                short_years,
+            } => Self::Date {
+                formats: own(formats),
+                short_years: years(short_years),
+            },
+            TypeChoice::DateTime {
+                formats,
+                short_years,
+            } => Self::DateTime {
+                formats: own(formats),
+                short_years: years(short_years),
+            },
+            TypeChoice::Time {} => Self::Time {},
+            TypeChoice::Boolean { words } => {
+                let words = words.and_then(|words| private.values.get(&words));
+                let mut words = match words {
+                    Some(Value::Texts(words)) => words.iter().cloned(),
+                    _ => [].iter().cloned(),
+                };
+                Self::Boolean {
+                    yes: words.next(),
+                    no: words.next(),
+                }
+            }
+        }
+    }
+
+    /// The type that a guess gives.
+    pub(crate) fn proposed(reading: &ds_recipe::reading::Reading) -> Self {
+        use ds_recipe::reading::Reading as Guess;
+        let own = |formats: &[date::DateFormat]| formats.iter().map(|&one| one.into()).collect();
+        let years = |years: &Option<ShortYears>| years.map(|years| (years.first, years.last));
+        match reading {
+            Guess::Text => Self::Text {},
+            Guess::Integer { mark } => Self::Integer {
+                mark: (*mark).into(),
+            },
+            Guess::Decimal { mark, scale } => Self::Decimal {
+                mark: (*mark).into(),
+                scale: *scale,
+            },
+            Guess::Date {
+                formats,
+                short_years,
+            } => Self::Date {
+                formats: own(formats),
+                short_years: years(short_years),
+            },
+            Guess::DateTime {
+                formats,
+                short_years,
+            } => Self::DateTime {
+                formats: own(formats),
+                short_years: years(short_years),
+            },
+            Guess::Time => Self::Time {},
+            Guess::Boolean { values } => Self::Boolean {
+                yes: values.as_ref().map(|values| values.yes.clone()),
+                no: values.as_ref().and_then(|values| values.no.clone()),
+            },
+        }
+    }
+
+    /// The type for a step.
+    pub(crate) fn choice(self, keep: &mut Keep<'_>) -> Result<TypeChoice, RunError> {
+        let other = |formats: Vec<DateFormat>| formats.into_iter().map(Into::into).collect();
+        let years =
+            |years: Option<(u16, u16)>| years.map(|(first, last)| ShortYears { first, last });
+        Ok(match self {
+            Self::Text {} => TypeChoice::Text {},
+            Self::Integer { mark } => TypeChoice::Integer { mark: mark.into() },
+            Self::Decimal { mark, scale } => TypeChoice::Decimal {
+                mark: mark.into(),
+                scale,
+            },
+            Self::Date {
+                formats,
+                short_years,
+            } => TypeChoice::Date {
+                formats: other(formats),
+                short_years: years(short_years),
+            },
+            Self::DateTime {
+                formats,
+                short_years,
+            } => TypeChoice::DateTime {
+                formats: other(formats),
+                short_years: years(short_years),
+            },
+            Self::Time {} => TypeChoice::Time {},
+            Self::Boolean { yes: None, .. } => TypeChoice::Boolean { words: None },
+            Self::Boolean { yes: Some(yes), no } => {
+                let words = std::iter::once(yes).chain(no).collect();
+                TypeChoice::Boolean {
+                    words: Some(keep(Value::Texts(words))?),
+                }
+            }
+        })
+    }
+}
+
+/// What the app cannot decide alone about a column.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ColumnAsk {
+    /// Day or month first.
+    DateOrder,
+    /// Point or comma.
+    DecimalMark,
+    /// Dates that are written in several ways.
+    MixedFormats {
+        /// True when some dates fit two ways.
+        two_ways: bool,
+    },
+    /// A word that perhaps means that there is no value.
+    MissingWord {
+        /// The word.
+        word: String,
+    },
+    /// Most values fit the type, and some do not.
+    Mostly {
+        /// How many do not.
+        rows: u64,
+    },
+    /// Numbers with and without a percent sign.
+    Percentages,
+    /// Numbers that are perhaps dates of a spreadsheet.
+    SerialDates,
+    /// Years with two digits.
+    Century,
+    /// Two values that perhaps mean yes and no.
+    YesNo,
+    /// Numbers that are perhaps identifiers.
+    Identifier,
+    /// Some values do not fit.
+    Misfits {
+        /// How many.
+        rows: u64,
+    },
+    /// Amounts in more than one currency.
+    Currencies,
+}
+
+impl From<&ColumnQuestion> for ColumnAsk {
+    fn from(question: &ColumnQuestion) -> Self {
+        match question {
+            ColumnQuestion::DateOrder => Self::DateOrder,
+            ColumnQuestion::DecimalMark => Self::DecimalMark,
+            ColumnQuestion::MixedFormats { two_ways } => Self::MixedFormats {
+                two_ways: *two_ways,
+            },
+            ColumnQuestion::MissingWord(word) => Self::MissingWord { word: word.clone() },
+            ColumnQuestion::Mostly(rows) => Self::Mostly { rows: *rows },
+            ColumnQuestion::Percentages => Self::Percentages,
+            ColumnQuestion::SerialDates => Self::SerialDates,
+            ColumnQuestion::Century => Self::Century,
+            ColumnQuestion::YesNo => Self::YesNo,
+            ColumnQuestion::Identifier => Self::Identifier,
+            ColumnQuestion::Misfits(rows) => Self::Misfits { rows: *rows },
+            ColumnQuestion::Currencies => Self::Currencies,
+        }
+    }
+}
+
+/// Something in a column that a person should know. It asks nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ColumnNotice {
+    /// Long numbers that a spreadsheet already damaged.
+    DamagedNumbers {
+        /// How many.
+        rows: u64,
+    },
+    /// Text with letters that were read in a wrong way before.
+    DamagedText {
+        /// How many.
+        rows: u64,
+    },
+    /// Identifiers whose check digit is wrong.
+    WrongCheckDigits {
+        /// How many.
+        rows: u64,
+    },
+    /// Errors of formulas.
+    FormulaErrors {
+        /// How many.
+        rows: u64,
+    },
+}
+
+impl From<&ColumnWarning> for ColumnNotice {
+    fn from(warning: &ColumnWarning) -> Self {
+        match *warning {
+            ColumnWarning::DamagedNumbers(rows) => Self::DamagedNumbers { rows },
+            ColumnWarning::DamagedText(rows) => Self::DamagedText { rows },
+            ColumnWarning::WrongCheckDigits(_, rows) => Self::WrongCheckDigits { rows },
+            ColumnWarning::FormulaErrors(rows) => Self::FormulaErrors { rows },
+        }
+    }
+}
+
+/// How a file is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Format {
+    /// Text with a separator.
+    Text {
+        /// Its letters.
+        encoding: Encoding,
+        /// The separator, or nothing when each row has one value.
+        separator: Option<char>,
+    },
+    /// A spreadsheet.
+    Book {},
+}
+
+impl From<recipe::FileFormat> for Format {
+    fn from(format: recipe::FileFormat) -> Self {
+        match format {
+            recipe::FileFormat::Text { read } => Self::Text {
+                encoding: read.encoding.into(),
+                separator: read.separator,
+            },
+            recipe::FileFormat::Book {} => Self::Book {},
+        }
+    }
+}
+
+/// Which rows a person looks at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum View {
+    /// The rows of the result.
+    All {},
+    /// The rows and the columns after a step.
+    After {
+        /// The step.
+        #[cfg_attr(test, ts(as = "String"))]
+        step: StepId,
+    },
+    /// The rows that something took.
+    Taken {
+        /// Who took them.
+        by: Taker,
+    },
+    /// The rows with a kind of cell in a column.
+    Cells {
+        /// The column.
+        #[cfg_attr(test, ts(as = "String"))]
+        column: ColumnId,
+        /// The kind.
+        kind: CellKind,
+    },
+}
+
+/// The kinds of cells that the strip under a header shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum CellKind {
+    /// Cells with a value of the type.
+    Fits,
+    /// Cells with a value that does not fit.
+    DoesNotFit,
+    /// Cells without a value.
+    Missing,
+}
+
+impl CellKind {
+    pub(crate) const fn states(self) -> &'static [cells::State] {
+        match self {
+            Self::Fits => &[cells::State::Value],
+            Self::DoesNotFit => &[cells::State::Misfit, cells::State::MisfitEmptied],
+            Self::Missing => &[cells::State::Blank, cells::State::Emptied],
+        }
+    }
+}
+
+/// Who took a row out of the result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Taker {
+    /// The decision about how to read the file.
+    Reading {
+        /// Removed or set aside.
+        choice: RowChoice,
+    },
+    /// A step.
+    Step {
+        /// The step.
+        #[cfg_attr(test, ts(as = "String"))]
+        step: StepId,
+    },
+    /// A column that needs a value.
+    Required {
+        /// The column.
+        #[cfg_attr(test, ts(as = "String"))]
+        column: ColumnId,
+    },
+}
+
+impl From<Reason> for Taker {
+    fn from(reason: Reason) -> Self {
+        match reason {
+            Reason::Read(choice) => Self::Reading {
+                choice: choice.into(),
+            },
+            Reason::Filter(step) | Reason::Misfit(step, _) => Self::Step { step },
+            Reason::Required(column) => Self::Required { column },
+        }
+    }
+}
+
+/// Rows that something took.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Taken {
+    /// Who.
+    pub by: Taker,
+    /// True when they wait for a person, and false when they are removed.
+    pub waits: bool,
+    /// How many.
+    pub rows: u64,
+}
+
+/// Where the rows of a table ended. The parts are together the rows that were read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct Count {
+    /// All rows.
+    pub read: u64,
+    /// Rows of the result.
+    pub saved: u64,
+    /// Rows that became one with another row.
+    pub joined: u64,
+    /// Rows that wait for a person.
+    pub set_aside: u64,
+    /// Rows that are not wanted.
+    pub removed: u64,
+}
+
+impl From<tables::Count> for Count {
+    fn from(count: tables::Count) -> Self {
+        Self {
+            read: count.read,
+            saved: count.saved,
+            joined: count.joined,
+            set_aside: count.set_aside,
+            removed: count.removed,
+        }
+    }
+}
+
+/// The cells of a column by their kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct Strip {
+    /// Values of the type.
+    pub fits: u64,
+    /// Values that do not fit.
+    pub does_not_fit: u64,
+    /// Cells without a value.
+    pub missing: u64,
+}
+
+/// What a step does, with its values.
+#[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum StepAction {
+    /// Another name for a column.
+    Rename {
+        /// The new name.
+        name: String,
+    },
+    /// Columns that are not wanted.
+    Remove {},
+    /// Spaces, accents and the case of letters.
+    Clean {},
+    /// Words that mean that there is no value.
+    Missing {
+        /// The words, or nothing when they are not on this computer.
+        words: Option<Vec<String>>,
+    },
+    /// Values that change.
+    Replace {
+        /// How many, or nothing when they are not on this computer.
+        values: Option<u64>,
+    },
+    /// The type of a column.
+    SetType {
+        /// The type.
+        to: Reading,
+        /// What happens with values that do not fit.
+        misfits: Misfits,
+    },
+    /// Rows that stay or go.
+    Filter {
+        /// True when the rows that fit stay.
+        keep: bool,
+    },
+    /// Columns that become another table.
+    Split {
+        /// The table.
+        #[cfg_attr(test, ts(as = "String"))]
+        into: TableId,
+    },
+}
+
+impl StepAction {
+    pub(crate) fn of(action: &Action, private: &Private) -> Self {
+        match action {
+            Action::Rename { name, .. } => Self::Rename { name: name.clone() },
+            Action::Remove { .. } => Self::Remove {},
+            Action::Clean { .. } => Self::Clean {},
+            Action::Missing { words, .. } => Self::Missing {
+                words: match private.values.get(words) {
+                    Some(Value::Texts(words)) => Some(words.clone()),
+                    _ => None,
+                },
+            },
+            Action::Replace { pairs, .. } => Self::Replace {
+                values: match private.values.get(pairs) {
+                    Some(Value::Pairs(pairs)) => Some(pairs.len() as u64),
+                    _ => None,
+                },
+            },
+            Action::SetType { to, misfits, .. } => Self::SetType {
+                to: Reading::of(to, private),
+                misfits: (*misfits).into(),
+            },
+            Action::Filter { keep, .. } => Self::Filter { keep: *keep },
+            Action::Split { into, .. } => Self::Split { into: *into },
+        }
+    }
+}
+
+/// The columns that a step is about.
+pub(crate) fn columns_of(action: &Action) -> Vec<ColumnId> {
+    match action {
+        Action::Rename { column, .. }
+        | Action::Missing { column, .. }
+        | Action::Replace { column, .. }
+        | Action::SetType { column, .. } => vec![*column],
+        Action::Remove { columns }
+        | Action::Clean { columns, .. }
+        | Action::Split { columns, .. } => columns.clone(),
+        Action::Filter { .. } => Vec::new(),
+    }
+}
+
+/// A step of a table.
+#[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct StepView {
+    /// Its id.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub id: StepId,
+    /// True when it rests.
+    pub off: bool,
+    /// True when it is a guess that waits for an answer.
+    pub open: bool,
+    /// What it does.
+    pub action: StepAction,
+    /// The columns that it is about.
+    #[cfg_attr(test, ts(as = "Vec<String>"))]
+    pub columns: Vec<ColumnId>,
+    /// The names of these columns before the step.
+    pub names: Vec<String>,
+    /// The rows that it took, when they are counted.
+    pub took: u64,
+}
+
+/// A column of a table at its end.
+#[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnView {
+    /// Its id.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub id: ColumnId,
+    /// Its name.
+    pub name: String,
+    /// Its type.
+    pub kind: ColumnKind,
+    /// True when each row needs a value.
+    pub required: bool,
+    /// Its cells, when they are counted.
+    pub strip: Option<Strip>,
+    /// What the app asks about it.
+    pub asks: Vec<ColumnAsk>,
+    /// What a person should know about it.
+    pub notices: Vec<ColumnNotice>,
+}
+
+/// A table of the project.
+#[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct TableView {
+    /// Its id.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub id: TableId,
+    /// Its name.
+    pub name: String,
+    /// The tables of files that it has.
+    #[cfg_attr(test, ts(as = "Vec<String>"))]
+    pub areas: Vec<AreaId>,
+    /// Its columns at the end.
+    pub columns: Vec<ColumnView>,
+    /// Its steps.
+    pub steps: Vec<StepView>,
+    /// Its rows, when they are counted with the present decisions.
+    pub count: Option<Count>,
+    /// The rows that are not in the result.
+    pub taken: Vec<Taken>,
+    /// Why it cannot be prepared.
+    pub problem: Option<crate::Problem>,
+}
+
+/// A table of a file.
+#[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AreaView {
+    /// Its id.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub id: AreaId,
+    /// The sheet of a spreadsheet.
+    pub sheet: Option<String>,
+    /// What nobody answered yet.
+    pub open: Vec<AreaDoubt>,
+    /// The decisions about its rows.
+    pub rows: RowChoices,
+    /// First row of the header, or of the data without a header.
+    pub start: Option<u64>,
+    /// Why it cannot be read.
+    pub problem: Option<crate::Problem>,
+}
+
+/// The decisions about rows that are perhaps not data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct RowChoices {
+    /// Rows that the spreadsheet hides.
+    pub hidden_rows: RowChoice,
+    /// Rows that look like totals.
+    pub doubtful_totals: RowChoice,
+    /// Rows with only one cell.
+    pub single_cells: RowChoice,
+}
+
+impl From<recipe::RowChoices> for RowChoices {
+    fn from(rows: recipe::RowChoices) -> Self {
+        Self {
+            hidden_rows: rows.hidden_rows.into(),
+            doubtful_totals: rows.doubtful_totals.into(),
+            single_cells: rows.single_cells.into(),
+        }
+    }
+}
+
+/// A file of the project.
+#[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SourceView {
+    /// Its id.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub id: SourceId,
+    /// Its name.
+    pub name: String,
+    /// Where it is on this computer.
+    pub place: Option<String>,
+    /// How it is read.
+    pub format: Format,
+    /// Its tables.
+    pub areas: Vec<AreaView>,
+}
+
+/// Long work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct WorkView {
+    /// Where it is.
+    pub state: WorkState,
+    /// The draft that it is about, or nothing when it is about the tables.
+    pub draft: Option<u32>,
+    /// How much is done, in the unit of the state.
+    pub done: u64,
+    /// How much there is, or 0 when nobody knows.
+    pub all: u64,
+}
+
+/// A small answer that the interface can ask for often.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Status {
+    /// It grows with each decision.
+    pub revision: u64,
+    /// It grows with everything that a screen shows.
+    pub changes: u64,
+    /// True when something else will come without a new decision.
+    pub busy: bool,
+    /// The present work.
+    pub work: Option<WorkView>,
+}
+
+/// The open project.
+#[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectView {
+    /// The name of its folder.
+    pub key: String,
+    /// Its name.
+    pub name: String,
+    /// Its state.
+    pub status: Status,
+    /// True when there is a decision to undo.
+    pub can_undo: bool,
+    /// True when an undone decision can come back.
+    pub can_redo: bool,
+    /// Its files.
+    pub sources: Vec<SourceView>,
+    /// Its tables.
+    pub tables: Vec<TableView>,
+    /// Files that are not in the project yet.
+    pub drafts: Vec<DraftCard>,
+    /// The number of open questions.
+    pub questions: usize,
+    /// Why the last work did not finish.
+    pub problem: Option<crate::Problem>,
+}
+
+/// A file that is not in the project yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DraftCard {
+    /// Its number.
+    pub id: u32,
+    /// The name of the file.
+    pub name: String,
+    /// True when the app still works on it.
+    pub busy: bool,
+    /// Why it cannot be used.
+    pub problem: Option<crate::Problem>,
+}
+
+/// Where a table of a file starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TableStart {
+    /// The first row of the header, or of the data without a header.
+    pub row: u64,
+    /// Rows of the header, at most two.
+    pub header_rows: u8,
+}
+
+impl From<TableStart> for Start {
+    fn from(start: TableStart) -> Self {
+        Self {
+            row: start.row,
+            header_rows: start.header_rows.min(2),
+        }
+    }
+}

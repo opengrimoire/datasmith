@@ -1,44 +1,1044 @@
 // Written by a test of the crate `ds-app`. Do not edit it: run `pnpm run types`.
 
 /**
- * The working data and the table to open.
+ * A draft that enters the project.
  */
-export type OpenTable = { 
+export type AddDraftInput = { 
 /**
- * The folder with the working data.
+ * The draft.
  */
-folder: string, 
+draft: number, 
 /**
- * The file of the engine in this folder.
+ * The tables that enter.
  */
-file: string, 
+tables: Array<ChosenTable>, };
+
+/**
+ * What the reading of a table was not sure about.
+ */
+export type AreaDoubt = "letters" | "header" | "hiddenRows" | "doubtfulTotals" | "singleCells";
+
+/**
+ * A table of a file.
+ */
+export type AreaView = { 
+/**
+ * Its id.
+ */
+id: string, 
+/**
+ * The sheet of a spreadsheet.
+ */
+sheet: string | null, 
+/**
+ * What nobody answered yet.
+ */
+open: Array<AreaDoubt>, 
+/**
+ * The decisions about its rows.
+ */
+rows: RowChoices, 
+/**
+ * First row of the header, or of the data without a header.
+ */
+start: number | null, 
+/**
+ * Why it cannot be read.
+ */
+problem: Problem | null, };
+
+/**
+ * The kinds of cells that the strip under a header shows.
+ */
+export type CellKind = "fits" | "doesNotFit" | "missing";
+
+/**
+ * What a cell is.
+ */
+export type CellState = "blank" | "emptied" | "value" | "misfit" | "misfitEmptied";
+
+/**
+ * What a person decides.
+ */
+export type Change = { "type": "renameProject", 
+/**
+ * The new name.
+ */
+name: string, } | { "type": "renameTable", 
 /**
  * The table.
  */
-table: string, };
+table: string, 
+/**
+ * The new name.
+ */
+name: string, } | { "type": "renameColumn", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The new name.
+ */
+name: string, } | { "type": "setType", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The type.
+ */
+to: Reading, 
+/**
+ * What happens with values that do not fit.
+ */
+misfits: Misfits, } | { "type": "setMissing", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The words.
+ */
+words: Array<string>, } | { "type": "accept", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The step.
+ */
+step: string, } | { "type": "answerArea", 
+/**
+ * The table of the file.
+ */
+area: string, 
+/**
+ * The question.
+ */
+doubt: AreaDoubt, 
+/**
+ * What happens with the rows.
+ */
+choice: RowChoice, } | { "type": "setOff", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The step.
+ */
+step: string, 
+/**
+ * True to let it rest.
+ */
+off: boolean, } | { "type": "removeStep", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The step.
+ */
+step: string, };
+
+/**
+ * A decision of a person.
+ */
+export type ChangeInput = { 
+/**
+ * The revision that the person saw.
+ */
+revision: number, 
+/**
+ * The decision.
+ */
+change: Change, };
+
+/**
+ * A table that enters the project.
+ */
+export type ChosenTable = { 
+/**
+ * Its place in the draft.
+ */
+table: number, 
+/**
+ * Its name in the project.
+ */
+name: string, };
+
+/**
+ * What the app cannot decide alone about a column.
+ */
+export type ColumnAsk = { "type": "dateOrder" } | { "type": "decimalMark" } | { "type": "mixedFormats", 
+/**
+ * True when some dates fit two ways.
+ */
+twoWays: boolean, } | { "type": "missingWord", 
+/**
+ * The word.
+ */
+word: string, } | { "type": "mostly", 
+/**
+ * How many do not.
+ */
+rows: number, } | { "type": "percentages" } | { "type": "serialDates" } | { "type": "century" } | { "type": "yesNo" } | { "type": "identifier" } | { "type": "misfits", 
+/**
+ * How many.
+ */
+rows: number, } | { "type": "currencies" };
+
+/**
+ * A column of a view.
+ */
+export type ColumnHead = { 
+/**
+ * Its id.
+ */
+id: string, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * Its type.
+ */
+kind: ColumnKind, };
+
+/**
+ * The type of a column.
+ */
+export type ColumnKind = { "type": "raw" } | { "type": "text" } | { "type": "integer" } | { "type": "decimal", 
+/**
+ * The number of decimals.
+ */
+scale: number, } | { "type": "date" } | { "type": "dateTime" } | { "type": "time" } | { "type": "boolean" };
+
+/**
+ * Something in a column that a person should know. It asks nothing.
+ */
+export type ColumnNotice = { "type": "damagedNumbers", 
+/**
+ * How many.
+ */
+rows: number, } | { "type": "damagedText", 
+/**
+ * How many.
+ */
+rows: number, } | { "type": "wrongCheckDigits", 
+/**
+ * How many.
+ */
+rows: number, } | { "type": "formulaErrors", 
+/**
+ * How many.
+ */
+rows: number, };
+
+/**
+ * A column of a table at its end.
+ */
+export type ColumnView = { 
+/**
+ * Its id.
+ */
+id: string, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * Its type.
+ */
+kind: ColumnKind, 
+/**
+ * True when each row needs a value.
+ */
+required: boolean, 
+/**
+ * Its cells, when they are counted.
+ */
+strip: Strip | null, 
+/**
+ * What the app asks about it.
+ */
+asks: Array<ColumnAsk>, 
+/**
+ * What a person should know about it.
+ */
+notices: Array<ColumnNotice>, };
+
+/**
+ * A project of the list, and a name for its copy.
+ */
+export type CopyInput = { 
+/**
+ * The name of its folder.
+ */
+key: string, 
+/**
+ * The name of the copy.
+ */
+name: string, };
+
+/**
+ * Where the rows of a table ended. The parts are together the rows that were read.
+ */
+export type Count = { 
+/**
+ * All rows.
+ */
+read: number, 
+/**
+ * Rows of the result.
+ */
+saved: number, 
+/**
+ * Rows that became one with another row.
+ */
+joined: number, 
+/**
+ * Rows that wait for a person.
+ */
+setAside: number, 
+/**
+ * Rows that are not wanted.
+ */
+removed: number, };
+
+/**
+ * How a date is written.
+ */
+export type DateFormat = "yearFirst" | "dayFirst" | "monthFirst" | "named" | "serial";
+
+/**
+ * A command without an answer.
+ */
+export type Done = Record<symbol, never>;
+
+/**
+ * A file that is not in the project yet.
+ */
+export type DraftCard = { 
+/**
+ * Its number.
+ */
+id: number, 
+/**
+ * The name of the file.
+ */
+name: string, 
+/**
+ * True when the app still works on it.
+ */
+busy: boolean, 
+/**
+ * Why it cannot be used.
+ */
+problem: Problem | null, };
+
+/**
+ * What a person says about a file.
+ */
+export type DraftChange = { "type": "again", } | { "type": "text", 
+/**
+ * The letters.
+ */
+encoding: Encoding, 
+/**
+ * The separator, or nothing when each row has one value.
+ */
+separator: string | null, } | { "type": "start", 
+/**
+ * The sheet.
+ */
+sheet: string | null, 
+/**
+ * The place.
+ */
+start: TableStart, } | { "type": "answer", 
+/**
+ * The place of the table in the draft.
+ */
+table: number, 
+/**
+ * The question.
+ */
+doubt: AreaDoubt, 
+/**
+ * What happens with the rows. Questions about something else do not use it.
+ */
+choice: RowChoice, };
+
+/**
+ * A change of how a file is read.
+ */
+export type DraftChangeInput = { 
+/**
+ * The draft.
+ */
+draft: number, 
+/**
+ * The change.
+ */
+change: DraftChange, };
+
+/**
+ * A column that was found in a file.
+ */
+export type DraftColumnView = { 
+/**
+ * Its header.
+ */
+name: string, 
+/**
+ * Its place in the file, from 0.
+ */
+place: number, 
+/**
+ * The type that the app proposes.
+ */
+reading: Reading, 
+/**
+ * Some of its values.
+ */
+examples: Array<string>, 
+/**
+ * What the app asks about it.
+ */
+asks: Array<ColumnAsk>, 
+/**
+ * What a person should know about it.
+ */
+notices: Array<ColumnNotice>, };
+
+/**
+ * A draft.
+ */
+export type DraftId = { 
+/**
+ * Its number.
+ */
+draft: number, };
+
+/**
+ * A table that was found in a file.
+ */
+export type DraftTableView = { 
+/**
+ * Its sheet.
+ */
+sheet: string | null, 
+/**
+ * First and last row of the header.
+ */
+header: [number, number] | null, 
+/**
+ * First and last row of the data.
+ */
+rows: [number, number], 
+/**
+ * The number of its rows.
+ */
+count: number, 
+/**
+ * Its columns.
+ */
+columns: Array<DraftColumnView>, 
+/**
+ * What the app asks about how it is read.
+ */
+open: Array<AreaDoubt>, 
+/**
+ * The decisions about its rows.
+ */
+choices: RowChoices, 
+/**
+ * Rows that the spreadsheet hides.
+ */
+hiddenRows: number, 
+/**
+ * Rows that look like totals.
+ */
+doubtfulTotals: number, 
+/**
+ * Rows with only one cell.
+ */
+singleCells: number, };
+
+/**
+ * A file before it is in the project.
+ */
+export type DraftView = { 
+/**
+ * Its number.
+ */
+id: number, 
+/**
+ * The name of the file.
+ */
+name: string, 
+/**
+ * True when the app still works on it.
+ */
+busy: boolean, 
+/**
+ * Why it cannot be used.
+ */
+problem: Problem | null, 
+/**
+ * How it is read.
+ */
+format: Format | null, 
+/**
+ * Its sheets. A text file has one without a name.
+ */
+sheets: Array<SheetView>, 
+/**
+ * The tables that were found.
+ */
+tables: Array<DraftTableView>, 
+/**
+ * The tables that the app would add, with their names.
+ */
+proposed: Array<ChosenTable>, };
+
+/**
+ * The letters of a text file.
+ */
+export type Encoding = "utf8" | "utf16Le" | "utf16Be" | "windows1252" | "windows1250" | "dos850" | "macintosh";
+
+/**
+ * A name for a project, and the language of its example files.
+ */
+export type ExampleInput = { 
+/**
+ * The name.
+ */
+name: string, 
+/**
+ * The language.
+ */
+language: Language, };
+
+/**
+ * A file that a person chose.
+ */
+export type FilePath = { 
+/**
+ * Its place.
+ */
+path: string, };
+
+/**
+ * Files to add.
+ */
+export type FilePaths = { 
+/**
+ * Their places.
+ */
+paths: Array<string>, };
+
+/**
+ * What is wrong with a source file.
+ */
+export type FileProblem = "unreadable" | "gone" | "locked" | "changed" | "no_table" | "broken" | "too_large" | "password" | "unsupported";
+
+/**
+ * How a file is read.
+ */
+export type Format = { "type": "text", 
+/**
+ * Its letters.
+ */
+encoding: Encoding, 
+/**
+ * The separator, or nothing when each row has one value.
+ */
+separator: string | null, } | { "type": "book", };
+
+/**
+ * The language of the example.
+ */
+export type Language = "en" | "es";
+
+/**
+ * The mark between a number and its decimals.
+ */
+export type Mark = "point" | "comma";
+
+/**
+ * What happens with values that do not fit a type.
+ */
+export type Misfits = "setAside" | "empty" | "stop";
+
+/**
+ * A command without an input.
+ */
+export type Nothing = Record<symbol, never>;
+
+/**
+ * A cell of a table.
+ */
+export type PageCell = { 
+/**
+ * The value, or the text that does not fit. It is cut when it is very long.
+ */
+text: string | null, 
+/**
+ * What it is.
+ */
+state: CellState, };
+
+/**
+ * A row of a table.
+ */
+export type PageRow = { 
+/**
+ * The place of its file in the table, from 0.
+ */
+part: number, 
+/**
+ * Its number in the file.
+ */
+line: number, 
+/**
+ * Its cells.
+ */
+cells: Array<PageCell>, };
+
+/**
+ * A new place for a file.
+ */
+export type PlaceInput = { 
+/**
+ * The file.
+ */
+source: string, 
+/**
+ * Its place.
+ */
+path: string, };
 
 /**
  * Why a command did not work. It never has values, names or paths.
  */
-export type Problem = { "code": "request" } | { "code": "nothing_open" } | { "code": "storage" } | { "code": "resources" } | { "code": "internal" };
+export type Problem = { "code": "request" } | { "code": "nothing_open" } | { "code": "stale" } | { "code": "not_there" } | { "code": "damaged" } | { "code": "newer" } | { "code": "changed_outside" } | { "code": "in_use" } | { "code": "disk_full" } | { "code": "folder" } | { "code": "does_not_fit" } | { "code": "needs_header" } | { "code": "needs_values" } | { "code": "bad_value" } | { "code": "file", 
+/**
+ * Which one.
+ */
+why: FileProblem, } | { "code": "storage" } | { "code": "resources" } | { "code": "stopped" } | { "code": "internal" };
 
 /**
- * Cells of a table, column by column. A missing value is `null`.
+ * A project in the list.
+ */
+export type ProjectCard = { 
+/**
+ * The name of its folder.
+ */
+key: string, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * When it was open the last time, in UTC.
+ */
+opened: string, 
+/**
+ * True when it is deleted and can come back.
+ */
+deleted: boolean, 
+/**
+ * The place of its recipe, when the person chose one.
+ */
+recipe: string | null, };
+
+/**
+ * A project of the list.
+ */
+export type ProjectKey = { 
+/**
+ * The name of its folder.
+ */
+key: string, };
+
+/**
+ * A name for a project.
+ */
+export type ProjectName = { 
+/**
+ * The name.
+ */
+name: string, };
+
+/**
+ * The open project.
+ */
+export type ProjectView = { 
+/**
+ * The name of its folder.
+ */
+key: string, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * Its state.
+ */
+status: Status, 
+/**
+ * True when there is a decision to undo.
+ */
+canUndo: boolean, 
+/**
+ * True when an undone decision can come back.
+ */
+canRedo: boolean, 
+/**
+ * Its files.
+ */
+sources: Array<SourceView>, 
+/**
+ * Its tables.
+ */
+tables: Array<TableView>, 
+/**
+ * Files that are not in the project yet.
+ */
+drafts: Array<DraftCard>, 
+/**
+ * The number of open questions.
+ */
+questions: number, 
+/**
+ * Why the last work did not finish.
+ */
+problem: Problem | null, };
+
+/**
+ * A row of a file as it is.
+ */
+export type RawRowView = { 
+/**
+ * Its number in the file.
+ */
+number: number, 
+/**
+ * True when the spreadsheet hides it.
+ */
+hidden: boolean, 
+/**
+ * Its cells, cut when they are very long.
+ */
+cells: Array<string>, };
+
+/**
+ * Part of a file as it is.
+ */
+export type RawRowsInput = { 
+/**
+ * The draft.
+ */
+draft: number, 
+/**
+ * The sheet.
+ */
+sheet: string | null, 
+/**
+ * The number of the first row.
+ */
+from: number, };
+
+/**
+ * The type that a step gives, with the way to read it.
+ */
+export type Reading = { "type": "text", } | { "type": "integer", 
+/**
+ * The mark of decimals in the file.
+ */
+mark: Mark, } | { "type": "decimal", 
+/**
+ * The mark of decimals in the file.
+ */
+mark: Mark, 
+/**
+ * The number of decimals.
+ */
+scale: number, } | { "type": "date", 
+/**
+ * The ways to write it, the first one that fits wins.
+ */
+formats: Array<DateFormat>, 
+/**
+ * First and last year that two digits can mean.
+ */
+shortYears: [number, number] | null, } | { "type": "dateTime", 
+/**
+ * The ways to write it.
+ */
+formats: Array<DateFormat>, 
+/**
+ * First and last year that two digits can mean.
+ */
+shortYears: [number, number] | null, } | { "type": "time", } | { "type": "boolean", 
+/**
+ * The word for yes, or nothing for the common words.
+ */
+yes: string | null, 
+/**
+ * The word for no. Without it, an empty cell means no.
+ */
+no: string | null, };
+
+/**
+ * Another text for a cell. All equal cells of the column change with it, also in the next files.
+ */
+export type RepairInput = { 
+/**
+ * The revision that the person saw.
+ */
+revision: number, 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The rows that the person looks at.
+ */
+view: View, 
+/**
+ * The place of the row in them, from 0.
+ */
+row: number, 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The new text, or nothing for no value.
+ */
+to: string | null, };
+
+/**
+ * What happens with rows that are perhaps not data.
+ */
+export type RowChoice = "keep" | "remove" | "setAside";
+
+/**
+ * The decisions about rows that are perhaps not data.
+ */
+export type RowChoices = { 
+/**
+ * Rows that the spreadsheet hides.
+ */
+hiddenRows: RowChoice, 
+/**
+ * Rows that look like totals.
+ */
+doubtfulTotals: RowChoice, 
+/**
+ * Rows with only one cell.
+ */
+singleCells: RowChoice, };
+
+/**
+ * A sheet of a file.
+ */
+export type SheetView = { 
+/**
+ * Its name.
+ */
+name: string | null, 
+/**
+ * True when the spreadsheet hides it.
+ */
+hidden: boolean, 
+/**
+ * Rows with text that belong to no table.
+ */
+outside: number, 
+/**
+ * The first ones.
+ */
+first: Array<RawRowView>, };
+
+/**
+ * A file of the project.
+ */
+export type SourceView = { 
+/**
+ * Its id.
+ */
+id: string, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * Where it is on this computer.
+ */
+place: string | null, 
+/**
+ * How it is read.
+ */
+format: Format, 
+/**
+ * Its tables.
+ */
+areas: Array<AreaView>, };
+
+/**
+ * A small answer that the interface can ask for often.
+ */
+export type Status = { 
+/**
+ * It grows with each decision.
+ */
+revision: number, 
+/**
+ * It grows with everything that a screen shows.
+ */
+changes: number, 
+/**
+ * True when something else will come without a new decision.
+ */
+busy: boolean, 
+/**
+ * The present work.
+ */
+work: WorkView | null, };
+
+/**
+ * What a step does, with its values.
+ */
+export type StepAction = { "type": "rename", 
+/**
+ * The new name.
+ */
+name: string, } | { "type": "remove", } | { "type": "clean", } | { "type": "missing", 
+/**
+ * The words, or nothing when they are not on this computer.
+ */
+words: Array<string> | null, } | { "type": "replace", 
+/**
+ * How many, or nothing when they are not on this computer.
+ */
+values: number | null, } | { "type": "setType", 
+/**
+ * The type.
+ */
+to: Reading, 
+/**
+ * What happens with values that do not fit.
+ */
+misfits: Misfits, } | { "type": "filter", 
+/**
+ * True when the rows that fit stay.
+ */
+keep: boolean, } | { "type": "split", 
+/**
+ * The table.
+ */
+into: string, };
+
+/**
+ * A step of a table.
+ */
+export type StepView = { 
+/**
+ * Its id.
+ */
+id: string, 
+/**
+ * True when it rests.
+ */
+off: boolean, 
+/**
+ * True when it is a guess that waits for an answer.
+ */
+open: boolean, 
+/**
+ * What it does.
+ */
+action: StepAction, 
+/**
+ * The columns that it is about.
+ */
+columns: Array<string>, 
+/**
+ * The names of these columns before the step.
+ */
+names: Array<string>, 
+/**
+ * The rows that it took, when they are counted.
+ */
+took: number, };
+
+/**
+ * The cells of a column by their kind.
+ */
+export type Strip = { 
+/**
+ * Values of the type.
+ */
+fits: number, 
+/**
+ * Values that do not fit.
+ */
+doesNotFit: number, 
+/**
+ * Cells without a value.
+ */
+missing: number, };
+
+/**
+ * Some rows of a table.
  */
 export type TablePage = { 
 /**
- * For each column, the cells of its rows.
+ * All rows of the view, or nothing when they are not ready.
  */
-cells: Array<Array<string | null>>, };
+total: number | null, 
+/**
+ * False when the rows are of the decisions before the last one, and the new ones are on the way.
+ */
+settled: boolean, 
+/**
+ * The rows.
+ */
+rows: Array<PageRow>, };
 
 /**
  * Which cells the screen needs.
  */
 export type TablePageInput = { 
 /**
+ * The revision that the screen shows.
+ */
+revision: number, 
+/**
  * The table.
  */
 table: string, 
+/**
+ * Which of its rows.
+ */
+view: View, 
 /**
  * The first row, from 0.
  */
@@ -57,18 +1057,201 @@ column: number,
 columns: number, };
 
 /**
- * The size of a table.
+ * Where a table of a file starts.
  */
-export type TableShape = { 
+export type TableStart = { 
 /**
- * Number of rows.
+ * The first row of the header, or of the data without a header.
+ */
+row: number, 
+/**
+ * Rows of the header, at most two.
+ */
+headerRows: number, };
+
+/**
+ * A table of the project.
+ */
+export type TableView = { 
+/**
+ * Its id.
+ */
+id: string, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * The tables of files that it has.
+ */
+areas: Array<string>, 
+/**
+ * Its columns at the end.
+ */
+columns: Array<ColumnView>, 
+/**
+ * Its steps.
+ */
+steps: Array<StepView>, 
+/**
+ * Its rows, when they are counted with the present decisions.
+ */
+count: Count | null, 
+/**
+ * The rows that are not in the result.
+ */
+taken: Array<Taken>, 
+/**
+ * Why it cannot be prepared.
+ */
+problem: Problem | null, };
+
+/**
+ * Rows that something took.
+ */
+export type Taken = { 
+/**
+ * Who.
+ */
+by: Taker, 
+/**
+ * True when they wait for a person, and false when they are removed.
+ */
+waits: boolean, 
+/**
+ * How many.
  */
 rows: number, };
 
+/**
+ * Who took a row out of the result.
+ */
+export type Taker = { "type": "reading", 
+/**
+ * Removed or set aside.
+ */
+choice: RowChoice, } | { "type": "step", 
+/**
+ * The step.
+ */
+step: string, } | { "type": "required", 
+/**
+ * The column.
+ */
+column: string, };
+
+/**
+ * Which rows a person looks at.
+ */
+export type View = { "type": "all", } | { "type": "after", 
+/**
+ * The step.
+ */
+step: string, } | { "type": "taken", 
+/**
+ * Who took them.
+ */
+by: Taker, } | { "type": "cells", 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The kind.
+ */
+kind: CellKind, };
+
+/**
+ * Rows of a table.
+ */
+export type ViewInput = { 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * Which of its rows.
+ */
+view: View, };
+
+/**
+ * Where long work is.
+ */
+export type WorkState = "reading" | "preparing" | "checking" | "saving" | "finished" | "needsDecision" | "failed" | "cancelled";
+
+/**
+ * Long work.
+ */
+export type WorkView = { 
+/**
+ * Where it is.
+ */
+state: WorkState, 
+/**
+ * The draft that it is about, or nothing when it is about the tables.
+ */
+draft: number | null, 
+/**
+ * How much is done, in the unit of the state.
+ */
+done: number, 
+/**
+ * How much there is, or 0 when nobody knows.
+ */
+all: number, };
+
 /** Every command, with its input and its output. */
 export interface Commands {
-  /** Opens a table of the working data. */
-  open_table: { input: OpenTable; output: TableShape };
-  /** Reads some cells of the open table. */
+  /** Lists the projects of this computer. */
+  projects: { input: Nothing; output: Array<ProjectCard> };
+  /** Creates a project and opens it. */
+  create_project: { input: ProjectName; output: ProjectView };
+  /** Creates a project with the example files and opens it. */
+  example: { input: ExampleInput; output: ProjectView };
+  /** Opens a project of the list. */
+  open_project: { input: ProjectKey; output: ProjectView };
+  /** Opens a recipe file that a person chose. */
+  open_recipe_file: { input: FilePath; output: ProjectView };
+  /** Makes a copy of a project and opens it. */
+  copy_project: { input: CopyInput; output: ProjectView };
+  /** Takes a project out of the list. It can come back for 30 days. */
+  delete_project: { input: ProjectKey; output: Done };
+  /** Brings a deleted project back. */
+  restore_project: { input: ProjectKey; output: Done };
+  /** Closes the open project. */
+  close_project: { input: Nothing; output: Done };
+  /** Shows the open project. */
+  project: { input: Nothing; output: ProjectView };
+  /** Says what changed and what the app is doing. It is small, so the interface asks often. */
+  status: { input: Nothing; output: Status };
+  /** Starts to read files. Each one is a draft until a person adds it. */
+  read_files: { input: FilePaths; output: Array<number> };
+  /** Shows a draft. */
+  draft: { input: DraftId; output: DraftView };
+  /** Shows rows of the file of a draft as they are, or nothing when the app has to read them first. */
+  raw_rows: { input: RawRowsInput; output: Array<RawRowView> | null };
+  /** Changes how the file of a draft is read. */
+  change_draft: { input: DraftChangeInput; output: ProjectView };
+  /** Adds tables of a draft to the project. */
+  add_draft: { input: AddDraftInput; output: ProjectView };
+  /** Forgets a draft. */
+  drop_draft: { input: DraftId; output: ProjectView };
+  /** Says where a file of the project is now. */
+  place_source: { input: PlaceInput; output: ProjectView };
+  /** Makes a decision. */
+  change: { input: ChangeInput; output: ProjectView };
+  /** Changes the text of a cell, and of all equal cells of its column. */
+  repair: { input: RepairInput; output: ProjectView };
+  /** Takes the last decision back. */
+  undo: { input: Nothing; output: ProjectView };
+  /** Makes the decision again that was taken back. */
+  redo: { input: Nothing; output: ProjectView };
+  /** Stops the present work. */
+  stop: { input: Nothing; output: ProjectView };
+  /** Prepares the tables again, after a problem or a stop. */
+  prepare: { input: Nothing; output: ProjectView };
+  /** Lists the columns of a view. */
+  columns: { input: ViewInput; output: Array<ColumnHead> };
+  /** Reads some cells of a view. */
   table_page: { input: TablePageInput; output: TablePage };
 }

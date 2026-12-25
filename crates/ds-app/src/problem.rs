@@ -1,6 +1,10 @@
 //! Failures of commands. The interface has a text for each code, in both languages.
 
 use ds_engine::EngineError;
+use ds_import::ReadError;
+use ds_project::project::ProjectError;
+use ds_recipe::edit::NotThere;
+use ds_run::RunError;
 use serde::Serialize;
 
 /// Why a command did not work. It never has values, names or paths.
@@ -14,15 +18,103 @@ pub enum Problem {
     /// Nothing is open, so there is nothing to show.
     #[error("nothing is open")]
     NothingOpen,
+    /// The project changed after the interface looked at it. It has to look again.
+    #[error("the project changed")]
+    Stale,
+    /// A project, a table or a step is not there any more.
+    #[error("it is not there")]
+    NotThere,
+    /// The file is not a project, or it is damaged.
+    #[error("the project is damaged")]
+    Damaged,
+    /// A newer version of the app made the project.
+    #[error("a newer version made this project")]
+    Newer,
+    /// Another program changed the recipe.
+    #[error("the recipe changed outside of the app")]
+    ChangedOutside,
+    /// The project is open in another window or program.
+    #[error("the project is open in another place")]
+    InUse,
+    /// The disk is full.
+    #[error("the disk is full")]
+    DiskFull,
+    /// The system does not allow to read or write the project.
+    #[error("the project cannot be read or written")]
+    Folder,
+    /// The change does not fit with the other steps, for example because a later one needs the column.
+    #[error("the change does not fit with the other steps")]
+    DoesNotFit,
+    /// A person has to say which rows are the header.
+    #[error("the table needs an answer about its header")]
+    NeedsHeader,
+    /// The values of a step are not on this computer.
+    #[error("a step needs its values")]
+    NeedsValues,
+    /// A value of a step is not of the type of its column.
+    #[error("a value of a step does not fit the type of its column")]
+    BadValue,
+    /// A source file has a problem.
+    #[error("a file cannot be used")]
+    File {
+        /// Which one.
+        why: FileProblem,
+    },
     /// The working data cannot be read.
     #[error("the working data cannot be read")]
     Storage,
     /// The computer does not have enough memory or disk space.
     #[error("there is not enough memory or disk space")]
     Resources,
+    /// A person stopped the work.
+    #[error("the work was stopped")]
+    Stopped,
     /// Something that should not happen.
     #[error("the program made a mistake")]
     Internal,
+}
+
+/// What is wrong with a source file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum FileProblem {
+    /// The system does not allow to read it.
+    Unreadable,
+    /// It is not there.
+    Gone,
+    /// Another program has it open.
+    Locked,
+    /// It changed while it was read.
+    Changed,
+    /// It has no table.
+    NoTable,
+    /// It is damaged.
+    Broken,
+    /// It is larger than the app allows.
+    TooLarge,
+    /// It has a password.
+    Password,
+    /// The app cannot read this kind of file.
+    Unsupported,
+}
+
+impl From<ReadError> for Problem {
+    fn from(error: ReadError) -> Self {
+        let why = match error {
+            ReadError::Stopped => return Self::Stopped,
+            ReadError::Unreadable => FileProblem::Unreadable,
+            ReadError::Gone => FileProblem::Gone,
+            ReadError::Locked => FileProblem::Locked,
+            ReadError::Changed => FileProblem::Changed,
+            ReadError::NoTable => FileProblem::NoTable,
+            ReadError::Broken => FileProblem::Broken,
+            ReadError::TooLarge => FileProblem::TooLarge,
+            ReadError::Password => FileProblem::Password,
+            ReadError::Unsupported => FileProblem::Unsupported,
+        };
+        Self::File { why }
+    }
 }
 
 impl From<EngineError> for Problem {
@@ -30,7 +122,48 @@ impl From<EngineError> for Problem {
         match error {
             EngineError::Resources => Self::Resources,
             EngineError::Storage => Self::Storage,
-            EngineError::Value | EngineError::Interrupted | EngineError::Query => Self::Internal,
+            EngineError::Interrupted => Self::Stopped,
+            EngineError::Value | EngineError::Query => Self::Internal,
         }
+    }
+}
+
+impl From<RunError> for Problem {
+    fn from(error: RunError) -> Self {
+        match error {
+            RunError::Read(error) => error.into(),
+            RunError::Engine(error) => error.into(),
+            RunError::NeedsValues(_) => Self::NeedsValues,
+            RunError::Value(_) => Self::BadValue,
+            RunError::NeedsHeader => Self::NeedsHeader,
+            RunError::Unknown | RunError::Broken | RunError::Random => Self::Internal,
+        }
+    }
+}
+
+impl From<ds_engine::rows::Problem> for Problem {
+    fn from(problem: ds_engine::rows::Problem) -> Self {
+        RunError::from(problem).into()
+    }
+}
+
+impl From<ProjectError> for Problem {
+    fn from(error: ProjectError) -> Self {
+        match error {
+            ProjectError::NotFound => Self::NotThere,
+            ProjectError::Damaged => Self::Damaged,
+            ProjectError::Newer => Self::Newer,
+            ProjectError::Faults(_) => Self::DoesNotFit,
+            ProjectError::ChangedOutside => Self::ChangedOutside,
+            ProjectError::InUse => Self::InUse,
+            ProjectError::Full => Self::DiskFull,
+            ProjectError::Storage => Self::Folder,
+        }
+    }
+}
+
+impl From<NotThere> for Problem {
+    fn from(_: NotThere) -> Self {
+        Self::NotThere
     }
 }

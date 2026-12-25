@@ -978,8 +978,15 @@ name = "ds-app"
 version = "0.1.0"
 dependencies = [
  "ds-engine",
+ "ds-import",
+ "ds-model",
+ "ds-project",
+ "ds-recipe",
+ "ds-run",
+ "jiff",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.24",
  "ts-rs",
 ]

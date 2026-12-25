@@ -1,6 +1,14 @@
 //! The list of commands. Types for the interface come from the same list.
 
-use crate::table::{OpenTable, TablePage, TablePageInput, TableShape};
+use crate::changes::{ChangeInput, PlaceInput, RepairInput};
+use crate::drafts::{
+    AddDraftInput, DraftChangeInput, DraftId, DraftView, FilePaths, RawRowView, RawRowsInput,
+};
+use crate::projects::{
+    CopyInput, Done, ExampleInput, FilePath, Nothing, ProjectCard, ProjectKey, ProjectName,
+};
+use crate::table::{ColumnHead, TablePage, TablePageInput, ViewInput};
+use crate::view::{ProjectView, Status};
 use crate::{App, Problem};
 use serde_json::Value;
 
@@ -33,16 +41,64 @@ macro_rules! commands {
 }
 
 commands! {
-    /// Opens a table of the working data.
-    open_table(OpenTable) -> TableShape;
-    /// Reads some cells of the open table.
+    /// Lists the projects of this computer.
+    projects(Nothing) -> Vec<ProjectCard>;
+    /// Creates a project and opens it.
+    create_project(ProjectName) -> ProjectView;
+    /// Creates a project with the example files and opens it.
+    example(ExampleInput) -> ProjectView;
+    /// Opens a project of the list.
+    open_project(ProjectKey) -> ProjectView;
+    /// Opens a recipe file that a person chose.
+    open_recipe_file(FilePath) -> ProjectView;
+    /// Makes a copy of a project and opens it.
+    copy_project(CopyInput) -> ProjectView;
+    /// Takes a project out of the list. It can come back for 30 days.
+    delete_project(ProjectKey) -> Done;
+    /// Brings a deleted project back.
+    restore_project(ProjectKey) -> Done;
+    /// Closes the open project.
+    close_project(Nothing) -> Done;
+    /// Shows the open project.
+    project(Nothing) -> ProjectView;
+    /// Says what changed and what the app is doing. It is small, so the interface asks often.
+    status(Nothing) -> Status;
+    /// Starts to read files. Each one is a draft until a person adds it.
+    read_files(FilePaths) -> Vec<u32>;
+    /// Shows a draft.
+    draft(DraftId) -> DraftView;
+    /// Shows rows of the file of a draft as they are, or nothing when the app has to read them first.
+    raw_rows(RawRowsInput) -> Option<Vec<RawRowView>>;
+    /// Changes how the file of a draft is read.
+    change_draft(DraftChangeInput) -> ProjectView;
+    /// Adds tables of a draft to the project.
+    add_draft(AddDraftInput) -> ProjectView;
+    /// Forgets a draft.
+    drop_draft(DraftId) -> ProjectView;
+    /// Says where a file of the project is now.
+    place_source(PlaceInput) -> ProjectView;
+    /// Makes a decision.
+    change(ChangeInput) -> ProjectView;
+    /// Changes the text of a cell, and of all equal cells of its column.
+    repair(RepairInput) -> ProjectView;
+    /// Takes the last decision back.
+    undo(Nothing) -> ProjectView;
+    /// Makes the decision again that was taken back.
+    redo(Nothing) -> ProjectView;
+    /// Stops the present work.
+    stop(Nothing) -> ProjectView;
+    /// Prepares the tables again, after a problem or a stop.
+    prepare(Nothing) -> ProjectView;
+    /// Lists the columns of a view.
+    columns(ViewInput) -> Vec<ColumnHead>;
+    /// Reads some cells of a view.
     table_page(TablePageInput) -> TablePage;
 }
 
 #[cfg(test)]
 mod tests {
     use super::describe;
-    use crate::{App, Problem};
+    use crate::{App, Folders, Problem};
     use serde_json::json;
     use std::collections::BTreeMap;
     use std::path::Path;
@@ -118,13 +174,17 @@ mod tests {
 
     #[test]
     fn an_unknown_request_has_an_answer() {
-        let app = App::default();
+        let home = tempfile::tempdir().unwrap();
+        let app = App::new(Folders {
+            data: home.path().join("data"),
+            cache: home.path().join("cache"),
+        });
         assert_eq!(app.call("nothing", json!({})), Err(Problem::Request));
         assert_eq!(
             app.call("table_page", json!({ "table": 1 })),
             Err(Problem::Request)
         );
-        let page = json!({ "table": "t", "row": 0, "rows": 1, "column": 0, "columns": 1 });
+        let page = json!({ "revision": 1, "table": "t1", "view": { "type": "all" }, "row": 0, "rows": 1, "column": 0, "columns": 1 });
         assert_eq!(app.call("table_page", page), Err(Problem::NothingOpen));
     }
 }

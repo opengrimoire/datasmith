@@ -13,9 +13,16 @@ workspace = true
 
 [dependencies]
 ds-engine.workspace = true
+ds-import.workspace = true
+ds-model.workspace = true
+ds-project.workspace = true
+ds-recipe.workspace = true
+ds-run.workspace = true
+jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 ts-rs.workspace = true

@@ -1,0 +1,208 @@
+//! Makes the view of the open project from its state.
+
+use crate::session::{Prepared, State};
+use crate::view::{
+    AreaView, ColumnView, DraftCard, ProjectView, SourceView, Status, StepAction, StepView, Strip,
+    TableView, Taken, Taker, WorkView, columns_of,
+};
+use ds_engine::fit::Fit;
+use ds_engine::rows::Reason;
+use ds_recipe::cells::State as Cell;
+use ds_recipe::check::Column;
+use ds_recipe::ids::{AreaId, ColumnId, StepId};
+use ds_recipe::recipe::{Input, RowChoice, Table};
+use ds_run::propose::ColumnStudy;
+use std::collections::HashMap;
+
+pub(crate) fn status(state: &State) -> Status {
+    Status {
+        revision: state.revision,
+        changes: state.changes,
+        busy: state.is_busy(),
+        work: state.current.as_ref().map(|current| {
+            let progress = current.run.progress();
+            WorkView {
+                state: current.run.state().into(),
+                draft: current.draft,
+                done: progress.done,
+                all: progress.all,
+            }
+        }),
+    }
+}
+
+/// True when a draft still waits for work that can change it.
+pub(crate) fn is_reading(state: &State, draft: u32) -> bool {
+    let is_now = state.current.as_ref();
+    is_now.is_some_and(|current| current.draft == Some(draft))
+        || state.jobs.iter().any(|(id, _)| *id == draft)
+}
+
+pub(crate) fn project(state: &State) -> ProjectView {
+    let recipe = &state.snapshot.recipe;
+    let history = state.project.history();
+    ProjectView {
+        key: state.project.key().as_str().to_owned(),
+        name: recipe.name.clone(),
+        status: status(state),
+        can_undo: history.can_undo(),
+        can_redo: history.can_redo(),
+        sources: recipe
+            .sources
+            .iter()
+            .map(|source| SourceView {
+                id: source.id,
+                name: source.name.clone(),
+                place: state
+                    .snapshot
+                    .private
+                    .places
+                    .get(&source.id)
+                    .map(|path| path.to_string_lossy().into_owned()),
+                format: source.format.into(),
+                areas: source
+                    .areas
+                    .iter()
+                    .map(|area| AreaView {
+                        id: area.id,
+                        sheet: area.sheet.clone(),
+                        open: area.open.iter().map(|&doubt| doubt.into()).collect(),
+                        rows: area.rows.into(),
+                        start: state.areas.get(&area.id).map(|found| {
+                            let header = found.loaded.header;
+                            header.map_or(found.loaded.rows.0, |(first, _)| first)
+                        }),
+                        problem: state.area_problems.get(&area.id).copied(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+        tables: recipe.tables.iter().map(|one| table(state, one)).collect(),
+        drafts: state
+            .drafts
+            .iter()
+            .map(|(id, slot)| DraftCard {
+                id: *id,
+                name: slot.name.clone(),
+                busy: is_reading(state, *id),
+                problem: slot.problem,
+            })
+            .collect(),
+        questions: recipe.questions().count(),
+        problem: state.problem,
+    }
+}
+
+/// What the study of a file says about the columns of a table.
+fn studies<'a>(state: &'a State, table: &Table) -> HashMap<ColumnId, &'a ColumnStudy> {
+    let Input::Areas { columns, .. } = &table.input else {
+        return HashMap::new();
+    };
+    let sources = &state.snapshot.recipe.sources;
+    let areas = sources.iter().flat_map(|source| &source.areas);
+    let places: HashMap<ColumnId, (AreaId, usize)> = areas
+        .flat_map(|area| {
+            let columns = area.columns.iter().enumerate();
+            columns.map(|(place, column)| (column.id, (area.id, place)))
+        })
+        .collect();
+    let study = |from: &ColumnId| {
+        let (area, place) = places.get(from)?;
+        let place = (*state.areas.get(area)?.places.get(*place)?)?;
+        state.studies.get(area)?.get(place)
+    };
+    columns
+        .iter()
+        .filter_map(|column| Some((column.id, column.from.iter().find_map(study)?)))
+        .collect()
+}
+
+fn strip(fit: &Fit) -> Strip {
+    Strip {
+        fits: fit.of(Cell::Value),
+        does_not_fit: fit.of(Cell::Misfit) + fit.of(Cell::MisfitEmptied),
+        missing: fit.of(Cell::Blank) + fit.of(Cell::Emptied),
+    }
+}
+
+fn table(state: &State, table: &Table) -> TableView {
+    let empty = Prepared::default();
+    let prepared = state.tables.get(&table.id).unwrap_or(&empty);
+    let reasons = prepared.counted.as_ref();
+    let reasons = reasons.map_or(&[][..], |(rows, _)| &rows.reasons);
+    let taken: Vec<Taken> = reasons
+        .iter()
+        .filter(|(_, rows)| *rows > 0)
+        .map(|(reason, rows)| Taken {
+            by: (*reason).into(),
+            waits: !matches!(
+                reason,
+                Reason::Filter(_) | Reason::Read(RowChoice::Remove | RowChoice::Keep)
+            ),
+            rows: *rows,
+        })
+        .collect();
+    let states = state.snapshot.checked.tables.get(&table.id);
+    let last = states.map_or(&[][..], |states| &states.last);
+    let start = states.map_or(&[][..], |states| &states.start);
+    let studies = studies(state, table);
+    let column = |column: &Column| {
+        let fits = prepared.fits.as_ref();
+        let fit = fits.and_then(|fits| fits.iter().find(|fit| fit.column == column.id));
+        let guess = studies.get(&column.id).map(|study| &study.guess);
+        ColumnView {
+            id: column.id,
+            name: column.name.clone(),
+            kind: column.kind.into(),
+            required: table.required.contains(&column.id),
+            strip: fit.map(strip),
+            asks: guess.map_or_else(Vec::new, |guess| {
+                guess.questions.iter().map(Into::into).collect()
+            }),
+            notices: guess.map_or_else(Vec::new, |guess| {
+                guess.warnings.iter().map(Into::into).collect()
+            }),
+        }
+    };
+    let mut names: HashMap<ColumnId, &str> = start
+        .iter()
+        .map(|column| (column.id, column.name.as_str()))
+        .collect();
+    let mut steps = Vec::with_capacity(table.steps.len());
+    for step in &table.steps {
+        let columns = columns_of(&step.action);
+        let known = columns.iter().filter_map(|column| names.get(column));
+        steps.push(StepView {
+            id: step.id,
+            off: step.off,
+            open: step.open,
+            action: StepAction::of(&step.action, &state.snapshot.private),
+            names: known.map(|name| (*name).to_owned()).collect(),
+            columns,
+            took: took(&taken, step.id),
+        });
+        if let ds_recipe::recipe::Action::Rename { column, name } = &step.action
+            && !step.off
+        {
+            names.insert(*column, name);
+        }
+    }
+    TableView {
+        id: table.id,
+        name: table.name.clone(),
+        areas: match &table.input {
+            Input::Areas { areas, .. } => areas.clone(),
+            Input::Split { .. } => Vec::new(),
+        },
+        columns: last.iter().map(column).collect(),
+        steps,
+        count: prepared.counted.as_ref().map(|(_, count)| (*count).into()),
+        taken,
+        problem: prepared.problem,
+    }
+}
+
+fn took(taken: &[Taken], step: StepId) -> u64 {
+    let own = |taken: &&Taken| taken.by == Taker::Step { step };
+    taken.iter().filter(own).map(|taken| taken.rows).sum()
+}
