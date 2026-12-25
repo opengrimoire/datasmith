@@ -85,6 +85,27 @@ pub fn cell(
     Ok(first.ok_or(EngineError::Query)?)
 }
 
+/// Reads the complete texts of some rows and columns after the first steps. A cell without a value has no text.
+/// Ranges beyond the limits are cut, so a caller asks several times for a large part.
+///
+/// # Errors
+///
+/// When a step has no values, or the engine fails.
+pub fn whole(
+    work: &Work,
+    plan: &Plan<'_>,
+    order: &Order,
+    steps: usize,
+    rows: Range<u64>,
+    columns: &[ColumnId],
+) -> Result<Vec<Vec<Option<String>>>, Problem> {
+    let end = rows.end.min(rows.start.saturating_add(LIMITS.rows));
+    let columns = columns.get(..LIMITS.columns).unwrap_or(columns);
+    let text = |outcome: Outcome<'_>| outcome.text.map(Cow::into_owned);
+    let found = read(work, plan, order, steps, rows.start..end, columns, text)?;
+    Ok(found.into_iter().map(|(_, _, cells)| cells).collect())
+}
+
 /// The rows of a range with the place of their source table, their number in the file and their cells.
 type Found<T> = Vec<(usize, u64, Vec<T>)>;
 

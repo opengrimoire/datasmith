@@ -682,7 +682,8 @@ impl<'a> Checker<'a> {
 }
 
 /// The columns that an action uses. A condition can use one of them many times.
-fn columns_of(action: &Action) -> Vec<ColumnId> {
+#[must_use]
+pub fn columns_of(action: &Action) -> Vec<ColumnId> {
     match action {
         Action::Rename { column, .. }
         | Action::Missing { column, .. }

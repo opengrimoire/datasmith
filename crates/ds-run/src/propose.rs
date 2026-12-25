@@ -6,6 +6,7 @@ use crate::RunError;
 use crate::files::{
     FileTables, FoundArea, Loaded, SheetInfo, SheetTables, read_note, remember, write_note,
 };
+use crate::join::{self, Target};
 use ds_engine::column::{SourceColumn, different};
 use ds_engine::{Work, cache};
 use ds_model::{ColumnGuess, ColumnProfile, ColumnQuestion, ColumnSummary, guess_columns};
@@ -18,6 +19,7 @@ use ds_recipe::recipe::{
     RowChoice, RowChoices, Source, Step, Table, TypeChoice,
 };
 use serde::{Deserialize, Serialize};
+use std::mem::discriminant;
 
 /// Keeps a value in the private part and gives its id.
 pub type Keep<'a> = dyn FnMut(Value) -> Result<ValueId, RunError> + 'a;
@@ -29,6 +31,36 @@ pub struct ColumnStudy {
     pub summary: ColumnSummary,
     /// What the app proposes.
     pub guess: ColumnGuess,
+}
+
+impl ColumnStudy {
+    /// Adds the study of the same column in another file. The first proposal stays, and the questions come together.
+    pub fn join(&mut self, other: &Self) {
+        self.summary.join(&other.summary);
+        for word in &other.guess.missing {
+            if !self.guess.missing.contains(word) {
+                self.guess.missing.push(word.clone());
+            }
+        }
+        for question in &other.guess.questions {
+            let is_known = |known: &ColumnQuestion| match (known, question) {
+                (ColumnQuestion::MissingWord(known), ColumnQuestion::MissingWord(word)) => {
+                    known == word
+                }
+                _ => discriminant(known) == discriminant(question),
+            };
+            if !self.guess.questions.iter().any(is_known) {
+                self.guess.questions.push(question.clone());
+            }
+        }
+        for warning in &other.guess.warnings {
+            let mut known = self.guess.warnings.iter_mut();
+            match known.find(|known| discriminant(*known) == discriminant(warning)) {
+                Some(known) => known.add(*warning),
+                None => self.guess.warnings.push(*warning),
+            }
+        }
+    }
 }
 
 /// Looks at the values of all columns of a table, without the rows that are not data. The year of today says what a year
@@ -123,11 +155,33 @@ impl DraftTable {
     ) -> Result<(), RunError> {
         let mut rows = self.rows;
         rows.answer(doubt, choice);
+        self.choose(work, rows, this_year)?;
+        self.open.retain(|open| *open != doubt);
+        Ok(())
+    }
+
+    /// Takes the decisions of an earlier reading of the same table. A question that is closed there stays closed.
+    ///
+    /// # Errors
+    ///
+    /// As [`study`].
+    pub fn follow(
+        &mut self,
+        work: &Work,
+        rows: RowChoices,
+        open: &[AreaDoubt],
+        this_year: u16,
+    ) -> Result<(), RunError> {
+        self.choose(work, rows, this_year)?;
+        self.open.retain(|doubt| open.contains(doubt));
+        Ok(())
+    }
+
+    fn choose(&mut self, work: &Work, rows: RowChoices, this_year: u16) -> Result<(), RunError> {
         if rows != self.rows {
             self.columns = study(work, &self.loaded, rows, this_year)?;
             self.rows = rows;
         }
-        self.open.retain(|open| *open != doubt);
         Ok(())
     }
 }
@@ -152,6 +206,8 @@ pub struct Chosen {
     pub table: usize,
     /// The name that it gets, or a similar one when another table has it.
     pub name: String,
+    /// The table of the project that takes its rows, or nothing for a new one.
+    pub into: Option<TableId>,
 }
 
 /// What a file became in the recipe.
@@ -159,7 +215,7 @@ pub struct Chosen {
 pub struct Added {
     /// The source.
     pub source: SourceId,
-    /// The new tables, each with the table of the file that it comes from.
+    /// The tables that took rows, each with the table of the file.
     pub tables: Vec<(TableId, AreaId, FoundArea)>,
 }
 
@@ -232,6 +288,7 @@ impl Draft {
                     .as_deref()
                     .unwrap_or(file_name)
                     .to_owned(),
+                into: None,
             })
             .collect();
         if let [only] = &mut chosen[..] {
@@ -240,7 +297,8 @@ impl Draft {
         chosen
     }
 
-    /// Adds the file to a recipe, with one new table for each chosen one.
+    /// Adds the file to a recipe. A chosen table becomes a new one, or it goes into a table of the project. With
+    /// `again`, the file takes the place of that source: a table that was there keeps its ids, and so its steps.
     ///
     /// # Errors
     ///
@@ -249,27 +307,49 @@ impl Draft {
     pub fn add(
         &self,
         work: &Work,
-        recipe: &mut Recipe,
-        keep: &mut Keep<'_>,
+        target: &mut Target<'_, '_>,
         file_name: &str,
         chosen: &[Chosen],
+        again: Option<SourceId>,
     ) -> Result<Added, RunError> {
-        let place = add_source(recipe, file_name, self.format);
+        let place = match again {
+            Some(id) => {
+                let mut sources = target.recipe.sources.iter();
+                let place = sources.position(|source| source.id == id);
+                place.ok_or(RunError::Unknown)?
+            }
+            None => add_source(target.recipe, file_name, self.format),
+        };
+        target.recipe.sources[place].format = self.format;
+        let mut earlier = target.recipe.sources[place].areas.clone();
         let mut tables = Vec::with_capacity(chosen.len());
-        for Chosen { table, name } in chosen {
+        for Chosen { table, name, into } in chosen {
             let draft = self.tables.get(*table).ok_or(RunError::Unknown)?;
             if draft.open.contains(&AreaDoubt::Header) {
                 return Err(RunError::NeedsHeader);
             }
-            let area = area(recipe, draft);
-            let guesses = draft.columns.iter().map(|column| &column.guess);
-            let id = add_table(recipe, keep, name, &area, guesses)?;
+            let mut area = area(target.recipe, draft);
+            let mut users: Vec<TableId> = into.iter().copied().collect();
+            if let Some(old) = join::take_earlier(&mut earlier, &area) {
+                join::replace(target.recipe, &old, &mut area);
+                users = join::users(target.recipe, area.id);
+            } else {
+                target.recipe.sources[place].areas.push(area.clone());
+            }
+            for user in &users {
+                join::join(target, *user, &area, &draft.columns)?;
+            }
+            let id = match users.first() {
+                Some(user) => *user,
+                None => {
+                    let guesses = draft.columns.iter().map(|column| &column.guess);
+                    add_table(target.recipe, target.keep, name, &area, guesses)?
+                }
+            };
             let found = remember(work, &self.hash, &self.format, &area, &draft.loaded)?;
             tables.push((id, area.id, found));
-            let source = recipe.sources.get_mut(place).ok_or(RunError::Unknown)?;
-            source.areas.push(area);
         }
-        let source = recipe.sources.get(place).ok_or(RunError::Unknown)?.id;
+        let source = target.recipe.sources[place].id;
         Ok(Added { source, tables })
     }
 }

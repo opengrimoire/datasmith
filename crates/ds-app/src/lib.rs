@@ -4,6 +4,7 @@
 //! interface and the scenario all use [`App::call`], so there is one way in.
 
 mod changes;
+mod column;
 mod commands;
 mod drafts;
 mod example;

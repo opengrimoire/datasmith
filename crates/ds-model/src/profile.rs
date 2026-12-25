@@ -95,6 +95,57 @@ pub struct Dates {
     pub short_years: BTreeMap<u32, u64>,
 }
 
+impl Numbers {
+    /// Adds the counts of other values.
+    pub fn join(&mut self, other: &Self) {
+        self.fewest_digits = match (self.all, other.all) {
+            (0, _) => other.fewest_digits,
+            (_, 0) => self.fewest_digits,
+            _ => self.fewest_digits.min(other.fewest_digits),
+        };
+        self.all += other.all;
+        self.only_point += other.only_point;
+        self.only_comma += other.only_comma;
+        self.with_point_like_group += other.with_point_like_group;
+        self.with_comma_like_group += other.with_comma_like_group;
+        self.long_without_groups += other.long_without_groups;
+        self.hundreds += other.hundreds;
+        self.sure_point += other.sure_point;
+        self.sure_comma += other.sure_comma;
+        self.point_scale = self.point_scale.max(other.point_scale);
+        self.comma_scale = self.comma_scale.max(other.comma_scale);
+        self.stored_scale = self.stored_scale.max(other.stored_scale);
+        self.most_digits = self.most_digits.max(other.most_digits);
+        self.leading_zero += other.leading_zero;
+        self.percent += other.percent;
+        self.trailing_zero += other.trailing_zero;
+        self.one_decimal += other.one_decimal;
+        self.negative += other.negative;
+        for (currency, count) in &other.currencies {
+            *self.currencies.entry(currency.clone()).or_default() += count;
+        }
+    }
+}
+
+impl Dates {
+    /// Adds the counts of other values.
+    pub fn join(&mut self, other: &Self) {
+        self.all += other.all;
+        self.year_first += other.year_first;
+        self.compact += other.compact;
+        self.named += other.named;
+        self.only_day_first += other.only_day_first;
+        self.only_month_first += other.only_month_first;
+        self.two_ways += other.two_ways;
+        self.same_both_ways += other.same_both_ways;
+        self.with_time += other.with_time;
+        self.like_a_version += other.like_a_version;
+        for (year, count) in &other.short_years {
+            *self.short_years.entry(*year).or_default() += count;
+        }
+    }
+}
+
 /// What the values of a column show.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct ColumnProfile {

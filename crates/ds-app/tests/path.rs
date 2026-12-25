@@ -230,3 +230,129 @@ fn a_bad_file_and_a_busy_project_have_an_answer() {
     call(&app, "close_project", json!({}));
     call(&other, "open_project", json!({ "key": key }));
 }
+
+fn write(home: &Path, name: &str, text: &str) -> std::path::PathBuf {
+    let path = home.join(name);
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+/// Rows of orders with dates that prove their order when the day is after the 12th.
+fn orders(first_day: u32, rows: u32) -> String {
+    let row = |row: u32| {
+        let (number, day) = (first_day * 100 + row, first_day + row % 10);
+        format!("{number:05};{day:02}/03/2026;{row},50;Shelf \"{row}\"\n")
+    };
+    let rows: String = (0..rows).map(row).collect();
+    format!("Order;Date;Price;Product\n{rows}")
+}
+
+#[test]
+fn a_second_file_with_the_same_columns_goes_below_the_first() {
+    let home = tempfile::tempdir().unwrap();
+    let app = app(home.path());
+    call(&app, "create_project", json!({ "name": "Orders" }));
+    let march = write(home.path(), "march.csv", &orders(11, 30));
+    call(&app, "read_files", json!({ "paths": [march] }));
+    let project = add_all(&app);
+    let table = named(&project["tables"], "march").clone();
+
+    // The evidence of a column, and the other ways to read it.
+    let date = &named(&table["columns"], "Date")["id"];
+    let input = json!({ "table": table["id"], "column": date });
+    let column = call(&app, "column", input.clone());
+    assert_eq!(column["typeStep"]["to"]["type"], "date");
+    let evidence = &column["shown"]["evidence"];
+    assert_eq!(evidence, &json!({ "type": "dayFirst", "rows": 24 }));
+    let choices = column["shown"]["choices"].as_array().unwrap();
+    assert_eq!(choices.len(), 7);
+    assert!(choices.contains(&column["typeStep"]["to"]), "{column}");
+
+    // The same file again, and then one of the next days.
+    let copy = write(home.path(), "copy.csv", &orders(11, 30));
+    let april = write(home.path(), "april.csv", &orders(18, 20));
+    call(&app, "read_files", json!({ "paths": [copy, april] }));
+    settled(&app);
+    let copy = call(&app, "draft", json!({ "draft": 2 }));
+    assert_eq!(copy["already"], "march");
+    call(&app, "drop_draft", json!({ "draft": 2 }));
+    let april = call(&app, "draft", json!({ "draft": 3 }));
+    assert_eq!(april["already"], Value::Null);
+    assert_eq!(april["proposed"][0]["into"], table["id"]);
+    let project = add_all(&app);
+    let table = named(&project["tables"], "march");
+    assert_eq!(project["tables"].as_array().unwrap().len(), 1);
+    assert_eq!(table["count"]["read"], 50);
+    balances(table);
+    let column = call(&app, "column", input);
+    assert_eq!(column["shown"]["values"], 50);
+    assert_eq!(column["shown"]["evidence"]["rows"], 44);
+
+    // A copy has complete texts, with quotes where another program needs them.
+    let cells = json!({
+        "revision": project["status"]["revision"], "table": table["id"],
+        "view": { "type": "all" }, "row": 0, "rows": 2, "column": 2, "columns": 9,
+    });
+    let text = call(&app, "copy_cells", json!({ "cells": cells, "names": true }));
+    assert_eq!(
+        text,
+        "Price\tProduct\n0.5\t\"Shelf \"\"0\"\"\"\n1.5\t\"Shelf \"\"1\"\"\"\n"
+    );
+}
+
+#[test]
+fn a_file_in_another_reading_keeps_the_decisions_and_an_undo_brings_the_old_one() {
+    let home = tempfile::tempdir().unwrap();
+    let app = app(home.path());
+    call(&app, "create_project", json!({ "name": "Orders" }));
+    let text = format!("Report of March;;;\n{}", orders(11, 30));
+    let file = write(home.path(), "march.csv", &text);
+    call(&app, "read_files", json!({ "paths": [file] }));
+    let first = add_all(&app);
+    let table = named(&first["tables"], "march").clone();
+    assert_eq!(first["sources"][0]["areas"][0]["start"], 2);
+    let price = &named(&table["columns"], "Price")["id"];
+    let rename = json!({ "type": "renameTable", "table": table["id"], "name": "orders" });
+    let project = change(&app, &first, &rename);
+    let before = named(&project["tables"], "orders").clone();
+
+    let source = json!({ "source": project["sources"][0]["id"] });
+    let draft = call(&app, "read_again", source.clone());
+    assert_eq!(call(&app, "read_again", source), draft);
+    settled(&app);
+    let view = call(&app, "draft", json!({ "draft": draft }));
+    assert_eq!(view["again"], project["sources"][0]["id"]);
+    assert_eq!(view["already"], Value::Null);
+    assert_eq!(view["tables"][0]["header"], json!([2, 2]));
+
+    // The first order is no order, a person says. The place stays when the letters change.
+    let start = json!({ "type": "start", "sheet": null, "start": { "row": 3, "headerRows": 0 } });
+    call(
+        &app,
+        "change_draft",
+        json!({ "draft": draft, "change": start }),
+    );
+    let letters = json!({ "type": "text", "encoding": "windows1252", "separator": ";" });
+    call(
+        &app,
+        "change_draft",
+        json!({ "draft": draft, "change": letters }),
+    );
+    let project = add_all(&app);
+    let table = named(&project["tables"], "orders");
+    assert_eq!(project["tables"].as_array().unwrap().len(), 1);
+    assert_eq!(table["count"]["read"], 30);
+    let ids = |table: &Value| -> Vec<Value> {
+        let columns = table["columns"].as_array().unwrap().iter();
+        columns.map(|column| column["id"].clone()).collect()
+    };
+    assert_eq!(ids(table), ids(&before));
+    assert_eq!(step_of(table, price, "setType")["took"], 0);
+    balances(table);
+
+    call(&app, "undo", json!({}));
+    let project = settled(&app);
+    assert_eq!(project["sources"], first["sources"]);
+    assert_eq!(named(&project["tables"], "orders"), &before);
+    page(&app, &project, &before, &json!({ "type": "all" }));
+}

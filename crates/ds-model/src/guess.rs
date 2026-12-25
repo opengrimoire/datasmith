@@ -79,6 +79,19 @@ pub enum ColumnWarning {
     FormulaErrors(u64),
 }
 
+impl ColumnWarning {
+    /// Adds the rows of the same warning in another file.
+    pub const fn add(&mut self, other: Self) {
+        match (self, other) {
+            (Self::DamagedNumbers(rows), Self::DamagedNumbers(more))
+            | (Self::DamagedText(rows), Self::DamagedText(more))
+            | (Self::WrongCheckDigits(_, rows), Self::WrongCheckDigits(_, more))
+            | (Self::FormulaErrors(rows), Self::FormulaErrors(more)) => *rows += more,
+            _ => {}
+        }
+    }
+}
+
 /// The proposal for a column.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ColumnGuess {
@@ -243,7 +256,11 @@ fn guess(header: &str, profile: &ColumnProfile, habits: Habits, this_year: u16) 
 /// The years that the two digits of a column mean, and if they are sure. `None` when all years have four digits.
 ///
 /// The years do not reach a complete century, so that a later value near the limit does not fit and a person sees it.
-fn short_years_of(dates: &Dates, when: When, this_year: u16) -> (Option<ShortYears>, bool) {
+pub(crate) fn short_years_of(
+    dates: &Dates,
+    when: When,
+    this_year: u16,
+) -> (Option<ShortYears>, bool) {
     /// The next years are normal in a file of the next months, also below a header such as "Alta".
     const SOON: u16 = 3;
     /// Plans and contracts.
@@ -601,7 +618,7 @@ fn looks_like_identifier(profile: &ColumnProfile) -> bool {
 }
 
 /// The most decimals of the column, when the text uses this mark.
-fn scale(numbers: &Numbers, mark: Mark) -> usize {
+pub(crate) fn scale(numbers: &Numbers, mark: Mark) -> usize {
     let text = match mark {
         Mark::Point => numbers.point_scale,
         Mark::Comma => numbers.comma_scale,
@@ -610,7 +627,7 @@ fn scale(numbers: &Numbers, mark: Mark) -> usize {
 }
 
 /// Decimals that the percent sign adds.
-fn percent_scale(numbers: &Numbers) -> usize {
+pub(crate) fn percent_scale(numbers: &Numbers) -> usize {
     if numbers.percent > 0 { 2 } else { 0 }
 }
 

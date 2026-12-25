@@ -2,8 +2,9 @@
 
 use crate::RunError;
 use crate::files::{FileTables, Opened};
+use crate::join::{Fitting, Known, Target, fittings};
 use crate::prepare::{Context, Ready, Snapshot, prepare};
-use crate::propose::{Added, Draft, study};
+use crate::propose::{Added, Chosen, Draft, study};
 use crate::run::{Run, State};
 use crate::tables::{Areas, Count, count, plan};
 use ds_engine::export::texts;
@@ -11,9 +12,9 @@ use ds_engine::{Resources, Work, rows};
 use ds_import::layout::Start;
 use ds_import::{Limits, ReadError, Watch};
 use ds_recipe::check::check;
-use ds_recipe::ids::{ProjectId, TableId, ValueId};
+use ds_recipe::ids::{ColumnId, ProjectId, SourceId, TableId, ValueId};
 use ds_recipe::private::Private;
-use ds_recipe::recipe::{Action, AreaDoubt, Question, Recipe, RowChoice};
+use ds_recipe::recipe::{Action, AreaDoubt, Input, Question, Recipe, RowChoice, Table};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -81,14 +82,30 @@ impl Test {
     }
 
     fn add_draft(&mut self, name: &str, draft: &Draft) -> Result<Added, RunError> {
+        self.add_chosen(name, draft, &draft.proposed(name), None)
+    }
+
+    fn add_chosen(
+        &mut self,
+        name: &str,
+        draft: &Draft,
+        chosen: &[Chosen],
+        again: Option<SourceId>,
+    ) -> Result<Added, RunError> {
+        let before = self.private.values.clone();
         let values = &mut self.private.values;
         let mut keep = |value| {
             let id = ValueId(values.len() as u64 + 1);
             values.insert(id, value);
             Ok(id)
         };
-        let chosen = draft.proposed(name);
-        draft.add(&self.work, &mut self.recipe, &mut keep, name, &chosen)
+        let mut target = Target {
+            recipe: &mut self.recipe,
+            keep: &mut keep,
+            values: &before,
+            known: &Known::new(),
+        };
+        draft.add(&self.work, &mut target, name, chosen, again)
     }
 
     /// Adds a file that stays in the folder, as the app does.
@@ -396,4 +413,112 @@ fn a_person_says_where_the_table_starts() {
     assert_eq!((table.loaded.header, table.loaded.rows.0), (None, 4));
     let added = test.add_draft("ventas.csv", &draft);
     assert!(added.is_ok(), "{added:?}, open: {:?}", draft.tables[0].open);
+}
+
+const NORTH: &str = "\
+Cliente;Fecha;Importe
+Ana;31/01/2026;1.234,50
+Luis;15/02/2026;7,25
+";
+
+impl Test {
+    /// Reads a file, puts its only table into a table of the project or in the place of a source, and says how it fits.
+    fn join(&mut self, text: &str, into: Option<TableId>, again: Option<SourceId>) -> Fitting {
+        let file = self.read("otro.csv", text);
+        let draft = Draft::new(&self.work, file, 2026).unwrap();
+        let only = &draft.tables[0];
+        let known = Known::new();
+        let found = fittings(&self.recipe, &known, &only.loaded.columns, &only.columns);
+        let mut chosen = draft.proposed("otro");
+        chosen[0].into = into;
+        self.add_chosen("otro", &draft, &chosen, again).unwrap();
+        check(&self.recipe).unwrap();
+        found.into_iter().next().unwrap()
+    }
+
+    fn columns(&self) -> Vec<(ColumnId, String, usize)> {
+        let Input::Areas { columns, .. } = &self.recipe.tables[0].input else {
+            panic!("not from a file");
+        };
+        let columns = columns.iter();
+        columns
+            .map(|column| (column.id, column.name.clone(), column.from.len()))
+            .collect()
+    }
+
+    fn open_steps(&self) -> usize {
+        let steps = self.recipe.tables[0].steps.iter();
+        steps.filter(|step| step.open).count()
+    }
+}
+
+#[test]
+fn a_file_with_the_same_columns_goes_below_the_rows_of_a_table() {
+    let mut test = Test::new();
+    let id = test.add_file("norte.csv", NORTH)[0];
+    let steps = test.recipe.tables[0].steps.clone();
+    let fitting = test.join(
+        "FECHA;Cliente;Importe\n17/03/2026;Eva;2.000,10\n",
+        Some(id),
+        None,
+    );
+    assert!(fitting.is_complete());
+    assert_eq!((fitting.table, fitting.same), (id, 3));
+    assert_eq!(test.recipe.tables.len(), 1);
+    assert_eq!(test.recipe.tables[0].steps, steps);
+    assert!(test.columns().iter().all(|(.., files)| *files == 2));
+}
+
+#[test]
+fn a_file_with_another_order_of_dates_asks_again() {
+    let mut test = Test::new();
+    let id = test.add_file("norte.csv", NORTH)[0];
+    assert_eq!(test.open_steps(), 0);
+    let text = "Cliente;Fecha;Importe;Vendedor\nEva;12/31/2025;1,234.50;Sol\n";
+    let fitting = test.join(text, Some(id), None);
+    assert_eq!(fitting.other_ways, ["Fecha", "Importe"]);
+    assert_eq!(fitting.new, ["Vendedor"]);
+    assert_eq!(test.open_steps(), 2);
+    let columns = test.columns();
+    assert_eq!((columns[3].1.as_str(), columns[3].2), ("Vendedor", 1));
+}
+
+#[test]
+fn another_reading_of_a_file_keeps_the_steps_of_the_same_columns() {
+    let mut test = Test::new();
+    test.add_file("norte.csv", NORTH);
+    let before = test.columns();
+    let source = test.recipe.sources[0].id;
+    let area = test.recipe.sources[0].areas[0].id;
+    let types = |table: &Table| {
+        let steps = table.steps.iter();
+        steps
+            .filter(|step| matches!(step.action, Action::SetType { .. }))
+            .count()
+    };
+    assert_eq!(types(&test.recipe.tables[0]), 2);
+
+    // One column has another name in the same place, as with other letters.
+    let text = NORTH.replace("Cliente", "Señor");
+    test.join(&text, None, Some(source));
+    let after = test.columns();
+    assert_eq!(after[0], (before[0].0, "Señor".to_owned(), 1));
+    assert_eq!(after[1..], before[1..]);
+
+    // One column is gone with its step, and another one is new.
+    test.join(
+        "Señor;Importe;Zona;País\nAna;7,25;Sur;MX\n",
+        None,
+        Some(source),
+    );
+    let names: Vec<String> = test
+        .columns()
+        .into_iter()
+        .map(|(_, name, _)| name)
+        .collect();
+    assert_eq!(names, ["Señor", "Importe", "Zona", "País"]);
+    assert_eq!(types(&test.recipe.tables[0]), 1);
+    assert_eq!(test.recipe.sources.len(), 1);
+    assert_eq!(test.recipe.sources[0].areas[0].id, area);
+    assert_eq!(test.recipe.tables.len(), 1);
 }

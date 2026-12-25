@@ -1,13 +1,15 @@
 //! The list of commands. Types for the interface come from the same list.
 
 use crate::changes::{ChangeInput, PlaceInput, RepairInput};
+use crate::column::{ColumnDetail, ColumnInput};
 use crate::drafts::{
     AddDraftInput, DraftChangeInput, DraftId, DraftView, FilePaths, RawRowView, RawRowsInput,
+    SourceInput,
 };
 use crate::projects::{
     CopyInput, Done, ExampleInput, FilePath, Nothing, ProjectCard, ProjectKey, ProjectName,
 };
-use crate::table::{ColumnHead, TablePage, TablePageInput, ViewInput};
+use crate::table::{ColumnHead, CopyCellsInput, TablePage, TablePageInput, ViewInput};
 use crate::view::{ProjectView, Status};
 use crate::{App, Problem};
 use serde_json::Value;
@@ -73,6 +75,8 @@ commands! {
     change_draft(DraftChangeInput) -> ProjectView;
     /// Adds tables of a draft to the project.
     add_draft(AddDraftInput) -> ProjectView;
+    /// Reads a file of the project another time, as a draft that can take its place.
+    read_again(SourceInput) -> u32;
     /// Forgets a draft.
     drop_draft(DraftId) -> ProjectView;
     /// Says where a file of the project is now.
@@ -93,6 +97,10 @@ commands! {
     columns(ViewInput) -> Vec<ColumnHead>;
     /// Reads some cells of a view.
     table_page(TablePageInput) -> TablePage;
+    /// Gives cells of a view as text with tabs, for another program.
+    copy_cells(CopyCellsInput) -> String;
+    /// Says everything about a column.
+    column(ColumnInput) -> ColumnDetail;
 }
 
 #[cfg(test)]

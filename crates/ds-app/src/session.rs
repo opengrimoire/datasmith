@@ -11,10 +11,10 @@ use ds_engine::table::Plan;
 use ds_engine::{EngineError, Resources, Work};
 use ds_import::layout::Start;
 use ds_project::project::Project;
-use ds_recipe::ids::{AreaId, TableId, ValueId};
+use ds_recipe::ids::{AreaId, SourceId, TableId, ValueId};
 use ds_recipe::private::Value;
 use ds_recipe::reading::text::TextFormat;
-use ds_recipe::recipe::{AreaDoubt, Recipe, RowChoice};
+use ds_recipe::recipe::{Area, AreaColumn, AreaDoubt, FileFormat, Recipe, RowChoice, RowChoices};
 use ds_run::RunError;
 use ds_run::files::RawRow;
 use ds_run::prepare::Snapshot;
@@ -194,12 +194,25 @@ pub(crate) struct Prepared {
 pub(crate) struct DraftSlot {
     pub(crate) path: PathBuf,
     pub(crate) name: String,
+    /// The source of the project that it reads again.
+    pub(crate) source: Option<SourceId>,
     /// How a person said that a text file is read.
     pub(crate) format: Option<TextFormat>,
+    /// How sheets are read, when somebody decided it already.
+    pub(crate) sheets: BTreeMap<Option<String>, SheetChoice>,
     pub(crate) draft: Option<Arc<Draft>>,
     /// Rows of the file as they are, by sheet and first row.
     pub(crate) raw: BTreeMap<(Option<String>, u64), Arc<Vec<RawRow>>>,
     pub(crate) problem: Option<Problem>,
+}
+
+/// A decision about how a sheet is read.
+#[derive(Clone)]
+pub(crate) struct SheetChoice {
+    /// Where its table starts.
+    pub(crate) start: Start,
+    /// The decisions about rows in the project, with the questions that are still open there.
+    pub(crate) rows: Option<(RowChoices, Vec<AreaDoubt>)>,
 }
 
 /// Long work for a draft.
@@ -287,7 +300,7 @@ impl State {
     /// Follows the project after any decision. The tables are prepared again, and old rows stay until the new ones
     /// are there.
     pub(crate) fn decided(&mut self) {
-        self.snapshot = snapshot(&self.project);
+        let before = std::mem::replace(&mut self.snapshot, snapshot(&self.project)).recipe;
         self.revision += 1;
         self.changes += 1;
         self.prepare = true;
@@ -302,9 +315,11 @@ impl State {
             table.fits = None;
             table.problem = None;
         }
-        let here = |id: &AreaId| {
-            let mut areas = recipe.sources.iter().flat_map(|source| &source.areas);
-            areas.any(|area| area.id == *id)
+        // What was read in another way before is not the table of the present decisions.
+        let here = |id: &AreaId| match (reading(&before, *id), reading(recipe, *id)) {
+            (Some(before), Some(now)) => before == now,
+            (None, now) => now.is_some(),
+            (Some(_), None) => false,
         };
         Arc::make_mut(&mut self.areas).retain(|id, _| here(id));
         self.studies.retain(|id, _| here(id));
@@ -318,17 +333,64 @@ impl State {
     }
 
     pub(crate) fn add_draft(&mut self, path: PathBuf) -> u32 {
-        let id = self.next_draft;
-        self.next_draft += 1;
         let name = path.file_stem().unwrap_or(path.as_os_str());
-        let slot = DraftSlot {
-            name: name.to_string_lossy().into_owned(),
+        let name = name.to_string_lossy().into_owned();
+        self.start_draft(DraftSlot {
+            name,
             path,
+            source: None,
             format: None,
+            sheets: BTreeMap::new(),
+            draft: None,
+            raw: BTreeMap::new(),
+            problem: None,
+        })
+    }
+
+    /// Starts a draft for a file of the project, read as the project reads it now. There is only one for each file.
+    pub(crate) fn read_again(&mut self, id: SourceId) -> Result<u32, Problem> {
+        let mut drafts = self.drafts.iter();
+        if let Some((draft, _)) = drafts.find(|(_, slot)| slot.source == Some(id)) {
+            return Ok(*draft);
+        }
+        let mut sources = self.snapshot.recipe.sources.iter();
+        let source = sources.find(|source| source.id == id);
+        let source = source.ok_or(Problem::NotThere)?;
+        let path = self.snapshot.private.places.get(&id);
+        let sheets = source.areas.iter().filter_map(|area| {
+            // The place of one table does not say where the others of the same sheet start.
+            let same = source
+                .areas
+                .iter()
+                .filter(|other| other.sheet == area.sheet);
+            let found = self.areas.get(&area.id).filter(|_| same.count() == 1)?;
+            let header = found.loaded.header;
+            let start = Start {
+                row: header.map_or(found.loaded.rows.0, |(first, _)| first),
+                header_rows: area.header_rows,
+            };
+            let rows = Some((area.rows, area.open.clone()));
+            Some((area.sheet.clone(), SheetChoice { start, rows }))
+        });
+        let slot = DraftSlot {
+            path: path.ok_or(Problem::NotThere)?.clone(),
+            name: source.name.clone(),
+            source: Some(id),
+            format: match source.format {
+                FileFormat::Text { read } => Some(read),
+                FileFormat::Book {} => None,
+            },
+            sheets: sheets.collect(),
             draft: None,
             raw: BTreeMap::new(),
             problem: None,
         };
+        Ok(self.start_draft(slot))
+    }
+
+    fn start_draft(&mut self, slot: DraftSlot) -> u32 {
+        let id = self.next_draft;
+        self.next_draft += 1;
         self.drafts.insert(id, slot);
         self.push(id, DraftJob::Read);
         id
@@ -350,6 +412,20 @@ impl State {
         self.changes += 1;
         self.drafts.remove(&draft)
     }
+}
+
+/// What decides which cells of a file a table has.
+fn reading(
+    recipe: &Recipe,
+    id: AreaId,
+) -> Option<(FileFormat, &Option<String>, u8, &[AreaColumn])> {
+    let areas = recipe.sources.iter().flat_map(|source| {
+        let areas = source.areas.iter();
+        areas.map(|area: &Area| (source.format, area))
+    });
+    let mut areas = areas.filter(|(_, area)| area.id == id);
+    let (format, area) = areas.next()?;
+    Some((format, &area.sheet, area.header_rows, &area.columns))
 }
 
 fn snapshot(project: &Project) -> Snapshot {

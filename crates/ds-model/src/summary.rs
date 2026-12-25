@@ -76,6 +76,29 @@ impl ColumnSummary {
             dates: profile.dates.clone(),
         }
     }
+
+    /// Adds the counts of the same column in another file.
+    pub fn join(&mut self, other: &Self) {
+        self.rows += other.rows;
+        self.blank += other.blank;
+        self.missing_words += other.missing_words;
+        self.errors += other.errors;
+        self.values += other.values;
+        // The same value can be in both, and nobody compared them.
+        self.different = None;
+        self.longest = self.longest.max(other.longest);
+        for (value, rows) in &other.common {
+            match self.common.iter_mut().find(|(known, _)| known == value) {
+                Some((_, sum)) => *sum += rows,
+                None => self.common.push((value.clone(), *rows)),
+            }
+        }
+        self.common
+            .sort_by(|one, two| (Reverse(one.1), &one.0).cmp(&(Reverse(two.1), &two.0)));
+        self.common.truncate(MOST_COMMON);
+        self.numbers.join(&other.numbers);
+        self.dates.join(&other.dates);
+    }
 }
 
 #[cfg(test)]

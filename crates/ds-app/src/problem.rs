@@ -60,6 +60,9 @@ pub enum Problem {
         /// Which one.
         why: FileProblem,
     },
+    /// More cells than another program can take.
+    #[error("there are too many cells")]
+    TooMany,
     /// The working data cannot be read.
     #[error("the working data cannot be read")]
     Storage,

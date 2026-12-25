@@ -2,6 +2,7 @@
 
 pub mod error;
 pub mod files;
+pub mod join;
 pub mod prepare;
 pub mod propose;
 pub mod run;

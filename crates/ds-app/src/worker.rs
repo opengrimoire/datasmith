@@ -2,7 +2,7 @@
 //!
 //! What a person waits for goes first: files that they add, then the tables, then other rows that they want to see.
 
-use crate::session::{Current, DraftJob, Listed, Shared, State, lock};
+use crate::session::{Current, DraftJob, Listed, Shared, SheetChoice, State, lock};
 use crate::view::{Taker, View};
 use ds_engine::Work;
 use ds_engine::fit::with_state;
@@ -13,14 +13,18 @@ use ds_recipe::reading::text::TextFormat;
 use ds_run::RunError;
 use ds_run::files::{Opened, RawRow};
 use ds_run::prepare::{Context, Ready, Snapshot, prepare};
-use ds_run::propose::Draft;
+use ds_run::propose::{Draft, DraftTable};
 use ds_run::run::Run;
 use ds_run::tables::{Areas, plan};
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
 /// Parts of a file as it is that a draft remembers.
 const MOST_RAW: usize = 20;
+
+/// The decisions about how the sheets of a file are read.
+type Sheets = BTreeMap<Option<String>, SheetChoice>;
 
 /// Something to do, with everything that it needs.
 enum Task {
@@ -29,6 +33,7 @@ enum Task {
         job: DraftJob,
         path: PathBuf,
         format: Option<TextFormat>,
+        sheets: Sheets,
         draft: Option<Arc<Draft>>,
     },
     Prepare {
@@ -55,9 +60,11 @@ pub(crate) fn run(shared: &Shared, base: &Work) {
                 job,
                 path,
                 format,
+                sheets,
                 draft,
             } => {
-                let result = run.work(|run| study(run, &work, &job, &path, format, draft));
+                let file = (path.as_path(), format);
+                let result = run.work(|run| study(run, &work, &job, file, &sheets, draft));
                 finish_draft(shared, id, job, result);
             }
             Task::Prepare {
@@ -85,7 +92,7 @@ pub(crate) fn run(shared: &Shared, base: &Work) {
     }
 }
 
-fn context() -> Context {
+pub(crate) fn context() -> Context {
     let year = jiff::ZonedDateTime::now().year();
     Context {
         limits: Limits::default(),
@@ -143,6 +150,7 @@ fn pick(state: &mut State) -> Option<Task> {
                 job,
                 path: slot.path.clone(),
                 format: slot.format,
+                sheets: slot.sheets.clone(),
                 draft: slot.draft.clone(),
             });
         }
@@ -181,8 +189,8 @@ fn study(
     run: &Run,
     work: &Work,
     job: &DraftJob,
-    path: &std::path::Path,
-    format: Option<TextFormat>,
+    (path, format): (&Path, Option<TextFormat>),
+    sheets: &Sheets,
     draft: Option<Arc<Draft>>,
 ) -> Result<Studied, RunError> {
     let context = context();
@@ -192,8 +200,12 @@ fn study(
     let known = || known.ok_or(RunError::Unknown);
     Ok(match job {
         DraftJob::Read => {
-            let tables = open()?.tables(work)?;
-            Studied::Draft(Draft::new(work, tables, year)?)
+            let mut file = open()?;
+            let mut draft = Draft::new(work, file.tables(work)?, year)?;
+            for (sheet, choice) in sheets {
+                follow(work, &mut file, &mut draft, sheet.as_deref(), choice, year)?;
+            }
+            Studied::Draft(draft)
         }
         DraftJob::Look(sheet, from) => Studied::Raw(open()?.look(work, sheet.as_deref(), *from)?),
         DraftJob::Start(sheet, start) => {
@@ -210,6 +222,43 @@ fn study(
             Studied::Draft(draft)
         }
     })
+}
+
+/// Reads a sheet as somebody decided before.
+fn follow(
+    work: &Work,
+    file: &mut Opened,
+    draft: &mut Draft,
+    sheet: Option<&str>,
+    choice: &SheetChoice,
+    year: u16,
+) -> Result<(), RunError> {
+    // The file can be another one with the same name, without this sheet.
+    if !draft
+        .sheets
+        .iter()
+        .any(|known| known.name.as_deref() == sheet)
+    {
+        return Ok(());
+    }
+    let of_sheet = |table: &&mut DraftTable| table.loaded.sheet.as_deref() == sheet;
+    let start = |table: &DraftTable| match table.loaded.header {
+        Some((first, last)) => (first, last + 1 - first),
+        None => (table.loaded.rows.0, 0),
+    };
+    let wanted = (choice.start.row, u64::from(choice.start.header_rows));
+    let mut found = draft.tables.iter_mut().filter(of_sheet);
+    let is_there = found.next().is_some_and(|table| start(table) == wanted);
+    if !is_there || found.next().is_some() {
+        let tables = file.tables_at(work, sheet, choice.start)?;
+        draft.replace(work, sheet, tables, year)?;
+    }
+    if let Some((rows, open)) = &choice.rows
+        && let Some(table) = draft.tables.iter_mut().find(of_sheet)
+    {
+        table.follow(work, *rows, open, year)?;
+    }
+    Ok(())
 }
 
 fn finish_draft(shared: &Shared, id: u32, job: DraftJob, result: Result<Studied, RunError>) {
@@ -243,9 +292,11 @@ fn see(shared: &Shared, revision: u64, snapshot: &Snapshot, ready: Ready) {
     let state = &mut *state;
     match ready {
         Ready::Area(id, found, hash) => {
-            // What the file looked like the last time stays, so that a run can say what changed.
-            if !state.snapshot.private.shapes.contains_key(&id) {
-                let shape = found.remembered(&hash);
+            // What the file looked like the last time stays, so that a run can say what changed. The same file in
+            // another reading did not change.
+            let shape = found.remembered(&hash);
+            let known = state.snapshot.private.shapes.get(&id);
+            if known.is_none_or(|known| known.hash == hash && *known != shape) {
                 let kept = state.project.change_private(|private| {
                     private.shapes.insert(id, shape);
                 });

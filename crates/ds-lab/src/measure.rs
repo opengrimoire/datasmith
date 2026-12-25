@@ -21,6 +21,7 @@ use ds_recipe::reading::{Reading, YesNo};
 use ds_recipe::recipe::{AreaDoubt, Recipe, RowChoice};
 use ds_run::RunError;
 use ds_run::files::Opened;
+use ds_run::join::{Known, Target};
 use ds_run::propose::{ColumnStudy, Draft, DraftTable};
 use ds_run::tables::{Areas, count, plan};
 use std::path::Path;
@@ -230,13 +231,22 @@ impl<'a> Run<'a> {
         for chosen in &mut chosen {
             chosen.name = format!("{file}/{}/{}", chosen.name, chosen.table);
         }
+        let before = self.private.values.clone();
         let values = &mut self.private.values;
         let mut keep = |value: Value| {
             let id = ValueId(values.len() as u64 + 1);
             values.insert(id, value);
             Ok(id)
         };
-        let added = draft.add(&self.work, &mut self.recipe, &mut keep, file, &chosen)?;
+        let added = {
+            let mut target = Target {
+                recipe: &mut self.recipe,
+                keep: &mut keep,
+                values: &before,
+                known: &Known::new(),
+            };
+            draft.add(&self.work, &mut target, file, &chosen, None)?
+        };
         for ((table, area, found), chosen) in added.tables.into_iter().zip(chosen) {
             self.named
                 .push((table, chosen.name, found.loaded.columns.clone()));

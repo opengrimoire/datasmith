@@ -178,7 +178,11 @@ table: number,
 /**
  * Its name in the project.
  */
-name: string, };
+name: string, 
+/**
+ * The table of the project that takes its rows, or nothing for a new table.
+ */
+into: string | null, };
 
 /**
  * What the app cannot decide alone about a column.
@@ -202,6 +206,35 @@ rows: number, } | { "type": "percentages" } | { "type": "serialDates" } | { "typ
 rows: number, } | { "type": "currencies" };
 
 /**
+ * A column with its type, and with what its values show.
+ */
+export type ColumnDetail = { 
+/**
+ * Its id.
+ */
+id: string, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * Its type.
+ */
+kind: ColumnKind, 
+/**
+ * The step that gives the type.
+ */
+typeStep: TypeStep | null, 
+/**
+ * The step that says which words mean that there is no value.
+ */
+missingStep: MissingStep | null, 
+/**
+ * What the values show, or nothing while the app did not look at them.
+ */
+shown: Shown | null, };
+
+/**
  * A column of a view.
  */
 export type ColumnHead = { 
@@ -217,6 +250,19 @@ name: string,
  * Its type.
  */
 kind: ColumnKind, };
+
+/**
+ * A column of a table.
+ */
+export type ColumnInput = { 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The column.
+ */
+column: string, };
 
 /**
  * The type of a column.
@@ -269,9 +315,13 @@ kind: ColumnKind,
  */
 required: boolean, 
 /**
- * Its cells, when they are counted.
+ * Its cells by their kind, when they are counted.
  */
 strip: Strip | null, 
+/**
+ * Letters of its longest value in the files, when the app looked at them.
+ */
+longest: number | null, 
 /**
  * What the app asks about it.
  */
@@ -280,6 +330,32 @@ asks: Array<ColumnAsk>,
  * What a person should know about it.
  */
 notices: Array<ColumnNotice>, };
+
+/**
+ * A value that many rows have.
+ */
+export type CommonValue = { 
+/**
+ * Its text, cut when it is long.
+ */
+text: string, 
+/**
+ * The rows that have it.
+ */
+rows: number, };
+
+/**
+ * Cells for another program.
+ */
+export type CopyCellsInput = { 
+/**
+ * The cells.
+ */
+cells: TablePageInput, 
+/**
+ * True to start with the names of the columns.
+ */
+names: boolean, };
 
 /**
  * A project of the list, and a name for its copy.
@@ -477,7 +553,11 @@ doubtfulTotals: number,
 /**
  * Rows with only one cell.
  */
-singleCells: number, };
+singleCells: number, 
+/**
+ * Tables of the project with similar columns, the best one first.
+ */
+similar: Array<SimilarTable>, };
 
 /**
  * A file before it is in the project.
@@ -500,6 +580,14 @@ busy: boolean,
  */
 problem: Problem | null, 
 /**
+ * The file of the project that it reads again, and whose place it takes.
+ */
+again: string | null, 
+/**
+ * The name of a file of the project with the same content.
+ */
+already: string | null, 
+/**
  * How it is read.
  */
 format: Format | null, 
@@ -520,6 +608,55 @@ proposed: Array<ChosenTable>, };
  * The letters of a text file.
  */
 export type Encoding = "utf8" | "utf16Le" | "utf16Be" | "windows1252" | "windows1250" | "dos850" | "macintosh";
+
+/**
+ * The values that prove how a column is written.
+ */
+export type Evidence = { "type": "dayFirst", 
+/**
+ * How many.
+ */
+rows: number, } | { "type": "monthFirst", 
+/**
+ * How many.
+ */
+rows: number, } | { "type": "bothOrders", 
+/**
+ * Dates that need the day first.
+ */
+day: number, 
+/**
+ * Dates that need the month first.
+ */
+month: number, } | { "type": "twoWays", 
+/**
+ * How many.
+ */
+rows: number, } | { "type": "point", 
+/**
+ * How many.
+ */
+rows: number, } | { "type": "comma", 
+/**
+ * How many.
+ */
+rows: number, } | { "type": "bothMarks", 
+/**
+ * Numbers that need the point.
+ */
+point: number, 
+/**
+ * Numbers that need the comma.
+ */
+comma: number, } | { "type": "groups", 
+/**
+ * How many.
+ */
+rows: number, } | { "type": "leadingZeros", 
+/**
+ * How many.
+ */
+rows: number, };
 
 /**
  * A name for a project, and the language of its example files.
@@ -586,6 +723,23 @@ export type Mark = "point" | "comma";
 export type Misfits = "setAside" | "empty" | "stop";
 
 /**
+ * The step with the words for a missing value.
+ */
+export type MissingStep = { 
+/**
+ * Its id.
+ */
+id: string, 
+/**
+ * True while nobody confirmed it.
+ */
+open: boolean, 
+/**
+ * The words, or nothing when they are not on this computer.
+ */
+words: Array<string> | null, };
+
+/**
  * A command without an input.
  */
 export type Nothing = Record<symbol, never>;
@@ -640,7 +794,7 @@ export type Problem = { "code": "request" } | { "code": "nothing_open" } | { "co
 /**
  * Which one.
  */
-why: FileProblem, } | { "code": "storage" } | { "code": "resources" } | { "code": "stopped" } | { "code": "internal" };
+why: FileProblem, } | { "code": "too_many" } | { "code": "storage" } | { "code": "resources" } | { "code": "stopped" } | { "code": "internal" };
 
 /**
  * A project in the list.
@@ -876,6 +1030,85 @@ outside: number,
  * The first ones.
  */
 first: Array<RawRowView>, };
+
+/**
+ * What the values of a column show.
+ */
+export type Shown = { 
+/**
+ * What the app proposed.
+ */
+proposed: Reading, 
+/**
+ * Why the values are read in this way.
+ */
+evidence: Evidence | null, 
+/**
+ * The best way to read the column as each type.
+ */
+choices: Array<Reading>, 
+/**
+ * What the app asks.
+ */
+asks: Array<ColumnAsk>, 
+/**
+ * What a person should know.
+ */
+notices: Array<ColumnNotice>, 
+/**
+ * Rows with a value.
+ */
+values: number, 
+/**
+ * Different values, or nothing when there are too many or several files.
+ */
+different: number | null, 
+/**
+ * Letters of the longest value.
+ */
+longest: number, 
+/**
+ * The most common values.
+ */
+common: Array<CommonValue>, };
+
+/**
+ * A table of the project that can take the rows of a new file.
+ */
+export type SimilarTable = { 
+/**
+ * Its id.
+ */
+table: string, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * Columns that both have.
+ */
+same: number, 
+/**
+ * Columns that only the file has. They come at the end of the table.
+ */
+new: Array<string>, 
+/**
+ * Columns that only the table has. The new rows have no value there.
+ */
+gone: Array<string>, 
+/**
+ * Columns whose dates or numbers are perhaps written in another way.
+ */
+otherWays: Array<string>, };
+
+/**
+ * A file of the project.
+ */
+export type SourceInput = { 
+/**
+ * Its id.
+ */
+source: string, };
 
 /**
  * A file of the project.
@@ -1141,6 +1374,27 @@ step: string, } | { "type": "required",
 column: string, };
 
 /**
+ * The step that gives a column its type.
+ */
+export type TypeStep = { 
+/**
+ * Its id.
+ */
+id: string, 
+/**
+ * True while nobody confirmed it.
+ */
+open: boolean, 
+/**
+ * The type.
+ */
+to: Reading, 
+/**
+ * What happens with values that do not fit.
+ */
+misfits: Misfits, };
+
+/**
  * Which rows a person looks at.
  */
 export type View = { "type": "all", } | { "type": "after", 
@@ -1234,6 +1488,8 @@ export interface Commands {
   change_draft: { input: DraftChangeInput; output: ProjectView };
   /** Adds tables of a draft to the project. */
   add_draft: { input: AddDraftInput; output: ProjectView };
+  /** Reads a file of the project another time, as a draft that can take its place. */
+  read_again: { input: SourceInput; output: number };
   /** Forgets a draft. */
   drop_draft: { input: DraftId; output: ProjectView };
   /** Says where a file of the project is now. */
@@ -1254,4 +1510,8 @@ export interface Commands {
   columns: { input: ViewInput; output: Array<ColumnHead> };
   /** Reads some cells of a view. */
   table_page: { input: TablePageInput; output: TablePage };
+  /** Gives cells of a view as text with tabs, for another program. */
+  copy_cells: { input: CopyCellsInput; output: string };
+  /** Says everything about a column. */
+  column: { input: ColumnInput; output: ColumnDetail };
 }

@@ -11,6 +11,7 @@ use ds_recipe::cells::State as Cell;
 use ds_recipe::check::Column;
 use ds_recipe::ids::{AreaId, ColumnId, StepId};
 use ds_recipe::recipe::{Input, RowChoice, Table};
+use ds_run::join::Known;
 use ds_run::propose::ColumnStudy;
 use std::collections::HashMap;
 
@@ -93,8 +94,8 @@ pub(crate) fn project(state: &State) -> ProjectView {
     }
 }
 
-/// What the study of a file says about the columns of a table.
-fn studies<'a>(state: &'a State, table: &Table) -> HashMap<ColumnId, &'a ColumnStudy> {
+/// What the studies of all files together say about the columns of a table.
+pub(crate) fn studies(state: &State, table: &Table) -> HashMap<ColumnId, ColumnStudy> {
     let Input::Areas { columns, .. } = &table.input else {
         return HashMap::new();
     };
@@ -113,8 +114,20 @@ fn studies<'a>(state: &'a State, table: &Table) -> HashMap<ColumnId, &'a ColumnS
     };
     columns
         .iter()
-        .filter_map(|column| Some((column.id, column.from.iter().find_map(study)?)))
+        .filter_map(|column| {
+            let mut studies = column.from.iter().filter_map(study);
+            let mut all = studies.next()?.clone();
+            studies.for_each(|study| all.join(study));
+            Some((column.id, all))
+        })
         .collect()
+}
+
+/// What the values of all columns of the project show.
+pub(crate) fn known(state: &State) -> Known {
+    let tables = state.snapshot.recipe.tables.iter();
+    let studies = tables.flat_map(|table| studies(state, table));
+    studies.map(|(id, study)| (id, study.summary)).collect()
 }
 
 fn strip(fit: &Fit) -> Strip {
@@ -156,6 +169,7 @@ fn table(state: &State, table: &Table) -> TableView {
             kind: column.kind.into(),
             required: table.required.contains(&column.id),
             strip: fit.map(strip),
+            longest: studies.get(&column.id).map(|study| study.summary.longest),
             asks: guess.map_or_else(Vec::new, |guess| {
                 guess.questions.iter().map(Into::into).collect()
             }),

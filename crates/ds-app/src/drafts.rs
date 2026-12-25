@@ -1,14 +1,17 @@
 //! Commands for files that are not in the project yet.
 
 use crate::projects::Nothing;
-use crate::session::{DraftJob, DraftSlot, lock};
+use crate::session::{DraftJob, DraftSlot, SheetChoice, State, lock};
 use crate::view::{
     AreaDoubt, ColumnAsk, ColumnNotice, Encoding, Format, ProjectView, Reading, RowChoice,
     RowChoices, TableStart,
 };
 use crate::{App, Problem, overview};
+use ds_recipe::ids::{SourceId, TableId};
 use ds_recipe::reading::text::TextFormat;
+use ds_recipe::recipe::Area;
 use ds_run::files::{KindCount, Outside, RawRow};
+use ds_run::join::{Known, Target, fittings};
 use ds_run::propose::{Chosen, ColumnStudy, Draft, DraftTable};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -24,6 +27,16 @@ const EXAMPLES: usize = 4;
 pub struct FilePaths {
     /// Their places.
     pub paths: Vec<PathBuf>,
+}
+
+/// A file of the project.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct SourceInput {
+    /// Its id.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub source: SourceId,
 }
 
 /// A draft.
@@ -47,6 +60,11 @@ pub struct DraftView {
     pub busy: bool,
     /// Why it cannot be used.
     pub problem: Option<Problem>,
+    /// The file of the project that it reads again, and whose place it takes.
+    #[cfg_attr(test, ts(as = "Option<String>"))]
+    pub again: Option<SourceId>,
+    /// The name of a file of the project with the same content.
+    pub already: Option<String>,
     /// How it is read.
     pub format: Option<Format>,
     /// Its sheets. A text file has one without a name.
@@ -118,6 +136,28 @@ pub struct DraftTableView {
     pub doubtful_totals: u64,
     /// Rows with only one cell.
     pub single_cells: u64,
+    /// Tables of the project with similar columns, the best one first.
+    pub similar: Vec<SimilarTable>,
+}
+
+/// A table of the project that can take the rows of a new file.
+#[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct SimilarTable {
+    /// Its id.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub table: TableId,
+    /// Its name.
+    pub name: String,
+    /// Columns that both have.
+    pub same: usize,
+    /// Columns that only the file has. They come at the end of the table.
+    pub new: Vec<String>,
+    /// Columns that only the table has. The new rows have no value there.
+    pub gone: Vec<String>,
+    /// Columns whose dates or numbers are perhaps written in another way.
+    pub other_ways: Vec<String>,
 }
 
 /// A column that was found in a file.
@@ -147,6 +187,10 @@ pub struct ChosenTable {
     pub table: usize,
     /// Its name in the project.
     pub name: String,
+    /// The table of the project that takes its rows, or nothing for a new table.
+    #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<String>"))]
+    pub into: Option<TableId>,
 }
 
 /// Part of a file as it is.
@@ -233,7 +277,26 @@ fn column((name, place): (&String, usize), study: &ColumnStudy) -> DraftColumnVi
     }
 }
 
-fn table(table: &DraftTable) -> DraftTableView {
+/// The tables of the project that can take the rows of a table of a file.
+fn similar(state: &State, known: &Known, table: &DraftTable) -> Vec<SimilarTable> {
+    let recipe = &state.snapshot.recipe;
+    let found = fittings(recipe, known, &table.loaded.columns, &table.columns);
+    let named = found.into_iter().filter_map(|fitting| {
+        let mut tables = recipe.tables.iter();
+        let table = tables.find(|table| table.id == fitting.table)?;
+        Some(SimilarTable {
+            table: table.id,
+            name: table.name.clone(),
+            same: fitting.same,
+            new: fitting.new,
+            gone: fitting.gone,
+            other_ways: fitting.other_ways,
+        })
+    });
+    named.collect()
+}
+
+fn table(table: &DraftTable, similar: Vec<SimilarTable>) -> DraftTableView {
     use ds_recipe::rows::RowKind;
     let loaded = &table.loaded;
     let names = loaded.columns.iter().zip(loaded.places.iter().copied());
@@ -251,6 +314,7 @@ fn table(table: &DraftTable) -> DraftTableView {
         hidden_rows: kept(&loaded.kinds, |count| count.hidden),
         doubtful_totals: kept(&loaded.kinds, |count| count.kind == RowKind::DoubtfulTotal),
         single_cells: kept(&loaded.kinds, |count| count.kind == RowKind::Single),
+        similar,
     }
 }
 
@@ -258,16 +322,81 @@ fn outside(outside: &Outside) -> (u64, Vec<RawRowView>) {
     (outside.rows, outside.first.iter().map(Into::into).collect())
 }
 
-fn view(id: u32, slot: &DraftSlot, busy: bool) -> DraftView {
+/// The tables that the app would add. A file that is read again only gives what the project has of it, and a file with
+/// the columns of a table goes there.
+fn proposed(
+    state: &State,
+    slot: &DraftSlot,
+    draft: &Draft,
+    tables: &[DraftTableView],
+) -> Vec<Chosen> {
+    let mut proposed = draft.proposed(&slot.name);
+    let mut sources = state.snapshot.recipe.sources.iter();
+    if let Some(source) = sources.find(|source| Some(source.id) == slot.source) {
+        let mut left: Vec<&Option<String>> = source.areas.iter().map(|area| &area.sheet).collect();
+        let all = draft.tables.iter().enumerate();
+        let known = all.filter(|(_, table)| {
+            let place = left.iter().position(|sheet| **sheet == table.loaded.sheet);
+            place.map(|place| left.swap_remove(place)).is_some()
+        });
+        return known
+            .map(|(table, _)| Chosen {
+                table,
+                name: slot.name.clone(),
+                into: None,
+            })
+            .collect();
+    }
+    for chosen in &mut proposed {
+        let best = tables
+            .get(chosen.table)
+            .and_then(|table| table.similar.first());
+        chosen.into = best
+            .filter(|best| {
+                best.new.is_empty() && best.gone.is_empty() && best.other_ways.is_empty()
+            })
+            .map(|best| best.table);
+    }
+    proposed
+}
+
+fn view(state: &State, id: u32, slot: &DraftSlot) -> DraftView {
     let draft = slot.draft.as_deref();
+    let recipe = &state.snapshot.recipe;
+    let shapes = &state.snapshot.private.shapes;
+    let already = draft.and_then(|draft| {
+        let is_same = |area: &Area| {
+            shapes
+                .get(&area.id)
+                .is_some_and(|one| one.hash == draft.hash)
+        };
+        let mut others = recipe
+            .sources
+            .iter()
+            .filter(|one| Some(one.id) != slot.source);
+        others.find(|source| source.areas.iter().any(is_same))
+    });
     let sheets = draft.map_or(&[][..], |draft| &draft.sheets);
     let tables = draft.map_or(&[][..], |draft| &draft.tables);
-    let proposed = draft.map(|draft| draft.proposed(&slot.name));
+    let known = overview::known(state);
+    let tables: Vec<DraftTableView> = tables
+        .iter()
+        .map(|one| {
+            let similar = match slot.source {
+                Some(_) => Vec::new(),
+                None => similar(state, &known, one),
+            };
+            table(one, similar)
+        })
+        .collect();
+    let proposed = draft.map(|draft| proposed(state, slot, draft, &tables));
     DraftView {
         id,
         name: slot.name.clone(),
-        busy,
+        busy: overview::is_reading(state, id),
         problem: slot.problem,
+        again: slot.source,
+        already: already.map(|source| source.name.clone()),
         format: draft.map(|draft| draft.format.into()),
         sheets: sheets
             .iter()
@@ -281,11 +410,11 @@ fn view(id: u32, slot: &DraftSlot, busy: bool) -> DraftView {
                 }
             })
             .collect(),
-        tables: tables.iter().map(table).collect(),
+        tables,
         proposed: proposed
             .unwrap_or_default()
             .into_iter()
-            .map(|Chosen { table, name }| ChosenTable { table, name })
+            .map(|Chosen { table, name, into }| ChosenTable { table, name, into })
             .collect(),
     }
 }
@@ -305,8 +434,15 @@ impl App {
         self.with(|session| {
             let state = session.state();
             let slot = state.drafts.get(&input.draft).ok_or(Problem::NotThere)?;
-            let busy = overview::is_reading(&state, input.draft);
-            Ok(view(input.draft, slot, busy))
+            Ok(view(&state, input.draft, slot))
+        })
+    }
+
+    pub(crate) fn read_again(&self, input: SourceInput) -> Result<u32, Problem> {
+        self.with(|session| {
+            let draft = session.state().read_again(input.source)?;
+            session.shared.wake.notify_all();
+            Ok(draft)
         })
     }
 
@@ -348,7 +484,15 @@ impl App {
                     slot.raw.clear();
                     DraftJob::Read
                 }
-                DraftChange::Start { sheet, start } => DraftJob::Start(sheet, start.into()),
+                DraftChange::Start { sheet, start } => {
+                    // Other letters read the file again, and this place stays.
+                    let choice = SheetChoice {
+                        start: start.into(),
+                        rows: None,
+                    };
+                    slot.sheets.insert(sheet.clone(), choice);
+                    DraftJob::Start(sheet, start.into())
+                }
                 DraftChange::Answer {
                     table,
                     doubt,
@@ -378,18 +522,26 @@ impl App {
             }
             let slot = state.drafts.get(&input.draft).ok_or(Problem::NotThere)?;
             let draft: Arc<Draft> = slot.draft.clone().ok_or(Problem::NotThere)?;
-            let (name, path) = (slot.name.clone(), slot.path.clone());
+            let (name, path, source) = (slot.name.clone(), slot.path.clone(), slot.source);
             let chosen: Vec<Chosen> = input
                 .tables
                 .into_iter()
-                .map(|ChosenTable { table, name }| Chosen { table, name })
+                .map(|ChosenTable { table, name, into }| Chosen { table, name, into })
                 .collect();
             if chosen.is_empty() {
                 return Err(Problem::Request);
             }
+            let known = overview::known(&state);
+            let private = Arc::clone(&state.snapshot.private);
             let mut added = None;
             state.change(|recipe, keep| {
-                added = Some(draft.add(&desk, recipe, keep, &name, &chosen)?);
+                let mut target = Target {
+                    recipe,
+                    keep,
+                    values: &private.values,
+                    known: &known,
+                };
+                added = Some(draft.add(&desk, &mut target, &name, &chosen, source)?);
                 Ok(())
             })?;
             let added = added.ok_or(Problem::Internal)?;
