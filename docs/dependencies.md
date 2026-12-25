@@ -23,6 +23,14 @@ Every direct dependency that ships in the app has a line here. Licenses are perm
 | `unicode-normalization` | Compares texts with and without accents                                                                                                     | MIT or Apache 2.0                    |
 | `zip`                   | Reads the parts of XLSX and ODS files that `calamine` does not show, such as hidden rows and the text of a cell                             | MIT                                  |
 
+## Accepted notices
+
+`cargo audit` fails for every notice except these. A notice can only be here when the dependency is indirect and unmaintained, it has no known vulnerability, and no newer version of its parent avoids it. Look at the list again when the parent changes.
+
+| Notice              | Package  | Why it stays                                                                       |
+| ------------------- | -------- | ---------------------------------------------------------------------------------- |
+| `RUSTSEC-2026-0543` | `chrono` | `duckdb` needs `arrow`, and `arrow` needs `chrono`. It has no known vulnerability. |
+
 ## Interface
 
 | Package                                                           | Why                                         | License           |
