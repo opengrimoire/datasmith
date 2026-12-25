@@ -2,6 +2,7 @@
 
 use crate::EngineError;
 use crate::export::texts;
+use crate::fit::{fit, with_state};
 use crate::preview::page;
 use crate::rows::{Problem, Reason, Rows, finish, order, rows, taken};
 use crate::source::{Shape, SourceRow, SourceWriter};
@@ -350,4 +351,36 @@ fn the_same_decisions_use_the_same_tables() {
     let tables = test.data.get().tables().unwrap();
     assert_eq!(test.rows(), first);
     assert_eq!(test.data.get().tables().unwrap(), tables);
+}
+
+#[test]
+fn each_column_says_what_its_cells_are_and_opens_them() {
+    let test = Test::new(
+        &[PEOPLE, &[(DATA, false, "", "5", Stored::Text)]],
+        vec![
+            amounts(Misfits::SetAside),
+            filter(
+                false,
+                Condition::Contains {
+                    column: NAME,
+                    text: ValueId(1),
+                },
+            ),
+        ],
+        vec![Value::Text("luis".to_owned())],
+    );
+    let (work, plan, rows) = (test.data.get(), test.plan(), test.rows());
+    let fits = fit(work, &plan, &rows).unwrap();
+    let states = |column| fits.iter().find(|fit| fit.column == column).unwrap().states;
+    // Neither the total, the hidden row nor the filtered one counts. The row that waits does.
+    // The second file does not have the name, and that is not an empty cell of the file.
+    assert_eq!(states(NAME), [1, 1, 4, 0, 0]);
+    assert_eq!(states(AMOUNT), [1, 0, 4, 1, 0]);
+    let missing = with_state(work, &plan, &rows, NAME, &[State::Blank, State::Emptied]).unwrap();
+    let page = page(work, &plan, &missing, 2, 0..10, &[AMOUNT]).unwrap();
+    let texts: Vec<_> = page
+        .iter()
+        .map(|row| row.cells[0].text.as_deref())
+        .collect();
+    assert_eq!((texts, missing.rows), (vec![Some("7"), Some("5")], 2));
 }

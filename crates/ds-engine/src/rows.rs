@@ -13,7 +13,7 @@ use ds_recipe::rows::RowKind;
 use duckdb::params_from_iter;
 
 /// The column that says what took a row: 0 when it stays, or the place of the reason from 1.
-const GONE: &str = "gone";
+pub(crate) const GONE: &str = "gone";
 /// The place of the source table in the plan.
 pub(crate) const PART: &str = "part";
 /// The position of the row in its source table, or in all of them for a final table.
@@ -251,7 +251,7 @@ pub fn order(work: &Work, plan: &Plan<'_>, rows: &Rows, steps: usize) -> Result<
     });
     let gone = last.map_or(0, |place| place + 1);
     let taken: u64 = rows.reasons.iter().take(gone).map(|(_, rows)| rows).sum();
-    list(
+    listed(
         work,
         rows,
         &format!("{GONE} = 0 OR {GONE} > {gone}"),
@@ -272,10 +272,10 @@ pub fn taken(work: &Work, rows: &Rows, reason: Reason) -> Result<Order, Problem>
         .position(known)
         .ok_or(EngineError::Query)?;
     let expected = rows.reasons.get(place).map_or(0, |(_, rows)| *rows);
-    list(work, rows, &format!("{GONE} = {}", place + 1), expected)
+    listed(work, rows, &format!("{GONE} = {}", place + 1), expected)
 }
 
-fn list(work: &Work, rows: &Rows, when: &str, expected: u64) -> Result<Order, Problem> {
+fn listed(work: &Work, rows: &Rows, when: &str, expected: u64) -> Result<Order, Problem> {
     let parts: Vec<String> = rows
         .parts
         .iter()
@@ -287,12 +287,17 @@ fn list(work: &Work, rows: &Rows, when: &str, expected: u64) -> Result<Order, Pr
             )
         })
         .collect();
-    let sql = format!(
-        "SELECT CAST(row_number() OVER (ORDER BY {PART}, {ORIGIN}) - 1 AS UBIGINT) AS {POSITION}, {PART}, {ORIGIN}
-         FROM ({}) ORDER BY {POSITION}",
-        parts.join(" UNION ALL ")
-    );
-    let table = write(work, "i", &sql.into(), expected)?;
+    list(work, &parts.join(" UNION ALL ").into(), expected)
+}
+
+/// Numbers rows by the order of the files. The query gives the source table and the position of each one.
+pub(crate) fn list(work: &Work, found: &Sql, expected: u64) -> Result<Order, Problem> {
+    let mut sql = Sql::from(format!(
+        "SELECT CAST(row_number() OVER (ORDER BY {PART}, {ORIGIN}) - 1 AS UBIGINT) AS {POSITION}, {PART}, {ORIGIN} FROM ("
+    ));
+    sql.add(found);
+    sql.push(&format!(") ORDER BY {POSITION}"));
+    let table = write(work, "i", &sql, expected)?;
     Ok(Order {
         table,
         rows: expected,

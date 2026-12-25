@@ -7,6 +7,7 @@ mod connection;
 mod error;
 pub mod export;
 mod filter;
+pub mod fit;
 pub mod pages;
 pub mod preview;
 pub mod quote;
