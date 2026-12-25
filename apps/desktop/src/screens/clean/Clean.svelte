@@ -15,6 +15,7 @@
     TableView,
     View,
   } from "../../lib/api/generated/commands.ts";
+  import { type StepKind, columnsOf, startInput, withPicked } from "../../lib/project/input.ts";
   import type { Place as Where } from "../../lib/project/place.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
@@ -31,6 +32,8 @@
   import { Latest } from "../../lib/ui/latest.svelte.ts";
   import CellEditor from "./CellEditor.svelte";
   import ColumnPanel from "./ColumnPanel.svelte";
+  import StepList from "./StepList.svelte";
+  import StepPanel from "./StepPanel.svelte";
 
   const { project, table, place }: { project: ProjectView; table: TableView; place: Where } = $props();
 
@@ -38,10 +41,21 @@
   const EARLIER = 18;
 
   const t = $derived(preferences.t);
-  const view = $derived(place.view);
-  const viewKey = $derived(JSON.stringify([table.id, view]));
+  const form = $derived(place.form);
+  /** The step that the person writes, with what it does. */
+  const trial = $derived(form?.shown ?? null);
+  const view = $derived<View>(
+    trial === null
+      ? place.view
+      : { type: "trial", number: trial.number, touched: form?.onlyTouched === true },
+  );
+  /** Each change of a step is another trial, but the person looks at the same rows. */
+  const viewKey = $derived(
+    JSON.stringify([table.id, view.type === "trial" ? { ...view, number: null } : view]),
+  );
   /** The rows of an earlier step can have other columns than the end of the table. */
   const isEarlier = $derived(view.type === "after" || view.type === "taken");
+  const isEnd = $derived(!isEarlier && view.type !== "trial");
   const revision = $derived(project.status.revision);
   const changes = $derived(project.status.changes);
 
@@ -59,6 +73,7 @@
 
   /** The columns of the view, or `null` until they are known. */
   const heads = $derived.by<readonly ColumnHead[] | null>(() => {
+    if (trial !== null) return trial.heads;
     if (!isEarlier) return table.columns.map(({ id, name, kind }) => ({ id, name, kind, change: null }));
     return earlier.value?.key === viewKey ? earlier.value.heads : null;
   });
@@ -77,14 +92,14 @@
       kind: head.kind,
       change: head.change,
       width: place.widths.get(head.id) ?? widthOf(head, longestOf(known?.longest ?? null)),
-      strip: isEarlier ? null : (known?.strip ?? null),
+      strip: isEnd ? (known?.strip ?? null) : null,
       asks: known !== undefined && known.asks.length > 0,
     };
   }
 
   /** The longest value is known only for the end of the table. An earlier text, such as a total, can be longer. */
   function longestOf(longest: number | null): number | null {
-    return isEarlier && longest !== null ? Math.max(longest, EARLIER) : longest;
+    return !isEnd && longest !== null ? Math.max(longest, EARLIER) : longest;
   }
 
   /** Another table, view or list of columns starts with no cells. */
@@ -92,8 +107,13 @@
   const cells = $derived.by(() => {
     if (cellsKey === null) return null;
     const [id, shown] = untrack(() => [table.id, view]);
-    return new Cells((block) => call("table_page", request(id, shown, block)));
+    return new Cells((block) => call("table_page", request(id, present(shown), block)));
   });
+
+  /** The same rows of the trial that is on the screen now. */
+  function present(shown: View): View {
+    return shown.type === "trial" && trial !== null ? { ...shown, number: trial.number } : shown;
+  }
 
   function request(id: string, shown: TablePageInput["view"], block: Block): TablePageInput {
     return { revision: workbench.revision, table: id, view: shown, ...block };
@@ -105,6 +125,7 @@
   });
   $effect(() => {
     dependOn(revision);
+    dependOn(trial?.number);
     cells?.renew();
   });
   $effect(() => {
@@ -132,6 +153,9 @@
   }
 
   let menu = $state.raw<{ place: Place; anchor: Anchor } | null>(null);
+  let header = $state.raw<{ column: string; anchor: Anchor } | null>(null);
+  /** The columns that a new step is about, while the person chooses what it does. */
+  let adds = $state.raw<{ columns: readonly string[]; anchor: Anchor } | null>(null);
   /** The cell that a person changes. It stays the same one, whatever the table shows after that. */
   interface Edited {
     anchor: Anchor;
@@ -164,7 +188,24 @@
   }
 
   /** An earlier step shows values before the later ones, so a change there would not be what the person sees. */
-  const canEdit = $derived(view.type !== "after");
+  const canEdit = $derived(view.type !== "after" && view.type !== "trial");
+
+  function add(kind: StepKind, columns: readonly string[]): void {
+    const known = columns.filter((column) => table.columns.some((one) => one.id === column));
+    place.write(table.id, null, startInput(t, kind, known, table.columns));
+  }
+
+  /** Opens a column. While a person writes a step, a column goes into the step instead. */
+  function open(column: string): void {
+    if (form === null) place.column = column;
+    else if (form.columns?.some((head) => head.id === column) !== false) {
+      form.change(withPicked(t, form.input, column, form.columns ?? table.columns));
+    }
+  }
+
+  function columnsIn(range: Range): string[] {
+    return columns.slice(range.from.column, range.to.column + 1).map((column) => column.id);
+  }
 
   function edit(at: Place, anchor: Anchor): void {
     const column = heads?.[at.column];
@@ -242,8 +283,12 @@
           {columns}
           {files}
           open={place.column}
+          chosen={form === null ? [] : columnsOf(form.input)}
           empty={view.type === "all" ? t.clean.noRows : t.clean.empty}
-          onopen={(column: string) => (place.column = column)}
+          onopen={open}
+          onheader={(column: string, anchor: Anchor) => {
+            if (form === null) header = { column, anchor };
+          }}
           onfilter={filter}
           onwidth={(column: string, width: number) => place.widths.set(column, width)}
           oncopy={(range: Range) => copy(range, false)}
@@ -257,7 +302,11 @@
         <div class="px-4"><Trouble problem={earlier.problem} onretry={askEarlier} /></div>
       {/if}
     </div>
-    {#if place.column !== null}
+    {#if form !== null}
+      {#key form}
+        <StepPanel {form} {table} onclose={() => place.closeForm()} />
+      {/key}
+    {:else if place.column !== null}
       {#key `${table.id} ${place.column}`}
         <ColumnPanel
           {table}
@@ -283,12 +332,37 @@
       {
         label: t.clean.openColumn,
         keys: "Enter",
+        disabled: form !== null,
         act: () => (place.column = columns[at.column]?.id ?? null),
+      },
+      {
+        label: t.forms.add,
+        disabled: form !== null,
+        act: () => (adds = { columns: columnsIn(range), anchor }),
       },
       { label: t.clean.copy, keys: "Ctrl+C", apart: true, act: () => copy(range, false) },
       { label: t.clean.copyWithNames, act: () => copy(range, true) },
     ]}
   />
+{/if}
+
+{#if header !== null}
+  {const { column, anchor } = $derived(header)}
+  <Menu
+    label={t.common.more}
+    {anchor}
+    onclose={() => (header = null)}
+    actions={[
+      { label: t.clean.openColumn, act: () => (place.column = column) },
+      { label: t.forms.add, act: () => (adds = { columns: [column], anchor }) },
+      { label: t.clean.removeColumn, apart: true, act: () => add("remove", [column]) },
+    ]}
+  />
+{/if}
+
+{#if adds !== null}
+  {const { columns, anchor } = $derived(adds)}
+  <StepList {anchor} onchoose={(kind: StepKind) => add(kind, columns)} onclose={() => (adds = null)} />
 {/if}
 
 {#if edited !== null}

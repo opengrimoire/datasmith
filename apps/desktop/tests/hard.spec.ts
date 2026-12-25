@@ -1,23 +1,13 @@
-import { type Page, expect, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { en } from "../src/lib/text/en.ts";
 import { look, prefer } from "./look.ts";
+import { type Upload, file, open } from "./pages.ts";
 
 const t = en;
 const COLUMNS = 200;
 const ROWS = 60;
 const LONG_NAME = "Name of a column that somebody wrote as a complete sentence ".repeat(2).trim();
 const LONG_TEXT = "A long note. ".repeat(400).trim();
-
-interface Upload {
-  name: string;
-  mimeType: string;
-  buffer: Buffer;
-}
-
-function file(name: string, lines: readonly (readonly string[])[]): Upload {
-  const text = lines.map((cells) => `${cells.join(",")}\n`).join("");
-  return { name, mimeType: "text/csv", buffer: Buffer.from(text) };
-}
 
 /** A table that is wide, with a long name, a long text and a column without values. */
 function wide(): Upload {
@@ -33,16 +23,9 @@ function wide(): Upload {
   return file("wide.csv", [names, ...rows]);
 }
 
-async function open(page: Page, upload: Upload): Promise<void> {
-  await page.goto("/");
-  const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: t.files.choose }).click();
-  await (await chooser).setFiles([upload]);
-}
-
 test("a wide table with long texts stays readable", async ({ page }) => {
   await prefer(page, "en", "light");
-  await open(page, wide());
+  await open(page, t.files.choose, wide());
   await expect(page.getByRole("cell", { name: "K-001" })).toBeVisible();
   await look(page, "hard-wide-files");
   await page.getByRole("button", { name: t.files.add(1) }).click();
@@ -100,12 +83,13 @@ test("text at twice its size loses nothing", async ({ page }) => {
 
 test("a file with nothing says so, and one row is enough", async ({ page }) => {
   await prefer(page, "en", "light");
-  await open(page, file("nothing.csv", []));
+  await open(page, t.files.choose, file("nothing.csv", []));
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("nothing");
   await expect(page.getByText(t.files.noTables)).toBeVisible();
   await look(page, "hard-empty");
   await open(
     page,
+    t.files.choose,
     file("one.csv", [
       ["Name", "Amount", "Day"],
       ["Example", "12.50", "2026-03-01"],

@@ -167,7 +167,10 @@ fn table(state: &State, table: &Table) -> TableView {
             kind: column.kind.into(),
             required: table.required.contains(&column.id),
             strip: fit.map(strip),
-            longest: studies.get(&column.id).map(|study| study.summary.longest),
+            // The steps can make a value longer than it is in the files.
+            longest: fit
+                .and_then(|fit| usize::try_from(fit.longest?).ok())
+                .or_else(|| studies.get(&column.id).map(|study| study.summary.longest)),
             asks: guess.map_or_else(Vec::new, |guess| {
                 guess.questions.iter().map(Into::into).collect()
             }),
@@ -176,9 +179,11 @@ fn table(state: &State, table: &Table) -> TableView {
             }),
         }
     };
-    let mut names: HashMap<ColumnId, &str> = start
-        .iter()
+    // A step can be off, or stand after a step that needs its columns. Their names still say what is not there.
+    let made = table.steps.iter().flat_map(|step| made_by(&step.action));
+    let mut names: HashMap<ColumnId, &str> = made
         .map(|column| (column.id, column.name.as_str()))
+        .chain(start.iter().map(|column| (column.id, column.name.as_str())))
         .collect();
     let broken = |step: StepId| {
         let mut broken = state.snapshot.checked.broken.iter();
@@ -205,8 +210,6 @@ fn table(state: &State, table: &Table) -> TableView {
         if let Action::Rename { column, name } = &step.action {
             names.insert(*column, name);
         }
-        let made = made_by(&step.action).iter();
-        names.extend(made.map(|column| (column.id, column.name.as_str())));
     }
     TableView {
         id: table.id,

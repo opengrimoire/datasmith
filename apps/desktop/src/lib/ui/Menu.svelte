@@ -33,8 +33,9 @@
   function run(index: number): void {
     const action = actions[index];
     if (action === undefined || action.disabled === true) return;
-    onclose();
+    // The action can read what the menu is about, which is gone after closing.
     action.act();
+    onclose();
   }
 
   function pressed(event: KeyboardEvent): void {

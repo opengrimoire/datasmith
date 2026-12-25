@@ -2,38 +2,13 @@ import { type Page, expect, test } from "@playwright/test";
 import { en } from "../src/lib/text/en.ts";
 import { es } from "../src/lib/text/es.ts";
 import { look, prefer } from "./look.ts";
+import { problemsOf } from "./pages.ts";
 
 const texts = { en, es };
 type Language = keyof typeof texts;
 /** The names of the example tables in both languages. */
 const SALES = /^(sales|ventas)$/;
 const CUSTOMERS = /^(customers|clientes)$/;
-
-/**
- * Collects everything that a page reports as wrong. A question can cross a decision. Its answer is
- * then that the table is old, or that the new file is not there any more. The page asks again or closes that part, so
- * neither is a problem.
- */
-function problemsOf(page: Page): string[] {
-  const problems: string[] = [];
-  page.on("pageerror", (error) => problems.push(error.message));
-  page.on("console", (message) => {
-    // The answers below say more than this line of the browser.
-    const isWrong = message.type() === "error" || message.type() === "warning";
-    if (isWrong && !message.text().startsWith("Failed to load resource")) {
-      problems.push(message.text());
-    }
-  });
-  page.on("response", async (response) => {
-    if (response.status() < 400) return;
-    const text = await response.text();
-    const { pathname } = new URL(response.url());
-    const isOld = text.includes('"stale"');
-    const isAdded = text.includes('"not_there"') && /\/(draft|raw_rows)$/.test(pathname);
-    if (!isOld && !isAdded) problems.push(`${pathname}: ${text}`);
-  });
-  return problems;
-}
 
 /** The last number of the list of steps, which are the saved rows. */
 const saved = (count: number): RegExp => new RegExp(`(To save|Se van a guardar)\\s*${String(count)}$`);

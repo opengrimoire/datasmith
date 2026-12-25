@@ -83,7 +83,7 @@
       place.tab = tab;
     } else if (control && event.key === "Enter" && place.tab !== "run" && tabs.includes("run")) {
       place.tab = "run";
-    } else if (event.key === "Escape" && !writes(event) && place.column !== null) {
+    } else if (event.key === "Escape" && !writes(event) && (place.form ?? place.column) !== null) {
       place.column = null;
     } else {
       return;

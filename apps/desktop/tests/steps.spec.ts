@@ -1,0 +1,168 @@
+import { type Locator, type Page, expect, test } from "@playwright/test";
+import { en } from "../src/lib/text/en.ts";
+import { es } from "../src/lib/text/es.ts";
+import { look, prefer } from "./look.ts";
+import { file, open, problemsOf } from "./pages.ts";
+
+const texts = { en, es };
+type Catalog = (typeof texts)[keyof typeof texts];
+
+/** People in groups. The name of the group stands only in its first row, as in many reports. */
+const PEOPLE = file("people.csv", [
+  ["Region", "Person", "City", "Amount"],
+  ["North", "Ana Mora Paz", "Merida ", "120.50"],
+  ["", "Luis Gil", "merida", "80.00"],
+  ["", "Eva Sol", "Leon", "95.25"],
+  ["South", "Juan Rey Cruz", "Leon", "40.00"],
+  ["", "Rosa Luna", "MERIDA", "310.75"],
+  ["", "Omar Vega", "Puebla", "12.00"],
+]);
+
+/** Adds a step from the list, as a person who writes a part of its name. */
+async function addStep(page: Page, t: Catalog, search: string): Promise<Locator> {
+  await page.getByRole("button", { name: t.forms.add }).click();
+  await page.getByRole("combobox", { name: t.forms.searchSteps }).fill(search);
+  await page.keyboard.press("Enter");
+  return page.getByRole("complementary");
+}
+
+for (const [language, theme] of [
+  ["en", "light"],
+  ["es", "dark"],
+] as const) {
+  test(`a person sees what a step does before it is a decision (${language}, ${theme})`, async ({ page }) => {
+    const t = texts[language];
+    const name = (screen: string): string => `steps-${screen}-${language}-${theme}`;
+    const problems = problemsOf(page);
+    // The small windows cover the table with the panel, so the test goes on in a large one.
+    const see = async (picture: string): Promise<void> => {
+      await look(page, picture);
+      await page.setViewportSize({ width: 1440, height: 860 });
+    };
+    await prefer(page, language, theme);
+    await open(page, t.files.choose, PEOPLE);
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+    const steps = page.getByRole("list", { name: t.steps.label });
+    const grid = page.getByRole("grid");
+    const header = (column: string): Locator =>
+      grid.getByRole("columnheader").filter({ has: page.getByText(column, { exact: true }) });
+    const accept = page.getByRole("button", { name: t.forms.accept, exact: true });
+    await expect(header("Person")).toBeVisible();
+
+    // The list has a search, and a click on a header chooses the column.
+    await page.getByRole("button", { name: t.forms.add }).click();
+    await see(name("list"));
+    await page.keyboard.press("Escape");
+    let panel = await addStep(page, t, t.forms.names.cut);
+    await expect(accept).toBeDisabled();
+    await header("Person").click();
+    await expect(header("Person 2")).toBeVisible();
+    await expect(grid).toContainText("Mora Paz");
+    await expect(panel.getByRole("list", { name: t.forms.made })).toHaveCount(0);
+    await see(name("cut"));
+    const last = panel.getByRole("textbox", { name: t.forms.part(2) });
+    await last.fill("");
+    await expect(accept).toBeDisabled();
+    await last.fill("City");
+    await expect(panel.getByText(t.problems.name_taken)).toBeVisible();
+    expect(problems.splice(0)).toEqual(['/bridge/call/try_step: {"code":"name_taken"}']);
+    await last.fill("Family");
+    await expect(header("Family")).toBeVisible();
+    await accept.click();
+    await expect(panel).toHaveCount(0);
+    const cut = steps.locator("[data-step]").filter({
+      hasText: t.steps.cut("Person", t.common.list(["Person 1", "Family"])),
+    });
+    await expect(cut).toBeVisible();
+
+    // The step opens again with what it has.
+    await cut.click();
+    await expect(last).toHaveValue("Family");
+    await expect(page.getByRole("button", { name: t.forms.change, exact: true })).toBeDisabled();
+    await panel.getByRole("textbox", { name: t.forms.part(1) }).fill("First");
+    await page.getByRole("button", { name: t.forms.change, exact: true }).click();
+    await expect(panel).toHaveCount(0);
+    await expect(header("First")).toBeVisible();
+
+    // The menu of a header knows its column.
+    await header("Region").click({ button: "right" });
+    await page.getByRole("menuitem", { name: t.forms.add }).click();
+    await page.getByRole("combobox", { name: t.forms.searchSteps }).fill(t.forms.names.fill);
+    await page.keyboard.press("Enter");
+    await expect(panel.getByRole("list", { name: t.forms.changes })).toContainText(t.forms.cells(4));
+    await see(name("fill"));
+    await panel.getByRole("checkbox", { name: t.forms.onlyTouched }).check();
+    await expect(grid).toHaveAttribute("aria-rowcount", "5");
+    await accept.click();
+    await expect(panel).toHaveCount(0);
+    await expect(grid.getByRole("gridcell", { name: "South" })).toHaveCount(3);
+
+    // Extra spaces and capital letters.
+    panel = await addStep(page, t, t.forms.names.clean);
+    await panel.getByRole("checkbox", { name: "City" }).check();
+    await panel.getByRole("combobox", { name: t.forms.case }).click();
+    await page.getByRole("option", { name: t.forms.cases.words }).click();
+    await expect(panel.getByRole("list", { name: t.forms.changes })).toContainText(t.forms.cells(3));
+    await page.setViewportSize({ width: 900, height: 600 });
+    await expect(header("City")).toBeInViewport({ ratio: 1 });
+    await see(name("clean"));
+    await accept.click();
+    await expect(panel).toHaveCount(0);
+
+    // A value changes everywhere, and an empty new value means that it is missing.
+    panel = await addStep(page, t, t.forms.names.replace);
+    await header("City").click();
+    await panel.getByRole("textbox", { name: t.forms.pair.from(1), exact: true }).fill("Merida");
+    await panel.getByRole("textbox", { name: t.forms.pair.to(1), exact: true }).fill("Progreso");
+    await panel.getByRole("textbox", { name: t.forms.pair.from(2), exact: true }).fill("Puebla");
+    await expect(panel.getByRole("list", { name: t.forms.changes })).toContainText(t.forms.cells(4));
+    await see(name("replace"));
+    await accept.click();
+    await expect(panel).toHaveCount(0);
+    await expect(grid.getByRole("gridcell", { name: "Progreso" })).toHaveCount(3);
+
+    // Escape forgets a step that is not a decision.
+    await header("First").click({ button: "right" });
+    await page.getByRole("menuitem", { name: t.clean.removeColumn }).click();
+    await expect(panel.getByText(t.forms.breaks(1))).toHaveCount(0);
+    await see(name("remove"));
+    await header("Family").focus();
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+    await expect(header("First")).toBeVisible();
+
+    // A step moves with the keyboard and keeps the focus.
+    const order = (): Promise<string[]> => steps.locator("[data-step]").allTextContents();
+    const before = await order();
+    const cleaned = steps.locator("[data-step]").filter({ hasText: t.steps.cleaned.spaces });
+    await cleaned.focus();
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect.poll(order).not.toEqual(before);
+    await expect(cleaned).toBeFocused();
+    await page.keyboard.press("Control+z");
+    await expect.poll(order).toEqual(before);
+    await see(name("end"));
+
+    // A step that loses its column says so in its own place, and the way back is one key. Without the step that makes
+    // the column, both go.
+    const cutText = t.steps.cut("Person", t.common.list(["First", "Family"]));
+    const count = await steps.locator("[data-step]").count();
+    await addStep(page, t, t.forms.names.copy);
+    await header("Family").click();
+    await accept.click();
+    await expect(panel).toHaveCount(0);
+    await expect(steps.locator("[data-step]")).toHaveCount(count + 1);
+    await steps.getByRole("button", { name: t.steps.actions(cutText), exact: true }).click();
+    await page.getByRole("menuitem", { name: t.steps.turnOff }).click();
+    await expect(steps.getByText(t.steps.broken.noColumn)).toBeVisible();
+    await see(name("broken"));
+    await page.keyboard.press("Control+z");
+    await expect(steps.getByText(t.steps.broken.noColumn)).toHaveCount(0);
+    await steps.locator("[data-step]").filter({ hasText: cutText }).focus();
+    await page.keyboard.press("Delete");
+    await expect(steps.locator("[data-step]")).toHaveCount(count - 1);
+    await page.keyboard.press("Control+z");
+    await expect(steps.locator("[data-step]")).toHaveCount(count + 1);
+    expect(problems).toEqual([]);
+  });
+}

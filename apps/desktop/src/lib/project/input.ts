@@ -1,0 +1,145 @@
+import type { ColumnHead, PairInput, StepInput } from "../api/generated/commands.ts";
+import type { Catalog } from "../text/en.ts";
+
+/** The steps that have a form. */
+export type StepKind = StepInput["type"];
+/** The steps in the order in which a person sees them. */
+export const STEP_KINDS: readonly StepKind[] = ["remove", "clean", "replace", "fill", "cut", "join", "copy"];
+/** Most columns that one cut makes. It is the limit in Rust. */
+export const MOST_PARTS = 20;
+
+type Head = Pick<ColumnHead, "id" | "name">;
+/** The columns before the step, which give the new ones their first names. */
+type Heads = readonly Head[];
+
+export function isStepKind(kind: string): kind is StepKind {
+  return (STEP_KINDS as readonly string[]).includes(kind);
+}
+
+/**
+ * A new step for some columns, with what most people want.
+ *
+ * @param kind - What it does.
+ * @param columns - The columns that the person looked at.
+ */
+export function startInput(t: Catalog, kind: StepKind, columns: readonly string[], heads: Heads): StepInput {
+  const all = [...columns];
+  const column = columns[0] ?? "";
+  switch (kind) {
+    case "remove":
+      return { type: kind, columns: all };
+    case "clean":
+      return { type: kind, columns: all, spaces: true, accents: false, case: null };
+    case "replace":
+      return { type: kind, column, pairs: [] };
+    case "fill":
+      return { type: kind, columns: all };
+    case "cut":
+      return named(t, { type: kind, column, at: "space", from: "start", names: ["", ""] }, heads);
+    case "join":
+      return named(t, { type: kind, columns: all, between: "space", name: "" }, heads);
+    case "copy":
+      return named(t, { type: kind, column, name: "" }, heads);
+  }
+}
+
+/** The columns that a step is about, in the order of the person. */
+export function columnsOf(input: StepInput): readonly string[] {
+  if ("columns" in input) return input.columns;
+  return input.column === "" ? [] : [input.column];
+}
+
+/**
+ * The same step about other columns. New columns follow with their names, until the person writes another one.
+ */
+export function withColumns(
+  t: Catalog,
+  input: StepInput,
+  columns: readonly string[],
+  heads: Heads,
+): StepInput {
+  const next =
+    "columns" in input ? { ...input, columns: [...columns] } : { ...input, column: columns.at(-1) ?? "" };
+  if (JSON.stringify(named(t, input, heads)) !== JSON.stringify(input)) return next;
+  return named(t, next, heads);
+}
+
+/** The step after a click on a column: many columns go in and out, a single one changes. */
+export function withPicked(t: Catalog, input: StepInput, column: string, heads: Heads): StepInput {
+  const now = columnsOf(input);
+  if (!("columns" in input)) return withColumns(t, input, [column], heads);
+  const next = now.includes(column) ? now.filter((one) => one !== column) : [...now, column];
+  return withColumns(t, input, next, heads);
+}
+
+/** Gives the new columns names from the columns that they come from. */
+function named(t: Catalog, input: StepInput, heads: Heads): StepInput {
+  const names = columnsOf(input).flatMap((id) => heads.find((head) => head.id === id)?.name ?? []);
+  const [name] = names;
+  switch (input.type) {
+    case "copy":
+      return { ...input, name: name === undefined ? "" : unused(t.forms.copyOf(name), heads) };
+    case "join":
+      return { ...input, name: names.length < 2 ? "" : unused(names.join(" "), heads) };
+    case "cut":
+      return { ...input, names: input.names.map((_, index) => partName(input, index, heads)) };
+    default:
+      return input;
+  }
+}
+
+/** The first name of one part of a column. */
+export function partName(input: Extract<StepInput, { type: "cut" }>, index: number, heads: Heads): string {
+  const name = heads.find((head) => head.id === input.column)?.name;
+  return name === undefined ? "" : unused(`${name} ${String(index + 1)}`, heads);
+}
+
+/** A name that no column has. */
+function unused(name: string, heads: Heads): string {
+  const isUsed = (one: string): boolean => heads.some((head) => head.name === one);
+  let next = name;
+  for (let number = 2; isUsed(next); number += 1) next = `${name} (${String(number)})`;
+  return next;
+}
+
+/** The step without what the person did not finish, or `null` when something that it needs is not there. */
+export function finished(input: StepInput): StepInput | null {
+  switch (input.type) {
+    case "remove":
+    case "fill":
+      return input.columns.length > 0 ? input : null;
+    case "clean":
+      return input.columns.length > 0 && (input.spaces || input.accents || input.case !== null)
+        ? input
+        : null;
+    case "copy":
+      return input.column !== "" && input.name.trim() !== "" ? input : null;
+    case "join":
+      return input.columns.length > 1 && input.name.trim() !== "" ? input : null;
+    case "cut":
+      return input.column !== "" && input.names.every((name) => name.trim() !== "") ? input : null;
+    case "replace": {
+      const pairs = input.pairs.filter((pair) => pair.from !== "");
+      return input.column !== "" && pairs.length > 0 ? { ...input, pairs } : null;
+    }
+  }
+}
+
+/** The pairs after a person wrote in one of them. A place after the last one is a new pair. */
+export function withPair(
+  pairs: readonly PairInput[],
+  index: number,
+  change: Partial<Pick<PairInput, "from" | "to">>,
+): PairInput[] {
+  const next = [...pairs];
+  const pair = next[index] ?? { from: "", stored: null, to: null };
+  // How the file stored the old value is not known for another one.
+  next[index] = { ...pair, ...change, stored: "from" in change ? null : pair.stored };
+  return next;
+}
+
+/** True when a step only waits for the name of a new column. */
+export function lacksOnlyName(input: StepInput): boolean {
+  if (input.type === "join") return input.columns.length > 1;
+  return (input.type === "copy" || input.type === "cut") && input.column !== "";
+}

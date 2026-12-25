@@ -20,6 +20,8 @@ pub struct Fit {
     pub column: ColumnId,
     /// The number of cells of each state, in the order of [`State::ALL`].
     pub states: [u64; State::ALL.len()],
+    /// The letters of the longest value. A column that is not text has none, because its type says how wide it is.
+    pub longest: Option<u64>,
 }
 
 impl Fit {
@@ -44,6 +46,7 @@ pub fn fit(work: &Work, plan: &Plan<'_>, rows: &Rows) -> Result<Vec<Fit>, Proble
         .map(|column| Fit {
             column: column.id,
             states: [0; State::ALL.len()],
+            longest: column.kind.is_text().then_some(0),
         })
         .collect();
     let mut makers = Vec::with_capacity(plan.parts.len());
@@ -61,15 +64,27 @@ pub fn fit(work: &Work, plan: &Plan<'_>, rows: &Rows) -> Result<Vec<Fit>, Proble
             work.check()?;
             let mut maker = Maker::new(work, plan, part);
             maker.steps = steps;
-            let mut counts = Vec::with_capacity(some.len() * State::ALL.len());
+            let mut counts = Vec::with_capacity(some.len() * (State::ALL.len() + 1));
+            let mut values = Vec::new();
             for fit in some.iter() {
-                let state = maker.cell(fit.column)?.state;
+                let cell = maker.cell(fit.column)?;
+                let state = cell.state;
                 counts.extend(State::ALL.map(|known| {
                     format!(
                         "CAST(count(*) FILTER (WHERE {state} = {}) AS UBIGINT)",
                         known.number()
                     )
                 }));
+                counts.push(match fit.longest {
+                    Some(_) => {
+                        values.extend(cell.value.values);
+                        format!(
+                            "CAST(coalesce(max(length({})), 0) AS UBIGINT)",
+                            cell.value.text
+                        )
+                    }
+                    None => "CAST(0 AS UBIGINT)".to_owned(),
+                });
             }
             let sql = format!(
                 "SELECT {} FROM {} WHERE {}",
@@ -78,12 +93,22 @@ pub fn fit(work: &Work, plan: &Plan<'_>, rows: &Rows) -> Result<Vec<Fit>, Proble
                 counts_here(rows)
             );
             let mut read = work.connection().prepare(&sql).map_err(EngineError::from)?;
-            let mut found = read.query([]).map_err(EngineError::from)?;
+            let mut found = read
+                .query(params_from_iter(values))
+                .map_err(EngineError::from)?;
             let row = found.next().map_err(EngineError::from)?;
             let row = row.ok_or(EngineError::Query)?;
-            let cells = some.iter_mut().flat_map(|fit| &mut fit.states);
-            for (place, count) in cells.enumerate() {
-                *count += row.get::<_, u64>(place).map_err(EngineError::from)?;
+            let mut place = 0;
+            let mut next = || {
+                place += 1;
+                row.get::<_, u64>(place - 1).map_err(EngineError::from)
+            };
+            for fit in some {
+                for count in &mut fit.states {
+                    *count += next()?;
+                }
+                let longest = next()?;
+                fit.longest = fit.longest.map(|known| known.max(longest));
             }
         }
     }

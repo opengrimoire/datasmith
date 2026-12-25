@@ -1,5 +1,6 @@
 import { SvelteMap } from "svelte/reactivity";
-import type { ProjectView, SourceView, TableView, View } from "../api/generated/commands.ts";
+import type { ProjectView, SourceView, StepInput, TableView, View } from "../api/generated/commands.ts";
+import { StepForm } from "./form.svelte.ts";
 
 /** The parts of a project that the window can show. */
 export type Tab = "files" | "clean" | "run";
@@ -23,6 +24,7 @@ export class Place {
   #table = $state<string | null>(null);
   #column = $state<string | null>(null);
   #view = $state.raw<View>(ALL);
+  #form = $state.raw<StepForm | null>(null);
 
   constructor(project: () => ProjectView) {
     this.#project = project;
@@ -76,7 +78,31 @@ export class Place {
   }
 
   set column(column: string | null) {
+    this.closeForm();
     this.#column = column;
+  }
+
+  /** The step that the person writes. Its table or the step itself can disappear. */
+  get form(): StepForm | null {
+    const form = this.#form;
+    const table = this.table;
+    if (form === null || form.table !== table?.id) return null;
+    return form.step === null || table.steps.some((step) => step.id === form.step) ? form : null;
+  }
+
+  /** Opens a step to write it. `null` makes a new one. */
+  write(table: string, step: string | null, input: StepInput): void {
+    this.closeForm();
+    this.open(table);
+    this.#column = null;
+    this.#view = ALL;
+    this.#form = new StepForm(table, step, input);
+  }
+
+  /** Forgets the step that the person writes. */
+  closeForm(): void {
+    this.#form?.close();
+    this.#form = null;
   }
 
   /** The visible rows. A step or a column that they are about can disappear. */
@@ -86,12 +112,14 @@ export class Place {
   }
 
   set view(view: View) {
+    this.closeForm();
     this.#view = view;
   }
 
   /** Shows a table from its beginning. */
   open(table: string): void {
     if (table !== this.table?.id) {
+      this.closeForm();
       this.#column = null;
       this.#view = ALL;
     }
@@ -112,6 +140,7 @@ export class Place {
       const step = table.steps.find((step) => step.open && !step.off);
       if (step === undefined) continue;
       this.open(table.id);
+      this.closeForm();
       this.#view = ALL;
       this.#column = step.columns[0] ?? null;
       return;

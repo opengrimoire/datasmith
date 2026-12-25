@@ -109,7 +109,7 @@ The smallest window is 900 by 600. The layout depends on the space of its contai
 +--------------------+---------------------------------------------+--------------------+
 ```
 
-- **Steps:** 240 px on `frame`. **Column panel:** 300 px, opens when a column or a step is selected, and moves the table. Below 1100 px it covers the table, with a way back.
+- **Steps:** 240 px on `frame`. **Column panel:** 300 px, opens when a column or a step is selected, and moves the table. Below 1100 px it covers the table, with a way back. The form of a step stays beside the table in every window, because the table shows what the step does.
 - **The strip** under each header shows which part fits, does not fit, and is missing. A click filters.
 - The five tabs are the path, but they are not a wizard. A person can go to any of them at any time. A tab with an open question has its number, such as "Database 2".
 

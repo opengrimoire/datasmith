@@ -303,3 +303,40 @@ fn a_moved_step_works_at_its_new_place_or_stays() {
     let moved = &moved["tables"][0]["steps"][place.unwrap() + 1];
     assert_eq!(moved["id"], last["id"]);
 }
+
+#[test]
+fn a_step_without_its_column_still_names_it_and_a_changed_value_gives_the_width() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = people(home.path());
+    let project = tried(
+        &app,
+        &project,
+        &Value::Null,
+        &cut(&project, &["First", "Rest"]),
+    );
+    let project = accepted(&app, &project);
+    let copy = json!({ "type": "copy", "column": id(&project, "Rest"), "name": "Family" });
+    let project = tried(&app, &project, &Value::Null, &copy);
+    let project = accepted(&app, &project);
+    let table = &project["tables"][0];
+    let steps = table["steps"].as_array().unwrap();
+    let cut = steps.iter().find(|step| step["action"]["type"] == "cut");
+    let off =
+        json!({ "type": "setOff", "table": table["id"], "step": cut.unwrap()["id"], "off": true });
+    change(&app, &off);
+    let project = settled(&app);
+    let steps = project["tables"][0]["steps"].as_array().unwrap();
+    let copy = steps.iter().find(|step| step["action"]["type"] == "copy");
+    let copy = copy.unwrap();
+    assert_eq!(copy["broken"], "noColumn", "{copy}");
+    assert_eq!(copy["names"], json!(["Rest"]), "{copy}");
+
+    let replace = json!({
+        "type": "replace", "column": id(&project, "City"),
+        "pairs": [{ "from": "Cusco", "stored": null, "to": "Cusco de los Andes" }],
+    });
+    let project = tried(&app, &project, &Value::Null, &replace);
+    let project = accepted(&app, &project);
+    let city = named(&project["tables"][0]["columns"], "City");
+    assert_eq!(city["longest"], 18, "{city}");
+}

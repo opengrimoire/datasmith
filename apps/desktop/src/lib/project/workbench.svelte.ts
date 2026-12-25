@@ -77,11 +77,19 @@ export class Workbench {
   }
 
   /**
+   * Runs a command after the earlier decisions. It throws when it does not work, because the problem stands next to
+   * what the person does. The input is made when its turn comes.
+   */
+  inTurn<Name extends ProjectCommand>(name: Name, input: () => Commands[Name]["input"]): Promise<void> {
+    return this.#inTurn(() => this.ask(name, input()));
+  }
+
+  /**
    * Another value for a cell, and for every equal cell of its column. It has the revision that the person looked at. It
    * throws when it does not work, because the problem stands next to the cell.
    */
   repair(repair: RepairInput): Promise<void> {
-    return this.#inTurn(() => this.ask("repair", repair));
+    return this.inTurn("repair", () => repair);
   }
 
   /**

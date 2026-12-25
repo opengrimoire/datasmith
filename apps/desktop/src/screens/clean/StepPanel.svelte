@@ -1,0 +1,322 @@
+<!--
+  @component
+  A step that a person writes. The table beside it shows what the step does, before it is a decision.
+-->
+<script lang="ts">
+  import X from "@lucide/svelte/icons/x";
+  import type { Separator, Side, StepInput, TableView, TrialView } from "../../lib/api/generated/commands.ts";
+  import type { StepForm } from "../../lib/project/form.svelte.ts";
+  import {
+    MOST_PARTS,
+    columnsOf,
+    partName,
+    withColumns,
+    withPair,
+    withPicked,
+  } from "../../lib/project/input.ts";
+  import { preferences } from "../../lib/settings/preferences.svelte.ts";
+  import { readingText, stepText } from "../../lib/text/step.ts";
+  import Button from "../../lib/ui/Button.svelte";
+  import Check from "../../lib/ui/Check.svelte";
+  import Field from "../../lib/ui/Field.svelte";
+  import IconButton from "../../lib/ui/IconButton.svelte";
+  import Panel from "../../lib/ui/Panel.svelte";
+  import Select from "../../lib/ui/Select.svelte";
+  import Trouble from "../../lib/ui/Trouble.svelte";
+  import ColumnPicker from "./ColumnPicker.svelte";
+
+  const { form, table, onclose }: { form: StepForm; table: TableView; onclose: () => void } = $props();
+
+  type Case = Extract<StepInput, { type: "clean" }>["case"];
+  type Typed = Event & { currentTarget: HTMLInputElement };
+  const CASES = ["same", "lower", "upper", "words"] as const;
+  const SEPARATORS: readonly Separator[] = [
+    "space",
+    "comma",
+    "semicolon",
+    "dash",
+    "slash",
+    "point",
+    "colon",
+    "underscore",
+    "bar",
+    "line",
+  ];
+  const SIDES: readonly Side[] = ["start", "end"];
+
+  const t = $derived(preferences.t);
+  const input = $derived(form.input);
+  const heads = $derived(form.columns ?? table.columns.map((column) => ({ ...column, change: null })));
+  const chosen = $derived(columnsOf(input));
+  /** Only texts can be cut. */
+  const usable = $derived(
+    input.type === "cut" ? heads.filter(({ kind }) => kind.type === "raw" || kind.type === "text") : heads,
+  );
+
+  /** What the last finished trial says. It stays until the next one is ready, so the numbers do not blink. */
+  let last = $state.raw<TrialView | null>(null);
+  $effect(() => {
+    const trial = form.trial;
+    if (form.shown === null) last = null;
+    else if (trial !== null && (isFinished(trial) || trial.problem !== null)) last = trial;
+  });
+  /** True for the steps that change cells and make no columns. The app counts these cells at the end. */
+  const isInPlace = $derived(input.type === "clean" || input.type === "replace" || input.type === "fill");
+  const cells = $derived(last?.changed?.filter((column) => column.cells > 0) ?? null);
+  const saved = $derived.by(() => {
+    const [before, after] = [table.count?.saved, last?.count?.saved];
+    return before === undefined || after === undefined || before === after ? null : { before, after };
+  });
+  const breaks = $derived(table.steps.filter((step) => last?.breaks.includes(step.id)));
+
+  // Another decision takes the trial away, and the form goes on with the project as it is then.
+  $effect(() => {
+    if (form.isLost) form.renew();
+  });
+  $effect(() => {
+    if (form.accepts && form.trial?.ready === true) void decide();
+  });
+
+  function isFinished(trial: TrialView): boolean {
+    return isInPlace ? trial.changed !== null : trial.count !== null;
+  }
+
+  async function decide(): Promise<void> {
+    if (await form.decide()) onclose();
+  }
+
+  function nameOf(column: string): string {
+    return heads.find((head) => head.id === column)?.name ?? "";
+  }
+
+  function pick(column: string): void {
+    form.change(withPicked(t, input, column, heads));
+  }
+
+  function choose(column: string): void {
+    form.change(withColumns(t, input, [column], heads));
+  }
+</script>
+
+{#snippet columnSelect()}
+  <Select
+    label={t.forms.column}
+    value={chosen[0] ?? ""}
+    options={usable.map((head) => ({ value: head.id, label: head.name }))}
+    onchange={choose}
+  />
+{/snippet}
+
+{#snippet separator(value: Separator, set: (value: Separator) => void, label: string, all: boolean)}
+  <Select
+    {label}
+    {value}
+    options={(all ? (["nothing", ...SEPARATORS] as const) : SEPARATORS).map((one) => ({
+      value: one,
+      label: t.forms.separators[one],
+    }))}
+    onchange={set}
+  />
+{/snippet}
+
+<Panel beside title={t.forms.names[input.type]} {onclose}>
+  <form
+    class="flex flex-col gap-4"
+    onsubmit={(event) => {
+      event.preventDefault();
+      form.accept();
+    }}
+  >
+    {#if input.type === "remove" || input.type === "clean" || input.type === "fill" || input.type === "join"}
+      <ColumnPicker {heads} {chosen} onpick={pick} ordered={input.type === "join"} />
+    {/if}
+
+    {#if input.type === "clean"}
+      <div class="-mx-1">
+        <Check checked={input.spaces} onchange={(spaces: boolean) => form.change({ ...input, spaces })}>
+          {t.forms.spaces}
+        </Check>
+        <Check checked={input.accents} onchange={(accents: boolean) => form.change({ ...input, accents })}>
+          {t.forms.accents}
+        </Check>
+      </div>
+      <Select
+        label={t.forms.case}
+        value={input.case ?? "same"}
+        options={CASES.map((value) => ({ value, label: t.forms.cases[value] }))}
+        onchange={(value: NonNullable<Case> | "same") =>
+          form.change({ ...input, case: value === "same" ? null : value })}
+      />
+    {:else if input.type === "fill"}
+      <p class="text-[0.78125rem] leading-4 text-text-2">{t.forms.fillNote}</p>
+    {:else if input.type === "copy"}
+      {@render columnSelect()}
+      <Field
+        label={t.forms.newName}
+        value={input.name}
+        oninput={(event: Typed) => form.change({ ...input, name: event.currentTarget.value })}
+      />
+    {:else if input.type === "join"}
+      {@render separator(
+        input.between,
+        (between) => form.change({ ...input, between }),
+        t.forms.between,
+        true,
+      )}
+      <Field
+        label={t.forms.newName}
+        value={input.name}
+        oninput={(event: Typed) => form.change({ ...input, name: event.currentTarget.value })}
+      />
+    {:else if input.type === "cut"}
+      {@render columnSelect()}
+      {@render separator(input.at, (at) => form.change({ ...input, at }), t.forms.cutAt, false)}
+      <Select
+        label={t.forms.rest}
+        value={input.from}
+        options={SIDES.map((value) => ({ value, label: t.forms.rests[value] }))}
+        onchange={(from: Side) => form.change({ ...input, from })}
+      />
+      <div role="group" aria-label={t.forms.parts} class="flex flex-col gap-1">
+        <span class="text-text-2">{t.forms.parts}</span>
+        {#each input.names as name, index (index)}
+          <div class="flex items-center gap-1">
+            <div class="min-w-0 flex-1">
+              <Field
+                label={t.forms.part(index + 1)}
+                showLabel={false}
+                value={name}
+                oninput={(event: Typed) =>
+                  form.change({ ...input, names: input.names.with(index, event.currentTarget.value) })}
+              />
+            </div>
+            {#if input.names.length > 2}
+              <IconButton
+                label={t.forms.dropPart(index + 1)}
+                icon={X}
+                onclick={() => form.change({ ...input, names: input.names.toSpliced(index, 1) })}
+              />
+            {/if}
+          </div>
+        {/each}
+        {#if input.names.length < MOST_PARTS}
+          <div class="-ml-3">
+            <Button
+              kind="quiet"
+              onclick={() =>
+                form.change({
+                  ...input,
+                  names: [...input.names, partName(input, input.names.length, heads)],
+                })}
+            >
+              {t.forms.addPart}
+            </Button>
+          </div>
+        {/if}
+      </div>
+    {:else if input.type === "replace"}
+      {@render columnSelect()}
+      <div role="group" aria-label={t.forms.pairs} class="flex flex-col gap-1">
+        <div class="flex gap-1 text-text-2">
+          <span class="flex-1">{t.forms.from}</span><span class="flex-1">{t.forms.to}</span>
+          <span class="w-8"></span>
+        </div>
+        <!-- The last line is always empty, for the next pair. -->
+        {#each [...input.pairs, null] as pair, index (index)}
+          <div class="flex items-center gap-1">
+            {#each ["from", "to"] as const as side (side)}
+              <div class="min-w-0 flex-1">
+                <Field
+                  label={t.forms.pair[side](index + 1)}
+                  showLabel={false}
+                  data
+                  value={pair?.[side] ?? ""}
+                  placeholder={side === "to" && pair !== null ? t.forms.toMissing : undefined}
+                  oninput={(event: Typed) => {
+                    const text = event.currentTarget.value;
+                    const change = side === "from" ? { from: text } : { to: text === "" ? null : text };
+                    form.change({ ...input, pairs: withPair(input.pairs, index, change) });
+                  }}
+                />
+              </div>
+            {/each}
+            <span class="w-8">
+              {#if pair !== null}
+                <IconButton
+                  label={t.forms.dropPair(index + 1)}
+                  icon={X}
+                  onclick={() => form.change({ ...input, pairs: input.pairs.toSpliced(index, 1) })}
+                />
+              {/if}
+            </span>
+          </div>
+        {/each}
+      </div>
+    {/if}
+
+    <div class="flex flex-col gap-3" aria-live="polite">
+      {#if form.problem !== null}
+        <Trouble problem={form.problem} onretry={() => form.renew()} />
+      {:else if last?.problem != null}
+        <Trouble problem={last.problem} onretry={() => form.renew()} />
+      {/if}
+      <!-- The names stand above. Only a type that is not text says something new. -->
+      {#if last?.made.some((column) => column.open || column.to.type !== "text") === true}
+        <ul class="flex flex-col gap-1" aria-label={t.forms.made}>
+          {#each last.made as column (column.id)}
+            <li class="flex items-baseline justify-between gap-2">
+              <span class="min-w-0 truncate" title={column.name}>{column.name}</span>
+              <span class="shrink-0 text-text-2">
+                {readingText(t, column.to)}
+                {#if column.open}
+                  <span
+                    class="font-semibold text-problem"
+                    title={t.table.question}
+                    aria-label={t.table.question}
+                  >
+                    ?
+                  </span>
+                {/if}
+              </span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if cells !== null && isInPlace}
+        {#if cells.length === 0}
+          <p class="text-text-2">{t.forms.nothingChanges}</p>
+        {:else}
+          <ul class="flex flex-col gap-1" aria-label={t.forms.changes}>
+            {#each cells as one (one.column)}
+              <li class="flex items-baseline justify-between gap-2">
+                <span class="min-w-0 truncate" title={nameOf(one.column)}>{nameOf(one.column)}</span>
+                <span class="shrink-0 text-text-2">{t.forms.cells(one.cells)}</span>
+              </li>
+            {/each}
+          </ul>
+          <div class="-mx-1">
+            <Check checked={form.onlyTouched} onchange={(only: boolean) => (form.onlyTouched = only)}>
+              {t.forms.onlyTouched}
+            </Check>
+          </div>
+        {/if}
+      {/if}
+      {#if saved !== null}<p>{t.forms.saved(saved.before, saved.after)}</p>{/if}
+      {#if breaks.length > 0}
+        <div class="text-problem">
+          <p>{t.forms.breaks(breaks.length)}</p>
+          <ul class="mt-1 list-disc pl-4">
+            {#each breaks as step (step.id)}<li class="wrap-break-word">{stepText(t, step)}</li>{/each}
+          </ul>
+        </div>
+      {/if}
+    </div>
+
+    <div class="flex gap-2">
+      <Button kind="main" type="submit" disabled={!form.canAccept || form.accepts}>
+        {form.step === null ? t.forms.accept : t.forms.change}
+      </Button>
+      <Button kind="quiet" onclick={onclose}>{t.common.cancel}</Button>
+    </div>
+  </form>
+</Panel>

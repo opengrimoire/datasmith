@@ -408,7 +408,7 @@ required: boolean,
  */
 strip: Strip | null, 
 /**
- * Letters of its longest value in the files, when the app looked at them.
+ * Letters of its longest value, when the app looked at them.
  */
 longest: number | null, 
 /**

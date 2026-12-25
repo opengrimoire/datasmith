@@ -4,14 +4,20 @@
 -->
 <script lang="ts">
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
+  import Plus from "@lucide/svelte/icons/plus";
+  import { tick } from "svelte";
+  import { call } from "../../lib/api/client.ts";
   import type { StepView, TableView, Taken, Taker } from "../../lib/api/generated/commands.ts";
+  import { type StepKind, isStepKind, startInput } from "../../lib/project/input.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import { stepText } from "../../lib/text/step.ts";
+  import Button from "../../lib/ui/Button.svelte";
   import EditableName from "../../lib/ui/EditableName.svelte";
   import IconButton from "../../lib/ui/IconButton.svelte";
   import Menu from "../../lib/ui/Menu.svelte";
+  import StepList from "./StepList.svelte";
 
   const { table, place }: { table: TableView; place: Place } = $props();
 
@@ -29,6 +35,9 @@
   const byRequired = $derived(table.taken.filter((taken) => taken.by.type === "required"));
 
   let menu = $state.raw<{ step: StepView; anchor: Element } | null>(null);
+  let adds = $state(false);
+  let addButton = $state<HTMLButtonElement>();
+  let list = $state<HTMLOListElement>();
 
   /** True when the table shows the rows of a taker. */
   function isShown(by: Taker): boolean {
@@ -40,14 +49,59 @@
   }
 
   /** What a person sees in the panel of a column. */
-  const IN_PANEL: readonly StepView["action"]["type"][] = ["rename", "missing", "replace", "setType"];
+  const IN_PANEL: readonly StepView["action"]["type"][] = ["rename", "missing", "setType"];
 
-  /** A step that is a property of a column shows it. Others show the table after them. */
+  /** A step opens where a person can change it. Others show the table after them. */
   function look(step: StepView): void {
     const [column] = step.columns;
     const isHere = IN_PANEL.includes(step.action.type) && table.columns.some((one) => one.id === column);
-    if (isHere && column !== undefined) place.column = column;
+    if (isStepKind(step.action.type)) edit(step);
+    else if (isHere && column !== undefined) place.column = column;
     else place.view = { type: "after", step: step.id };
+  }
+
+  function canEdit(step: StepView): boolean {
+    return isStepKind(step.action.type);
+  }
+
+  /** Opens the form of a step. The values that it has are private, so they are asked for only now. */
+  function edit(step: StepView): void {
+    const where = { table: table.id, step: step.id };
+    void workbench.beside(async () => {
+      const input = await call("step", where);
+      place.write(where.table, where.step, input);
+    });
+  }
+
+  function add(kind: StepKind): void {
+    const columns = place.column === null ? [] : [place.column];
+    place.write(table.id, null, startInput(t, kind, columns, table.columns));
+  }
+
+  /** The place of a step among all steps of the table, also the ones that the short list leaves out. */
+  function placeOf(step: StepView): number {
+    return table.steps.findIndex((one) => one.id === step.id);
+  }
+
+  async function move(step: StepView, by: 1 | -1): Promise<void> {
+    const to = placeOf(step) + by;
+    if (to < 0 || to >= table.steps.length) return;
+    await workbench.change({ type: "moveStep", table: table.id, step: step.id, to });
+    // The step can lose the focus when the list has another order.
+    await tick();
+    list?.querySelector<HTMLElement>(`[data-step="${step.id}"]`)?.focus();
+  }
+
+  function remove(step: StepView): void {
+    void workbench.change({ type: "removeStep", table: table.id, step: step.id });
+  }
+
+  function pressed(event: KeyboardEvent, step: StepView): void {
+    if (event.altKey && event.key === "ArrowUp") void move(step, -1);
+    else if (event.altKey && event.key === "ArrowDown") void move(step, 1);
+    else if (event.key === "Delete") remove(step);
+    else return;
+    event.preventDefault();
   }
 
   function nameOf(taken: Taken): string {
@@ -85,7 +139,7 @@
     look="font-semibold"
     onchange={(name: string) => workbench.change({ type: "renameTable", table: table.id, name })}
   />
-  <ol class="mt-2 flex flex-col" aria-label={t.steps.label}>
+  <ol bind:this={list} class="mt-2 flex flex-col" aria-label={t.steps.label}>
     <li class="flex min-h-8 items-center justify-between gap-2">
       <span class="text-text-2">{t.steps.read}</span>
       {#if table.count !== null}<span>{preferences.count(table.count.read)}</span>{/if}
@@ -102,9 +156,13 @@
         <button
           type="button"
           title={text}
+          data-step={step.id}
+          aria-current={place.form?.step === step.id ? "true" : undefined}
           onclick={() => look(step)}
+          onkeydown={(event) => pressed(event, step)}
           class={[
             "my-1 line-clamp-2 min-w-0 flex-1 rounded text-left wrap-break-word",
+            place.form?.step === step.id && "font-semibold",
             step.off && "text-text-3 line-through",
           ]}
         >
@@ -165,7 +223,23 @@
       </li>
     {/if}
   </ol>
+  <div class="mt-2 -ml-3">
+    <Button
+      kind="quiet"
+      bind:element={addButton}
+      aria-haspopup="listbox"
+      aria-expanded={adds}
+      onclick={() => (adds = !adds)}
+    >
+      <Plus size="1rem" strokeWidth={1.75} aria-hidden="true" />
+      {t.forms.add}
+    </Button>
+  </div>
 </div>
+
+{#if adds && addButton !== undefined}
+  <StepList anchor={addButton} onchoose={add} onclose={() => (adds = false)} />
+{/if}
 
 {#if menu !== null}
   {const { step, anchor } = $derived(menu)}
@@ -174,15 +248,29 @@
     {anchor}
     onclose={() => (menu = null)}
     actions={[
+      ...(canEdit(step) ? [{ label: t.steps.edit, act: () => edit(step) }] : []),
       { label: t.steps.see, act: () => (place.view = { type: "after", step: step.id }) },
+      {
+        label: t.steps.up,
+        keys: "Alt+↑",
+        disabled: placeOf(step) === 0,
+        act: () => void move(step, -1),
+      },
+      {
+        label: t.steps.down,
+        keys: "Alt+↓",
+        disabled: placeOf(step) === table.steps.length - 1,
+        act: () => void move(step, 1),
+      },
       {
         label: step.off ? t.steps.turnOn : t.steps.turnOff,
         act: () => void workbench.change({ type: "setOff", table: table.id, step: step.id, off: !step.off }),
       },
       {
         label: t.steps.remove,
+        keys: "Del",
         apart: true,
-        act: () => void workbench.change({ type: "removeStep", table: table.id, step: step.id }),
+        act: () => remove(step),
       },
     ]}
   />

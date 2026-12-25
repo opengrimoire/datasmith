@@ -28,11 +28,15 @@
     columns: readonly TableColumn[];
     /** The names of the files, by their place in the table. */
     files: readonly string[];
-    /** The column whose details are open. */
+    /** The column whose details are open. The table shows where it is. */
     open: string | null;
+    /** The columns that the person works on. */
+    chosen: readonly string[];
     /** What stands there when there are no rows. */
     empty: string;
     onopen: (column: string) => void;
+    /** The person wants to see what is possible with a column. */
+    onheader: (column: string, anchor: Anchor) => void;
     /** Shows only the rows with this kind of cell. */
     onfilter: (column: string, kind: CellKind) => void;
     onwidth: (column: string, width: number) => void;
@@ -51,8 +55,10 @@
     columns,
     files,
     open,
+    chosen,
     empty,
     onopen,
+    onheader,
     onfilter,
     onwidth,
     oncopy,
@@ -151,7 +157,11 @@
     });
   });
 
-  const openAt = $derived(columns.findIndex((column) => column.id === open));
+  /** The column that the details are about. */
+  const openAt = $derived.by(() => {
+    const about = open ?? chosen.at(-1);
+    return columns.findIndex((column) => column.id === about);
+  });
 
   // The details take a part of the width, and must not hide their own column. Only another column or width moves the
   // table, so new counts do not take the person away from another place.
@@ -320,7 +330,7 @@
     return text.replace(/\r\n|\r|\n/g, " \u21b5 ");
   }
 
-  function textOf(cell: ReadyCell | undefined, column: TableColumn): string {
+  function textOf(cell: Pick<ReadyCell, "text" | "state"> | undefined, column: TableColumn): string {
     if (cell === undefined) return "";
     if (cell.text === null) return "\u2013";
     return oneLine(
@@ -403,6 +413,8 @@
                   class={[
                     "absolute h-(--row) truncate border-r border-b border-rule px-2 font-mono text-[0.8125rem] leading-(--row) whitespace-pre",
                     selected && "bg-hover",
+                    !selected && (column.change === "new" || cell?.before != null) && "bg-touched",
+                    column.change === "gone" && "text-text-3 line-through",
                     isNumber(column.kind) && "text-right",
                     cell !== undefined && cell.text === null && "text-text-3",
                     cell?.state.startsWith("misfit") === true &&
@@ -413,7 +425,14 @@
                 >
                   {#if cell === undefined}
                     <span class="mt-2.5 block h-2 w-3/5 animate-late bg-rule"></span>
-                  {:else}{textOf(cell, column)}{/if}
+                  {:else}{textOf(
+                      cell,
+                      column,
+                    )}{#if cell.before != null && cell.before.text !== null && cell.before.text !== ""}<del
+                        class="ml-2 text-text-2"
+                      >
+                        {textOf(cell.before, column)}
+                      </del>{/if}{/if}
                 </div>
               {/if}
             {/each}
@@ -474,12 +493,26 @@
                 tabindex="-1"
                 aria-colindex={index + 1}
                 onclick={() => onopen(column.id)}
-                class="group absolute h-full border-r border-b border-rule border-b-rule-strong bg-surface hover:bg-hover"
+                oncontextmenu={(event) => {
+                  event.preventDefault();
+                  onheader(column.id, point(event.clientX, event.clientY));
+                }}
+                class={[
+                  "group absolute h-full border-r border-b border-rule border-b-rule-strong hover:bg-hover",
+                  column.change === "new" || column.change === "touched" ? "bg-touched" : "bg-surface",
+                ]}
                 style:left="{edges[index]}px"
                 style:width="{widthAt(index)}px"
               >
                 <div class="flex h-(--row) items-center gap-1 px-2 leading-(--row)" title={column.name}>
-                  <span class="truncate font-semibold text-text-2">{column.name}</span>
+                  <span
+                    class={[
+                      "truncate font-semibold",
+                      column.change === "gone" ? "text-text-3 line-through" : "text-text-2",
+                    ]}
+                  >
+                    {column.name}
+                  </span>
                   {#if column.asks}
                     <span class="font-semibold text-problem" aria-label={t.table.question}>?</span>
                   {/if}
@@ -505,7 +538,7 @@
                     {/each}
                   </div>
                 {/if}
-                {#if open === column.id}
+                {#if open === column.id || chosen.includes(column.id)}
                   <div class="absolute inset-x-0 bottom-0 h-0.5 bg-accent"></div>
                 {/if}
                 <!-- The panel and the keyboard do not need a width, so this is only for the pointer. -->

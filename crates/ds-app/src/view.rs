@@ -975,7 +975,7 @@ pub struct ColumnView {
     pub required: bool,
     /// Its cells by their kind, when they are counted.
     pub strip: Option<Strip>,
-    /// Letters of its longest value in the files, when the app looked at them.
+    /// Letters of its longest value, when the app looked at them.
     pub longest: Option<usize>,
     /// What the app asks about it.
     pub asks: Vec<ColumnAsk>,
