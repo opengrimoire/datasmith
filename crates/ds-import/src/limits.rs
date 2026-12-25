@@ -1,0 +1,50 @@
+//! Limits, so that a hostile or broken file cannot take the computer.
+
+use crate::cell::Row;
+use crate::error::ReadError;
+
+/// The largest things that the app reads.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// Size of a file.
+    pub file_bytes: u64,
+    /// Rows of one table.
+    pub rows: u64,
+    /// Columns of one table.
+    pub columns: usize,
+    /// Length of one cell.
+    pub cell_bytes: usize,
+    /// Size of the content of an archive, such as an Excel file.
+    pub unpacked_bytes: u64,
+    /// How many times larger the content of an archive can be than the archive.
+    pub expansion: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            file_bytes: 4 * 1024 * 1024 * 1024,
+            rows: 50_000_000,
+            columns: 2_000,
+            cell_bytes: 1024 * 1024,
+            unpacked_bytes: 4 * 1024 * 1024 * 1024,
+            expansion: 1_000,
+        }
+    }
+}
+
+impl Limits {
+    /// Checks the number of rows until now, and the size of a row.
+    pub fn check(&self, rows: u64, row: &Row) -> Result<(), ReadError> {
+        if rows > self.rows
+            || row.cells.len() > self.columns
+            || row
+                .cells
+                .iter()
+                .any(|cell| cell.text.len() > self.cell_bytes)
+        {
+            return Err(ReadError::TooLarge);
+        }
+        Ok(())
+    }
+}
