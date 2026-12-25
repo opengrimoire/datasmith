@@ -1,3 +1,6 @@
+| `axum`, `tokio` | The example `bridge`, which gives the commands of the app to a browser for the tests of the interface |
+| `tauri-plugin-dialog` | The window of the system to choose files | Apache 2.0 or MIT |
+
 # Dependencies
 
 Every direct dependency that ships in the app has a line here. Licenses are permissive, or weak copyleft by file. `pnpm run check:licenses` and `pnpm run check:audit` check the complete list, with the indirect ones.

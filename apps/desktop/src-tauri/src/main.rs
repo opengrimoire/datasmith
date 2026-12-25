@@ -6,7 +6,8 @@ use ds_app::{App, Folders, Problem};
 use serde_json::Value;
 use std::process::ExitCode;
 use std::sync::Arc;
-use tauri::{Manager, State};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::{DialogExt, FilePath};
 
 /// Runs a command of the app outside of the thread of the window.
 #[tauri::command]
@@ -17,8 +18,35 @@ async fn call(app: State<'_, Arc<App>>, name: String, input: Value) -> Result<Va
         .unwrap_or(Err(Problem::Internal))
 }
 
+/// The place of a chosen file.
+fn place(file: FilePath) -> Option<String> {
+    let path = file.into_path().ok()?;
+    path.into_os_string().into_string().ok()
+}
+
+/// Asks the person for files with data. The list is empty when they close the window.
+#[tauri::command]
+async fn choose_files(app: AppHandle) -> Result<Vec<String>, Problem> {
+    let choose = move || app.dialog().file().blocking_pick_files();
+    let files = tauri::async_runtime::spawn_blocking(choose)
+        .await
+        .map_err(|_| Problem::Internal)?;
+    Ok(files.into_iter().flatten().filter_map(place).collect())
+}
+
+/// Asks the person for one file with a recipe.
+#[tauri::command]
+async fn choose_recipe(app: AppHandle) -> Result<Option<String>, Problem> {
+    let choose = move || app.dialog().file().blocking_pick_file();
+    let file = tauri::async_runtime::spawn_blocking(choose)
+        .await
+        .map_err(|_| Problem::Internal)?;
+    Ok(file.and_then(place))
+}
+
 fn main() -> ExitCode {
     let result = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let folders = Folders {
                 data: app.path().app_data_dir()?,
@@ -27,7 +55,7 @@ fn main() -> ExitCode {
             app.manage(Arc::new(App::new(folders)));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![call])
+        .invoke_handler(tauri::generate_handler![call, choose_files, choose_recipe])
         .run(tauri::generate_context!());
     match result {
         Ok(()) => ExitCode::SUCCESS,
