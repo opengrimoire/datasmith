@@ -629,6 +629,10 @@ choices: RowChoices,
  */
 hiddenRows: number, 
 /**
+ * Totals and repeated headers, which are always removed.
+ */
+totals: number, 
+/**
  * Rows that look like totals.
  */
 doubtfulTotals: number, 

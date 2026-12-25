@@ -316,7 +316,10 @@
           />.
         {/if}
         {#if table !== null}
-          <span class="text-text-2">{t.files.data(table.count, table.rows[0], table.rows[1])}.</span>
+          <span class="text-text-2">
+            {t.files.data(table.count, table.rows[0], table.rows[1])}.
+            {#if table.totals > 0}{t.files.totals(table.totals)}.{/if}
+          </span>
         {/if}
       </p>
 

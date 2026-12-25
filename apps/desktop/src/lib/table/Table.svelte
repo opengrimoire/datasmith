@@ -4,9 +4,11 @@
   The area has the focus, and the arrows move a cell inside of it, as in a spreadsheet.
 -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import type { CellKind, PageCell } from "../api/generated/commands.ts";
   import { preferences } from "../settings/preferences.svelte.ts";
   import Trouble from "../ui/Trouble.svelte";
+  import { dependOn } from "../ui/depend.ts";
   import { type Anchor, point } from "../ui/floating.ts";
   import { scale } from "../ui/scale.svelte.ts";
   import type { Cells } from "./cells.svelte.ts";
@@ -19,6 +21,8 @@
     /** What the table has, for a person who cannot see it. */
     label: string;
     cells: Cells;
+    /** Which rows these are. Other rows start at the first one. */
+    subject: string;
     columns: readonly TableColumn[];
     /** The names of the files, by their place in the table. */
     files: readonly string[];
@@ -40,6 +44,7 @@
   const {
     label,
     cells,
+    subject,
     columns,
     files,
     open,
@@ -104,6 +109,27 @@
 
   $effect(() => {
     cells.want(shownRows, shownColumns);
+  });
+
+  $effect(() => {
+    dependOn(subject);
+    untrack(() => {
+      start = null;
+      active = null;
+      scrollTo(0, left);
+    });
+  });
+
+  const openAt = $derived(columns.findIndex((column) => column.id === open));
+
+  // The details take a part of the width, and must not hide their own column. Only another column or width moves the
+  // table, so new counts do not take the person away from another place.
+  $effect(() => {
+    const [place, view] = [openAt, viewWidth - GUTTER];
+    if (place === -1 || view <= 0) return;
+    untrack(() => {
+      scrollTo(top, reveal(edges[place] ?? 0, edges[place + 1] ?? 0, left, view));
+    });
   });
 
   /** The width of a column as it is drawn. */

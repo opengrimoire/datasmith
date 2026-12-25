@@ -38,6 +38,11 @@
   const { table, column, changes, onfilter, onclose }: Props = $props();
 
   const MARKS: readonly Mark[] = ["point", "comma"];
+  /** How a number looks with each decimal mark. It is the same in every language. */
+  const EXAMPLES: Record<"integer" | "decimal", Record<Mark, string>> = {
+    integer: { point: "1,234", comma: "1.234" },
+    decimal: { point: "1,234.50", comma: "1.234,50" },
+  };
   const MISFITS: readonly Misfits[] = ["setAside", "empty", "stop"];
   const CELLS: readonly CellKind[] = ["fits", "doesNotFit", "missing"];
   const MOST_SCALE = 18;
@@ -243,7 +248,7 @@
           <Select
             label={t.column.mark}
             value={now.mark}
-            options={MARKS.map((value) => ({ value, label: t.marks[value] }))}
+            options={MARKS.map((value) => ({ value, label: EXAMPLES[now.type][value] }))}
             onchange={(mark: Mark) => setType({ ...now, mark })}
           />
           {#if now.type === "decimal" && scale !== null}

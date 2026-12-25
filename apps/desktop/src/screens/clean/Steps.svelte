@@ -86,8 +86,8 @@
       {#if table.count !== null}<span>{preferences.count(table.count.read)}</span>{/if}
     </li>
     {#each byReading as one (JSON.stringify(one.by))}
-      <li class="flex min-h-8 items-center justify-between gap-2">
-        <span class="min-w-0 truncate">{nameOf(one)}</span>
+      <li class="flex min-h-8 items-center justify-between gap-2 py-1">
+        <span class="line-clamp-2 min-w-0 wrap-break-word">{nameOf(one)}</span>
         {@render taken(one.by, one.rows, one.waits)}
       </li>
     {/each}
@@ -98,7 +98,10 @@
           type="button"
           title={text}
           onclick={() => look(step)}
-          class={["min-w-0 flex-1 truncate rounded text-left", step.off && "text-text-3 line-through"]}
+          class={[
+            "my-1 line-clamp-2 min-w-0 flex-1 rounded text-left wrap-break-word",
+            step.off && "text-text-3 line-through",
+          ]}
         >
           {text}
         </button>
@@ -134,8 +137,8 @@
       </li>
     {/if}
     {#each byRequired as one (JSON.stringify(one.by))}
-      <li class="flex min-h-8 items-center justify-between gap-2">
-        <span class="min-w-0 truncate">{nameOf(one)}</span>
+      <li class="flex min-h-8 items-center justify-between gap-2 py-1">
+        <span class="line-clamp-2 min-w-0 wrap-break-word">{nameOf(one)}</span>
         {@render taken(one.by, one.rows, one.waits)}
       </li>
     {/each}

@@ -11,8 +11,13 @@ test("a number keeps every digit", () => {
     "\u22121,234,567,890,123,456,789,012.75",
   );
   expect(show("999", { type: "integer" }, marks, words)).toBe("999");
-  expect(show("1000", { type: "integer" }, marks, words)).toBe("1,000");
+  expect(show("10000", { type: "integer" }, marks, words)).toBe("10,000");
   expect(show("1234.5", decimal, marksOf("de-DE"), words)).toBe("1.234,50");
+});
+
+test("a year has no mark", () => {
+  expect(show("2026", { type: "integer" }, marks, words)).toBe("2026");
+  expect(show("2026", { type: "decimal", scale: 2 }, marks, words)).toBe("2,026.00");
 });
 
 test("a text that does not fit stays as it is", () => {

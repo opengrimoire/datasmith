@@ -65,8 +65,9 @@ test("a wide table with long texts stays readable", async ({ page }) => {
 
   // The keyboard reaches the last cell.
   await page.setViewportSize({ width: 1440, height: 860 });
-  await grid.getByRole("gridcell", { name: "K-001" }).click();
-  await page.keyboard.press("Control+End");
+  await grid.press("Control+Home");
+  await expect(grid.getByRole("gridcell", { name: "K-001" })).toBeInViewport();
+  await grid.press("Control+End");
   await expect(grid.getByRole("columnheader", { name: `Measure ${COLUMNS}` })).toBeVisible();
   await look(page, "hard-wide-end");
 });

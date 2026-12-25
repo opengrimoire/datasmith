@@ -42,7 +42,9 @@ export function show(
   if (parts === null) return text;
   const [, sign = "", whole = "", rest = ""] = parts;
   const scale = kind.type === "decimal" ? Math.max(kind.scale, rest.length) : rest.length;
-  const grouped = whole.replace(/\B(?=(\d{3})+$)/g, marks.group);
+  // A year is a whole number too, and nobody writes it as 2,026.
+  const isShort = kind.type === "integer" && whole.length < 5;
+  const grouped = isShort ? whole : whole.replace(/\B(?=(\d{3})+$)/g, marks.group);
   const decimals = scale > 0 ? marks.decimal + rest.padEnd(scale, "0") : "";
   return (sign === "" ? "" : "\u2212") + grouped + decimals;
 }

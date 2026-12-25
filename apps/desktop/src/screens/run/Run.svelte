@@ -145,7 +145,7 @@
           <p>
             <span class="font-semibold break-words">{table.name}</span>,
             {#if key.key !== null}
-              {t.run.knownBy}
+              {key.key.type === "generated" ? t.run.gets : t.run.knownBy}
               <button
                 type="button"
                 aria-haspopup="menu"
@@ -155,7 +155,7 @@
                 class={WORD}
               >
                 {keyText(t, table, key.key)}
-              </button>
+              </button>{#if key.key.type === "generated"}{t.run.getsWhy}{/if}
             {:else if key.problem === null}
               <span class="text-text-2">{t.run.looking}</span>
             {/if}

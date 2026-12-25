@@ -5,7 +5,6 @@ import type {
   DateFormat,
   Encoding,
   Evidence,
-  Mark,
   RunCause,
   RunOutcome,
 } from "../api/generated/commands.ts";
@@ -41,8 +40,6 @@ const formats: Record<DateFormat, string> = {
   named: "the month as a word",
   serial: "the number of a spreadsheet",
 };
-
-const marks: Record<Mark, string> = { point: "point", comma: "comma" };
 
 /** The parts of a union by the name of their type. */
 type Of<Union extends { type: string }, Name extends Union["type"]> = Extract<Union, { type: Name }>;
@@ -127,7 +124,7 @@ export const en = {
     unnamed: "New project",
     exampleName: "Corner Shop",
     example: "Try with an example",
-    openRecipe: "Open a recipe",
+    openRecipe: "Open a shared recipe",
     name: "Name",
     opened: "Last opened",
     actions: (name: string) => `Actions for ${name}`,
@@ -175,6 +172,8 @@ export const en = {
     row: (place: number) => `row ${n(place)}`,
     data: (count: number, first: number, last: number) =>
       `${some(count, "row", "rows")} of data, from ${n(first)} to ${n(last)}`,
+    totals: (count: number) =>
+      `${some(count, "row is a total or repeats", "rows are totals or repeat")} the names, and will be removed`,
     separatedBy: "separated by",
     separator: "Separator",
     separators: {
@@ -243,8 +242,8 @@ export const en = {
     noRows: "The table has no rows.",
     of: (name: string, kind: "fits" | "doesNotFit" | "missing") =>
       ({
-        fits: `Values of ${name} that fit`,
-        doesNotFit: `Values of ${name} that do not fit`,
+        fits: `Values of ${name} that fit the type`,
+        doesNotFit: `Values of ${name} that do not fit the type`,
         missing: `Missing values of ${name}`,
       })[kind],
     until: (step: string) => `The table after: ${step}`,
@@ -256,8 +255,8 @@ export const en = {
   table: {
     question: "This column has an open question",
     place: (file: string, line: number) => `${file}, row ${n(line)}`,
-    fits: (count: number) => some(count, "fits", "fit"),
-    doesNotFit: (count: number) => some(count, "does not fit", "do not fit"),
+    fits: (count: number) => some(count, "fits the type", "fit the type"),
+    doesNotFit: (count: number) => some(count, "does not fit the type", "do not fit the type"),
     missing: (count: number) => `${n(count)} missing`,
   },
   editor: {
@@ -275,7 +274,7 @@ export const en = {
     required: (column: string) => `${column} is missing`,
     joined: "Joined with others",
     setAside: "set aside",
-    saved: "Saved",
+    saved: "To save",
     quiet: (count: number) =>
       some(count, "step without changes in the rows", "steps without changes in the rows"),
     hideQuiet: "Show fewer steps",
@@ -299,25 +298,25 @@ export const en = {
   column: {
     name: "Name",
     type: "Type",
-    fits: "fit",
-    doesNotFit: "do not fit",
+    fits: "fit the type",
+    doesNotFit: "do not fit the type",
     missing: "missing",
     order: "Order of the date",
-    mark: "Decimals after the",
-    scale: "Digits after it",
+    mark: "Written as",
+    scale: "Decimals",
     markExample: { point: "Point, as in 1,234.50", comma: "Comma, as in 1.234,50" },
     written: (formats: string) => `Written as: ${formats}`,
     firstYear: "First year of two digits",
     years: (first: number, last: number) => `Two digits mean ${String(first)} to ${String(last)}`,
     confirm: "Yes, this is right",
     check: "Check how this column is read.",
-    misfits: "Values that do not fit",
+    misfits: "Values that do not fit the type",
     misfitChoices: {
-      setAside: "Set the row aside",
+      setAside: "Set the row aside, without saving it",
       empty: "Leave the value out",
       stop: "Stop, and ask me",
     },
-    words: "Words that mean missing",
+    words: "Words for a missing value",
     wordsNote: "Separate them with a comma.",
     noWord: "It is a value",
     isMissing: "It means missing",
@@ -333,6 +332,8 @@ export const en = {
       tables === 1 ? "Save this table in the database" : "Save these tables in the database",
     choosePlace: "Change where the database is saved",
     knownBy: "each row is known by",
+    gets: "each row gets",
+    getsWhy: ", to tell it apart from the others",
     changeKey: (table: string) => `Change what each row of ${table} is known by`,
     looking: "Looking for what makes each row different",
     number: "a new number",
@@ -361,7 +362,7 @@ export const en = {
     saveAnyway: "Save anyway",
     replace: "Replace it",
     otherPlace: "Choose another place",
-    last: "Last runs",
+    last: "Saved before",
     outcomes: {
       started: "In progress",
       saved: "Saved",
@@ -391,7 +392,6 @@ export const en = {
   kinds,
   formats,
 
-  marks,
   evidence,
   asks,
   notices,

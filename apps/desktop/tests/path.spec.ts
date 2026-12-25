@@ -10,8 +10,9 @@ const SALES = /^(sales|ventas)$/;
 const CUSTOMERS = /^(customers|clientes)$/;
 
 /**
- * Collects everything that a page reports as wrong. A question about a table can cross a decision, and then its answer
- * is that it is old. The page asks again, so this is not a problem.
+ * Collects everything that a page reports as wrong. A question can cross a decision. Its answer is
+ * then that the table is old, or that the new file is not there any more. The page asks again or closes that part, so
+ * neither is a problem.
  */
 function problemsOf(page: Page): string[] {
   const problems: string[] = [];
@@ -26,13 +27,16 @@ function problemsOf(page: Page): string[] {
   page.on("response", async (response) => {
     if (response.status() < 400) return;
     const text = await response.text();
-    if (!text.includes('"stale"')) problems.push(`${new URL(response.url()).pathname}: ${text}`);
+    const { pathname } = new URL(response.url());
+    const isOld = text.includes('"stale"');
+    const isAdded = text.includes('"not_there"') && /\/(draft|raw_rows)$/.test(pathname);
+    if (!isOld && !isAdded) problems.push(`${pathname}: ${text}`);
   });
   return problems;
 }
 
 /** The last number of the list of steps, which are the saved rows. */
-const saved = (count: number): RegExp => new RegExp(`(Saved|Guardadas)\\s*${String(count)}$`);
+const saved = (count: number): RegExp => new RegExp(`(To save|Se van a guardar)\\s*${String(count)}$`);
 
 /** Answers the two questions of the example with the proposal of the app, and stays where the project is saved. */
 async function answerAll(page: Page, t: (typeof texts)[Language]): Promise<void> {

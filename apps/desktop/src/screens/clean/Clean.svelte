@@ -31,6 +31,9 @@
 
   const { project, table, place }: { project: ProjectView; table: TableView; place: Where } = $props();
 
+  /** Letters that a column of an earlier step has at least. */
+  const EARLIER = 18;
+
   const t = $derived(preferences.t);
   const view = $derived(place.view);
   const viewKey = $derived(JSON.stringify([table.id, view]));
@@ -64,10 +67,15 @@
       id: head.id,
       name: head.name,
       kind: head.kind,
-      width: place.widths.get(head.id) ?? widthOf(head, known?.longest ?? null),
+      width: place.widths.get(head.id) ?? widthOf(head, longestOf(known?.longest ?? null)),
       strip: isEarlier ? null : (known?.strip ?? null),
       asks: known !== undefined && known.asks.length > 0,
     };
+  }
+
+  /** The longest value is known only for the end of the table. An earlier text, such as a total, can be longer. */
+  function longestOf(longest: number | null): number | null {
+    return isEarlier && longest !== null ? Math.max(longest, EARLIER) : longest;
   }
 
   /** Another table, view or list of columns starts with no cells. */
@@ -187,6 +195,7 @@
         <Table
           label={title === null ? table.name : `${table.name}: ${title}`}
           {cells}
+          subject={viewKey}
           {columns}
           {files}
           open={place.column}

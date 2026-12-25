@@ -132,6 +132,8 @@ pub struct DraftTableView {
     pub choices: RowChoices,
     /// Rows that the spreadsheet hides.
     pub hidden_rows: u64,
+    /// Totals and repeated headers, which are always removed.
+    pub totals: u64,
     /// Rows that look like totals.
     pub doubtful_totals: u64,
     /// Rows with only one cell.
@@ -312,6 +314,9 @@ fn table(table: &DraftTable, similar: Vec<SimilarTable>) -> DraftTableView {
         open: table.open.iter().map(|&doubt| doubt.into()).collect(),
         choices: table.rows.into(),
         hidden_rows: kept(&loaded.kinds, |count| count.hidden),
+        totals: kept(&loaded.kinds, |count| {
+            matches!(count.kind, RowKind::Total | RowKind::RepeatedHeader)
+        }),
         doubtful_totals: kept(&loaded.kinds, |count| count.kind == RowKind::DoubtfulTotal),
         single_cells: kept(&loaded.kinds, |count| count.kind == RowKind::Single),
         similar,

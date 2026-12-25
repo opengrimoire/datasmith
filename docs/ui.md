@@ -14,7 +14,7 @@ It has one signature: **the count**. A narrow column at the left lists the steps
   Remove duplicates           -201
   Dates that do not fit         -9   set aside
   ------------------------------
-  Saved                      9,992
+  To save                    9,992
 ```
 
 Each number opens exactly those rows. At the end, the sum is always right. This is how a person without technical knowledge can trust the result.
@@ -103,7 +103,7 @@ The smallest window is 900 by 600. The layout depends on the space of its contai
 | Duplicates   -201  |  2026-03-02 | C-0012   |          – |       |                    |
 | Set aside      -9  |  ...                                        | Day, month, year   |
 | ---------------    |                                             | because 14 values  |
-| Saved       9,992  |                                             | allow only this.   |
+| To save     9,992  |                                             | allow only this.   |
 |                    |                                             | Change             |
 | + Step             |                                             |                    |
 +--------------------+---------------------------------------------+--------------------+

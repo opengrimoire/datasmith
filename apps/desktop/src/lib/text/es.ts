@@ -5,7 +5,6 @@ import type {
   DateFormat,
   Encoding,
   Evidence,
-  Mark,
 } from "../api/generated/commands.ts";
 import type { Catalog, Texts } from "./en.ts";
 
@@ -40,8 +39,6 @@ const formats: Record<DateFormat, string> = {
   named: "el mes con letras",
   serial: "el número de una hoja de cálculo",
 };
-
-const marks: Record<Mark, string> = { point: "punto", comma: "coma" };
 
 const evidence: Texts<Evidence> = {
   dayFirst: (it) =>
@@ -123,7 +120,7 @@ export const es: Catalog = {
     unnamed: "Proyecto nuevo",
     exampleName: "Tienda de la esquina",
     example: "Probar con un ejemplo",
-    openRecipe: "Abrir una receta",
+    openRecipe: "Abrir una receta compartida",
     name: "Nombre",
     opened: "Última vez abierto",
     actions: (name) => `Acciones para ${name}`,
@@ -171,6 +168,8 @@ export const es: Catalog = {
     row: (place) => `fila ${n(place)}`,
     data: (count, first, last) =>
       `${some(count, "fila", "filas")} de datos, de la ${n(first)} a la ${n(last)}`,
+    totals: (count) =>
+      `${some(count, "fila es un total o repite", "filas son totales o repiten")} los nombres, y se ${count === 1 ? "va" : "van"} a quitar`,
     separatedBy: "separados por",
     separator: "Separador",
     separators: {
@@ -240,8 +239,8 @@ export const es: Catalog = {
     noRows: "La tabla no tiene filas.",
     of: (name, kind) =>
       ({
-        fits: `Valores de ${name} que coinciden`,
-        doesNotFit: `Valores de ${name} que no coinciden`,
+        fits: `Valores de ${name} que coinciden con el tipo`,
+        doesNotFit: `Valores de ${name} que no coinciden con el tipo`,
         missing: `Valores que faltan en ${name}`,
       })[kind],
     until: (step) => `La tabla después de: ${step}`,
@@ -253,8 +252,8 @@ export const es: Catalog = {
   table: {
     question: "Esta columna tiene una pregunta abierta",
     place: (file, line) => `${file}, fila ${n(line)}`,
-    fits: (count) => some(count, "coincide", "coinciden"),
-    doesNotFit: (count) => some(count, "no coincide", "no coinciden"),
+    fits: (count) => some(count, "coincide con el tipo", "coinciden con el tipo"),
+    doesNotFit: (count) => some(count, "no coincide con el tipo", "no coinciden con el tipo"),
     missing: (count) => some(count, "falta", "faltan"),
   },
   editor: {
@@ -272,7 +271,7 @@ export const es: Catalog = {
     required: (column) => `Falta ${column}`,
     joined: "Unidas con otras",
     setAside: "apartadas",
-    saved: "Guardadas",
+    saved: "Se van a guardar",
     quiet: (count) => some(count, "paso sin cambios en las filas", "pasos sin cambios en las filas"),
     hideQuiet: "Mostrar menos pasos",
     actions: (step) => `Acciones para: ${step}`,
@@ -295,25 +294,25 @@ export const es: Catalog = {
   column: {
     name: "Nombre",
     type: "Tipo",
-    fits: "coinciden",
-    doesNotFit: "no coinciden",
+    fits: "coinciden con el tipo",
+    doesNotFit: "no coinciden con el tipo",
     missing: "faltan",
     order: "Orden de la fecha",
-    mark: "Los decimales van después de",
-    scale: "Cifras decimales",
+    mark: "Escrito como",
+    scale: "Decimales",
     markExample: { point: "Punto, como en 1,234.50", comma: "Coma, como en 1.234,50" },
     written: (formats) => `Formas de escribirla: ${formats}`,
     firstYear: "Primer año de dos cifras",
     years: (first, last) => `Dos cifras significan de ${String(first)} a ${String(last)}`,
     confirm: "Sí, es correcto",
     check: "Revisa cómo se lee esta columna.",
-    misfits: "Valores que no coinciden",
+    misfits: "Valores que no coinciden con el tipo",
     misfitChoices: {
-      setAside: "Apartar la fila",
+      setAside: "Apartar la fila, sin guardarla",
       empty: "Dejar el valor vacío",
       stop: "Detenerse y preguntarme",
     },
-    words: "Palabras que significan que falta",
+    words: "Palabras para un valor que falta",
     wordsNote: "Sepáralas con una coma.",
     noWord: "Es un valor",
     isMissing: "Significa que falta",
@@ -329,6 +328,8 @@ export const es: Catalog = {
       tables === 1 ? "Guardar esta tabla en la base de datos" : "Guardar estas tablas en la base de datos",
     choosePlace: "Cambiar dónde se guarda la base de datos",
     knownBy: "cada fila se reconoce por",
+    gets: "cada fila recibe",
+    getsWhy: ", para distinguirla de las demás",
     changeKey: (table) => `Cambiar cómo se reconoce cada fila de ${table}`,
     looking: "Buscando qué distingue a cada fila",
     number: "un número nuevo",
@@ -356,7 +357,7 @@ export const es: Catalog = {
     saveAnyway: "Guardar de todos modos",
     replace: "Reemplazarla",
     otherPlace: "Elegir otro lugar",
-    last: "Últimas veces",
+    last: "Guardados anteriores",
     outcomes: {
       started: "En proceso",
       saved: "Guardado",
@@ -386,7 +387,6 @@ export const es: Catalog = {
   kinds,
   formats,
 
-  marks,
   evidence,
   asks,
   notices,
