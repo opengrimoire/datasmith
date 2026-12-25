@@ -2,7 +2,9 @@
 
 use crate::RunError;
 use crate::files::{FileTables, Opened};
+use crate::prepare::{Ready, Snapshot, prepare};
 use crate::propose::{Added, Draft, study};
+use crate::run::{Run, State};
 use crate::tables::{Areas, Count, count, plan};
 use ds_engine::export::texts;
 use ds_engine::{Resources, Work, rows};
@@ -79,6 +81,51 @@ impl Test {
         };
         let chosen = draft.proposed(name);
         draft.add(&self.work, &mut self.recipe, &mut keep, name, &chosen)
+    }
+
+    /// Adds a file that stays in the folder, as the app does.
+    fn add_file(&mut self, name: &str, text: &str) -> Vec<TableId> {
+        let file = self.read(name, text);
+        let draft = Draft::new(&self.work, file.clone(), 2026).unwrap();
+        let added = self.add_draft(name, &draft).unwrap();
+        let path = self.folder.path().join(name);
+        self.private.places.insert(added.source, path);
+        for (_, area, found) in &added.tables {
+            let shape = found.remembered(&file.hash);
+            self.private.shapes.insert(*area, shape);
+        }
+        added.tables.into_iter().map(|(table, ..)| table).collect()
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            recipe: Arc::new(self.recipe.clone()),
+            checked: Arc::new(check(&self.recipe).unwrap()),
+            private: Arc::new(self.private.clone()),
+        }
+    }
+
+    /// Prepares all tables, and says each thing that became ready.
+    fn prepare(&self, work: &Work) -> (Run, Result<(), RunError>, Vec<String>) {
+        let (run, snapshot) = (Run::new(work), self.snapshot());
+        let mut ready = Vec::new();
+        let mut see = |found| {
+            ready.push(match found {
+                Ready::Area(area, _) => format!("{area}"),
+                Ready::NoArea(area, error) => format!("{area}: {error}"),
+                Ready::First(table, order) => format!("{table} first {}", order.rows),
+                Ready::Counted(table, _, count, order) => {
+                    assert!(count.balances());
+                    format!("{table} {} of {}", order.rows, count.read)
+                }
+                Ready::Fits(table, fits) => format!("{table} fits {}", fits.len()),
+                Ready::NoTable(table, error) => format!("{table}: {error}"),
+            });
+        };
+        let areas = Areas::new();
+        let result =
+            run.work(|run| prepare(run, work, &snapshot, areas, Limits::default(), &mut see));
+        (run, result, ready)
     }
 
     /// Runs the table over a file that the recipe already describes.
@@ -257,4 +304,69 @@ fn a_hostile_header_is_only_a_name() {
     let (count, rows) = test.run(table, &mut file);
     assert_eq!((count.read, count.saved), (3, 3));
     assert_eq!(rows[0], row(["Ana", "Norte", "1"]));
+}
+
+#[test]
+fn a_project_shows_rows_before_it_counted_them() {
+    let mut test = Test::new();
+    test.add_file("ventas.csv", SALES);
+    let (run, result, ready) = test.prepare(&test.work);
+    assert_eq!((run.state(), result), (State::Finished, Ok(())));
+    let [area, first, counted, fits] = &ready[..] else {
+        panic!("{ready:?}")
+    };
+    assert!(area.starts_with('a') && !area.contains(':'));
+    assert!(first.ends_with(" first 3"), "{first}");
+    assert!(counted.ends_with(" 3 of 4"), "{counted}");
+    assert!(fits.ends_with(" fits 3"), "{fits}");
+}
+
+#[test]
+fn a_file_that_is_gone_is_not_needed_until_its_content_is() {
+    let mut test = Test::new();
+    test.add_file("ventas.csv", SALES);
+    test.add_file("otras.csv", &SALES.replace("Ana", "Juan"));
+    std::fs::remove_file(test.folder.path().join("ventas.csv")).unwrap();
+    let (.., ready) = test.prepare(&test.work);
+    assert_eq!(ready.len(), 8, "{ready:?}");
+    // On another computer the working data is empty.
+    let resources = Resources {
+        memory_mb: 256,
+        threads: 2,
+        disk_mb: 256,
+    };
+    let empty = Work::open(test.folder.path(), "empty.duckdb", resources).unwrap();
+    let (run, result, ready) = test.prepare(&empty);
+    assert_eq!((run.state(), result), (State::Finished, Ok(())));
+    let problems = ready.iter().filter(|text| text.contains(':')).count();
+    let counted = ready
+        .iter()
+        .filter(|text| text.ends_with(" 3 of 4"))
+        .count();
+    assert_eq!((problems, counted), (2, 1), "{ready:?}");
+}
+
+#[test]
+fn work_has_one_end_also_when_the_program_makes_a_mistake() {
+    let mut test = Test::new();
+    test.add_file("ventas.csv", SALES);
+    let work = test.work.another().unwrap();
+    let run = Run::new(&work);
+    run.stop();
+    let snapshot = test.snapshot();
+    let result = run.work(|run| {
+        let limits = Limits::default();
+        prepare(run, &work, &snapshot, Areas::new(), limits, &mut |_| {})
+    });
+    assert!(result.is_err_and(RunError::is_stopped));
+    assert_eq!(run.state(), State::Cancelled);
+
+    let run = Run::new(&test.work);
+    let result: Result<(), RunError> = run.work(|_| panic!("a mistake"));
+    assert_eq!(
+        (run.state(), result),
+        (State::Failed, Err(RunError::Broken))
+    );
+    run.stop();
+    assert_eq!(run.state(), State::Failed);
 }

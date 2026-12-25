@@ -1,0 +1,187 @@
+//! All tables of a project as they are with its present decisions, for a person who works on them.
+//!
+//! This does not ask and does not save. A file that cannot be read only takes away the tables that need it.
+
+use crate::RunError;
+use crate::files::{FoundArea, Opened, known};
+use crate::run::{Run, State};
+use crate::tables::{Areas, Count, count, plan};
+use ds_engine::Work;
+use ds_engine::fit::{Fit, fit};
+use ds_engine::rows::{Order, Rows, order, rows};
+use ds_import::{Limits, ReadError};
+use ds_recipe::check::Checked;
+use ds_recipe::ids::{AreaId, TableId};
+use ds_recipe::private::Private;
+use ds_recipe::recipe::{FileFormat, Recipe, Source};
+use std::sync::Arc;
+
+/// The decisions of a project at one moment. Long work uses them while a person already changes the next ones.
+#[derive(Clone, Debug)]
+pub struct Snapshot {
+    /// The decisions.
+    pub recipe: Arc<Recipe>,
+    /// The columns of the tables after each step.
+    pub checked: Arc<Checked>,
+    /// The values.
+    pub private: Arc<Private>,
+}
+
+/// Something that is ready before the complete work is.
+#[derive(Clone, Debug)]
+pub enum Ready {
+    /// A table of a file is in the working data.
+    Area(AreaId, Box<FoundArea>),
+    /// A table of a file cannot be used.
+    NoArea(AreaId, RunError),
+    /// The rows of a table before any value decides about them.
+    First(TableId, Order),
+    /// What happened to each row of a table, and the rows that stay.
+    Counted(TableId, Rows, Count, Order),
+    /// What the cells of each column are.
+    Fits(TableId, Vec<Fit>),
+    /// A table cannot be prepared.
+    NoTable(TableId, RunError),
+}
+
+/// Prepares all tables and gives each part as soon as it is ready. `areas` has the tables of files that are known
+/// already.
+///
+/// # Errors
+///
+/// When a person stopped it, or the working data cannot be used.
+pub fn prepare(
+    run: &Run,
+    work: &Work,
+    snapshot: &Snapshot,
+    mut areas: Areas,
+    limits: Limits,
+    see: &mut dyn FnMut(Ready),
+) -> Result<(), RunError> {
+    for source in &snapshot.recipe.sources {
+        load(run, work, snapshot, source, &mut areas, limits, see)?;
+    }
+    run.go(State::Preparing);
+    let Snapshot {
+        recipe,
+        checked,
+        private,
+    } = snapshot;
+    let mut plans = Vec::with_capacity(checked.order.len());
+    for table in &checked.order {
+        match plan(recipe, checked, private, &areas, *table) {
+            Ok(plan) => {
+                let first = order(work, &plan, &rows(work, &plan, 0)?, 0)?;
+                see(Ready::First(*table, first));
+                plans.push((*table, plan));
+            }
+            Err(error) => see(Ready::NoTable(*table, error)),
+        }
+    }
+    let mut counted = Vec::with_capacity(plans.len());
+    for (table, plan) in plans {
+        match count(work, &plan) {
+            Ok((rows, count)) => {
+                let last = order(work, &plan, &rows, plan.table.steps.len())?;
+                see(Ready::Counted(table, rows.clone(), count, last));
+                counted.push((table, plan, rows));
+            }
+            Err(error @ (RunError::NeedsValues(_) | RunError::Value(_))) => {
+                see(Ready::NoTable(table, error));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    run.go(State::Checking);
+    for (table, plan, rows) in counted {
+        see(Ready::Fits(table, fit(work, &plan, &rows)?));
+    }
+    Ok(())
+}
+
+/// Puts the tables of a source into the working data. The file is only opened when they are not there.
+fn load(
+    run: &Run,
+    work: &Work,
+    snapshot: &Snapshot,
+    source: &Source,
+    areas: &mut Areas,
+    limits: Limits,
+    see: &mut dyn FnMut(Ready),
+) -> Result<(), RunError> {
+    let mut missing = Vec::new();
+    for area in &source.areas {
+        if areas.contains_key(&area.id) {
+            continue;
+        }
+        let shape = snapshot.private.shapes.get(&area.id);
+        let found = match shape {
+            Some(shape) => known(work, &shape.hash, &source.format, area)?,
+            None => None,
+        };
+        match found {
+            Some(found) => {
+                areas.insert(area.id, found.clone());
+                see(Ready::Area(area.id, Box::new(found)));
+            }
+            None => missing.push(area),
+        }
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let mut opened = match open(run, snapshot, source, limits) {
+        Ok(opened) => opened,
+        Err(error) => {
+            // A file is often somewhere else, or open in another program. The other files are still useful.
+            return not_there(error, missing.iter().map(|area| area.id), see);
+        }
+    };
+    for area in missing {
+        match opened.area(work, area) {
+            Ok(Some(found)) => {
+                areas.insert(area.id, found.clone());
+                see(Ready::Area(area.id, Box::new(found)));
+            }
+            Ok(None) => see(Ready::NoArea(area.id, ReadError::NoTable.into())),
+            Err(error) => not_there(error, std::iter::once(area.id), see)?,
+        }
+    }
+    Ok(())
+}
+
+/// Opens the file of a source as the recipe reads it.
+pub(crate) fn open(
+    run: &Run,
+    snapshot: &Snapshot,
+    source: &Source,
+    limits: Limits,
+) -> Result<Opened, RunError> {
+    let path = snapshot.private.places.get(&source.id);
+    let path = path.ok_or(RunError::Read(ReadError::Gone))?;
+    let format = match source.format {
+        FileFormat::Text { read } => Some(read),
+        FileFormat::Book {} => None,
+    };
+    let opened = Opened::new(path, format, limits, run.watch())?;
+    if *opened.format() == source.format {
+        Ok(opened)
+    } else {
+        Err(ReadError::Unsupported.into())
+    }
+}
+
+/// Reports tables whose file has a problem. Everything else that fails ends the work.
+fn not_there(
+    error: RunError,
+    areas: impl Iterator<Item = AreaId>,
+    see: &mut dyn FnMut(Ready),
+) -> Result<(), RunError> {
+    match error {
+        RunError::Read(problem) if !error.is_stopped() => {
+            areas.for_each(|area| see(Ready::NoArea(area, problem.into())));
+            Ok(())
+        }
+        _ => Err(error),
+    }
+}

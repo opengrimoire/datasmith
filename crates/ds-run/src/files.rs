@@ -11,6 +11,7 @@ use ds_import::cell::{Cell, Row};
 use ds_import::layout::{Doubt, Start, Table};
 use ds_import::source::Content;
 use ds_import::{Limits, ReadError, Source, Watch};
+use ds_recipe::private;
 use ds_recipe::reading::text::TextFormat;
 use ds_recipe::recipe::{Area, AreaDoubt, FileFormat};
 use ds_recipe::rows::RowKind;
@@ -289,10 +290,7 @@ impl Opened {
     ///
     /// As [`Opened::tables`].
     pub fn area(&mut self, work: &Work, area: &Area) -> Result<Option<FoundArea>, RunError> {
-        let note = area_note(&self.hash, &self.format, area)?;
-        if let Some(known) = read_note::<FoundArea>(work, &note)?
-            && all_there(work, std::slice::from_ref(&known.loaded))?
-        {
+        if let Some(known) = known(work, &self.hash, &self.format, area)? {
             return Ok(Some(known));
         }
         let sheet = area.sheet.as_deref().unwrap_or_default();
@@ -308,7 +306,7 @@ impl Opened {
             return Ok(None);
         };
         let found = FoundArea { loaded, places };
-        write_note(work, &note, &found)?;
+        write_note(work, &area_note(&self.hash, &self.format, area)?, &found)?;
         Ok(Some(found))
     }
 
@@ -438,6 +436,20 @@ fn area_note(hash: &str, format: &FileFormat, area: &Area) -> Result<String, Run
     name("a", hash, format, &decided)
 }
 
+/// A table of the recipe in the working data, for a file with this content. The file is not needed.
+pub(crate) fn known(
+    work: &Work,
+    hash: &str,
+    format: &FileFormat,
+    area: &Area,
+) -> Result<Option<FoundArea>, RunError> {
+    let found = read_note::<FoundArea>(work, &area_note(hash, format, area)?)?;
+    match found {
+        Some(found) if all_there(work, std::slice::from_ref(&found.loaded))? => Ok(Some(found)),
+        _ => Ok(None),
+    }
+}
+
 /// Remembers which table of a file a table of the recipe was made from. The file is then not searched again, and a
 /// table that a person chose is found also when another one has the same headers.
 pub(crate) fn remember(
@@ -462,6 +474,20 @@ pub struct FoundArea {
     pub loaded: Loaded,
     /// For each column of the recipe, its place in the columns of the table.
     pub places: Vec<Option<usize>>,
+}
+
+impl FoundArea {
+    /// What the private part of the project remembers of it, to notice that the next file is different.
+    #[must_use]
+    pub fn remembered(&self, hash: &str) -> private::Shape {
+        let kinds = self.loaded.kinds.iter();
+        let data = kinds.filter(|count| count.kind == RowKind::Data);
+        private::Shape {
+            headers: self.loaded.columns.clone(),
+            rows: data.map(|count| count.rows).sum(),
+            hash: hash.to_owned(),
+        }
+    }
 }
 
 /// True when the row is in the header of the table.
