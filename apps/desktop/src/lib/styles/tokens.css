@@ -1,0 +1,42 @@
+/* The only file with color values. Components use the names. */
+:root {
+  color-scheme: light;
+  --frame: #e9eaeb;
+  --surface: #fbfbfa;
+  --raised: #ffffff;
+  --hover: #efefed;
+  --touched: #f7e9dc;
+  --guard-bg: #ddede9;
+  --rule: #d3d6d8;
+  --rule-strong: #747b82;
+  --text: #1b1e21;
+  --text-2: #4a5056;
+  --text-3: #5f666d;
+  --accent: #8f3d14;
+  --on-accent: #ffffff;
+  --guard: #0b5f55;
+  --problem: #7a4f00;
+  --danger: #a12a20;
+  --shadow: 0 6px 20px rgb(27 30 33 / 14%);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --frame: #111315;
+  --surface: #181b1e;
+  --raised: #212529;
+  --hover: #272c30;
+  --touched: #3a2a1e;
+  --guard-bg: #16322e;
+  --rule: #30363b;
+  --rule-strong: #7d858d;
+  --text: #e6e8ea;
+  --text-2: #b2b8be;
+  --text-3: #949ba2;
+  --accent: #ee9f6e;
+  --on-accent: #201005;
+  --guard: #6fc9b9;
+  --problem: #ddb158;
+  --danger: #f09184;
+  --shadow: 0 6px 20px rgb(0 0 0 / 45%);
+}

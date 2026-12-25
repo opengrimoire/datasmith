@@ -1,0 +1,40 @@
+<!--
+  @component
+  The column at the right. In a narrow window it covers the table, and its button says how to go back.
+  Its parent must be a container with the name `work`.
+-->
+<script lang="ts">
+  import ArrowLeft from "@lucide/svelte/icons/arrow-left";
+  import X from "@lucide/svelte/icons/x";
+  import type { Snippet } from "svelte";
+  import { preferences } from "../settings/preferences.svelte.ts";
+  import Button from "./Button.svelte";
+  import IconButton from "./IconButton.svelte";
+
+  interface Props {
+    title: string;
+    onclose: () => void;
+    children: Snippet;
+  }
+
+  const { title, onclose, children }: Props = $props();
+</script>
+
+<aside
+  aria-label={title}
+  class="absolute inset-0 z-10 flex min-h-0 flex-col overflow-y-auto border-rule bg-surface p-4 @min-[860px]/work:static @min-[860px]/work:w-[300px] @min-[860px]/work:shrink-0 @min-[860px]/work:border-l"
+>
+  <div class="mb-2 @min-[860px]/work:hidden">
+    <Button kind="quiet" onclick={onclose}>
+      <ArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />
+      {preferences.t.common.back}
+    </Button>
+  </div>
+  <div class="flex items-start justify-between gap-2">
+    <h2 class="min-w-0 pt-1 text-[0.9375rem] leading-[1.375rem] font-semibold break-words">{title}</h2>
+    <div class="hidden @min-[860px]/work:block">
+      <IconButton label={preferences.t.common.close} keys="Esc" icon={X} onclick={onclose} />
+    </div>
+  </div>
+  <div class="mt-2 min-w-0">{@render children()}</div>
+</aside>
