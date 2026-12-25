@@ -2,7 +2,7 @@
 
 use crate::column::{SourceColumn, convert};
 use crate::filter::Sql;
-use crate::pages::column as data_column;
+use crate::pages::{column as data_column, count};
 use crate::rows::Problem;
 use crate::source::Shape;
 use crate::work::Work;
@@ -84,14 +84,24 @@ pub(crate) struct Cell {
     pub(crate) kind: ColumnType,
 }
 
-/// Prepares the columns that a query over one part needs, and collects their tables.
+/// A column that a query needs after a program.
+#[derive(Clone)]
+struct Wanted<'a> {
+    source: SourceColumn<'a>,
+    program: Program,
+    /// The name of its table, which says its content.
+    table: String,
+}
+
+/// Collects the columns that a query over one part needs. It writes them only in [`prepare`], so that the complete work
+/// is known before it starts.
 pub(crate) struct Maker<'a, 'p> {
     work: &'a Work,
     plan: &'a Plan<'p>,
     part: &'a Part<'p>,
     /// Steps that count for the next cells.
     pub(crate) steps: usize,
-    joined: Vec<String>,
+    wanted: Vec<Wanted<'a>>,
 }
 
 impl<'a, 'p> Maker<'a, 'p> {
@@ -101,12 +111,16 @@ impl<'a, 'p> Maker<'a, 'p> {
             plan,
             part,
             steps: 0,
-            joined: Vec::new(),
+            wanted: Vec::new(),
         }
     }
 
     pub(crate) const fn work(&self) -> &'a Work {
         self.work
+    }
+
+    pub(crate) const fn area(&self) -> &'a Area {
+        self.part.area
     }
 
     pub(crate) const fn private(&self) -> &'a Private {
@@ -153,11 +167,15 @@ impl<'a, 'p> Maker<'a, 'p> {
             shape: self.part.shape,
             index: place,
         };
-        let name = column_table(self.work, source, program)?;
-        let index = self.joined.iter().position(|known| *known == name);
+        let table = column_table(source, program)?;
+        let index = self.wanted.iter().position(|known| known.table == table);
         let index = index.unwrap_or_else(|| {
-            self.joined.push(name);
-            self.joined.len() - 1
+            self.wanted.push(Wanted {
+                source,
+                program: program.clone(),
+                table,
+            });
+            self.wanted.len() - 1
         });
         Ok(Cell {
             value: format!("v{index}.value").into(),
@@ -171,27 +189,40 @@ impl<'a, 'p> Maker<'a, 'p> {
     /// All of them have the position as the place on the disk, which [`Work::keep`] proved, so this needs no search.
     pub(crate) fn from(&self) -> String {
         let mut from = format!("{} AS s", quote::name(&self.part.source));
-        for (index, table) in self.joined.iter().enumerate() {
+        for (index, wanted) in self.wanted.iter().enumerate() {
             from.push_str(&format!(
                 " POSITIONAL JOIN {} AS v{index}",
-                quote::name(table)
+                quote::name(&wanted.table)
             ));
         }
         from
     }
 }
 
-/// Finds or writes the table of a column after a program.
-fn column_table(
-    work: &Work,
-    source: SourceColumn<'_>,
-    program: &Program,
-) -> Result<String, Problem> {
-    let program_text = serde_json::to_vec(program).map_err(|_| EngineError::Query)?;
+/// The name of the table of a column after a program.
+fn column_table(source: SourceColumn<'_>, program: &Program) -> Result<String, Problem> {
+    let program = serde_json::to_vec(program).map_err(|_| EngineError::Query)?;
     let index = source.index.to_le_bytes();
-    let name = cache::name("v", &[source.table.as_bytes(), &index, &program_text]);
-    if !work.has(&name)? {
-        convert(work, source, program, &name, |_| {})?;
+    Ok(cache::name(
+        "v",
+        &[source.table.as_bytes(), &index, &program],
+    ))
+}
+
+/// Writes the columns that some queries need and that are not there.
+pub(crate) fn prepare(work: &Work, makers: &[Maker<'_, '_>]) -> Result<(), Problem> {
+    let mut missing: Vec<&Wanted<'_>> = Vec::new();
+    let mut cells = 0;
+    for wanted in makers.iter().flat_map(|maker| &maker.wanted) {
+        let known = missing.iter().any(|known| known.table == wanted.table);
+        if !known && !work.has(&wanted.table)? {
+            cells += count(work.connection(), wanted.source.table)?;
+            missing.push(wanted);
+        }
     }
-    Ok(name)
+    work.expect(cells);
+    for wanted in missing {
+        convert(work, wanted.source, &wanted.program, &wanted.table)?;
+    }
+    Ok(())
 }

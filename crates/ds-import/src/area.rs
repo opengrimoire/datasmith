@@ -230,7 +230,7 @@ mod tests {
     use crate::source::Source;
     use crate::watch::Watch;
     use ds_recipe::ids::{AreaId, ColumnId};
-    use ds_recipe::recipe::{Area, AreaColumn, RowChoice};
+    use ds_recipe::recipe::{Area, AreaColumn, RowChoices};
     use std::ops::ControlFlow;
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -259,9 +259,7 @@ mod tests {
             sheet: None,
             header_rows,
             columns: (10..).zip(headers).map(column).collect(),
-            hidden_rows: RowChoice::Keep,
-            doubtful_totals: RowChoice::Remove,
-            single_cells: RowChoice::Keep,
+            rows: RowChoices::PROPOSED,
             open: Vec::new(),
         }
     }

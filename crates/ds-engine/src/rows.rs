@@ -3,12 +3,12 @@
 use crate::filter::{Sql, condition, sql_type};
 use crate::pages::{POSITION, column, count};
 use crate::source::{HIDDEN, KIND};
-use crate::table::{Maker, Part, Plan};
+use crate::table::{Maker, Plan, prepare};
 use crate::work::{Work, unfinished};
 use crate::{EngineError, cache, quote};
 use ds_recipe::cells::State;
 use ds_recipe::ids::{ColumnId, StepId};
-use ds_recipe::recipe::{Action, Area, Misfits, RowChoice};
+use ds_recipe::recipe::{Action, Misfits, RowChoice, RowChoices};
 use ds_recipe::rows::RowKind;
 use duckdb::params_from_iter;
 
@@ -65,18 +65,28 @@ impl Rows {
     }
 }
 
-/// Finds out what happens to each row, and counts it.
+/// Finds out what happens to each row in the first steps, and counts it. All steps also need the required columns.
+///
+/// Without steps, only the decisions about reading count. This is fast, so a person sees the rows of a new file before
+/// their values were converted.
 ///
 /// # Errors
 ///
 /// When a step has no values, the work was stopped, the engine fails, or the count does not balance.
-pub fn rows(work: &Work, plan: &Plan<'_>) -> Result<Rows, Problem> {
+pub fn rows(work: &Work, plan: &Plan<'_>, steps: usize) -> Result<Rows, Problem> {
+    let mut queries = Vec::with_capacity(plan.parts.len());
+    let mut makers = Vec::with_capacity(plan.parts.len());
+    for part in &plan.parts {
+        let mut maker = Maker::new(work, plan, part);
+        queries.push(fates(plan, steps, &mut maker)?);
+        makers.push(maker);
+    }
+    prepare(work, &makers)?;
     let mut parts = Vec::with_capacity(plan.parts.len());
     let mut reasons: Vec<(Reason, u64)> = Vec::new();
     let mut kept = 0;
-    for part in &plan.parts {
+    for (part, (sql, found)) in plan.parts.iter().zip(queries) {
         let all = count(work.connection(), &part.source)?;
-        let (sql, found) = fates(work, plan, part)?;
         let table = write(work, "o", &sql, all)?;
         if reasons.is_empty() {
             reasons = found.into_iter().map(|reason| (reason, 0)).collect();
@@ -115,8 +125,11 @@ fn counts(work: &Work, table: &str) -> Result<Vec<(usize, u64)>, EngineError> {
 }
 
 /// The query with the first reason that takes each row of a part. The list of reasons is the same for every part.
-fn fates(work: &Work, plan: &Plan<'_>, part: &Part<'_>) -> Result<(Sql, Vec<Reason>), Problem> {
-    let mut maker = Maker::new(work, plan, part);
+fn fates(
+    plan: &Plan<'_>,
+    steps: usize,
+    maker: &mut Maker<'_, '_>,
+) -> Result<(Sql, Vec<Reason>), Problem> {
     let mut reasons = Vec::new();
     let mut cases = Sql::default();
     let mut add = |reason: Reason, when: &Sql| {
@@ -126,9 +139,12 @@ fn fates(work: &Work, plan: &Plan<'_>, part: &Part<'_>) -> Result<(Sql, Vec<Reas
         cases.push(&format!(" THEN {}", reasons.len()));
     };
     for choice in [RowChoice::Remove, RowChoice::SetAside] {
-        add(Reason::Read(choice), &read(part.area, choice).into());
+        add(
+            Reason::Read(choice),
+            &read(maker.area().rows, choice).into(),
+        );
     }
-    for (place, step) in plan.table.steps.iter().enumerate() {
+    for (place, step) in plan.table.steps.iter().enumerate().take(steps) {
         if step.off {
             continue;
         }
@@ -147,7 +163,7 @@ fn fates(work: &Work, plan: &Plan<'_>, part: &Part<'_>) -> Result<(Sql, Vec<Reas
             } => {
                 maker.steps = place;
                 let mut sql = Sql::from(if *keep { "(NOT " } else { "(" }.to_owned());
-                sql.add(&condition(when, step.id, &mut maker)?);
+                sql.add(&condition(when, step.id, maker)?);
                 sql.push(")");
                 add(Reason::Filter(step.id), &sql);
             }
@@ -155,7 +171,12 @@ fn fates(work: &Work, plan: &Plan<'_>, part: &Part<'_>) -> Result<(Sql, Vec<Reas
         }
     }
     maker.steps = plan.table.steps.len();
-    for column in &plan.table.required {
+    let required = if steps < maker.steps {
+        &[][..]
+    } else {
+        &plan.table.required
+    };
+    for column in required {
         // The number that the app gives always has a value.
         if plan
             .columns(maker.steps)
@@ -177,12 +198,12 @@ fn fates(work: &Work, plan: &Plan<'_>, part: &Part<'_>) -> Result<(Sql, Vec<Reas
 }
 
 /// A condition for the rows of a source table, named `s`, that a decision about reading takes.
-pub(crate) fn read(area: &Area, choice: RowChoice) -> String {
+pub(crate) fn read(choices: RowChoices, choice: RowChoice) -> String {
     let mut when = Vec::new();
     for kind in RowKind::STORED {
         for hidden in [false, true] {
             if let Some(number) = kind.number()
-                && area.choice(kind, hidden) == choice
+                && choices.choice(kind, hidden) == choice
             {
                 when.push(format!("(s.{KIND} = {number} AND s.{HIDDEN} = {hidden})"));
             }
@@ -295,6 +316,7 @@ pub fn finish(work: &Work, plan: &Plan<'_>, rows: &Rows) -> Result<String, Probl
     let steps = plan.table.steps.len();
     let mut all = Sql::default();
     let mut before = 0;
+    let mut makers = Vec::with_capacity(plan.parts.len());
     for (place, (part, (fates, count))) in plan.parts.iter().zip(&rows.parts).enumerate() {
         let mut maker = Maker::new(work, plan, part);
         maker.steps = steps;
@@ -321,7 +343,9 @@ pub fn finish(work: &Work, plan: &Plan<'_>, rows: &Rows) -> Result<String, Probl
             quote::name(fates)
         ));
         before += count;
+        makers.push(maker);
     }
+    prepare(work, &makers)?;
     let mut sql = Sql::from(format!(
         "SELECT CAST(row_number() OVER () - 1 AS UBIGINT) AS {POSITION}, * FROM ("
     ));

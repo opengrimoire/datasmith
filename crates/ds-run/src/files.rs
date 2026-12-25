@@ -15,12 +15,20 @@ use ds_recipe::reading::text::TextFormat;
 use ds_recipe::recipe::{Area, AreaDoubt, FileFormat};
 use ds_recipe::rows::RowKind;
 use serde::{Deserialize, Serialize};
+use std::fmt::{self, Debug, Formatter};
 use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::Arc;
 
 /// Longest text that is kept from the cells of a broken row that are outside of the columns.
 const EXTRA_LETTERS: usize = 1_000;
+/// Rows of a file as it is that a person sees at one time.
+pub const RAW_ROWS: usize = 200;
+/// Cells of such a row, and letters of such a cell.
+const RAW_COLUMNS: usize = 100;
+const RAW_LETTERS: usize = 300;
+/// Rows outside of all tables that a sheet remembers. The others are only counted.
+const MOST_OUTSIDE: usize = 50;
 
 /// Rows of one kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +81,57 @@ impl Loaded {
     }
 }
 
+/// A row of a file as it is.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RawRow {
+    /// The number that a spreadsheet or a text editor shows, from 1.
+    pub number: u64,
+    /// True when the spreadsheet hides the row.
+    pub hidden: bool,
+    /// The first cells, and the first letters of each one.
+    pub cells: Vec<String>,
+}
+
+impl RawRow {
+    fn of(row: &Row) -> Self {
+        let cells = row.cells.iter().take(RAW_COLUMNS);
+        Self {
+            number: row.number,
+            hidden: row.hidden,
+            cells: cells
+                .map(|cell| cell.text.chars().take(RAW_LETTERS).collect())
+                .collect(),
+        }
+    }
+}
+
+/// It never says a value.
+impl Debug for RawRow {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        write!(formatter, "RawRow({}, {})", self.number, self.cells.len())
+    }
+}
+
+/// Rows with a value that are in no table and in no header, such as titles and notes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outside {
+    /// How many.
+    pub rows: u64,
+    /// The first ones.
+    pub first: Vec<RawRow>,
+}
+
+/// A sheet of a file. A text file has one without a name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheetInfo {
+    /// The name.
+    pub name: Option<String>,
+    /// True when the spreadsheet hides it. Its tables are found, and a person decides if they enter.
+    pub hidden: bool,
+    /// The rows that no table took.
+    pub outside: Outside,
+}
+
 /// What a file has.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileTables {
@@ -80,8 +139,19 @@ pub struct FileTables {
     pub hash: String,
     /// How it was read.
     pub format: FileFormat,
+    /// The sheets, in their order.
+    pub sheets: Vec<SheetInfo>,
     /// The tables, in the order of the sheets.
     pub tables: Vec<Loaded>,
+}
+
+/// The tables of one sheet with the rows that none of them took.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheetTables {
+    /// The tables.
+    pub tables: Vec<Loaded>,
+    /// The other rows.
+    pub outside: Outside,
 }
 
 /// A file that is open, with the hash of its content.
@@ -142,9 +212,16 @@ impl Opened {
             return Ok(known);
         }
         let mut tables = Vec::new();
+        let mut sheets = Vec::new();
         for sheet in self.source.sheets() {
             let found = area::tables(&mut self.source, &sheet.name, &self.limits)?;
-            tables.extend(self.store(work, &sheet.name, &found)?);
+            let stored = self.store(work, &sheet.name, &found)?;
+            tables.extend(stored.tables);
+            sheets.push(SheetInfo {
+                name: self.sheet_name(&sheet.name),
+                hidden: sheet.hidden,
+                outside: stored.outside,
+            });
         }
         if tables.is_empty() {
             return Err(ReadError::NoTable.into());
@@ -152,6 +229,7 @@ impl Opened {
         let tables = FileTables {
             hash: self.hash.clone(),
             format: self.format,
+            sheets,
             tables,
         };
         write_note(work, &note, &tables)?;
@@ -168,10 +246,41 @@ impl Opened {
         work: &Work,
         sheet: Option<&str>,
         start: Start,
-    ) -> Result<Vec<Loaded>, RunError> {
+    ) -> Result<SheetTables, RunError> {
         let sheet = sheet.unwrap_or_default();
         let found = area::tables_at(&mut self.source, sheet, start, &self.limits)?;
         self.store(work, sheet, &found)
+    }
+
+    /// Gives rows of a sheet as they are in the file, from a number on. There are at most [`RAW_ROWS`].
+    ///
+    /// # Errors
+    ///
+    /// When the file has no such sheet, or it cannot be read.
+    pub fn look(
+        &mut self,
+        work: &Work,
+        sheet: Option<&str>,
+        from: u64,
+    ) -> Result<Vec<RawRow>, RunError> {
+        let note = self.name("l", &(sheet, from))?;
+        if let Some(known) = read_note(work, &note)? {
+            return Ok(known);
+        }
+        let mut rows = Vec::new();
+        let sheet = sheet.unwrap_or_default();
+        self.source.read_rows(sheet, &self.limits, |row| {
+            if row.number >= from {
+                rows.push(RawRow::of(&row));
+            }
+            if rows.len() < RAW_ROWS {
+                ControlFlow::Continue(())
+            } else {
+                ControlFlow::Break(())
+            }
+        })?;
+        write_note(work, &note, &rows)?;
+        Ok(rows)
     }
 
     /// Finds a table of the recipe, and copies it. The places say where each column of the recipe is.
@@ -180,12 +289,7 @@ impl Opened {
     ///
     /// As [`Opened::tables`].
     pub fn area(&mut self, work: &Work, area: &Area) -> Result<Option<FoundArea>, RunError> {
-        let headers: Vec<&str> = area
-            .columns
-            .iter()
-            .map(|column| column.header.as_str())
-            .collect();
-        let note = self.name("a", &(&area.sheet, area.header_rows, headers))?;
+        let note = area_note(&self.hash, &self.format, area)?;
         if let Some(known) = read_note::<FoundArea>(work, &note)?
             && all_there(work, std::slice::from_ref(&known.loaded))?
         {
@@ -200,7 +304,7 @@ impl Opened {
         else {
             return Ok(None);
         };
-        let Some(loaded) = self.store(work, sheet, &[table])?.pop() else {
+        let Some(loaded) = self.store(work, sheet, &[table])?.tables.pop() else {
             return Ok(None);
         };
         let found = FoundArea { loaded, places };
@@ -210,33 +314,53 @@ impl Opened {
 
     /// The name of something that the content of the file and `more` decide.
     fn name(&self, prefix: &str, more: &impl Serialize) -> Result<String, RunError> {
-        let more = serde_json::to_vec(&(&self.format, more)).map_err(|_| RunError::Unknown)?;
-        Ok(cache::name(prefix, &[self.hash.as_bytes(), &more]))
+        name(prefix, &self.hash, &self.format, more)
     }
 
-    /// Copies tables of one sheet with one pass.
+    fn sheet_name(&self, sheet: &str) -> Option<String> {
+        matches!(self.format, FileFormat::Book {}).then(|| sheet.to_owned())
+    }
+
+    /// Copies tables of one sheet with one pass. Tables that are there are not written again.
     fn store(
         &mut self,
         work: &Work,
         sheet: &str,
         found: &[Table],
-    ) -> Result<Vec<Loaded>, RunError> {
+    ) -> Result<SheetTables, RunError> {
         let mut loaded = Vec::with_capacity(found.len());
         for table in found {
             loaded.push(self.describe(sheet, table)?);
         }
+        let sources: Vec<&str> = loaded.iter().map(|table| table.source.as_str()).collect();
+        let note = self.name("o", &(sheet, sources))?;
+        if let Some(known) = read_note::<SheetTables>(work, &note)?
+            && all_there(work, &known.tables)?
+        {
+            return Ok(known);
+        }
+        let mut outside = Outside::default();
         let mut writers = Vec::with_capacity(found.len());
         for (table, loaded) in found.iter().zip(&mut loaded) {
-            // The kinds are not part of the name, so a table that is there is written again only without its note.
             let writer = SourceWriter::new(work, &loaded.source, loaded.shape())?;
             writers.push((table, loaded, writer));
         }
         let mut failed: Option<EngineError> = None;
         self.source.read_rows(sheet, &self.limits, |row| {
+            let mut taken = row.is_blank();
             for (table, loaded, writer) in &mut writers {
-                if let Err(error) = write(table, loaded, writer, &row) {
-                    failed = Some(error);
-                    return ControlFlow::Break(());
+                match write(table, loaded, writer, &row) {
+                    Ok(written) => taken |= written || is_header(loaded, row.number),
+                    Err(error) => {
+                        failed = Some(error);
+                        return ControlFlow::Break(());
+                    }
+                }
+            }
+            if !taken {
+                outside.rows += 1;
+                if outside.first.len() < MOST_OUTSIDE {
+                    outside.first.push(RawRow::of(&row));
                 }
             }
             ControlFlow::Continue(())
@@ -249,7 +373,12 @@ impl Opened {
                 return Err(RunError::Unknown);
             }
         }
-        Ok(loaded)
+        let stored = SheetTables {
+            tables: loaded,
+            outside,
+        };
+        write_note(work, &note, &stored)?;
+        Ok(stored)
     }
 
     fn describe(&self, sheet: &str, table: &Table) -> Result<Loaded, RunError> {
@@ -278,7 +407,7 @@ impl Opened {
         let decided = (sheet, table.header, table.rows, &columns, &places);
         Ok(Loaded {
             source: self.name("s", &decided)?,
-            sheet: is_book.then(|| sheet.to_owned()),
+            sheet: self.sheet_name(sheet),
             header: table.header,
             rows: table.rows,
             columns,
@@ -290,6 +419,42 @@ impl Opened {
     }
 }
 
+/// The name of something that a file, the way to read it and `more` decide.
+fn name(
+    prefix: &str,
+    hash: &str,
+    format: &FileFormat,
+    more: &impl Serialize,
+) -> Result<String, RunError> {
+    let more = serde_json::to_vec(&(format, more)).map_err(|_| RunError::Unknown)?;
+    Ok(cache::name(prefix, &[hash.as_bytes(), &more]))
+}
+
+/// The name of the note that says where a table of the recipe is in a file.
+fn area_note(hash: &str, format: &FileFormat, area: &Area) -> Result<String, RunError> {
+    let headers = area.columns.iter().map(|column| column.header.as_str());
+    let headers: Vec<&str> = headers.collect();
+    let decided = (area.id, &area.sheet, area.header_rows, headers);
+    name("a", hash, format, &decided)
+}
+
+/// Remembers which table of a file a table of the recipe was made from. The file is then not searched again, and a
+/// table that a person chose is found also when another one has the same headers.
+pub(crate) fn remember(
+    work: &Work,
+    hash: &str,
+    format: &FileFormat,
+    area: &Area,
+    loaded: &Loaded,
+) -> Result<FoundArea, RunError> {
+    let found = FoundArea {
+        loaded: loaded.clone(),
+        places: (0..loaded.columns.len()).map(Some).collect(),
+    };
+    write_note(work, &area_note(hash, format, area)?, &found)?;
+    Ok(found)
+}
+
 /// A table of the recipe in a file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FoundArea {
@@ -299,16 +464,23 @@ pub struct FoundArea {
     pub places: Vec<Option<usize>>,
 }
 
-/// Writes a row when it belongs to the table.
+/// True when the row is in the header of the table.
+fn is_header(table: &Loaded, row: u64) -> bool {
+    table
+        .header
+        .is_some_and(|(first, last)| (first..=last).contains(&row))
+}
+
+/// Writes a row when it belongs to the table, and says if it does.
 fn write(
     table: &Table,
     loaded: &mut Loaded,
     writer: &mut SourceWriter<'_>,
     row: &Row,
-) -> Result<(), EngineError> {
+) -> Result<bool, EngineError> {
     let kind = table.kind(row);
     if kind == RowKind::Outside {
-        return Ok(());
+        return Ok(false);
     }
     let hidden = row.hidden;
     match loaded
@@ -337,7 +509,8 @@ fn write(
             extra: extra.as_deref().filter(|extra| !extra.is_empty()),
         },
         cells,
-    )
+    )?;
+    Ok(true)
 }
 
 /// The values of a row that are in no column, for the person who looks at it.
@@ -359,12 +532,15 @@ fn all_there(work: &Work, tables: &[Loaded]) -> Result<bool, RunError> {
 }
 
 /// A note that cannot be read is from another version, and is written again.
-fn read_note<T: for<'a> Deserialize<'a>>(work: &Work, name: &str) -> Result<Option<T>, RunError> {
+pub(crate) fn read_note<T: for<'a> Deserialize<'a>>(
+    work: &Work,
+    name: &str,
+) -> Result<Option<T>, RunError> {
     let note = work.note(name)?;
     Ok(note.and_then(|note| serde_json::from_str(&note).ok()))
 }
 
-fn write_note(work: &Work, name: &str, note: &impl Serialize) -> Result<(), RunError> {
+pub(crate) fn write_note(work: &Work, name: &str, note: &impl Serialize) -> Result<(), RunError> {
     let note = serde_json::to_string(note).map_err(|_| RunError::Unknown)?;
     Ok(work.write_note(name, &note)?)
 }

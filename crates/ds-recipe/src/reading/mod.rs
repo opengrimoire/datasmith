@@ -67,7 +67,7 @@ impl Stored {
 }
 
 /// The type of a column, with the decision that its values need.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Reading {
     /// The text as it is. Every identifier is text, also when it only has digits.
     #[default]
@@ -108,7 +108,7 @@ pub enum Reading {
 }
 
 /// The two texts of a column with yes and no.
-#[derive(Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct YesNo {
     /// The text for yes.
     pub yes: String,

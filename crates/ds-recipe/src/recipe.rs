@@ -79,15 +79,9 @@ pub struct Area {
     pub header_rows: u8,
     /// The columns.
     pub columns: Vec<AreaColumn>,
-    /// What to do with hidden rows.
+    /// What happens with the rows that need a decision.
     #[serde(default)]
-    pub hidden_rows: RowChoice,
-    /// What to do with rows that have the label of a total, but whose numbers are not the sum of the others.
-    #[serde(default)]
-    pub doubtful_totals: RowChoice,
-    /// What to do with rows inside the table that only have one value.
-    #[serde(default)]
-    pub single_cells: RowChoice,
+    pub rows: RowChoices,
     /// What the app guessed about this table and nobody confirmed. A run needs an answer first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open: Vec<AreaDoubt>,
@@ -120,6 +114,27 @@ pub enum RowChoice {
     Remove,
     /// A person must look at each one.
     SetAside,
+}
+
+/// The decisions about the rows of a table of a file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct RowChoices {
+    /// Hidden rows.
+    pub hidden_rows: RowChoice,
+    /// Rows that have the label of a total, but whose numbers are not the sum of the others.
+    pub doubtful_totals: RowChoice,
+    /// Rows inside the table that only have one value.
+    pub single_cells: RowChoice,
+}
+
+impl RowChoices {
+    /// What the app proposes for a new file.
+    pub const PROPOSED: Self = Self {
+        hidden_rows: RowChoice::Keep,
+        doubtful_totals: RowChoice::Remove,
+        single_cells: RowChoice::Keep,
+    };
 }
 
 /// A column of a file.

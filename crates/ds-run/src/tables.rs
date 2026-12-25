@@ -109,7 +109,7 @@ impl Count {
 ///
 /// When a step cannot run, the work was stopped, or the count does not balance.
 pub fn count(work: &Work, plan: &Plan<'_>) -> Result<(Rows, Count), RunError> {
-    let rows = rows(work, plan)?;
+    let rows = rows(work, plan, plan.table.steps.len())?;
     let count = Count::of(&rows);
     if count.balances() {
         Ok((rows, count))

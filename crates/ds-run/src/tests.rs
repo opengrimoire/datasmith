@@ -2,7 +2,7 @@
 
 use crate::RunError;
 use crate::files::{FileTables, Opened};
-use crate::propose::add_file;
+use crate::propose::{Added, Draft, study};
 use crate::tables::{Areas, Count, count, plan};
 use ds_engine::export::texts;
 use ds_engine::{Resources, Work, rows};
@@ -10,7 +10,7 @@ use ds_import::{Limits, ReadError, Watch};
 use ds_recipe::check::check;
 use ds_recipe::ids::{ProjectId, TableId, ValueId};
 use ds_recipe::private::Private;
-use ds_recipe::recipe::{Action, Question, Recipe};
+use ds_recipe::recipe::{Action, AreaDoubt, Question, Recipe, RowChoice};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -65,13 +65,20 @@ impl Test {
     }
 
     fn add(&mut self, name: &str, file: &FileTables) -> Vec<TableId> {
+        let draft = Draft::new(&self.work, file.clone(), 2026).unwrap();
+        let added = self.add_draft(name, &draft).unwrap();
+        added.tables.into_iter().map(|(table, ..)| table).collect()
+    }
+
+    fn add_draft(&mut self, name: &str, draft: &Draft) -> Result<Added, RunError> {
         let values = &mut self.private.values;
         let mut keep = |value| {
             let id = ValueId(values.len() as u64 + 1);
             values.insert(id, value);
             Ok(id)
         };
-        add_file(&self.work, &mut self.recipe, &mut keep, name, file, 2026).unwrap()
+        let chosen = draft.proposed(name);
+        draft.add(&self.work, &mut self.recipe, &mut keep, name, &chosen)
     }
 
     /// Runs the table over a file that the recipe already describes.
@@ -146,6 +153,73 @@ fn a_file_that_was_read_is_not_read_again() {
 }
 
 #[test]
+fn a_row_that_no_table_takes_is_shown_and_counted() {
+    let test = Test::new();
+    let text = format!("{SALES};;\nFuente: caja;;\n");
+    let file = test.read("ventas.csv", &text);
+    let [sheet] = &file.sheets[..] else {
+        panic!("one sheet")
+    };
+    assert_eq!((sheet.name.as_deref(), sheet.hidden), (None, false));
+    let lines: Vec<(u64, &str)> = sheet
+        .outside
+        .first
+        .iter()
+        .map(|row| (row.number, row.cells[0].as_str()))
+        .collect();
+    assert_eq!(lines, [(1, "Reporte de ventas"), (9, "Fuente: caja")]);
+    assert_eq!(sheet.outside.rows, 2);
+}
+
+#[test]
+fn a_person_sees_the_rows_as_they_are_in_the_file() {
+    let test = Test::new();
+    let mut file = test.open("ventas.csv", SALES);
+    let rows = file.look(&test.work, None, 3).unwrap();
+    assert_eq!((rows.len(), rows[0].number), (5, 3));
+    assert_eq!(rows[0].cells, ["Cliente", "Fecha", "Importe"]);
+    let long = format!("a,b\n{},{}\n", "x".repeat(5_000), "1,".repeat(200));
+    let mut file = test.open("long.csv", &long);
+    let rows = file.look(&test.work, None, 1).unwrap();
+    assert_eq!((rows[1].cells.len(), rows[1].cells[0].len()), (100, 300));
+}
+
+#[test]
+fn a_table_without_a_sure_header_waits_for_an_answer() {
+    let mut test = Test::new();
+    let file = test.read("sin.csv", "1,2\n3,4\n5,6\n7,8\n");
+    let mut draft = Draft::new(&test.work, file, 2026).unwrap();
+    assert_eq!(draft.tables[0].open, [AreaDoubt::Header]);
+    let before = test.recipe.clone();
+    let result = test.add_draft("sin.csv", &draft);
+    assert_eq!(result, Err(RunError::NeedsHeader));
+    test.recipe = before;
+    draft.tables[0]
+        .answer(&test.work, AreaDoubt::Header, RowChoice::Keep, 2026)
+        .unwrap();
+    assert_eq!(test.add_draft("sin.csv", &draft).unwrap().tables.len(), 1);
+}
+
+#[test]
+fn an_answer_about_rows_changes_what_the_columns_show() {
+    let test = Test::new();
+    let text = "Nombre;Zona;Monto\nAna;Norte;10\nLuis;Sur;20\nTotal;;35\nEva;Sur;30\n";
+    let file = test.read("a.csv", text);
+    let mut draft = Draft::new(&test.work, file, 2026).unwrap();
+    let table = &mut draft.tables[0];
+    assert_eq!(table.open, [AreaDoubt::DoubtfulTotals]);
+    assert_eq!(table.columns[0].summary.values, 3);
+    let doubt = AreaDoubt::DoubtfulTotals;
+    table
+        .answer(&test.work, doubt, RowChoice::Keep, 2026)
+        .unwrap();
+    assert_eq!((table.columns[0].summary.values, table.open.len()), (4, 0));
+    // The evidence is there without another look at the values.
+    let known = study(&test.work, &table.loaded, table.rows, 2026).unwrap();
+    assert_eq!(known, table.columns);
+}
+
+#[test]
 fn a_question_about_a_word_is_in_the_recipe_also_without_a_proposal() {
     let mut test = Test::new();
     let text = "Nombre,Edad\nAna,31\nLuis,22\nEva,40\nSara,999\nJuan,999\n";
@@ -168,4 +242,19 @@ fn a_stop_leaves_no_table_that_looks_complete() {
     let result = file.tables(&test.work);
     assert_eq!(result, Err(RunError::Read(ReadError::Stopped)));
     assert!(test.work.tables().unwrap().is_empty());
+}
+
+#[test]
+fn a_hostile_header_is_only_a_name() {
+    let mut test = Test::new();
+    let hostile = "x'); DROP TABLE \"\"s\"\"; --";
+    let text = format!("\"{hostile}\",Zona,Zona\nAna,Norte,1\nLuis,Sur,2\nEva,Sur,3\n");
+    let mut file = test.open("a.csv", &text);
+    let tables = file.tables(&test.work).unwrap();
+    let [table] = test.add("a'; DROP TABLE x; --.csv", &tables)[..] else {
+        panic!("one table")
+    };
+    let (count, rows) = test.run(table, &mut file);
+    assert_eq!((count.read, count.saved), (3, 3));
+    assert_eq!(rows[0], row(["Ana", "Norte", "1"]));
 }

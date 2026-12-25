@@ -3,33 +3,34 @@
 //! A guess that is not sure becomes an open question in the recipe, and a run waits for its answer.
 
 use crate::RunError;
-use crate::files::{FileTables, Loaded};
-use ds_engine::Work;
+use crate::files::{FileTables, FoundArea, Loaded, SheetInfo, read_note, remember, write_note};
 use ds_engine::column::{SourceColumn, different};
-use ds_model::{ColumnGuess, ColumnProfile, ColumnQuestion, guess_columns};
+use ds_engine::{Work, cache};
+use ds_model::{ColumnGuess, ColumnProfile, ColumnQuestion, ColumnSummary, guess_columns};
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
 use ds_recipe::names::Names;
 use ds_recipe::private::Value;
 use ds_recipe::reading::Reading;
 use ds_recipe::recipe::{
-    Action, Area, AreaColumn, FileFormat, Input, InputColumn, Misfits, Recipe, RowChoice, Source,
-    Step, Table, TypeChoice,
+    Action, Area, AreaColumn, AreaDoubt, FileFormat, Input, InputColumn, Misfits, Recipe,
+    RowChoice, RowChoices, Source, Step, Table, TypeChoice,
 };
+use serde::{Deserialize, Serialize};
 
 /// Keeps a value in the private part and gives its id.
 pub type Keep<'a> = dyn FnMut(Value) -> Result<ValueId, RunError> + 'a;
 
 /// A column of a file with what its values show.
-#[derive(Clone, Debug)]
-pub struct Studied {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColumnStudy {
     /// What the values show.
-    pub profile: ColumnProfile,
+    pub summary: ColumnSummary,
     /// What the app proposes.
     pub guess: ColumnGuess,
 }
 
 /// Looks at the values of all columns of a table, without the rows that are not data. The year of today says what a year
-/// with two digits can mean.
+/// with two digits can mean. The working data remembers the result, so the evidence is there after a restart.
 ///
 /// # Errors
 ///
@@ -37,9 +38,14 @@ pub struct Studied {
 pub fn study(
     work: &Work,
     loaded: &Loaded,
-    area: &Area,
+    choices: RowChoices,
     this_year: u16,
-) -> Result<Vec<Studied>, RunError> {
+) -> Result<Vec<ColumnStudy>, RunError> {
+    let decided = serde_json::to_vec(&(choices, this_year)).map_err(|_| RunError::Unknown)?;
+    let note = cache::name("p", &[loaded.source.as_bytes(), &decided]);
+    if let Some(known) = read_note(work, &note)? {
+        return Ok(known);
+    }
     let mut profiles = Vec::with_capacity(loaded.columns.len());
     for index in 0..loaded.columns.len() {
         let column = SourceColumn {
@@ -48,7 +54,7 @@ pub fn study(
             index,
         };
         let mut profile = ColumnProfile::of_table(loaded.columns.len());
-        different(work, column, area, |text, stored, rows| {
+        different(work, column, choices, |text, stored, rows| {
             profile.add_many(text, stored, rows);
         })?;
         profiles.push(profile);
@@ -60,14 +66,184 @@ pub fn study(
         .zip(&profiles)
         .collect();
     let guesses = guess_columns(&named, this_year);
-    let studied = profiles.into_iter().zip(guesses);
-    Ok(studied
-        .map(|(profile, guess)| Studied { profile, guess })
-        .collect())
+    let studied: Vec<ColumnStudy> = profiles
+        .iter()
+        .zip(guesses)
+        .map(|(profile, guess)| ColumnStudy {
+            summary: ColumnSummary::of(profile),
+            guess,
+        })
+        .collect();
+    write_note(work, &note, &studied)?;
+    Ok(studied)
+}
+
+/// A table of a file that is not in the recipe yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraftTable {
+    /// The table in the working data.
+    pub loaded: Loaded,
+    /// The decisions about its rows.
+    pub rows: RowChoices,
+    /// What nobody answered yet.
+    pub open: Vec<AreaDoubt>,
+    /// Its columns.
+    pub columns: Vec<ColumnStudy>,
+}
+
+impl DraftTable {
+    /// Studies a table with the decisions that the app proposes.
+    ///
+    /// # Errors
+    ///
+    /// As [`study`].
+    pub fn new(work: &Work, loaded: Loaded, this_year: u16) -> Result<Self, RunError> {
+        let rows = RowChoices::PROPOSED;
+        Ok(Self {
+            columns: study(work, &loaded, rows, this_year)?,
+            open: loaded.doubts.clone(),
+            rows,
+            loaded,
+        })
+    }
+
+    /// Answers a question about the table. When other rows are data now, the columns are studied again.
+    ///
+    /// # Errors
+    ///
+    /// As [`study`].
+    pub fn answer(
+        &mut self,
+        work: &Work,
+        doubt: AreaDoubt,
+        choice: RowChoice,
+        this_year: u16,
+    ) -> Result<(), RunError> {
+        let mut rows = self.rows;
+        rows.answer(doubt, choice);
+        if rows != self.rows {
+            self.columns = study(work, &self.loaded, rows, this_year)?;
+            self.rows = rows;
+        }
+        self.open.retain(|open| *open != doubt);
+        Ok(())
+    }
+}
+
+/// A file that is not in the recipe yet. Everything slow is done here, and [`Draft::add`] is short.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Draft {
+    /// The SHA-256 of the content.
+    pub hash: String,
+    /// How the file was read.
+    pub format: FileFormat,
+    /// The sheets, with the rows that no table took.
+    pub sheets: Vec<SheetInfo>,
+    /// The tables.
+    pub tables: Vec<DraftTable>,
+}
+
+/// A table of a draft that a person wants, with its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chosen {
+    /// Its place in the draft.
+    pub table: usize,
+    /// The name that it gets, or a similar one when another table has it.
+    pub name: String,
+}
+
+/// What a file became in the recipe.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Added {
+    /// The source.
+    pub source: SourceId,
+    /// The new tables, each with the table of the file that it comes from.
+    pub tables: Vec<(TableId, AreaId, FoundArea)>,
+}
+
+impl Draft {
+    /// Studies the tables of a file.
+    ///
+    /// # Errors
+    ///
+    /// As [`study`].
+    pub fn new(work: &Work, file: FileTables, this_year: u16) -> Result<Self, RunError> {
+        let tables = file.tables.into_iter();
+        Ok(Self {
+            tables: tables
+                .map(|loaded| DraftTable::new(work, loaded, this_year))
+                .collect::<Result<_, _>>()?,
+            hash: file.hash,
+            format: file.format,
+            sheets: file.sheets,
+        })
+    }
+
+    /// The tables that the app proposes, with their names. A table of a hidden sheet is not one of them.
+    #[must_use]
+    pub fn proposed(&self, file_name: &str) -> Vec<Chosen> {
+        let is_hidden = |table: &DraftTable| {
+            let sheet = &table.loaded.sheet;
+            self.sheets
+                .iter()
+                .any(|known| known.hidden && known.name == *sheet)
+        };
+        let tables = self.tables.iter().enumerate();
+        let mut chosen: Vec<Chosen> = tables
+            .filter(|(_, table)| !is_hidden(table))
+            .map(|(place, table)| Chosen {
+                table: place,
+                name: table
+                    .loaded
+                    .sheet
+                    .as_deref()
+                    .unwrap_or(file_name)
+                    .to_owned(),
+            })
+            .collect();
+        if let [only] = &mut chosen[..] {
+            file_name.clone_into(&mut only.name);
+        }
+        chosen
+    }
+
+    /// Adds the file to a recipe, with one new table for each chosen one.
+    ///
+    /// # Errors
+    ///
+    /// When a table still needs an answer about its header, or a value or a note cannot be kept. The recipe can then
+    /// have a part of the file, so the caller works on a copy.
+    pub fn add(
+        &self,
+        work: &Work,
+        recipe: &mut Recipe,
+        keep: &mut Keep<'_>,
+        file_name: &str,
+        chosen: &[Chosen],
+    ) -> Result<Added, RunError> {
+        let place = add_source(recipe, file_name, self.format);
+        let mut tables = Vec::with_capacity(chosen.len());
+        for Chosen { table, name } in chosen {
+            let draft = self.tables.get(*table).ok_or(RunError::Unknown)?;
+            if draft.open.contains(&AreaDoubt::Header) {
+                return Err(RunError::NeedsHeader);
+            }
+            let area = area(recipe, draft);
+            let guesses = draft.columns.iter().map(|column| &column.guess);
+            let id = add_table(recipe, keep, name, &area, guesses)?;
+            let found = remember(work, &self.hash, &self.format, &area, &draft.loaded)?;
+            tables.push((id, area.id, found));
+            let source = recipe.sources.get_mut(place).ok_or(RunError::Unknown)?;
+            source.areas.push(area);
+        }
+        let source = recipe.sources.get(place).ok_or(RunError::Unknown)?.id;
+        Ok(Added { source, tables })
+    }
 }
 
 /// Describes a table of a file for the recipe, with new ids.
-pub fn area(recipe: &mut Recipe, loaded: &Loaded) -> Area {
+fn area(recipe: &mut Recipe, draft: &DraftTable) -> Area {
+    let loaded = &draft.loaded;
     let header_rows = loaded.header.map_or(0, |(first, last)| {
         u8::try_from(last.saturating_sub(first) + 1).unwrap_or(1)
     });
@@ -83,15 +259,13 @@ pub fn area(recipe: &mut Recipe, loaded: &Loaded) -> Area {
                 header: header.clone(),
             })
             .collect(),
-        hidden_rows: RowChoice::Keep,
-        doubtful_totals: RowChoice::Remove,
-        single_cells: RowChoice::Keep,
-        open: loaded.doubts.clone(),
+        rows: draft.rows,
+        open: draft.open.clone(),
     }
 }
 
 /// Adds a source without tables, with a name that no other source has. It gives its place in the recipe.
-pub fn add_source(recipe: &mut Recipe, name: &str, format: FileFormat) -> usize {
+fn add_source(recipe: &mut Recipe, name: &str, format: FileFormat) -> usize {
     let mut names = Names::default();
     recipe
         .sources
@@ -107,51 +281,17 @@ pub fn add_source(recipe: &mut Recipe, name: &str, format: FileFormat) -> usize 
     recipe.sources.len() - 1
 }
 
-/// Adds a file to a recipe, with one new table for each table of the file. It gives the new tables.
-///
-/// # Errors
-///
-/// When the engine fails, the work was stopped, or a value cannot be kept.
-pub fn add_file(
-    work: &Work,
-    recipe: &mut Recipe,
-    keep: &mut Keep<'_>,
-    name: &str,
-    file: &FileTables,
-    this_year: u16,
-) -> Result<Vec<TableId>, RunError> {
-    let place = add_source(recipe, name, file.format);
-    let mut added = Vec::with_capacity(file.tables.len());
-    for loaded in &file.tables {
-        let area = area(recipe, loaded);
-        let table = if file.tables.len() == 1 {
-            name
-        } else {
-            loaded.sheet.as_deref().unwrap_or(name)
-        };
-        let guesses: Vec<ColumnGuess> = study(work, loaded, &area, this_year)?
-            .into_iter()
-            .map(|column| column.guess)
-            .collect();
-        added.push(add_table(recipe, keep, table, &area, &guesses)?);
-        if let Some(source) = recipe.sources.get_mut(place) {
-            source.areas.push(area);
-        }
-    }
-    Ok(added)
-}
-
 /// Adds a table with the rows of one table of a file, and the proposed types as its first steps. It gives the new table.
 ///
 /// # Errors
 ///
 /// When a value cannot be kept.
-pub fn add_table(
+fn add_table<'g>(
     recipe: &mut Recipe,
     keep: &mut Keep<'_>,
     name: &str,
     area: &Area,
-    guesses: &[ColumnGuess],
+    guesses: impl Iterator<Item = &'g ColumnGuess>,
 ) -> Result<TableId, RunError> {
     let mut names = Names::default();
     recipe

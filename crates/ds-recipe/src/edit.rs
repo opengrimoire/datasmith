@@ -3,7 +3,9 @@
 //! A change can make a later step impossible, so check the recipe again before you keep it.
 
 use crate::ids::{AreaId, ColumnId, StepId, TableId, ValueId};
-use crate::recipe::{Action, Area, AreaDoubt, Misfits, Recipe, RowChoice, Step, Table, TypeChoice};
+use crate::recipe::{
+    Action, Area, AreaDoubt, Misfits, Recipe, RowChoice, RowChoices, Step, Table, TypeChoice,
+};
 
 /// The table, the column or the step of a change is not in the recipe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,15 +137,22 @@ impl Recipe {
     }
 }
 
-impl Area {
-    /// Answers a question about this table.
-    pub fn answer(&mut self, doubt: AreaDoubt, rows: RowChoice) {
+impl RowChoices {
+    /// Changes the decision that a question is about. The questions about letters and headers have none.
+    pub const fn answer(&mut self, doubt: AreaDoubt, choice: RowChoice) {
         match doubt {
             AreaDoubt::Letters | AreaDoubt::Header => {}
-            AreaDoubt::HiddenRows => self.hidden_rows = rows,
-            AreaDoubt::DoubtfulTotals => self.doubtful_totals = rows,
-            AreaDoubt::SingleCells => self.single_cells = rows,
+            AreaDoubt::HiddenRows => self.hidden_rows = choice,
+            AreaDoubt::DoubtfulTotals => self.doubtful_totals = choice,
+            AreaDoubt::SingleCells => self.single_cells = choice,
         }
+    }
+}
+
+impl Area {
+    /// Answers a question about this table.
+    pub fn answer(&mut self, doubt: AreaDoubt, choice: RowChoice) {
+        self.rows.answer(doubt, choice);
         self.open.retain(|open| *open != doubt);
     }
 }

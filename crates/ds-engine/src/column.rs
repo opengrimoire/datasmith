@@ -10,7 +10,7 @@ use crate::work::{Work, unfinished};
 use crate::{EngineError, quote};
 use ds_recipe::cells::Program;
 use ds_recipe::reading::Stored;
-use ds_recipe::recipe::{Area, RowChoice};
+use ds_recipe::recipe::{RowChoice, RowChoices};
 use duckdb::arrow::array::{Array, ArrayRef, StringArray, StringBuilder, UInt8Array, UInt64Array};
 use duckdb::arrow::record_batch::RecordBatch;
 use duckdb::params;
@@ -49,7 +49,7 @@ impl SourceColumn<'_> {
     }
 }
 
-/// Runs a program over a column and writes the result with a name. `progress` gets the finished rows.
+/// Runs a program over a column and writes the result with a name. The work gets the number of finished cells.
 ///
 /// # Errors
 ///
@@ -59,7 +59,6 @@ pub fn convert(
     source: SourceColumn<'_>,
     program: &Program,
     table: &str,
-    mut progress: impl FnMut(u64),
 ) -> Result<(), EngineError> {
     let connection = work.connection();
     let rows = count(connection, source.table)?;
@@ -91,8 +90,8 @@ pub fn convert(
                 appender.append_record_batch(batch)?;
             }
         }
+        work.advance(end.min(rows) - start);
         start = end;
-        progress(start.min(rows));
     }
     appender.flush()?;
     drop(appender);
@@ -162,7 +161,7 @@ pub(crate) fn array<T: 'static>(batch: &RecordBatch, place: usize) -> Result<&T,
 pub fn different(
     work: &Work,
     source: SourceColumn<'_>,
-    area: &Area,
+    choices: RowChoices,
     mut see: impl FnMut(&str, Stored, u64),
 ) -> Result<(), EngineError> {
     let kind = source.kind();
@@ -170,7 +169,7 @@ pub fn different(
         "SELECT {}, {kind}, CAST(count(*) AS UBIGINT) FROM {} AS s WHERE {} GROUP BY 1, 2",
         quote::name(&column(source.index)),
         quote::name(source.table),
-        read_rows(area, RowChoice::Keep),
+        read_rows(choices, RowChoice::Keep),
     ))?;
     for batch in read.stream_arrow([])? {
         work.check()?;
@@ -193,11 +192,11 @@ mod tests {
     use crate::source::{Shape, SourceRow, SourceWriter};
     use crate::work::tests::Temporary;
     use ds_recipe::cells::Program;
-    use ds_recipe::ids::{AreaId, ColumnId, StepId, ValueId};
+    use ds_recipe::ids::{ColumnId, StepId, ValueId};
     use ds_recipe::private::{Private, Value};
     use ds_recipe::reading::Stored;
     use ds_recipe::reading::number::Mark;
-    use ds_recipe::recipe::{Action, Area, Misfits, RowChoice, Step, TypeChoice};
+    use ds_recipe::recipe::{Action, Misfits, RowChoice, RowChoices, Step, TypeChoice};
     use ds_recipe::rows::RowKind;
 
     const SHAPE: Shape = Shape {
@@ -282,7 +281,7 @@ mod tests {
             .map(|(text, stored)| (text.to_owned(), stored))
             .into_iter(),
         );
-        convert(data.get(), source, &numbers(), "v_1", |_| {}).unwrap();
+        convert(data.get(), source, &numbers(), "v_1").unwrap();
         let text = |text: &str| Some(text.to_owned());
         // 1.234 as a number has three decimals, which the column does not hold.
         assert_eq!(
@@ -302,12 +301,11 @@ mod tests {
         let data = Temporary::new();
         let rows = RANGE + 5000;
         let source = write(&data, (0..rows).map(|row| (row.to_string(), Stored::Text)));
-        let mut seen = Vec::new();
-        convert(data.get(), source, &numbers(), "v_1", |rows| {
-            seen.push(rows)
-        })
-        .unwrap();
-        assert_eq!(seen, [RANGE, rows]);
+        let watched = data.get().stopper();
+        data.get().expect(rows);
+        assert_eq!(watched.progress(), (0, rows));
+        convert(data.get(), source, &numbers(), "v_1").unwrap();
+        assert_eq!(watched.progress(), (rows, rows));
         // The order on the disk is the one of the file, because columns are put side by side without a search.
         let wrong: u64 = data
             .get()
@@ -327,14 +325,23 @@ mod tests {
         let data = Temporary::new();
         let source = write(
             &data,
-            (0..RANGE * 2).map(|row| (row.to_string(), Stored::Text)),
+            (0..RANGE * 6).map(|row| (row.to_string(), Stored::Text)),
         );
-        let stopper = data.get().stopper();
-        let result = convert(data.get(), source, &numbers(), "v_1", |_| stopper.stop());
+        let job = data.get().another().unwrap();
+        job.expect(RANGE * 6);
+        let stopper = job.stopper();
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while stopper.progress().0 == 0 {
+                    std::thread::yield_now();
+                }
+                stopper.stop();
+            });
+            convert(&job, source, &numbers(), "v_1")
+        });
         assert_eq!(result, Err(EngineError::Interrupted));
         assert!(!data.get().has("v_1").unwrap());
-        data.get().resume();
-        convert(data.get(), source, &numbers(), "v_1", |_| {}).unwrap();
+        convert(data.get(), source, &numbers(), "v_1").unwrap();
         assert!(data.get().has("v_1").unwrap());
     }
 
@@ -365,18 +372,12 @@ mod tests {
             shape: SHAPE,
             index: 0,
         };
-        let area = Area {
-            id: AreaId(1),
-            sheet: None,
-            header_rows: 1,
-            columns: Vec::new(),
+        let choices = RowChoices {
             hidden_rows: RowChoice::Remove,
-            doubtful_totals: RowChoice::Remove,
-            single_cells: RowChoice::Keep,
-            open: Vec::new(),
+            ..RowChoices::PROPOSED
         };
         let mut seen = Vec::new();
-        different(data.get(), source, &area, |text, stored, count| {
+        different(data.get(), source, choices, |text, stored, count| {
             seen.push((text.to_owned(), stored.number(), count));
         })
         .unwrap();

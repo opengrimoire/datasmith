@@ -803,7 +803,8 @@ pub(crate) mod tests {
     use crate::reading::number::Mark;
     use crate::recipe::{
         Action, Area, AreaColumn, Condition, Conflicts, FORMAT, FileFormat, Input, InputColumn,
-        Key, Misfits, Recipe, Relation, RowChoice, Source, Step, Table, TypeChoice, WithoutPartner,
+        Key, Misfits, Recipe, Relation, RowChoice, RowChoices, Source, Step, Table, TypeChoice,
+        WithoutPartner,
     };
 
     fn step(id: u32, action: Action) -> Step {
@@ -838,9 +839,11 @@ pub(crate) mod tests {
                             header: name.to_uppercase(),
                         })
                         .collect(),
-                    hidden_rows: RowChoice::Keep,
-                    doubtful_totals: RowChoice::Keep,
-                    single_cells: RowChoice::SetAside,
+                    rows: RowChoices {
+                        hidden_rows: RowChoice::Keep,
+                        doubtful_totals: RowChoice::Keep,
+                        single_cells: RowChoice::SetAside,
+                    },
                     open: Vec::new(),
                 }],
             }],

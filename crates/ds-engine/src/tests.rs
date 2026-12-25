@@ -15,7 +15,7 @@ use ds_recipe::reading::Stored;
 use ds_recipe::reading::number::Mark;
 use ds_recipe::recipe::{
     Action, Area, AreaColumn, Condition, FileFormat, Input, InputColumn, Misfits, Recipe,
-    RowChoice, Source, Step, Table, TypeChoice,
+    RowChoice, RowChoices, Source, Step, Table, TypeChoice,
 };
 use ds_recipe::rows::RowKind;
 use std::collections::BTreeMap;
@@ -48,9 +48,11 @@ impl Test {
                     header: format!("h{column}"),
                 })
                 .collect(),
-            hidden_rows: RowChoice::SetAside,
-            doubtful_totals: RowChoice::Remove,
-            single_cells: RowChoice::Keep,
+            rows: RowChoices {
+                hidden_rows: RowChoice::SetAside,
+                doubtful_totals: RowChoice::Remove,
+                single_cells: RowChoice::Keep,
+            },
             open: Vec::new(),
         };
         let count = u32::try_from(files.len()).unwrap();
@@ -146,7 +148,15 @@ impl Test {
     }
 
     fn rows(&self) -> Rows {
-        rows(self.data.get(), &self.plan()).unwrap()
+        self.try_rows().unwrap()
+    }
+
+    fn try_rows(&self) -> Result<Rows, Problem> {
+        rows(
+            self.data.get(),
+            &self.plan(),
+            self.recipe.tables[0].steps.len(),
+        )
     }
 
     /// The names of the rows after some steps, with `-` for an empty one.
@@ -285,7 +295,7 @@ fn a_limit_compares_numbers_and_a_text_compares_without_accents() {
     // The engine would round this limit to 10.01 or 10.00 in silence.
     for wrong in ["10.005", "ten", ""] {
         let test = Test::new(&[PEOPLE], steps(), limit(wrong));
-        let problem = rows(test.data.get(), &test.plan()).unwrap_err();
+        let problem = test.try_rows().unwrap_err();
         assert_eq!(problem, Problem::Value(StepId(301)));
     }
 }
@@ -304,7 +314,7 @@ fn a_step_without_its_values_stops() {
     assert_eq!(test.names(1)[0], "-");
     test.private.values.clear();
     test.recipe.tables[0].required = vec![NAME];
-    let problem = rows(test.data.get(), &test.plan()).unwrap_err();
+    let problem = test.try_rows().unwrap_err();
     assert_eq!(problem, Problem::NeedsValues(StepId(300)));
 }
 
@@ -320,6 +330,17 @@ fn a_row_without_a_required_value_waits() {
     // One name is empty, and the second file has no names.
     assert_eq!(rows.reasons.last(), Some(&(Reason::Required(NAME), 2)));
     assert_eq!(rows.kept, 5);
+}
+
+#[test]
+fn the_rows_of_a_new_file_are_there_before_any_value_is_converted() {
+    let mut test = Test::new(&[PEOPLE], vec![amounts(Misfits::SetAside)], Vec::new());
+    test.recipe.tables[0].required = vec![NAME];
+    let rows = rows(test.data.get(), &test.plan(), 0).unwrap();
+    // Only the decisions about reading count: the total and the hidden row are out.
+    assert_eq!((rows.kept, rows.all()), (6, 8));
+    let tables = test.data.get().tables().unwrap();
+    assert!(!tables.iter().any(|table| table.starts_with("v_")));
 }
 
 #[test]

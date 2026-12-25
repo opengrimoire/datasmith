@@ -88,7 +88,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             shape,
             index,
         };
-        convert(&work, source, &program, &format!("v_{index}"), |_| {})?;
+        convert(&work, source, &program, &format!("v_{index}"))?;
     }
     println!(
         "columns converted: {:?}, highest memory {:?} MB",

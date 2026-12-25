@@ -282,7 +282,8 @@ mod tests {
     use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
     use ds_recipe::private::Value;
     use ds_recipe::recipe::{
-        Action, Area, AreaColumn, FileFormat, Input, InputColumn, RowChoice, Source, Step, Table,
+        Action, Area, AreaColumn, FileFormat, Input, InputColumn, RowChoice, RowChoices, Source,
+        Step, Table,
     };
     use jiff::{SignedDuration, Timestamp};
     use std::fs;
@@ -321,9 +322,11 @@ mod tests {
                             id: ColumnId(ids[2]),
                             header: "Total".to_owned(),
                         }],
-                        hidden_rows: RowChoice::Keep,
-                        doubtful_totals: RowChoice::Keep,
-                        single_cells: RowChoice::Keep,
+                        rows: RowChoices {
+                            hidden_rows: RowChoice::Keep,
+                            doubtful_totals: RowChoice::Keep,
+                            single_cells: RowChoice::Keep,
+                        },
                         open: Vec::new(),
                     }],
                 });

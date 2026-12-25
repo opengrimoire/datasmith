@@ -1,9 +1,10 @@
 //! Identifiers with a known form and check digits.
 
+use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 /// An identifier that can prove that it is well written.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Identifier {
     /// Mexican population code, 18 characters.
     Curp,

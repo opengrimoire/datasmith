@@ -12,6 +12,11 @@ const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
 #[must_use]
 pub fn write(workbook: &Workbook) -> Vec<u8> {
     let tables: String = workbook.sheets.iter().map(table).collect();
+    let styles = if workbook.sheets.iter().any(|sheet| sheet.hidden) {
+        "<office:automatic-styles xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\"><style:style style:name=\"hidden\" style:family=\"table\"><style:table-properties table:display=\"false\"/></style:style></office:automatic-styles>"
+    } else {
+        ""
+    };
     archive(
         &[
             (
@@ -27,7 +32,7 @@ pub fn write(workbook: &Workbook) -> Vec<u8> {
             (
                 "content.xml",
                 format!(
-                    "{HEAD}<office:document-content {NAMES} office:version=\"1.3\"><office:body><office:spreadsheet>{tables}</office:spreadsheet></office:body></office:document-content>"
+                    "{HEAD}<office:document-content {NAMES} office:version=\"1.3\">{styles}<office:body><office:spreadsheet>{tables}</office:spreadsheet></office:body></office:document-content>"
                 ),
             ),
         ],
@@ -61,8 +66,13 @@ fn table(sheet: &Sheet) -> String {
         }
         rows += "</table:table-row>";
     }
+    let style = if sheet.hidden {
+        " table:style-name=\"hidden\""
+    } else {
+        ""
+    };
     format!(
-        "<table:table table:name=\"{}\">{rows}</table:table>",
+        "<table:table table:name=\"{}\"{style}>{rows}</table:table>",
         escape(&sheet.name)
     )
 }

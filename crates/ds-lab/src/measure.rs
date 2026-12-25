@@ -11,17 +11,17 @@ use ds_engine::export::texts;
 use ds_engine::{Resources, Work, rows};
 use ds_import::{Limits, ReadError};
 use ds_model::guess::{reading_with_mark, reading_with_order};
-use ds_model::{ColumnGuess, ColumnProfile, ColumnQuestion, ColumnWarning};
+use ds_model::{ColumnGuess, ColumnQuestion, ColumnSummary, ColumnWarning};
 use ds_recipe::check::ColumnType;
 use ds_recipe::file;
 use ds_recipe::ids::{ProjectId, TableId, ValueId};
 use ds_recipe::private::{Private, Value};
 use ds_recipe::reading::number::Mark;
 use ds_recipe::reading::{Reading, YesNo};
-use ds_recipe::recipe::{Area, AreaDoubt, Recipe, RowChoice};
+use ds_recipe::recipe::{AreaDoubt, Recipe, RowChoice};
 use ds_run::RunError;
-use ds_run::files::{FoundArea, Loaded, Opened};
-use ds_run::propose::{Studied, add_source, add_table, area, study};
+use ds_run::files::Opened;
+use ds_run::propose::{ColumnStudy, Draft, DraftTable};
 use ds_run::tables::{Areas, count, plan};
 use std::path::Path;
 use std::sync::Arc;
@@ -210,44 +210,44 @@ impl<'a> Run<'a> {
     fn file(&mut self, path: &Path, file: &str) -> Result<(), RunError> {
         let mut opened = Opened::new(path, None, Limits::default(), Arc::default())?;
         let found = opened.tables(&self.work)?;
-        let source = add_source(&mut self.recipe, file, found.format);
-        for (position, loaded) in found.tables.into_iter().enumerate() {
-            let mut area = area(&mut self.recipe, &loaded);
-            for doubt in std::mem::take(&mut area.open) {
-                self.answer_area(doubt, file, &loaded, &mut area);
+        let mut draft = Draft::new(&self.work, found, THIS_YEAR)?;
+        for table in &mut draft.tables {
+            for doubt in table.open.clone() {
+                let choice = self.answer_area(doubt, file, table);
+                table.answer(&self.work, doubt, choice, THIS_YEAR)?;
             }
-            let mut guesses = Vec::with_capacity(loaded.columns.len());
-            for (header, Studied { profile, mut guess }) in loaded
-                .columns
-                .iter()
-                .zip(study(&self.work, &loaded, &area, THIS_YEAR)?)
+            for (header, ColumnStudy { summary, guess }) in
+                table.loaded.columns.iter().zip(&mut table.columns)
             {
-                self.answer_column(header, &profile, &mut guess);
+                self.answer_column(header, summary, guess);
                 guess.questions.clear();
                 let warnings = guess.warnings.iter();
                 self.warnings
                     .extend(warnings.filter_map(|warning| to_warning(header, *warning)));
-                guesses.push(guess);
             }
-            let sheet = loaded.sheet.as_deref().unwrap_or_default();
-            let name = format!("{file}/{sheet}/{position}");
-            let values = &mut self.private.values;
-            let mut keep = |value: Value| {
-                let id = ValueId(values.len() as u64 + 1);
-                values.insert(id, value);
-                Ok(id)
-            };
-            let table = add_table(&mut self.recipe, &mut keep, &name, &area, &guesses)?;
-            self.named.push((table, name, loaded.columns.clone()));
-            let places = (0..loaded.columns.len()).map(Some).collect();
-            self.areas.insert(area.id, FoundArea { loaded, places });
-            let source = self.recipe.sources.get_mut(source);
-            source.ok_or(RunError::Unknown)?.areas.push(area);
+        }
+        let mut chosen = draft.proposed(file);
+        for chosen in &mut chosen {
+            chosen.name = format!("{file}/{}/{}", chosen.name, chosen.table);
+        }
+        let values = &mut self.private.values;
+        let mut keep = |value: Value| {
+            let id = ValueId(values.len() as u64 + 1);
+            values.insert(id, value);
+            Ok(id)
+        };
+        let added = draft.add(&self.work, &mut self.recipe, &mut keep, file, &chosen)?;
+        for ((table, area, found), chosen) in added.tables.into_iter().zip(chosen) {
+            self.named
+                .push((table, chosen.name, found.loaded.columns.clone()));
+            self.areas.insert(area, found);
         }
         Ok(())
     }
 
-    fn answer_area(&mut self, doubt: AreaDoubt, file: &str, loaded: &Loaded, area: &mut Area) {
+    /// The decision of a person about rows, or the present one when the truth has none.
+    fn answer_area(&mut self, doubt: AreaDoubt, file: &str, table: &DraftTable) -> RowChoice {
+        let loaded = &table.loaded;
         match doubt {
             AreaDoubt::Header => {
                 let row = loaded.header.map_or(loaded.rows.0, |header| header.0);
@@ -255,18 +255,29 @@ impl<'a> Run<'a> {
                     file: file.to_owned(),
                     row: usize::try_from(row).unwrap_or(0),
                 });
+                RowChoice::Keep
             }
             AreaDoubt::HiddenRows => {
                 let asked = Question::HiddenRows {
                     file: file.to_owned(),
                     keep: true,
                 };
-                if let Some(Question::HiddenRows { keep: false, .. }) = self.ask(&asked) {
-                    area.answer(doubt, RowChoice::Remove);
+                match self.ask(&asked) {
+                    Some(Question::HiddenRows { keep: false, .. }) => RowChoice::Remove,
+                    _ => table.rows.hidden_rows,
                 }
             }
-            AreaDoubt::Letters | AreaDoubt::DoubtfulTotals | AreaDoubt::SingleCells => {
+            AreaDoubt::Letters => {
                 self.questions += 1;
+                RowChoice::Keep
+            }
+            AreaDoubt::DoubtfulTotals => {
+                self.questions += 1;
+                table.rows.doubtful_totals
+            }
+            AreaDoubt::SingleCells => {
+                self.questions += 1;
+                table.rows.single_cells
             }
         }
     }
@@ -319,7 +330,7 @@ impl<'a> Run<'a> {
         Ok((tables, counts))
     }
 
-    fn answer_column(&mut self, header: &str, profile: &ColumnProfile, guess: &mut ColumnGuess) {
+    fn answer_column(&mut self, header: &str, summary: &ColumnSummary, guess: &mut ColumnGuess) {
         let column = header.to_owned();
         if !guess.questions.is_empty() {
             self.asked.push(column.clone());
@@ -359,7 +370,7 @@ impl<'a> Run<'a> {
                         } else {
                             Mark::Point
                         };
-                        guess.reading = reading_with_mark(profile, mark);
+                        guess.reading = reading_with_mark(&summary.numbers, mark);
                     }
                 }
                 ColumnQuestion::MissingWord(word) => {
@@ -384,11 +395,8 @@ impl<'a> Run<'a> {
                     };
                     match self.ask(&asked) {
                         Some(Question::YesNo { yes: Some(yes), .. }) => {
-                            let no = profile
-                                .distinct
-                                .keys()
-                                .find(|value| **value != yes)
-                                .cloned();
+                            let values = summary.common.iter().map(|(value, _)| value);
+                            let no = values.into_iter().find(|value| **value != yes).cloned();
                             guess.reading = Reading::Boolean {
                                 values: Some(YesNo { yes, no }),
                             };
@@ -406,7 +414,7 @@ impl<'a> Run<'a> {
                         Some(Question::Identifier { text: false, .. })
                             if guess.reading == Reading::Text =>
                         {
-                            guess.reading = reading_with_mark(profile, Mark::Point);
+                            guess.reading = reading_with_mark(&summary.numbers, Mark::Point);
                         }
                         Some(Question::Identifier { text: true, .. }) => {
                             guess.reading = Reading::Text
@@ -463,5 +471,60 @@ fn plain(text: &str, kind: Kind) -> String {
         text.trim_end_matches('0').trim_end_matches('.').to_owned()
     } else {
         text.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::THIS_YEAR;
+    use crate::write::sheet::{Cell, Sheet, Workbook};
+    use crate::write::{ods, xls, xlsx};
+    use ds_engine::{Resources, Work};
+    use ds_import::Limits;
+    use ds_run::files::Opened;
+    use ds_run::propose::Draft;
+    use std::sync::Arc;
+
+    fn people(name: &str) -> Sheet {
+        let rows = [
+            ("Name", "Amount"),
+            ("Ana", "1"),
+            ("Luis", "2"),
+            ("Eva", "3"),
+        ];
+        let rows = rows.map(|(name, amount)| vec![Cell::text(name), Cell::text(amount)]);
+        Sheet::new(name, rows.into())
+    }
+
+    #[test]
+    fn a_table_of_a_hidden_sheet_is_found_but_not_proposed() {
+        let mut hidden = people("Old");
+        hidden.hidden = true;
+        let book = Workbook {
+            sheets: vec![people("Now"), hidden],
+            ..Workbook::default()
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let resources = Resources {
+            memory_mb: 256,
+            threads: 1,
+            disk_mb: 256,
+        };
+        let work = Work::open(folder.path(), "work.duckdb", resources).unwrap();
+        for (name, bytes) in [
+            ("a.xlsx", xlsx::write(&book)),
+            ("a.xls", xls::write(&book)),
+            ("a.ods", ods::write(&book)),
+        ] {
+            let path = folder.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let mut opened = Opened::new(&path, None, Limits::default(), Arc::default()).unwrap();
+            let file = opened.tables(&work).unwrap();
+            let draft = Draft::new(&work, file, THIS_YEAR).unwrap();
+            assert_eq!(draft.tables.len(), 2, "{name}");
+            let proposed = draft.proposed(name);
+            let tables: Vec<usize> = proposed.iter().map(|chosen| chosen.table).collect();
+            assert_eq!(tables, [0], "{name}");
+        }
     }
 }

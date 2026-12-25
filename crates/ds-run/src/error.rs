@@ -20,6 +20,9 @@ pub enum RunError {
     /// A limit or a list of a step has a value that is not of the type of the column.
     #[error("a value of a step does not fit the type of its column")]
     Value(StepId),
+    /// Nobody said yet which rows are the header, so values could enter the recipe as names of columns.
+    #[error("a table needs an answer about its header")]
+    NeedsHeader,
     /// The recipe names something that the files or the working data do not have.
     #[error("the recipe and the files do not match")]
     Unknown,

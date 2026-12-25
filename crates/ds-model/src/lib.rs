@@ -7,6 +7,8 @@ pub mod guess;
 pub mod names;
 pub mod profile;
 pub mod structure;
+pub mod summary;
 
 pub use guess::{ColumnGuess, ColumnQuestion, ColumnWarning, guess_columns};
 pub use profile::ColumnProfile;
+pub use summary::ColumnSummary;

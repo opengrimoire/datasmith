@@ -1,6 +1,6 @@
 //! What a row of a file is for a table, before any step.
 
-use crate::recipe::{Area, RowChoice};
+use crate::recipe::{RowChoice, RowChoices};
 use serde::{Deserialize, Serialize};
 
 /// What a row is for a table of a file.
@@ -49,8 +49,8 @@ impl RowKind {
     }
 }
 
-impl Area {
-    /// What happens with a row, by the decisions about this table.
+impl RowChoices {
+    /// What happens with a row.
     ///
     /// A row can have two doubts. Then it only stays when both decisions keep it.
     #[must_use]
@@ -77,8 +77,7 @@ impl Area {
 #[cfg(test)]
 mod tests {
     use super::RowKind;
-    use crate::ids::AreaId;
-    use crate::recipe::{Area, RowChoice};
+    use crate::recipe::{RowChoice, RowChoices};
 
     #[test]
     fn the_number_of_a_kind_is_its_place() {
@@ -89,12 +88,7 @@ mod tests {
 
     #[test]
     fn a_row_with_two_doubts_stays_only_when_both_decisions_keep_it() {
-        let area = |hidden_rows, single_cells| Area {
-            open: Vec::new(),
-            id: AreaId(1),
-            sheet: None,
-            header_rows: 1,
-            columns: Vec::new(),
+        let choices = |hidden_rows, single_cells| RowChoices {
             hidden_rows,
             doubtful_totals: RowChoice::Remove,
             single_cells,
@@ -107,13 +101,13 @@ mod tests {
             (aside, keep, aside),
             (aside, remove, remove),
         ] {
-            let found = area(hidden_rows, single_cells).choice(RowKind::Single, true);
+            let found = choices(hidden_rows, single_cells).choice(RowKind::Single, true);
             assert_eq!(found, expected, "{hidden_rows:?} {single_cells:?}");
         }
         assert_eq!(
-            area(keep, keep).choice(RowKind::DoubtfulTotal, false),
+            choices(keep, keep).choice(RowKind::DoubtfulTotal, false),
             remove
         );
-        assert_eq!(area(remove, keep).choice(RowKind::Broken, true), aside);
+        assert_eq!(choices(remove, keep).choice(RowKind::Broken, true), aside);
     }
 }

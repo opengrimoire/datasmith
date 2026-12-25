@@ -5,7 +5,7 @@ use crate::{EngineError, Resources, open, quote};
 use duckdb::{Connection, InterruptHandle};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// The start of the name of a table that is not complete.
 const UNFINISHED: &str = "unfinished_";
@@ -16,7 +16,15 @@ const NOTES: &str = "notes";
 pub struct Work {
     connection: Connection,
     threads: usize,
-    stopped: Arc<AtomicBool>,
+    signal: Arc<Signal>,
+}
+
+/// What the thread that works and the one that watches it share.
+#[derive(Default)]
+struct Signal {
+    stopped: AtomicBool,
+    all: AtomicU64,
+    done: AtomicU64,
 }
 
 impl Work {
@@ -30,7 +38,7 @@ impl Work {
         let work = Self {
             connection,
             threads: resources.threads.max(1),
-            stopped: Arc::new(AtomicBool::new(false)),
+            signal: Arc::default(),
         };
         work.connection.execute_batch(&format!(
             "CREATE TABLE IF NOT EXISTS {NOTES} (name VARCHAR PRIMARY KEY, content VARCHAR NOT NULL)"
@@ -41,6 +49,20 @@ impl Work {
             }
         }
         Ok(work)
+    }
+
+    /// Another connection to the same data, with its own stop and its own progress. A page can then be read while a
+    /// job works, and a stop only reaches the job that it was meant for.
+    ///
+    /// # Errors
+    ///
+    /// When the engine cannot give one.
+    pub fn another(&self) -> Result<Self, EngineError> {
+        Ok(Self {
+            connection: self.connection.try_clone()?,
+            threads: self.threads,
+            signal: Arc::default(),
+        })
     }
 
     /// The connection, for the modules of this crate and for pages.
@@ -58,22 +80,28 @@ impl Work {
     pub fn stopper(&self) -> Stopper {
         Stopper {
             handle: self.connection.interrupt_handle(),
-            stopped: Arc::clone(&self.stopped),
+            signal: Arc::clone(&self.signal),
         }
+    }
+
+    /// Says how many cells the next work converts.
+    pub(crate) fn expect(&self, all: u64) {
+        self.signal.done.store(0, Ordering::Relaxed);
+        self.signal.all.store(all, Ordering::Relaxed);
+    }
+
+    /// Says that some cells are converted.
+    pub(crate) fn advance(&self, cells: u64) {
+        self.signal.done.fetch_add(cells, Ordering::Relaxed);
     }
 
     /// Fails when somebody stopped the work. Long work asks this between its parts.
     pub(crate) fn check(&self) -> Result<(), EngineError> {
-        if self.stopped.load(Ordering::Acquire) {
+        if self.signal.stopped.load(Ordering::Acquire) {
             Err(EngineError::Interrupted)
         } else {
             Ok(())
         }
-    }
-
-    /// Allows new work after a stop.
-    pub fn resume(&self) {
-        self.stopped.store(false, Ordering::Release);
     }
 
     /// The names of all working tables.
@@ -161,18 +189,25 @@ pub(crate) fn unfinished(table: &str) -> String {
     format!("{UNFINISHED}{table}")
 }
 
-/// Stops the work from another thread.
+/// Stops the work from another thread, and says how far it is.
 #[derive(Clone)]
 pub struct Stopper {
     handle: Arc<InterruptHandle>,
-    stopped: Arc<AtomicBool>,
+    signal: Arc<Signal>,
 }
 
 impl Stopper {
     /// Stops the running query, and the work that would come after it.
     pub fn stop(&self) {
-        self.stopped.store(true, Ordering::Release);
+        self.signal.stopped.store(true, Ordering::Release);
         self.handle.interrupt();
+    }
+
+    /// Cells that are converted, and all cells that the present step converts. It is zero of zero when there are none.
+    #[must_use]
+    pub fn progress(&self) -> (u64, u64) {
+        let all = self.signal.all.load(Ordering::Relaxed);
+        (self.signal.done.load(Ordering::Relaxed).min(all), all)
     }
 }
 
@@ -238,12 +273,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn stopped_work_says_so_until_it_can_go_on() {
+    fn a_stop_only_reaches_its_own_connection() {
         let data = Temporary::new();
-        let work = data.get();
-        work.stopper().stop();
-        assert_eq!(work.check(), Err(EngineError::Interrupted));
-        work.resume();
-        assert_eq!(work.check(), Ok(()));
+        let sql = "CREATE TABLE a (b INTEGER)";
+        data.get().connection().execute_batch(sql).unwrap();
+        let job = data.get().another().unwrap();
+        job.stopper().stop();
+        assert_eq!(job.check(), Err(EngineError::Interrupted));
+        assert_eq!(data.get().check(), Ok(()));
+        let next = data.get().another().unwrap();
+        assert_eq!((next.check(), next.has("a")), (Ok(()), Ok(true)));
     }
 }

@@ -5,15 +5,16 @@
 
 use crate::checks::Identifier;
 use crate::names::{Hint, When, hint, when};
-use crate::profile::{ColumnProfile, Dates};
+use crate::profile::{ColumnProfile, Dates, Numbers};
 use ds_recipe::reading::date::{DateFormat, ShortYears};
 use ds_recipe::reading::number::Mark;
 use ds_recipe::reading::{Reading, YesNo};
 use ds_recipe::words::{plain, words};
+use serde::{Deserialize, Serialize};
 use std::fmt::{self, Debug, Formatter};
 
 /// A question about a column.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ColumnQuestion {
     /// Does the day or the month come first?
     DateOrder,
@@ -66,7 +67,7 @@ impl Debug for ColumnQuestion {
 }
 
 /// Something that cannot be repaired, and that a person must know.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ColumnWarning {
     /// A spreadsheet already lost digits.
     DamagedNumbers(u64),
@@ -79,7 +80,7 @@ pub enum ColumnWarning {
 }
 
 /// The proposal for a column.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ColumnGuess {
     /// The type.
     pub reading: Reading,
@@ -106,8 +107,8 @@ impl Debug for ColumnGuess {
 
 /// The reading of a column of numbers after a person chose the decimal mark.
 #[must_use]
-pub fn reading_with_mark(profile: &ColumnProfile, mark: Mark) -> Reading {
-    let scale = scale(profile, mark) + percent_scale(profile);
+pub fn reading_with_mark(numbers: &Numbers, mark: Mark) -> Reading {
+    let scale = scale(numbers, mark) + percent_scale(numbers);
     match u8::try_from(scale) {
         Ok(0) | Err(_) => Reading::Integer { mark },
         Ok(scale) => Reading::Decimal { mark, scale },
@@ -440,7 +441,8 @@ fn choose_date(guess: &mut ColumnGuess, hint: Hint, profile: &ColumnProfile, hab
     if doubtful && hint != Hint::Date {
         guess.questions.push(ColumnQuestion::Identifier);
     }
-    let serial_time = formats.contains(&DateFormat::Serial) && scale(profile, Mark::Point) > 0;
+    let serial_time =
+        formats.contains(&DateFormat::Serial) && scale(&profile.numbers, Mark::Point) > 0;
     guess.reading = if dates.with_time > 0 || serial_time {
         Reading::DateTime {
             formats,
@@ -517,7 +519,7 @@ fn choose_number(guess: &mut ColumnGuess, hint: Hint, profile: &ColumnProfile, h
         (false, false) if groups == 0 => Mark::Point,
         (false, false) => two_ways_mark(guess, profile, habits),
     };
-    let scale = scale(profile, mark);
+    let scale = scale(&profile.numbers, mark);
 
     // More digits than an exact decimal can hold.
     if numbers.most_digits > 38 || scale > 18 {
@@ -599,8 +601,7 @@ fn looks_like_identifier(profile: &ColumnProfile) -> bool {
 }
 
 /// The most decimals of the column, when the text uses this mark.
-fn scale(profile: &ColumnProfile, mark: Mark) -> usize {
-    let numbers = &profile.numbers;
+fn scale(numbers: &Numbers, mark: Mark) -> usize {
     let text = match mark {
         Mark::Point => numbers.point_scale,
         Mark::Comma => numbers.comma_scale,
@@ -609,8 +610,8 @@ fn scale(profile: &ColumnProfile, mark: Mark) -> usize {
 }
 
 /// Decimals that the percent sign adds.
-fn percent_scale(profile: &ColumnProfile) -> usize {
-    if profile.numbers.percent > 0 { 2 } else { 0 }
+fn percent_scale(numbers: &Numbers) -> usize {
+    if numbers.percent > 0 { 2 } else { 0 }
 }
 
 fn missing_words(guess: &mut ColumnGuess, profile: &ColumnProfile) {

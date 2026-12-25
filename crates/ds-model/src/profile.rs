@@ -5,6 +5,7 @@ use ds_recipe::reading::date::{self, Shape};
 use ds_recipe::reading::number;
 use ds_recipe::reading::{Stored, common_yes_no};
 use ds_recipe::words::{is_hidden, plain, trimmed};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::{self, Debug, Formatter};
 
@@ -22,7 +23,7 @@ const LONGEST_ERROR: usize = 40;
 const LARGEST_EXACT: u64 = 1 << 53;
 
 /// Counts of the numbers of a column.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Numbers {
     /// Values that are numbers with at least one of the marks.
     pub all: u64,
@@ -68,7 +69,7 @@ pub struct Numbers {
 }
 
 /// Counts of the dates of a column.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Dates {
     /// Values that are dates.
     pub all: u64,

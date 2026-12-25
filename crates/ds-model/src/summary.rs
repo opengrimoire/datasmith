@@ -1,0 +1,108 @@
+//! The part of a profile that a person sees as evidence.
+
+use crate::profile::{ColumnProfile, Dates, Numbers};
+use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
+use std::fmt::{self, Debug, Formatter};
+
+/// The most common values that a summary has.
+const MOST_COMMON: usize = 12;
+/// Letters of such a value.
+const LETTERS: usize = 100;
+
+/// What the values of a column show, without all the values.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColumnSummary {
+    /// Rows of the table.
+    pub rows: u64,
+    /// Rows without a visible value.
+    pub blank: u64,
+    /// Rows with a word that can mean a missing value.
+    pub missing_words: u64,
+    /// Rows with an error of a formula.
+    pub errors: u64,
+    /// The other rows.
+    pub values: u64,
+    /// Different values, or `None` when there are too many to remember.
+    pub different: Option<usize>,
+    /// Letters of the longest value.
+    pub longest: usize,
+    /// The most common values with their rows. When there are many, the ones of only one row say nothing and are out.
+    pub common: Vec<(String, u64)>,
+    /// The numbers.
+    pub numbers: Numbers,
+    /// The dates.
+    pub dates: Dates,
+}
+
+/// It says the counts, and never a value.
+impl Debug for ColumnSummary {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ColumnSummary")
+            .field("rows", &self.rows)
+            .field("blank", &self.blank)
+            .field("values", &self.values)
+            .field("different", &self.different)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ColumnSummary {
+    /// The summary of a profile.
+    #[must_use]
+    pub fn of(profile: &ColumnProfile) -> Self {
+        let mut common: Vec<(&String, u64)> = profile
+            .distinct
+            .iter()
+            .filter(|(_, rows)| **rows > 1 || profile.distinct.len() <= MOST_COMMON)
+            .map(|(value, rows)| (value, *rows))
+            .collect();
+        common.sort_unstable_by_key(|(value, rows)| (Reverse(*rows), *value));
+        common.truncate(MOST_COMMON);
+        Self {
+            rows: profile.rows,
+            blank: profile.blank,
+            missing_words: profile.missing_words.values().sum(),
+            errors: profile.all_errors,
+            values: profile.values,
+            different: profile.different(),
+            longest: profile.longest,
+            common: common
+                .into_iter()
+                .map(|(value, rows)| (value.chars().take(LETTERS).collect(), rows))
+                .collect(),
+            numbers: profile.numbers.clone(),
+            dates: profile.dates.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ColumnSummary;
+    use crate::ColumnProfile;
+    use ds_recipe::reading::Stored;
+
+    #[test]
+    fn the_most_common_values_come_first_and_every_row_has_one_count() {
+        let mut profile = ColumnProfile::default();
+        for (text, rows) in [("Norte", 2), ("Sur", 5), ("Este", 2), ("Una vez", 1)] {
+            profile.add_many(text, Stored::Text, rows);
+        }
+        profile.add_many("", Stored::Text, 3);
+        profile.add_many("n/a", Stored::Text, 4);
+        profile.add_many("#REF!", Stored::Error, 1);
+        let summary = ColumnSummary::of(&profile);
+        let common: Vec<(&str, u64)> = summary
+            .common
+            .iter()
+            .map(|(value, rows)| (value.as_str(), *rows))
+            .collect();
+        let expected = [("Sur", 5), ("Este", 2), ("Norte", 2), ("Una vez", 1)];
+        assert_eq!(common, expected);
+        let all = summary.blank + summary.missing_words + summary.errors + summary.values;
+        assert_eq!((all, summary.rows, summary.different), (18, 18, Some(4)));
+        assert!(!format!("{summary:?}").contains("Norte"));
+    }
+}
