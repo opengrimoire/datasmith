@@ -270,8 +270,8 @@ test("each question about a column keeps its own answer, also when the person is
   const steps = page.getByRole("list", { name: t.steps.label });
   await steps.getByRole("button", { name: /^Registered:/ }).click();
   const panel = page.getByRole("complementary");
-  await expect(panel.getByText(t.asks.dateOrder())).toBeVisible();
-  await expect(panel.getByText(t.asks.century())).toBeVisible();
+  await expect(panel.getByText(t.asks.dateOrder({ type: "dateOrder" }))).toBeVisible();
+  await expect(panel.getByText(t.asks.century({ type: "century" }))).toBeVisible();
   await expect(panel.getByRole("button", { name: t.column.confirm })).toHaveCount(0);
 
   // Three decisions without a pause: all of them stay, and only the question about the order has an answer.
@@ -279,21 +279,22 @@ test("each question about a column keeps its own answer, also when the person is
   await page.keyboard.press("Enter");
   await panel.getByRole("button", { name: t.formats.monthFirst }).click();
   await panel.getByLabel(t.column.firstYear).focus();
-  await expect(panel.getByText(t.asks.dateOrder())).toHaveCount(0);
-  await expect(panel.getByText(t.asks.century())).toBeVisible();
+  await expect(panel.getByText(t.asks.dateOrder({ type: "dateOrder" }))).toHaveCount(0);
+  await expect(panel.getByText(t.asks.century({ type: "century" }))).toBeVisible();
   await expect(panel.getByLabel(t.column.name)).toHaveValue("Date");
   await expect(panel.getByLabel(t.column.order)).toContainText(t.formats.monthFirst);
+  await expect(steps).toContainText("Date");
   await look(page, "century-en-light");
 
   // After an undo the question is there again.
   await page.getByRole("button", { name: t.common.undo }).click();
-  await expect(panel.getByText(t.asks.dateOrder())).toBeVisible();
+  await expect(panel.getByText(t.asks.dateOrder({ type: "dateOrder" }))).toBeVisible();
   await page.getByRole("button", { name: t.common.redo }).click();
-  await expect(panel.getByText(t.asks.dateOrder())).toHaveCount(0);
+  await expect(panel.getByText(t.asks.dateOrder({ type: "dateOrder" }))).toHaveCount(0);
 
   await panel.getByLabel(t.column.firstYear).fill("1933");
   await page.keyboard.press("Enter");
-  await expect(panel.getByText(t.asks.century())).toHaveCount(0);
+  await expect(panel.getByText(t.asks.century({ type: "century" }))).toHaveCount(0);
   await expect(panel.getByLabel(t.column.firstYear)).toHaveValue("1933");
   await expect(steps).toContainText(saved(24));
   expect(problems).toEqual([]);
