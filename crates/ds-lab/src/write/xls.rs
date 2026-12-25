@@ -269,3 +269,89 @@ fn folder_entry(out: &mut Vec<u8>, name: &str, kind: u8, child: u32, start: u32,
     out.extend(long(size));
     out.extend([0; 4]);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::write;
+    use crate::random::Random;
+    use crate::write::sheet::{Cell, Sheet, Workbook};
+    use ds_import::cell::{Row, Stored};
+    use ds_import::{Limits, ReadError, Source};
+    use std::ops::ControlFlow;
+
+    fn book() -> Vec<u8> {
+        let mut cells = vec![vec!["Code".into(), "Amount".into()]];
+        for number in 1..200_u32 {
+            cells.push(vec![
+                Cell::Number(f64::from(number), "00000"),
+                Cell::general(f64::from(number)),
+            ]);
+        }
+        let mut sheet = Sheet::new("Codes", cells);
+        sheet.hidden_rows.push(2);
+        write(&Workbook::one(sheet))
+    }
+
+    fn read(bytes: &[u8], limits: &Limits) -> Result<Vec<Row>, ReadError> {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("book.xls");
+        std::fs::write(&path, bytes).unwrap();
+        let mut source = Source::open(&path, limits)?;
+        let mut rows = Vec::new();
+        for sheet in source.sheets() {
+            source.merges(&sheet.name)?;
+            source.read_rows(&sheet.name, limits, |row| {
+                rows.push(row);
+                ControlFlow::Continue(())
+            })?;
+        }
+        Ok(rows)
+    }
+
+    #[test]
+    fn an_old_book_shows_its_codes_and_hidden_rows() {
+        let rows = read(&book(), &Limits::default()).unwrap();
+        assert_eq!(rows.len(), 200);
+        let row = &rows[2];
+        assert_eq!((row.number, row.hidden), (3, true));
+        assert_eq!(rows.iter().filter(|row| row.hidden).count(), 1);
+        let cells: Vec<_> = row
+            .cells
+            .iter()
+            .map(|cell| (cell.text.as_str(), cell.stored))
+            .collect();
+        assert_eq!(cells, [("00002", Stored::Text), ("2", Stored::Number)]);
+    }
+
+    #[test]
+    fn an_old_book_over_a_limit_is_refused() {
+        let limits = Limits {
+            old_book_bytes: 1024,
+            ..Limits::default()
+        };
+        assert_eq!(read(&book(), &limits), Err(ReadError::TooLarge));
+        let limits = Limits {
+            old_book_cells: 10,
+            ..Limits::default()
+        };
+        assert_eq!(read(&book(), &limits), Err(ReadError::TooLarge));
+    }
+
+    #[test]
+    fn a_damaged_old_book_has_an_answer() {
+        let good = book();
+        let mut random = Random::new(7, "damage");
+        for _ in 0..300 {
+            let mut bytes = good.clone();
+            for _ in 0..4 {
+                let place = random.index(bytes.len());
+                bytes[place] = random.bits().to_le_bytes()[0];
+            }
+            if random.chance(25) {
+                bytes.truncate(random.index(good.len()));
+            }
+            // Any answer is good, and a panic or a wait without end is not.
+            let _ = read(&bytes, &Limits::default());
+        }
+    }
+}

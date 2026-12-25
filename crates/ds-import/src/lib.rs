@@ -13,6 +13,7 @@ pub mod sheet;
 pub mod source;
 pub mod text;
 pub mod watch;
+pub mod xls;
 pub mod xml;
 
 pub use cell::{Cell, Row, Stored};

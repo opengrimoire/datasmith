@@ -234,7 +234,7 @@ fn find_content(
                 Err(ReadError::Unsupported)
             }
         }
-        Signature::OldOffice => Ok((Content::Book(Book::xls(path)?), true)),
+        Signature::OldOffice => Ok((Content::Book(Book::xls(path, limits)?), true)),
         Signature::Web => Err(ReadError::Broken),
         Signature::Other => Err(ReadError::Unsupported),
         Signature::Text => match format {

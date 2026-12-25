@@ -7,13 +7,15 @@ use crate::cell::{Cell, Row, Stored};
 use crate::error::ReadError;
 use crate::limits::Limits;
 use crate::ods::Ods;
+use crate::xls::{self, Shown};
 use crate::xml::{Piece, Xml};
 use calamine::{
-    Data, DataRef, Dimensions, Reader, SheetType, SheetVisible, Xls, XlsError, Xlsx, XlsxError,
+    Data, DataRef, Dimensions, Reader, SheetType, SheetVisible, Xls, XlsError, XlsOptions, Xlsx,
+    XlsxError,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Seek};
+use std::io::{BufRead, BufReader, Cursor, Read, Seek};
 use std::ops::ControlFlow;
 use std::path::Path;
 
@@ -49,7 +51,7 @@ pub enum Book {
     /// Excel since 2007.
     Xlsx(Box<Xlsx<BufReader<File>>>, std::path::PathBuf),
     /// Excel before 2007.
-    Xls(Box<Xls<BufReader<File>>>),
+    Xls(Box<Xls<Cursor<Vec<u8>>>>, Vec<Shown>),
     /// LibreOffice.
     Ods(Ods),
 }
@@ -62,15 +64,33 @@ impl Book {
     }
 
     /// Opens a book of Excel before 2007.
-    pub fn xls(path: &Path) -> Result<Self, ReadError> {
-        match Xls::new(open(path)?) {
-            Ok(book) => Ok(Self::Xls(Box::new(book))),
-            Err(XlsError::Password) => Err(ReadError::Password),
+    pub fn xls(path: &Path, limits: &Limits) -> Result<Self, ReadError> {
+        // The complete file is in memory, because its parts are in any order.
+        let mut bytes = Vec::new();
+        open(path)?
+            .take(limits.old_book_bytes + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| ReadError::Unreadable)?;
+        if bytes.len() as u64 > limits.old_book_bytes {
+            return Err(ReadError::TooLarge);
+        }
+        let shown = match xls::shown(&bytes) {
             // A new book with a password has the outer format of an old one.
-            Err(_) => match Xlsx::new(open(path)?) {
-                Err(XlsxError::Password) => Err(ReadError::Password),
-                _ => Err(ReadError::Broken),
-            },
+            Err(ReadError::Broken) => {
+                return match Xlsx::new(Cursor::new(bytes)) {
+                    Err(XlsxError::Password) => Err(ReadError::Password),
+                    _ => Err(ReadError::Broken),
+                };
+            }
+            shown => shown?,
+        };
+        let mut options = XlsOptions::default();
+        options.max_cells = limits.old_book_cells;
+        match Xls::new_with_options(Cursor::new(bytes), options) {
+            Ok(book) => Ok(Self::Xls(Box::new(book), shown)),
+            Err(XlsError::Password) => Err(ReadError::Password),
+            Err(XlsError::CellLimitExceeded { .. }) => Err(ReadError::TooLarge),
+            Err(_) => Err(ReadError::Broken),
         }
     }
 
@@ -79,7 +99,7 @@ impl Book {
     pub fn sheets(&self) -> Vec<Sheet> {
         let metadata = match self {
             Self::Xlsx(book, _) => book.sheets_metadata(),
-            Self::Xls(book) => book.sheets_metadata(),
+            Self::Xls(book, _) => book.sheets_metadata(),
             Self::Ods(book) => return book.sheets(),
         };
         metadata
@@ -98,7 +118,7 @@ impl Book {
             Self::Xlsx(book, _) => book
                 .merge_cells_by_sheet_name(sheet)
                 .map_err(|error| xlsx_error(&error))?,
-            Self::Xls(book) => book
+            Self::Xls(book, _) => book
                 .merge_cells_by_sheet_name(sheet)
                 .map_err(|_| ReadError::Broken)?,
             Self::Ods(book) => return book.merges(sheet),
@@ -147,19 +167,26 @@ impl Book {
                 }
                 rows.finish(&mut sink)
             }
-            Self::Xls(book) => {
+            Self::Xls(book, shown) => {
+                let place = book
+                    .sheets_metadata()
+                    .iter()
+                    .position(|known| known.name == sheet);
+                let shown = place
+                    .and_then(|place| shown.get(place))
+                    .ok_or(ReadError::Broken)?;
                 let range = book.worksheet_range(sheet).map_err(|_| ReadError::Broken)?;
                 let Some((first_row, first_column)) = range.start() else {
                     return Ok(());
                 };
-                let mut rows = Rows::new(limits, BTreeSet::new());
+                let mut rows = Rows::new(limits, shown.hidden.clone());
                 for (row, column, value) in range.used_cells() {
-                    let number = u64::from(first_row) + row as u64 + 1;
-                    let value = excel_cell(&borrowed(value), 0);
-                    if rows
-                        .add(number, first_column as usize + column, value, &mut sink)?
-                        .is_break()
-                    {
+                    let row = u64::from(first_row) + row as u64;
+                    let column = first_column as usize + column;
+                    let place = u32::try_from(row).ok().zip(u32::try_from(column).ok());
+                    let digits = place.and_then(|place| shown.codes.get(&place));
+                    let value = excel_cell(&borrowed(value), digits.copied().unwrap_or(0));
+                    if rows.add(row + 1, column, value, &mut sink)?.is_break() {
                         return Ok(());
                     }
                 }
@@ -269,7 +296,7 @@ fn borrowed(value: &Data) -> DataRef<'_> {
 }
 
 /// The digits of a format such as `00000`, which shows a code. Zero for any other format.
-fn code_digits(format: &str) -> usize {
+pub fn code_digits(format: &str) -> usize {
     let format = format.trim_matches('"');
     if format.len() > 1 && format.bytes().all(|byte| byte == b'0') {
         format.len()
