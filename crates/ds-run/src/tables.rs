@@ -64,7 +64,7 @@ pub fn plan<'a>(
 pub struct Count {
     /// All rows that belong to the table.
     pub read: u64,
-    /// Rows of the database.
+    /// Rows of the files that are in the database.
     pub saved: u64,
     /// Rows that became one with another row.
     pub joined: u64,
@@ -72,6 +72,8 @@ pub struct Count {
     pub set_aside: u64,
     /// Rows that a step or a decision removed.
     pub removed: u64,
+    /// Rows of the database. One row of a file can become several, and several can become one.
+    pub rows: u64,
 }
 
 impl Count {
@@ -81,6 +83,7 @@ impl Count {
         let mut count = Self {
             read: rows.all(),
             saved: rows.kept,
+            rows: rows.kept,
             ..Self::default()
         };
         for (reason, found) in &rows.reasons {

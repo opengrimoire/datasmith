@@ -15,10 +15,15 @@ workspace = true
 ds-engine.workspace = true
 ds-import.workspace = true
 ds-model.workspace = true
+ds-output.workspace = true
+ds-project.workspace = true
 ds-recipe.workspace = true
+jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+sqlx = { workspace = true, features = ["sqlite-bundled"] }
 tempfile.workspace = true
+tokio.workspace = true

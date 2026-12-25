@@ -18,6 +18,8 @@ pub(crate) const GONE: &str = "gone";
 pub(crate) const PART: &str = "part";
 /// The position of the row in its source table, or in all of them for a final table.
 pub const ORIGIN: &str = "origin";
+/// Final tables have names that start with it.
+const FINISHED: &str = "t";
 
 /// Why a table cannot be prepared.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -356,7 +358,7 @@ pub fn finish(work: &Work, plan: &Plan<'_>, rows: &Rows) -> Result<String, Probl
     ));
     sql.add(&all);
     sql.push(")");
-    let table = write(work, "t", &sql, rows.kept)?;
+    let table = write(work, FINISHED, &sql, rows.kept)?;
     let wrong = format!(
         "SELECT count(*) FROM (SELECT {ORIGIN} > lag({ORIGIN}) OVER (ORDER BY {POSITION}) AS later FROM {}) WHERE NOT later",
         quote::name(&table)
@@ -370,4 +372,19 @@ pub fn finish(work: &Work, plan: &Plan<'_>, rows: &Rows) -> Result<String, Probl
         return Err(EngineError::Query.into());
     }
     Ok(table)
+}
+
+/// Removes the finished tables that are not in the list. Each one is a complete copy, and it can be made again.
+///
+/// # Errors
+///
+/// When the engine fails.
+pub fn keep_finished(work: &Work, tables: &[String]) -> Result<(), EngineError> {
+    let prefix = format!("{FINISHED}_");
+    for table in work.tables()? {
+        if table.starts_with(&prefix) && !tables.contains(&table) {
+            work.remove(&table)?;
+        }
+    }
+    Ok(())
 }

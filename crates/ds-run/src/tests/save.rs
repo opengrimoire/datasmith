@@ -1,0 +1,336 @@
+//! Complete runs, from the files to the database.
+
+use super::{SALES, Test, context};
+use crate::RunError;
+use crate::run::{Run, State};
+use crate::save::{Accepted, Decision, End, Target, save, tidy};
+use ds_import::ReadError;
+use ds_output::sqlite::{Found, look};
+use ds_project::runs::{Cause, Outcome, Record, Runs};
+use ds_recipe::ids::ColumnId;
+use ds_recipe::recipe::{Key, NewColumn};
+use jiff::Timestamp;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteRow};
+use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Row};
+use std::fs;
+use std::path::PathBuf;
+
+const PLAIN: &str =
+    "Folio;Cliente;Importe\nA-1;Ana;1,50\nA-2;Luis;2,00\nA-3;Eva;3,25\nA-4;Ana;4,00\n";
+
+struct Saving {
+    test: Test,
+    runs: Runs,
+    place: PathBuf,
+    accepted: Accepted,
+}
+
+impl Saving {
+    /// A project with one file, and no open question.
+    fn new(name: &str, text: &str) -> Self {
+        let mut test = Test::new();
+        test.add_file(name, text);
+        for area in test
+            .recipe
+            .sources
+            .iter_mut()
+            .flat_map(|one| &mut one.areas)
+        {
+            area.open.clear();
+        }
+        for step in test.recipe.tables.iter_mut().flat_map(|one| &mut one.steps) {
+            step.open = false;
+        }
+        Self {
+            runs: Runs::new(test.folder.path().join("runs")),
+            place: test.folder.path().join("ventas.sqlite"),
+            accepted: Accepted::default(),
+            test,
+        }
+    }
+
+    fn save(&self) -> (State, Result<End, RunError>) {
+        let work = self.test.work.another().unwrap();
+        let run = Run::new(&work);
+        let target = Target {
+            place: &self.place,
+            runs: &self.runs,
+            accepted: &self.accepted,
+        };
+        let snapshot = self.test.snapshot();
+        let result = run.work(|run| save(run, &work, &snapshot, context(), target));
+        (run.state(), result)
+    }
+
+    /// Saves, and gives the decision that the run waits for.
+    fn waits(&self) -> Decision {
+        let before = fs::read(&self.place).ok();
+        let (state, Ok(End::Waits(decision))) = self.save() else {
+            panic!("it does not wait")
+        };
+        assert_eq!(state, State::NeedsDecision);
+        assert_eq!(fs::read(&self.place).ok(), before);
+        assert_eq!(self.last().outcome, Outcome::NeedsDecision);
+        self.is_clean();
+        decision
+    }
+
+    fn saves(&self) {
+        let (state, result) = self.save();
+        assert!(matches!(result, Ok(End::Saved(_))), "{result:?}");
+        assert_eq!(state, State::Finished);
+        assert_eq!(self.last().outcome, Outcome::Saved);
+        self.is_clean();
+    }
+
+    fn last(&self) -> Record {
+        self.runs.last(1).unwrap().remove(0).1
+    }
+
+    /// No unfinished file stays.
+    fn is_clean(&self) {
+        let entries = fs::read_dir(self.test.folder.path()).unwrap();
+        for entry in entries {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            assert!(!name.contains("unfinished"), "{name}");
+        }
+    }
+
+    fn columns(&self) -> Vec<ColumnId> {
+        let snapshot = self.test.snapshot();
+        let states = snapshot.checked.tables.values().next().unwrap();
+        states.last.iter().map(|column| column.id).collect()
+    }
+
+    fn with<T>(&self, act: impl AsyncFnOnce(&mut SqliteConnection) -> T) -> T {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let options = SqliteConnectOptions::new().filename(&self.place);
+            let mut connection = options.connect().await.unwrap();
+            let result = act(&mut connection).await;
+            connection.close().await.unwrap();
+            result
+        })
+    }
+
+    /// The rows of the database, with every value as a text.
+    fn rows(&self, sql: &str) -> Vec<Vec<Option<String>>> {
+        let query = sqlx::query(AssertSqlSafe(sql.to_owned()));
+        let rows: Vec<SqliteRow> =
+            self.with(async |connection| query.fetch_all(connection).await.unwrap());
+        rows.iter()
+            .map(|row| (0..row.len()).map(|place| row.get(place)).collect())
+            .collect()
+    }
+
+    fn change_by_hand(&self, sql: &str) {
+        let query = sqlx::query(AssertSqlSafe(sql.to_owned()));
+        self.with(async |connection| query.execute(connection).await.unwrap());
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        self.test.write(name, text);
+    }
+}
+
+fn cells<const N: usize>(cells: [&str; N]) -> Vec<Option<String>> {
+    let cell = |text: &str| (!text.is_empty()).then(|| text.to_owned());
+    cells.into_iter().map(cell).collect()
+}
+
+#[test]
+fn a_messy_file_becomes_a_database_and_the_record_has_the_count() {
+    let saving = Saving::new("ventas.csv", SALES);
+    saving.saves();
+    let sql = "SELECT cliente, fecha, printf('%.2f', importe) FROM ventas_csv WHERE importe > 0";
+    let expected = [
+        cells(["Ana", "2026-01-31", "1234.50"]),
+        cells(["Luis", "2026-02-15", "7.25"]),
+    ];
+    assert_eq!(saving.rows(sql), expected);
+    let record = saving.last();
+    let [table] = &record.tables[..] else {
+        panic!("one table")
+    };
+    assert_eq!((table.read, table.saved, table.removed), (4, 3, 1));
+    assert_eq!(record.temporary, None);
+    assert!(record.ended.is_some());
+    let written = serde_json::to_string(&record).unwrap();
+    for value in ["Ana", "1234", "1.234", "sin dato"] {
+        assert!(!written.contains(value), "{value}");
+    }
+}
+
+#[test]
+fn the_next_run_replaces_its_own_database_without_a_question() {
+    let saving = Saving::new("ventas.csv", PLAIN);
+    saving.saves();
+    saving.write("ventas.csv", &format!("{PLAIN}A-5;Luz;9,00\n"));
+    saving.saves();
+    let found = saving.rows("SELECT CAST(count(*) AS TEXT) FROM ventas_csv");
+    assert_eq!(found, [cells(["5"])]);
+}
+
+#[test]
+fn a_database_of_somebody_else_needs_an_answer_for_exactly_this_database() {
+    let mut saving = Saving::new("ventas.csv", PLAIN);
+    saving.saves();
+    saving.change_by_hand("CREATE TABLE mine (a TEXT)");
+    let Decision::Destination { mark, changed } = saving.waits() else {
+        panic!("another decision")
+    };
+    assert!(changed);
+    saving.accepted.database = Some(mark);
+    saving.change_by_hand("CREATE TABLE more (a TEXT)");
+    let Decision::Destination { mark, .. } = saving.waits() else {
+        panic!("another decision")
+    };
+    saving.accepted.database = Some(mark);
+    saving.saves();
+    let found = saving.rows("SELECT name FROM sqlite_schema WHERE type = 'table'");
+    assert_eq!(found, [cells(["ventas_csv"])]);
+}
+
+#[test]
+fn a_run_reads_the_files_again_and_stops_when_they_are_others() {
+    let mut saving = Saving::new("ventas.csv", PLAIN);
+    saving.saves();
+    let before = fs::read(&saving.place).unwrap();
+    saving.write(
+        "ventas.csv",
+        "Folio;Cliente;Notas\nA-1;Ana;x\nA-2;Luis;y\nA-3;Eva;z\n",
+    );
+    let expected = saving.columns()[2];
+    let decision = saving.waits();
+    let is_right = matches!(&decision, Decision::NoColumns { columns, .. } if columns.len() == 1);
+    assert!(is_right, "{decision:?} {expected:?}");
+    saving.write("ventas.csv", "Folio;Cliente;Importe\nA-1;Ana;1,50\n");
+    let decision = saving.waits();
+    let Decision::FewRows {
+        before: 4,
+        now: 1,
+        hash,
+        ..
+    } = decision
+    else {
+        panic!("{decision:?}")
+    };
+    assert_eq!(saving.last().cause, Some(Cause::Shape));
+    fs::remove_file(saving.test.folder.path().join("ventas.csv")).unwrap();
+    let decision = saving.waits();
+    let is_right = matches!(
+        decision,
+        Decision::File {
+            error: ReadError::Gone,
+            ..
+        }
+    );
+    assert!(is_right, "{decision:?}");
+    assert_eq!(fs::read(&saving.place).unwrap(), before);
+    saving.write("ventas.csv", "Folio;Cliente;Importe\nA-1;Ana;1,50\n");
+    saving.accepted.files.insert(hash);
+    saving.saves();
+}
+
+#[test]
+fn an_open_question_stops_before_anything_is_read() {
+    let mut saving = Saving::new("ventas.csv", PLAIN);
+    saving.test.recipe.tables[0].steps[0].open = true;
+    assert_eq!(saving.waits(), Decision::Questions(1));
+}
+
+#[test]
+fn a_key_names_every_row_or_the_run_waits() {
+    let mut saving = Saving::new("ventas.csv", PLAIN);
+    let [folio, client, _] = saving.columns()[..] else {
+        panic!("three columns")
+    };
+    let table = saving.test.recipe.tables[0].id;
+    let key = |column| {
+        Some(Key::Columns {
+            columns: vec![column],
+        })
+    };
+    saving.test.recipe.set_key(table, key(client)).unwrap();
+    assert_eq!(saving.waits(), Decision::Key { table, rows: 1 });
+    saving.test.recipe.set_key(table, key(folio)).unwrap();
+    saving.saves();
+    let sql = "SELECT name FROM pragma_table_info('ventas_csv') WHERE pk = 1";
+    assert_eq!(saving.rows(sql), [cells(["folio"])]);
+    let id = ColumnId(saving.test.recipe.take_id());
+    let column = NewColumn {
+        id,
+        name: "Número".to_owned(),
+    };
+    let key = Some(Key::Generated { column });
+    saving.test.recipe.set_key(table, key).unwrap();
+    saving.saves();
+    let sql = "SELECT CAST(numero AS TEXT), folio FROM ventas_csv ORDER BY numero LIMIT 2";
+    assert_eq!(saving.rows(sql), [cells(["1", "A-1"]), cells(["2", "A-2"])]);
+}
+
+#[test]
+fn a_file_of_the_project_is_never_the_destination() {
+    let mut saving = Saving::new("ventas.csv", PLAIN);
+    saving.place = saving.test.folder.path().join("ventas.csv");
+    let (state, result) = saving.save();
+    assert_eq!(
+        (state, result.err()),
+        (State::Failed, Some(RunError::IsSource))
+    );
+    assert_eq!(saving.last().cause, Some(Cause::Destination));
+    assert_eq!(fs::read_to_string(&saving.place).unwrap(), PLAIN);
+}
+
+#[test]
+fn a_run_that_a_person_stops_leaves_the_old_database() {
+    let saving = Saving::new("ventas.csv", PLAIN);
+    saving.saves();
+    let before = fs::read(&saving.place).unwrap();
+    let work = saving.test.work.another().unwrap();
+    let run = Run::new(&work);
+    run.stop();
+    let target = Target {
+        place: &saving.place,
+        runs: &saving.runs,
+        accepted: &saving.accepted,
+    };
+    let snapshot = saving.test.snapshot();
+    let result = run.work(|run| save(run, &work, &snapshot, context(), target));
+    assert!(result.is_err_and(RunError::is_stopped));
+    assert_eq!(run.state(), State::Cancelled);
+    assert_eq!(saving.last().outcome, Outcome::Cancelled);
+    assert_eq!(fs::read(&saving.place).unwrap(), before);
+}
+
+#[test]
+fn a_crash_leaves_a_record_that_the_next_start_completes() {
+    let saving = Saving::new("ventas.csv", PLAIN);
+    saving.saves();
+    let Ok(Found::Database(mark)) = look(&saving.place) else {
+        panic!("no database")
+    };
+    // One run ended before the new database had its place, and one just after it.
+    let orphan = saving
+        .place
+        .with_file_name(".datasmith-00000000000000aa.unfinished");
+    fs::write(&orphan, "half").unwrap();
+    for (temporary, mark) in [(Some(orphan), None), (None, Some(mark.as_str().to_owned()))] {
+        let mut record = Record::new(Timestamp::now(), saving.place.clone());
+        record.temporary = temporary;
+        record.mark = mark;
+        saving.runs.start(&record).unwrap();
+    }
+    tidy(&saving.runs).unwrap();
+    let last = saving.runs.last(2).unwrap();
+    let ends: Vec<_> = last
+        .iter()
+        .map(|(_, run)| (run.outcome, run.cause))
+        .collect();
+    let failed = (Outcome::Failed, Some(Cause::Program));
+    assert_eq!(ends, [(Outcome::Saved, None), failed]);
+    saving.is_clean();
+    saving.saves();
+}

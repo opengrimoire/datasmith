@@ -19,6 +19,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::TempDir;
 
+mod save;
+
 const SALES: &str = "\
 Reporte de ventas;;
 ;;

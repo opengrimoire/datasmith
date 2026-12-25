@@ -3,6 +3,7 @@
 use ds_engine::EngineError;
 use ds_engine::rows::Problem;
 use ds_import::ReadError;
+use ds_output::OutputError;
 use ds_recipe::ids::StepId;
 
 /// Why a file or a table cannot be prepared.
@@ -29,6 +30,15 @@ pub enum RunError {
     /// The program made a mistake.
     #[error("the program made a mistake")]
     Broken,
+    /// The destination.
+    #[error(transparent)]
+    Output(#[from] OutputError),
+    /// The destination is a file that the project reads.
+    #[error("the destination is a file of the project")]
+    IsSource,
+    /// The record of the run cannot be written, so nothing was saved.
+    #[error("the record of the run cannot be written")]
+    Record,
     /// The computer cannot give a random number.
     #[error("the system cannot make a random number")]
     Random,

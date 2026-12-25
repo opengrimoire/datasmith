@@ -96,7 +96,11 @@ impl Work {
     }
 
     /// Fails when somebody stopped the work. Long work asks this between its parts.
-    pub(crate) fn check(&self) -> Result<(), EngineError> {
+    ///
+    /// # Errors
+    ///
+    /// Only then.
+    pub fn check(&self) -> Result<(), EngineError> {
         if self.signal.stopped.load(Ordering::Acquire) {
             Err(EngineError::Interrupted)
         } else {
@@ -203,7 +207,7 @@ impl Stopper {
         self.handle.interrupt();
     }
 
-    /// Cells that are converted, and all cells that the present step converts. It is zero of zero when there are none.
+    /// Cells that are converted or rows that are given, and all of them in the present step. It is zero of zero when there are none.
     #[must_use]
     pub fn progress(&self) -> (u64, u64) {
         let all = self.signal.all.load(Ordering::Relaxed);

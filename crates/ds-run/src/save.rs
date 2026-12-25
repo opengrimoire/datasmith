@@ -1,0 +1,503 @@
+//! A complete run: it reads the files again, prepares the tables and saves them.
+//!
+//! The destination gets everything or stays as it was. A run ends with the new database, with a decision that a person
+//! must take, or with an error. Its record says which.
+
+use crate::RunError;
+use crate::evidence::repeated;
+use crate::files::FoundArea;
+use crate::prepare::{Context, Snapshot, open};
+use crate::run::{Run, State};
+use crate::tables::{Areas, Count, count, plan, stop};
+use ds_engine::Work;
+use ds_engine::export::texts;
+use ds_engine::facts::digits;
+use ds_engine::rows::{finish, keep_finished};
+use ds_import::ReadError;
+use ds_output::OutputError;
+use ds_output::sqlite::{Found, Mark, Writer, look, remove_temporary, resolve};
+use ds_output::table::tables;
+use ds_project::runs::{Cause, Outcome, Record, RunId, Runs, TableCount};
+use ds_recipe::check::ColumnType;
+use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
+use ds_recipe::recipe::{Input, Key};
+use jiff::Timestamp;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// Where a run saves.
+#[derive(Clone, Copy)]
+pub struct Target<'a> {
+    /// The file of the database.
+    pub place: &'a Path,
+    /// The records of the project.
+    pub runs: &'a Runs,
+    /// What a person accepted already.
+    pub accepted: &'a Accepted,
+}
+
+/// Answers of a person that are only good for what they saw.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Accepted {
+    /// Files that can have far fewer rows, by the hash of their content.
+    pub files: BTreeSet<String>,
+    /// The mark of the database that can be replaced.
+    pub database: Option<String>,
+}
+
+/// How a run ends when nothing fails.
+#[derive(Clone, Debug)]
+pub enum End {
+    /// The destination has the new tables.
+    Saved(Saved),
+    /// A person must decide. The destination did not change.
+    Waits(Decision),
+}
+
+/// What a run saved.
+#[derive(Clone, Debug)]
+pub struct Saved {
+    /// Where the rows of each table ended.
+    pub tables: Vec<(TableId, Count)>,
+    /// The tables of the files, with the hash of each file.
+    pub files: Vec<(AreaId, FoundArea, String)>,
+}
+
+/// Something that only a person can decide.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Decision {
+    /// Guesses without an answer.
+    Questions(usize),
+    /// A file is not there or cannot be read.
+    File {
+        /// The file.
+        source: SourceId,
+        /// Why.
+        error: ReadError,
+    },
+    /// A file does not have a table of the project anymore.
+    NoTable(AreaId),
+    /// A file does not have columns that the project uses.
+    NoColumns {
+        /// The table of the file.
+        area: AreaId,
+        /// The columns.
+        columns: Vec<ColumnId>,
+    },
+    /// A file has less than half of the rows of the last time.
+    FewRows {
+        /// The table of the file.
+        area: AreaId,
+        /// The rows of the last time.
+        before: u64,
+        /// The rows now.
+        now: u64,
+        /// The hash of the file, to accept it.
+        hash: String,
+    },
+    /// Values do not fit, and the step says that the run must stop then.
+    Misfits {
+        /// The table.
+        table: TableId,
+        /// The step.
+        step: StepId,
+        /// Rows with such a value.
+        rows: u64,
+    },
+    /// Rows have the key of an earlier row.
+    Key {
+        /// The table.
+        table: TableId,
+        /// How many.
+        rows: u64,
+    },
+    /// The destination has a database that this project did not write, or that somebody changed after the last run.
+    Destination {
+        /// What to accept.
+        mark: String,
+        /// True when a run of this project wrote to this place before.
+        changed: bool,
+    },
+}
+
+impl Decision {
+    const fn cause(&self) -> Cause {
+        match self {
+            Self::Questions(_) => Cause::Questions,
+            Self::File { .. } => Cause::File,
+            Self::NoTable(_) | Self::NoColumns { .. } | Self::FewRows { .. } => Cause::Shape,
+            Self::Misfits { .. } => Cause::Misfits,
+            Self::Key { .. } => Cause::Key,
+            Self::Destination { .. } => Cause::Destination,
+        }
+    }
+}
+
+const fn cause(error: RunError) -> Cause {
+    match error {
+        RunError::Read(_) => Cause::File,
+        RunError::NeedsValues(_) | RunError::Value(_) => Cause::Step,
+        RunError::NeedsHeader => Cause::Questions,
+        RunError::IsSource | RunError::Output(OutputError::NotADatabase | OutputError::Changed) => {
+            Cause::Destination
+        }
+        RunError::Output(_) => Cause::Write,
+        RunError::Engine(_)
+        | RunError::Unknown
+        | RunError::Broken
+        | RunError::Random
+        | RunError::Record => Cause::Program,
+    }
+}
+
+/// The record of the present run.
+struct Book<'a> {
+    runs: &'a Runs,
+    id: RunId,
+    record: Record,
+}
+
+impl Book<'_> {
+    fn write(&self) -> Result<(), RunError> {
+        let written = self.runs.write(&self.id, &self.record);
+        written.map_err(|_| RunError::Record)
+    }
+
+    fn close(mut self, result: &Result<End, RunError>) {
+        let (outcome, cause) = match result {
+            Ok(End::Saved(_)) => (Outcome::Saved, None),
+            Ok(End::Waits(decision)) => (Outcome::NeedsDecision, Some(decision.cause())),
+            Err(error) if error.is_stopped() => (Outcome::Cancelled, None),
+            Err(error) => (Outcome::Failed, Some(cause(*error))),
+        };
+        self.record.outcome = outcome;
+        self.record.cause = cause;
+        self.record.ended = Some(Timestamp::now());
+        self.record.temporary = None;
+        // The destination is what it is, also when the disk is full now. [`tidy`] completes the record later.
+        let _ = self.write();
+    }
+}
+
+/// Reads the files, prepares all tables and saves them. It uses nothing that was prepared before without a proof that
+/// it comes from the same file and the same decisions.
+///
+/// # Errors
+///
+/// When something is wrong or a person stopped it. The destination did not change then.
+pub fn save(
+    run: &Run,
+    work: &Work,
+    snapshot: &Snapshot,
+    context: Context,
+    target: Target<'_>,
+) -> Result<End, RunError> {
+    // This run is the only one, so an open record is of a run that a crash ended.
+    tidy(target.runs)?;
+    let real = resolve(target.place);
+    let place = real.clone().unwrap_or_else(|_| target.place.to_path_buf());
+    let record = Record::new(Timestamp::now(), place);
+    let id = target.runs.start(&record).map_err(|_| RunError::Record)?;
+    let mut book = Book {
+        runs: target.runs,
+        id,
+        record,
+    };
+    let result = real
+        .map_err(RunError::from)
+        .and_then(|place| job(run, work, snapshot, context, (&place, target), &mut book));
+    if let Ok(End::Waits(_)) = &result {
+        run.wait();
+    }
+    book.close(&result);
+    result
+}
+
+fn job(
+    run: &Run,
+    work: &Work,
+    snapshot: &Snapshot,
+    context: Context,
+    (place, target): (&Path, Target<'_>),
+    book: &mut Book<'_>,
+) -> Result<End, RunError> {
+    let questions = snapshot.recipe.questions().count();
+    if questions > 0 {
+        return Ok(End::Waits(Decision::Questions(questions)));
+    }
+    let same = |source: &std::path::PathBuf| resolve(source).is_ok_and(|source| source == place);
+    if snapshot.private.places.values().any(same) {
+        return Err(RunError::IsSource);
+    }
+    if let Some(decision) = destination(&look(place)?, place, target)? {
+        return Ok(End::Waits(decision));
+    }
+    let files = match read(run, work, snapshot, context, target.accepted)? {
+        Ok(files) => files,
+        Err(decision) => return Ok(End::Waits(decision)),
+    };
+    let areas = files.iter().map(|(id, found, _)| (*id, found.clone()));
+    let areas: Areas = areas.collect();
+    let finished = match prepare(run, work, snapshot, &areas, book)? {
+        Ok(finished) => finished,
+        Err(decision) => return Ok(End::Waits(decision)),
+    };
+    let names: Vec<String> = finished.values().map(|table| table.name.clone()).collect();
+    keep_finished(work, &names)?;
+    run.go(State::Saving);
+    let mut writer = Writer::new(place)?;
+    if let Some(decision) = destination(writer.before(), place, target)? {
+        return Ok(End::Waits(decision));
+    }
+    book.record.temporary = Some(writer.temporary().to_path_buf());
+    book.write()?;
+    write(work, snapshot, &finished, &mut writer)?;
+    let ready = writer.finish()?;
+    book.record.mark = Some(ready.mark().as_str().to_owned());
+    book.write()?;
+    // After this moment the new database is there, so nothing can stop or fail anymore.
+    work.check()?;
+    ready.replace()?;
+    Ok(End::Saved(Saved {
+        tables: finished
+            .iter()
+            .map(|(id, table)| (*id, table.count))
+            .collect(),
+        files,
+    }))
+}
+
+/// Asks before a database goes away that is not the result of the last run.
+fn destination(
+    found: &Found,
+    place: &Path,
+    target: Target<'_>,
+) -> Result<Option<Decision>, RunError> {
+    let Found::Database(mark) = found else {
+        return Ok(None);
+    };
+    let mark: &Mark = mark;
+    let runs = target.runs.last(usize::MAX).map_err(|_| RunError::Record)?;
+    let mut runs = runs.into_iter().map(|(_, run)| run);
+    let last = runs.find(|run| run.outcome == Outcome::Saved && run.destination == place);
+    let last = last.map(|run| run.mark);
+    let is_known = last
+        .as_ref()
+        .is_some_and(|last| last.as_deref() == Some(mark.as_str()));
+    let is_accepted = target.accepted.database.as_deref() == Some(mark.as_str());
+    Ok((!is_known && !is_accepted).then(|| Decision::Destination {
+        mark: mark.as_str().to_owned(),
+        changed: last.is_some(),
+    }))
+}
+
+type Files = Vec<(AreaId, FoundArea, String)>;
+
+/// Opens every file that a table needs, and compares it with the last time.
+fn read(
+    run: &Run,
+    work: &Work,
+    snapshot: &Snapshot,
+    context: Context,
+    accepted: &Accepted,
+) -> Result<Result<Files, Decision>, RunError> {
+    let mut used: BTreeSet<AreaId> = BTreeSet::new();
+    let mut needed: BTreeSet<ColumnId> = BTreeSet::new();
+    for table in &snapshot.recipe.tables {
+        if let Input::Areas { areas, columns } = &table.input {
+            used.extend(areas);
+            needed.extend(columns.iter().flat_map(|column| &column.from));
+        }
+    }
+    let mut files = Vec::with_capacity(used.len());
+    for source in &snapshot.recipe.sources {
+        let mut areas = source.areas.iter().filter(|area| used.contains(&area.id));
+        let Some(first) = areas.next() else {
+            continue;
+        };
+        let failed = |error: RunError| match error {
+            RunError::Read(problem) if !error.is_stopped() => Ok(Err(Decision::File {
+                source: source.id,
+                error: problem,
+            })),
+            _ => Err(error),
+        };
+        let mut opened = match open(run, snapshot, source, context.limits) {
+            Ok(opened) => opened,
+            Err(error) => return failed(error),
+        };
+        for area in std::iter::once(first).chain(areas) {
+            let found = match opened.area(work, area) {
+                Ok(Some(found)) => found,
+                Ok(None) => return Ok(Err(Decision::NoTable(area.id))),
+                Err(error) => return failed(error),
+            };
+            let gone = area.columns.iter().zip(&found.places);
+            let gone =
+                gone.filter(|(column, place)| place.is_none() && needed.contains(&column.id));
+            let gone: Vec<ColumnId> = gone.map(|(column, _)| column.id).collect();
+            if !gone.is_empty() {
+                return Ok(Err(Decision::NoColumns {
+                    area: area.id,
+                    columns: gone,
+                }));
+            }
+            let hash = opened.hash().to_owned();
+            let now = found.remembered(&hash).rows;
+            let before = snapshot.private.shapes.get(&area.id);
+            let before = before.map_or(now, |shape| shape.rows);
+            if now < before.div_ceil(2) && !accepted.files.contains(&hash) {
+                return Ok(Err(Decision::FewRows {
+                    area: area.id,
+                    before,
+                    now,
+                    hash,
+                }));
+            }
+            files.push((area.id, found, hash));
+        }
+    }
+    Ok(Ok(files))
+}
+
+/// A table with its final types in the working data.
+struct Finished {
+    /// The working table.
+    name: String,
+    kinds: Vec<ColumnType>,
+    /// The digits of the longest number of each column.
+    digits: Vec<u8>,
+    count: Count,
+}
+
+fn prepare(
+    run: &Run,
+    work: &Work,
+    snapshot: &Snapshot,
+    areas: &Areas,
+    book: &mut Book<'_>,
+) -> Result<Result<BTreeMap<TableId, Finished>, Decision>, RunError> {
+    run.go(State::Preparing);
+    let Snapshot {
+        recipe,
+        checked,
+        private,
+    } = snapshot;
+    let mut counted = Vec::with_capacity(checked.order.len());
+    for id in &checked.order {
+        let plan = plan(recipe, checked, private, areas, *id)?;
+        let (rows, count) = count(work, &plan)?;
+        book.record.tables.push(TableCount {
+            table: *id,
+            name: plan.table.name.clone(),
+            read: count.read,
+            saved: count.saved,
+            joined: count.joined,
+            set_aside: count.set_aside,
+            removed: count.removed,
+            rows: count.rows,
+        });
+        counted.push((*id, plan, rows, count));
+    }
+    let mut stops = counted
+        .iter()
+        .filter_map(|(id, _, rows, _)| Some((*id, stop(rows)?)));
+    if let Some((table, (step, rows))) = stops.next() {
+        return Ok(Err(Decision::Misfits { table, step, rows }));
+    }
+    run.go(State::Checking);
+    let mut finished = BTreeMap::new();
+    for (id, plan, rows, count) in counted {
+        let name = finish(work, &plan, &rows)?;
+        let columns = &plan.states.last;
+        if let Some(Key::Columns { columns: key }) = &plan.table.key {
+            let rows = repeated(work, &name, columns, key)?;
+            if rows > 0 {
+                return Ok(Err(Decision::Key { table: id, rows }));
+            }
+        }
+        let kinds: Vec<ColumnType> = columns.iter().map(|column| column.kind).collect();
+        let exact = |place: &usize| matches!(kinds.get(*place), Some(ColumnType::Decimal { .. }));
+        let exact: Vec<usize> = (0..kinds.len()).filter(exact).collect();
+        let mut all = vec![0; kinds.len()];
+        for (place, found) in exact.iter().zip(digits(work, &name, &exact)?) {
+            if let Some(digits) = all.get_mut(*place) {
+                *digits = found;
+            }
+        }
+        let table = Finished {
+            name,
+            kinds,
+            digits: all,
+            count,
+        };
+        finished.insert(id, table);
+    }
+    Ok(Ok(finished))
+}
+
+fn write(
+    work: &Work,
+    snapshot: &Snapshot,
+    finished: &BTreeMap<TableId, Finished>,
+    writer: &mut Writer,
+) -> Result<(), RunError> {
+    let digits = |table: TableId, place: usize| {
+        let table = finished.get(&table);
+        let digits = table.and_then(|table| table.digits.get(place));
+        // A number that nobody counted is kept as an exact text.
+        digits.copied().unwrap_or(u8::MAX)
+    };
+    let described = tables(
+        &snapshot.recipe,
+        |id| snapshot.checked.tables.get(&id),
+        digits,
+    );
+    if described.len() != finished.len() || described.is_empty() {
+        return Err(RunError::Unknown);
+    }
+    for table in &described {
+        let ready = finished.get(&table.id).ok_or(RunError::Unknown)?;
+        let mut rows = writer.table(table)?;
+        texts::<RunError>(
+            work,
+            &ready.name,
+            &ready.kinds,
+            |cells| Ok(rows.row(cells)?),
+        )?;
+        if rows.finish()? != ready.count.rows {
+            return Err(RunError::Unknown);
+        }
+    }
+    Ok(())
+}
+
+/// Puts the records in order that a crash left open: it removes the unfinished file, and looks if the destination has
+/// the new database. No run of the project can be active.
+///
+/// # Errors
+///
+/// When the records cannot be read or written. The next time tries it again.
+pub fn tidy(runs: &Runs) -> Result<(), RunError> {
+    for (id, mut record) in runs.last(usize::MAX).map_err(|_| RunError::Record)? {
+        if record.outcome != Outcome::Started {
+            continue;
+        }
+        if let Some(temporary) = record.temporary.take() {
+            // A disk that is not connected now does not come back only for this.
+            let _ = remove_temporary(&temporary);
+        }
+        let is_there = matches!(
+            (look(&record.destination), &record.mark),
+            (Ok(Found::Database(found)), Some(mark)) if found.as_str() == mark
+        );
+        if is_there {
+            record.outcome = Outcome::Saved;
+        } else {
+            record.outcome = Outcome::Failed;
+            record.cause = Some(Cause::Program);
+        }
+        runs.write(&id, &record).map_err(|_| RunError::Record)?;
+    }
+    Ok(())
+}

@@ -93,6 +93,11 @@ impl Run {
         }
     }
 
+    /// Ends the work because it needs an answer of a person.
+    pub(crate) fn wait(&self) {
+        self.go(State::NeedsDecision);
+    }
+
     /// Does the work and gives it its end. A mistake of the program is a failure of the work, and not of the app.
     ///
     /// # Errors

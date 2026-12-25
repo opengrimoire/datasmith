@@ -46,6 +46,7 @@ pub fn texts<E: From<EngineError>>(
     );
     let mut read = work.connection().prepare(&sql).map_err(EngineError::from)?;
     let mut seen = 0_u64;
+    work.expect(rows);
     for start in (0..rows).step_by(RANGE) {
         let end = start.saturating_add(RANGE as u64);
         let batches = read.query_arrow(params![start, end]);
@@ -62,6 +63,7 @@ pub fn texts<E: From<EngineError>>(
                 see(&cells)?;
                 seen += 1;
             }
+            work.advance(batch.num_rows() as u64);
         }
     }
     // A stopped query ends early without an error.

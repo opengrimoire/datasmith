@@ -6,6 +6,7 @@ pub mod column;
 mod connection;
 mod error;
 pub mod export;
+pub mod facts;
 mod filter;
 pub mod fit;
 pub mod pages;
