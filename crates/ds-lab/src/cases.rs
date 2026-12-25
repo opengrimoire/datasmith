@@ -33,7 +33,10 @@ pub fn all(seed: u64) -> Vec<Case> {
 #[cfg(test)]
 mod tests {
     use super::all;
+    use sha2::{Digest, Sha256};
     use std::collections::BTreeSet;
+
+    const SAME_BYTES: &str = "da5583135fe303df380e8c2337efdb825f81a05748c42b4bb0ed98efece3a900";
 
     #[test]
     fn every_case_is_correct_in_itself() {
@@ -52,6 +55,24 @@ mod tests {
             assert_eq!(first.files, again.files);
             assert_eq!(first.truth, again.truth);
         }
+    }
+
+    #[test]
+    fn every_system_gives_the_same_bytes() {
+        let mut hash = Sha256::new();
+        for case in all(crate::SEED) {
+            for (name, bytes) in &case.files {
+                hash.update(name.as_bytes());
+                hash.update(bytes);
+            }
+        }
+        let hash: String = hash
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        // It changes with the cases. A difference between two systems means that they do not measure the same files.
+        assert_eq!(hash, SAME_BYTES);
     }
 
     #[test]

@@ -22,3 +22,6 @@ ds-engine.workspace = true
 ds-run.workspace = true
 ds-recipe.workspace = true
 tempfile.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
