@@ -271,6 +271,13 @@ fn a_database_says_who_changed_it() {
         create.execute(connection).await.unwrap();
     });
     assert!(matches!(look(&other), Ok(Found::Database(mark)) if !mark.is_ours()));
+
+    // A change in the middle of the file, with the same start.
+    let before = look(&place).unwrap();
+    let mut content = fs::read(&place).unwrap();
+    content.extend([0; 4096]);
+    fs::write(&place, content).unwrap();
+    assert_ne!(look(&place).unwrap(), before);
 }
 
 #[test]

@@ -3,9 +3,10 @@
 use crate::OutputError;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 /// The number that says that DataSmith made a database. It is `DtSm` in letters.
 pub(super) const MAKER: i32 = 0x4474_536D;
@@ -18,14 +19,20 @@ const MAGIC: &[u8] = b"SQLite format 3\0";
 const PREFIX: &str = ".datasmith-";
 const ENDING: &str = ".unfinished";
 
-/// The start of a database. It is another one after any change, so it says if somebody touched the database.
+/// The start of a database, its size and the time of its last change. It is another one after any change, so it says if
+/// somebody touched the database.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Mark(String);
 
 impl Mark {
-    fn new(header: &[u8; HEADER]) -> Self {
-        Self(header.iter().map(|byte| format!("{byte:02x}")).collect())
+    fn new(header: &[u8; HEADER], file: &Metadata) -> Self {
+        let start: String = header.iter().map(|byte| format!("{byte:02x}")).collect();
+        let changed = file.modified().ok();
+        let since = changed.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+        // Some disks keep the time in steps of two seconds.
+        let time = since.map_or(0, |since| since.as_secs() / 2);
+        Self(format!("{start}-{:x}-{time:x}", file.len()))
     }
 
     /// The mark as a text, for a record.
@@ -83,12 +90,14 @@ pub fn look(place: &Path) -> Result<Found, OutputError> {
         return Err(OutputError::InUse);
     }
     let mut start = Vec::with_capacity(HEADER);
-    match File::open(place) {
+    let about = match File::open(place) {
         Ok(file) => {
-            if !file.metadata()?.is_file() {
+            let about = file.metadata()?;
+            if !about.is_file() {
                 return Err(OutputError::NotADatabase);
             }
             file.take(HEADER as u64).read_to_end(&mut start)?;
+            about
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let folder = place.parent().ok_or(OutputError::NoFolder)?;
@@ -100,12 +109,12 @@ pub fn look(place: &Path) -> Result<Found, OutputError> {
         }
         Err(_) if place.is_dir() => return Err(OutputError::NotADatabase),
         Err(error) => return Err(error.into()),
-    }
+    };
     if start.is_empty() {
         return Ok(Found::Nothing);
     }
     match <&[u8; HEADER]>::try_from(start.as_slice()) {
-        Ok(header) if header.starts_with(MAGIC) => Ok(Found::Database(Mark::new(header))),
+        Ok(header) if header.starts_with(MAGIC) => Ok(Found::Database(Mark::new(header, &about))),
         _ => Err(OutputError::NotADatabase),
     }
 }
