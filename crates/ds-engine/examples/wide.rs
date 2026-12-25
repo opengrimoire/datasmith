@@ -1,47 +1,47 @@
-//! Writes a wide table with invented rows: `cargo run -p ds-engine --example wide -- <folder> <rows> <columns>`.
+//! Writes a large file with invented rows: `cargo run -p ds-engine --example wide -- <file.csv> <rows> <columns>`.
 
-use ds_engine::pages::{POSITION, column};
-use ds_engine::{Resources, open};
-use std::path::Path;
+use std::fs::File;
+use std::io::{BufWriter, Write};
 
-/// Rows of one statement.
-const RANGE: usize = 122_880;
+/// Mixes the bits of a number, so that the values look like values of a person.
+const fn mix(value: u64) -> u64 {
+    let value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args().skip(1);
-    let folder = arguments.next().ok_or("a folder is missing")?;
+    let file = arguments.next().ok_or("a file is missing")?;
     let rows: u64 = arguments.next().ok_or("the rows are missing")?.parse()?;
-    let columns: usize = arguments.next().ok_or("the columns are missing")?.parse()?;
-    std::fs::create_dir_all(&folder)?;
-    let resources = Resources {
-        memory_mb: 512,
-        threads: 2,
-        disk_mb: 8192,
-    };
-    let connection = open(Path::new(&folder), "work.duckdb", resources)?;
-    let cells: Vec<String> = (0..columns)
-        .map(|index| {
-            let name = column(index);
-            match index % 5 {
-                0 => format!("printf('C-%07d', i * {} % 9999991) AS {name}", index + 7),
-                1 => format!("CAST(CAST(hash(i + {index}) % 10000000 AS DECIMAL(18, 2)) / 100 AS VARCHAR) AS {name}"),
-                2 => format!("CAST(DATE '2020-01-01' + CAST(hash(i + {index}) % 2000 AS INTEGER) AS VARCHAR) AS {name}"),
-                3 => format!("['Mérida', 'Puebla', 'Oaxaca', NULL][CAST(hash(i + {index}) % 4 AS BIGINT) + 1] AS {name}"),
-                _ => format!("'Row ' || i || ', column {}' AS {name}", index + 1),
-            }
-        })
-        .collect();
-    let cells = cells.join(", ");
-    let select = |from: u64, to: u64| {
-        format!("SELECT i AS {POSITION}, {cells} FROM range({from}, {to}) t(i)")
-    };
-    connection.execute_batch(&format!("CREATE TABLE wide AS {}", select(0, 0)))?;
-    // One range after the other needs little memory and keeps the order.
-    for from in (0..rows).step_by(RANGE) {
-        let to = rows.min(from + RANGE as u64);
-        connection.execute_batch(&format!("INSERT INTO wide {}", select(from, to)))?;
+    let columns: u64 = arguments.next().ok_or("the columns are missing")?.parse()?;
+    let mut out = BufWriter::new(File::create_new(file)?);
+    let names = ["Code", "Amount", "Date", "City", "Note"];
+    for column in 0..columns {
+        let name = names[usize::try_from(column % 5)?];
+        let end = if column + 1 == columns { "\n" } else { "," };
+        write!(out, "{name} {}{end}", column + 1)?;
     }
-    connection.execute_batch("CHECKPOINT")?;
+    for row in 0..rows {
+        for column in 0..columns {
+            let value = mix(row * columns + column);
+            match column % 5 {
+                0 => write!(out, "C-{:07}", row * (column + 7) % 9_999_991)?,
+                1 => write!(out, "{}.{:02}", value % 100_000, value / 100_000 % 100)?,
+                2 => {
+                    let (year, month, day) = (value % 6, value / 6 % 12, value / 72 % 28);
+                    write!(out, "{}-{:02}-{:02}", 2020 + year, month + 1, day + 1)?;
+                }
+                3 => {
+                    let cities = ["Mérida", "Puebla", "Oaxaca", ""];
+                    out.write_all(cities[usize::try_from(value % 4)?].as_bytes())?;
+                }
+                _ => write!(out, "Row {row} column {}", column + 1)?,
+            }
+            out.write_all(if column + 1 == columns { b"\n" } else { b"," })?;
+        }
+    }
+    out.flush()?;
     println!("{rows} rows, {columns} columns");
     Ok(())
 }

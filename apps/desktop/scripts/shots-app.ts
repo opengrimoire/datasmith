@@ -1,16 +1,16 @@
 /**
- * Pictures and measurements of the real app: `pnpm run shots:app <app> <folder with a wide table> <folder for pictures>`.
+ * Pictures and measurements of the real app: `pnpm run shots:app <app> <file> <folder for pictures>`.
  */
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { type Window, withApp } from "./webdriver.ts";
 
 /** Longest time with empty cells at a new place, in milliseconds. */
 const LONGEST_EMPTY = 100;
 
-const [binary, folder, pictures] = process.argv.slice(2);
-if (binary === undefined || folder === undefined || pictures === undefined) {
-  console.error("Use: pnpm run shots:app <app> <folder with a wide table> <folder for pictures>");
+const [binary, file, pictures] = process.argv.slice(2);
+if (binary === undefined || file === undefined || pictures === undefined) {
+  console.error("Use: pnpm run shots:app <app> <file> <folder for pictures>");
   process.exit(1);
 }
 
@@ -96,14 +96,14 @@ const MOVE = `
 
 /** The time of the command for a page alone, and of a frame without any work. */
 const COMMAND = `
-  const [rows] = arguments;
+  const [rows, table, revision] = arguments;
   const part = (list, share) => Math.round(list.sort((a, b) => a - b)[Math.min(list.length - 1, Math.floor(list.length * share))]);
   return (async () => {
     const pages = [];
     const frames = [];
     for (let index = 0; index < 40; index += 1) {
       const row = Math.floor((((index * 23) % 41) / 41) * (rows - 100));
-      const input = { table: 'wide', row, rows: 100, column: (index % 2) * 16, columns: 16 };
+      const input = { revision, table, view: { type: 'all' }, row, rows: 100, column: (index % 2) * 16, columns: 16 };
       const start = performance.now();
       await window.__TAURI_INTERNALS__.invoke('call', { name: 'table_page', input });
       pages.push(performance.now() - start);
@@ -116,28 +116,88 @@ const COMMAND = `
   })();
 `;
 
-/** Waits until the table is on the screen. */
-async function opened(window: Window): Promise<void> {
+/**
+ * Puts the file into a new project, as the buttons do, and says how long each part takes. The first rows are there
+ * before the count, so both have a time.
+ */
+const IMPORT = `
+  const [path, name] = arguments;
+  const call = (name, input) => window.__TAURI_INTERNALS__.invoke('call', { name, input });
+  const pause = () => new Promise((done) => setTimeout(done, 50));
+  const start = performance.now();
+  const seconds = () => Math.round((performance.now() - start) / 100) / 10;
+  return (async () => {
+    await call('create_project', { name });
+    const [draft] = await call('read_files', { paths: [path] });
+    let view = await call('draft', { draft });
+    for (; view.busy; view = await call('draft', { draft })) await pause();
+    if (view.problem !== null || view.proposed.length === 0) throw new Error('The file has no table');
+    const read = seconds();
+    let project = await call('add_draft', { draft, tables: view.proposed });
+    const page = () => call('table_page', {
+      revision: project.status.revision, table: project.tables[0].id, view: { type: 'all' },
+      row: 0, rows: 100, column: 0, columns: 16,
+    });
+    while ((await page()).rows.length === 0) await pause();
+    const first = seconds();
+    for (; project.status.busy; project = await call('project', {})) await pause();
+    const [table] = project.tables;
+    const ready = seconds();
+    await call('close_project', {});
+    return { read, first, ready, count: table.count, table: table.id, problem: project.problem };
+  })();
+`;
+
+/** What the page answers about the import. */
+interface Imported {
+  read: number;
+  first: number;
+  ready: number;
+  table: string;
+}
+
+function isImported(value: unknown): value is Imported {
+  return typeof value === "object" && value !== null && "table" in value && typeof value.table === "string";
+}
+
+/** Waits until the page has an element. */
+async function has(window: Window, selector: string): Promise<void> {
   const end = Date.now() + 30_000;
   while (Date.now() < end) {
-    if ((await window.run("return document.querySelectorAll('[role=gridcell]').length")) !== 0) return;
+    if ((await window.run("return document.querySelector(arguments[0]) !== null", selector)) === true) return;
     await new Promise((done) => setTimeout(done, 100));
   }
-  throw new Error("The table did not open");
+  throw new Error(`The page has no ${selector}`);
 }
+
+/** Clicks the first button with a text. */
+const CLICK = `
+  const [text] = arguments;
+  [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === text).click();
+`;
 
 await withApp(binary, async (window) => {
   await new Promise((done) => setTimeout(done, 2000));
-  console.log(`Memory without a table: ${memory(window.driver)}`);
-  await window.run("location.hash = encodeURIComponent(arguments[0])", folder);
-  await opened(window);
+  console.log(`Memory without a project: ${memory(window.driver)}`);
+  await window.picture(join(pictures, "start.png"));
+  const name = basename(file);
+  const imported = await window.run(IMPORT, file, name);
+  if (!isImported(imported)) throw new Error("The file did not enter the project");
+  console.log(`Seconds until the file is read, the first rows and the end: ${JSON.stringify(imported)}`);
+  console.log(`Memory after the import: ${memory(window.driver)}`);
+  await window.run("location.reload()");
+  await has(window, "table button, li button");
+  await window.run(CLICK, name);
+  await has(window, "[role=gridcell]");
   await window.picture(join(pictures, "table.png"));
   const rows = await window.run(
     "return Number(document.querySelector('[role=grid]').getAttribute('aria-rowcount')) - 1",
   );
-  console.log(
-    `Command for 100 rows and 16 columns, 40 places: ${JSON.stringify(await window.run(COMMAND, rows))}`,
+  const revision = await window.run(
+    "return window.__TAURI_INTERNALS__.invoke('call', { name: 'status', input: {} }).then((status) => status.revision)",
   );
+  const command = await window.run(COMMAND, rows, imported.table, revision);
+  console.log(`Command for 100 rows and 16 columns, 40 places: ${JSON.stringify(command)}`);
   const slow = await window.run(MOVE, Array<number>(300).fill(120), true);
   console.log(`Wheel, 300 moves of about 4 rows: ${JSON.stringify(slow)}`);
   const far = Array.from({ length: 60 }, (_, index) => ((index * 37) % 61) / 61);
