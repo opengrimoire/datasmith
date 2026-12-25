@@ -260,6 +260,11 @@
     };
   }
 
+  /** A click gives the focus to a cell or a header, which disappears when the table scrolls. The area keeps it. */
+  function keepFocus(): void {
+    area?.focus({ preventScroll: true });
+  }
+
   function isOnCells(event: MouseEvent): boolean {
     const target = event.target;
     return target instanceof Element && target.closest("[role=gridcell], [role=rowheader]") !== null;
@@ -357,6 +362,7 @@
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         bind:this={layer}
+        onfocusin={keepFocus}
         onpointerdown={pointerDown}
         onpointermove={pointerMove}
         ondblclick={(event) => {

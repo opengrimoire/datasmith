@@ -18,6 +18,10 @@ const SCRIPT_TIMEOUT = 300_000;
 export interface Window {
   /** Runs the body of a function in the page and gives its result, which must be JSON. A promise is awaited. */
   run(body: string, ...values: unknown[]): Promise<unknown>;
+  /** Clicks an element, as a person does. */
+  click(selector: string): Promise<void>;
+  /** Presses keys at the same time, as a person does. */
+  press(...keys: string[]): Promise<void>;
   /** Writes a picture of the page. */
   picture(file: string): Promise<void>;
   /** Changes the size of the window. */
@@ -130,6 +134,18 @@ export async function withApp(binary: string, use: (window: Window) => Promise<v
     await use({
       driver: driver.pid ?? 0,
       run: (body, ...values) => send(`${page}/execute/sync`, "POST", { script: body, args: values }),
+      click: async (selector) => {
+        const found = await send(`${page}/element`, "POST", { using: "css selector", value: selector });
+        if (typeof found !== "object" || found === null) throw new Error(`The page has no ${selector}`);
+        await send(`${page}/element/${String(Object.values(found)[0])}/click`, "POST", {});
+      },
+      press: async (...keys) => {
+        const actions = [
+          ...keys.map((value) => ({ type: "keyDown", value })),
+          ...keys.toReversed().map((value) => ({ type: "keyUp", value })),
+        ];
+        await send(`${page}/actions`, "POST", { actions: [{ type: "key", id: "keys", actions }] });
+      },
       picture: async (file) => {
         const picture = await send(`${page}/screenshot`, "GET");
         writeFileSync(file, Buffer.from(String(picture), "base64"));

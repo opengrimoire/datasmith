@@ -56,6 +56,7 @@ for (const [language, theme] of [
     const t = texts[language];
     const name = (screen: string): string => `path-${screen}-${language}-${theme}`;
     const problems = problemsOf(page);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await prefer(page, language, theme);
     await page.goto("/");
     await page.getByRole("button", { name: t.projects.example }).waitFor();
@@ -81,6 +82,21 @@ for (const [language, theme] of [
     await expect(steps).toContainText("161");
     await expect(grid).toContainText("00001");
     await look(page, name("clean"));
+
+    // The arrows move a cell, Shift makes the selection larger, and a copy is what a spreadsheet expects.
+    await grid.getByRole("gridcell", { name: "00001" }).click();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.press("Shift+End");
+    await page.keyboard.press("Shift+Home");
+    await page.keyboard.press("Control+c");
+    const copied = (): Promise<string> => page.evaluate(() => navigator.clipboard.readText());
+    await expect.poll(copied).toMatch(/^00002\r?\n00003(\r?\n)?$/);
+    await page.keyboard.press("Control+End");
+    await expect(grid).toContainText("160");
+    await expect(grid.getByRole("gridcell", { selected: true })).toHaveCount(1);
+    await page.keyboard.press("Control+Home");
+    await expect(grid.getByRole("gridcell", { name: "00001" })).toHaveAttribute("aria-selected", "true");
 
     // A step about a column opens it.
     await steps.getByRole("button", { name: /^(Quantity|Cantidad):/ }).click();

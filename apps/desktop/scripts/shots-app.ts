@@ -170,6 +170,31 @@ async function has(window: Window, selector: string): Promise<void> {
   throw new Error(`The page has no ${selector}`);
 }
 
+/** The key Control in the protocol of WebDriver. */
+const CONTROL = "\u{e009}";
+
+/** A field outside of the app, to see what the clipboard has. */
+const FIELD = `
+  const field = document.createElement('textarea');
+  field.id = 'pasted';
+  field.style.cssText = 'position:fixed;top:0;left:0;z-index:1000';
+  document.body.append(field);
+`;
+
+/** Copies the first cell with the keys and pastes it into a field. */
+async function copied(window: Window): Promise<string> {
+  await window.click("[role=gridcell]");
+  await window.press(CONTROL, "c");
+  await new Promise((done) => setTimeout(done, 1000));
+  await window.run(FIELD);
+  await window.click("#pasted");
+  await window.press(CONTROL, "v");
+  await new Promise((done) => setTimeout(done, 500));
+  const text = await window.run("return document.querySelector('#pasted').value");
+  await window.run("document.querySelector('#pasted').remove()");
+  return JSON.stringify(text);
+}
+
 /** Clicks the first button with a text. */
 const CLICK = `
   const [text] = arguments;
@@ -190,6 +215,7 @@ await withApp(binary, async (window) => {
   await window.run(CLICK, name);
   await has(window, "[role=gridcell]");
   await window.picture(join(pictures, "table.png"));
+  console.log(`The first cell after a copy and a paste: ${await copied(window)}`);
   const rows = await window.run(
     "return Number(document.querySelector('[role=grid]').getAttribute('aria-rowcount')) - 1",
   );
