@@ -95,8 +95,9 @@ fn every_type() -> Table {
 #[test]
 fn values_come_back_as_they_were() {
     let folder = tempfile::tempdir().unwrap();
-    // Names that mean something in an address.
-    let folder = folder.path().join("año 100%20 ¿?#&");
+    // Names that mean something in an address. Windows does not allow a question mark.
+    let mark = if cfg!(windows) { "" } else { "?" };
+    let folder = folder.path().join(format!("año 100%20 ¿{mark}#&"));
     fs::create_dir(&folder).unwrap();
     let place = folder.join("ventas.sqlite");
     let row = [
