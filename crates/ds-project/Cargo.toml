@@ -1,6 +1,6 @@
 [package]
-name = "ds-run"
-description = "Projects on the disk, and a run from start to end. The app and the command use it."
+name = "ds-project"
+description = "Projects on the disk, with undo and private values"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

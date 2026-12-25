@@ -2,6 +2,7 @@
 //! files and what the files looked like the last time.
 
 use crate::ids::{AreaId, SourceId, ValueId};
+use crate::reading::Stored;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Formatter};
@@ -84,8 +85,15 @@ pub enum ValueKind {
 pub struct Pair {
     /// The complete old value.
     pub from: String,
+    /// What the file knew about the old value. The text `1.234` and the number `1.234` can be different values.
+    #[serde(default, skip_serializing_if = "is_text")]
+    pub stored: Stored,
     /// The new value, or `None` to leave it empty.
     pub to: Option<String>,
+}
+
+fn is_text(stored: &Stored) -> bool {
+    *stored == Stored::Text
 }
 
 impl Debug for Pair {
@@ -117,6 +125,7 @@ impl Private {
 mod tests {
     use super::{Pair, Private, Value};
     use crate::ids::{SourceId, ValueId};
+    use crate::reading::Stored;
 
     #[test]
     fn the_debug_text_has_no_values() {
@@ -125,6 +134,7 @@ mod tests {
             ValueId(1),
             Value::Pairs(vec![Pair {
                 from: "planted".to_owned(),
+                stored: Stored::Text,
                 to: Some("planted".to_owned()),
             }]),
         );

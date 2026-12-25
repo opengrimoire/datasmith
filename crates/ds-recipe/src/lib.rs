@@ -2,6 +2,7 @@
 //!
 //! This crate has no input or output. The app and the runner use the same rules, so a value always has one meaning.
 
+pub mod cells;
 pub mod check;
 pub mod file;
 pub mod ids;

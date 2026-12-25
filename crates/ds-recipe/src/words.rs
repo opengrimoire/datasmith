@@ -2,6 +2,33 @@
 
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
+/// True for spaces, and for characters that take no place but are not seen either.
+#[must_use]
+pub fn is_space(letter: char) -> bool {
+    letter.is_whitespace() || is_hidden(letter)
+}
+
+/// True for characters that nobody sees, such as a zero width space or a soft hyphen.
+#[must_use]
+pub const fn is_hidden(letter: char) -> bool {
+    matches!(
+        letter,
+        '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}'
+    ) || (letter.is_ascii_control() && !matches!(letter, '\t' | '\n' | '\r'))
+}
+
+/// The text without the spaces and hidden characters at its ends. Two values that look equal are equal.
+#[must_use]
+pub fn trimmed(text: &str) -> &str {
+    text.trim_matches(is_space)
+}
+
+/// True when a person sees nothing.
+#[must_use]
+pub fn is_blank(text: &str) -> bool {
+    text.chars().all(is_space)
+}
+
 /// Small letters without accents, with one space between words: `"  Teléfono  MÓVIL "` gives `telefono movil`.
 #[must_use]
 pub fn plain(text: &str) -> String {

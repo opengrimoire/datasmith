@@ -9,9 +9,11 @@ use crate::recipe::TypeChoice;
 use crate::words::plain;
 use date::DateFormat;
 use number::Mark;
+use serde::{Deserialize, Serialize};
 
 /// What the file knew about a value.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Stored {
     /// Text. In a text file, every cell is text.
     #[default]
@@ -31,7 +33,7 @@ pub enum Stored {
 }
 
 /// The type of a column, with the decision that its values need.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum Reading {
     /// The text as it is. Every identifier is text, also when it only has digits.
     #[default]
@@ -68,7 +70,7 @@ pub enum Reading {
 }
 
 /// The two texts of a column with yes and no.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct YesNo {
     /// The text for yes.
     pub yes: String,
@@ -145,6 +147,10 @@ impl Reading {
     ///
     /// When the text does not fit the type. The value is never changed to make it fit.
     pub fn convert(&self, text: &str, stored: Stored) -> Result<String, DoesNotFit> {
+        // An error of a formula is not a value, also not for a column of text.
+        if stored == Stored::Error {
+            return Err(DoesNotFit);
+        }
         let mark_of = |mark| match stored {
             Stored::Number => Mark::Point,
             _ => mark,

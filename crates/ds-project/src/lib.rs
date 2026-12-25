@@ -1,4 +1,4 @@
-//! Projects on the disk, and a run from start to end. The app and the command use it.
+//! Projects on the disk, with undo and private values. The app and the command use it.
 
 pub mod files;
 pub mod history;

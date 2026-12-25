@@ -1,6 +1,7 @@
 //! A cell as text, with what the file knew about it.
 
 pub use ds_recipe::reading::Stored;
+pub use ds_recipe::words::{is_hidden, is_space};
 
 /// One cell.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -31,23 +32,8 @@ impl Cell {
     /// True when a person sees nothing in the cell.
     #[must_use]
     pub fn is_blank(&self) -> bool {
-        self.text.chars().all(is_space)
+        ds_recipe::words::is_blank(&self.text)
     }
-}
-
-/// True for spaces, and for characters that take no place but are not seen either.
-#[must_use]
-pub fn is_space(letter: char) -> bool {
-    letter.is_whitespace() || is_hidden(letter)
-}
-
-/// True for characters that nobody sees, such as a zero width space or a soft hyphen.
-#[must_use]
-pub const fn is_hidden(letter: char) -> bool {
-    matches!(
-        letter,
-        '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}'
-    ) || (letter.is_ascii_control() && !matches!(letter, '\t' | '\n' | '\r'))
 }
 
 /// A row with its place in the file.
