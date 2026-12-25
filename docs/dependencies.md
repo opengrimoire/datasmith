@@ -12,7 +12,10 @@ Every direct dependency that ships in the app has a line here. Licenses are perm
 | `calamine`              | Reads Excel files (XLSX, XLSB and XLS)                                                                                                      | MIT                                  |
 | `chardetng`             | Guesses the encoding of a text file. Browsers use it.                                                                                       | Apache 2.0 or MIT                    |
 | `encoding_rs`           | Decodes text files. Browsers use it.                                                                                                        | (Apache 2.0 or MIT) and BSD 3-Clause |
+| `getrandom`             | Random numbers of the system, for ids and keys                                                                                              | MIT or Apache 2.0                    |
+| `jiff`                  | Dates and times, with time zones                                                                                                            | MIT or Unlicense                     |
 | `serde`, `serde_json`   | Typed reading and writing of the recipe and of the messages between Rust and the interface                                                  | MIT or Apache 2.0                    |
+| `tempfile`              | Writes a file completely before it gets its name                                                                                            | MIT or Apache 2.0                    |
 | `unicode-normalization` | Compares texts with and without accents                                                                                                     | MIT or Apache 2.0                    |
 | `zip`                   | Reads the parts of XLSX and ODS files that `calamine` does not show, such as hidden rows and the text of a cell                             | MIT                                  |
 
