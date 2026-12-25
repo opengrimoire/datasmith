@@ -5,8 +5,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { type Window, withApp } from "./webdriver.ts";
 
-/** Longest time without the rows of a new place, in milliseconds. */
-const LONGEST_WAIT = 100;
+/** Longest time with empty cells at a new place, in milliseconds. */
+const LONGEST_EMPTY = 100;
 
 const [binary, folder, pictures] = process.argv.slice(2);
 if (binary === undefined || folder === undefined || pictures === undefined) {
@@ -15,7 +15,7 @@ if (binary === undefined || folder === undefined || pictures === undefined) {
 }
 
 /** The memory of a process and its children, in megabytes. Shared memory is divided between the processes that use it. */
-function memory(root: number): number {
+function memory(root: number): string {
   const parents = new Map<number, number[]>();
   for (const name of readdirSync("/proc")) {
     if (!/^\d+$/.test(name)) continue;
@@ -28,6 +28,7 @@ function memory(root: number): number {
     }
   }
   let total = 0;
+  const parts: string[] = [];
   const open = [root];
   for (let id = open.pop(); id !== undefined; id = open.pop()) {
     open.push(...(parents.get(id) ?? []));
@@ -35,16 +36,23 @@ function memory(root: number): number {
       const command = readFileSync(`/proc/${id}/comm`, "utf8").trim();
       const match = /^Pss:\s+(\d+)/m.exec(readFileSync(`/proc/${id}/smaps_rollup`, "utf8"));
       if (/^(datasmith|WebKit(Web|Net|GPU))/.test(command) && !command.startsWith("WebKitWebDr")) {
-        total += Number(match?.[1] ?? 0) / 1024;
+        const used = Number(match?.[1] ?? 0) / 1024;
+        parts.push(`${command} ${Math.round(used)}`);
+        total += used;
       }
     } catch {
       // The process ended while we were looking.
     }
   }
-  return Math.round(total);
+  return `${Math.round(total)} MB (${parts.join(", ")})`;
 }
 
-/** Moves the table and waits until all visible cells have a value. Gives the time of each move and of the frames. */
+/**
+ * Moves the table and waits until all visible cells have a value.
+ *
+ * `empty` is the time that a person sees empty cells: it starts with the first frame that has one. `whole` also has the
+ * time that the computer needs to draw, which is long without a graphics card.
+ */
 const MOVE = `
   const [places, wheel] = arguments;
   const grid = document.querySelector('[role=grid]');
@@ -54,7 +62,8 @@ const MOVE = `
     return cells.length > 0 && cells.every((cell) => cell.textContent.trim() !== '');
   };
   return (async () => {
-    const waits = [];
+    const whole = [];
+    const empty = [];
     const frames = [];
     for (const place of places) {
       const start = performance.now();
@@ -64,19 +73,46 @@ const MOVE = `
         else grid.scrollTop = place * (grid.scrollHeight - grid.clientHeight);
       }
       let last = start;
-      do {
+      let blank;
+      let done = false;
+      while (!done && last - start < 5000) {
         await frame();
         const now = performance.now();
         frames.push(now - last);
         last = now;
-      } while (!full() && last - start < 5000);
-      waits.push(last - start);
+        done = full();
+        if (!done && blank === undefined) blank = now;
+      }
+      whole.push(last - start);
+      empty.push(blank === undefined ? 0 : last - blank);
     }
-    frames.sort((a, b) => a - b);
-    waits.sort((a, b) => a - b);
+    const sorted = (list) => list.sort((a, b) => a - b);
     const part = (list, share) => Math.round(list[Math.min(list.length - 1, Math.floor(list.length * share))]);
+    const parts = (list) => ({ middle: part(sorted(list), 0.5), slow: part(list, 0.95), worst: part(list, 1) });
     const last = [...grid.querySelectorAll('[role=row]')].map((row) => Number(row.getAttribute('aria-rowindex')));
-    return { middle: part(waits, 0.5), slow: part(waits, 0.95), worst: part(waits, 1), frame: part(frames, 0.95), row: Math.max(...last) - 1 };
+    return { empty: parts(empty), whole: parts(whole), frame: parts(frames), row: Math.max(...last) - 1 };
+  })();
+`;
+
+/** The time of the command for a page alone, and of a frame without any work. */
+const COMMAND = `
+  const [rows] = arguments;
+  const part = (list, share) => Math.round(list.sort((a, b) => a - b)[Math.min(list.length - 1, Math.floor(list.length * share))]);
+  return (async () => {
+    const pages = [];
+    const frames = [];
+    for (let index = 0; index < 40; index += 1) {
+      const row = Math.floor((((index * 23) % 41) / 41) * (rows - 100));
+      const input = { table: 'wide', row, rows: 100, column: (index % 2) * 16, columns: 16 };
+      const start = performance.now();
+      await window.__TAURI_INTERNALS__.invoke('call', { name: 'table_page', input });
+      pages.push(performance.now() - start);
+      const before = performance.now();
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      frames.push((performance.now() - before) / 2);
+    }
+    return { middle: part(pages, 0.5), slow: part(pages, 0.95), worst: part(pages, 1), frame: part(frames, 0.5) };
   })();
 `;
 
@@ -92,10 +128,16 @@ async function opened(window: Window): Promise<void> {
 
 await withApp(binary, async (window) => {
   await new Promise((done) => setTimeout(done, 2000));
-  console.log(`Memory without a table: ${memory(window.driver)} MB`);
+  console.log(`Memory without a table: ${memory(window.driver)}`);
   await window.run("location.hash = encodeURIComponent(arguments[0])", folder);
   await opened(window);
   await window.picture(join(pictures, "table.png"));
+  const rows = await window.run(
+    "return Number(document.querySelector('[role=grid]').getAttribute('aria-rowcount')) - 1",
+  );
+  console.log(
+    `Command for 100 rows and 16 columns, 40 places: ${JSON.stringify(await window.run(COMMAND, rows))}`,
+  );
   const slow = await window.run(MOVE, Array<number>(300).fill(120), true);
   console.log(`Wheel, 300 moves of about 4 rows: ${JSON.stringify(slow)}`);
   const far = Array.from({ length: 60 }, (_, index) => ((index * 37) % 61) / 61);
@@ -103,6 +145,6 @@ await withApp(binary, async (window) => {
   console.log(`Scroll bar, 61 jumps to other places: ${JSON.stringify(jumps)}`);
   await window.picture(join(pictures, "table-end.png"));
   console.log(
-    `Memory with the table: ${memory(window.driver)} MB. The limit of a wait is ${LONGEST_WAIT} ms.`,
+    `Memory with the table: ${memory(window.driver)}. The limit for empty cells is ${LONGEST_EMPTY} ms.`,
   );
 });

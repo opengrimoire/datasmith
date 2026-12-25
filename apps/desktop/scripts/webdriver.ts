@@ -11,6 +11,8 @@ import { join } from "node:path";
 
 const HOST = "127.0.0.1";
 const START_TIMEOUT = 20_000;
+/** Longest time of one script in the page. */
+const SCRIPT_TIMEOUT = 300_000;
 
 /** One open window of the app. */
 export interface Window {
@@ -124,6 +126,7 @@ export async function withApp(binary: string, use: (window: Window) => Promise<v
       throw new Error("The driver did not open the app");
     }
     const page = `${address}/session/${String(session.sessionId)}`;
+    await send(`${page}/timeouts`, "POST", { script: SCRIPT_TIMEOUT });
     await use({
       driver: driver.pid ?? 0,
       run: (body, ...values) => send(`${page}/execute/sync`, "POST", { script: body, args: values }),

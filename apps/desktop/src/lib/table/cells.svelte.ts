@@ -4,6 +4,9 @@ import type { Span } from "./scroll.ts";
 /** Rows and columns of one block. */
 const ROWS = 100;
 const COLUMNS = 16;
+/** Most rows and columns of one request. They are below the limits of a page in Rust. */
+const MOST_ROWS = 5 * ROWS;
+const MOST_COLUMNS = 6 * COLUMNS;
 /** Blocks that stay in memory. */
 const KEPT = 120;
 
@@ -21,7 +24,7 @@ export type ReadBlock = (block: Block) => Promise<(string | null)[][]>;
 /**
  * Keeps the cells near the visible ones.
  *
- * It asks for one block at a time and always for the last place that the person looked at, so a fast scroll does not
+ * It has one request at a time, and always for the last place that the person looked at, so a fast scroll does not
  * leave a queue of old requests.
  */
 export class Cells {
@@ -65,8 +68,7 @@ export class Cells {
     this.#busy = true;
     try {
       for (let next = this.#missing(); next !== undefined && this.problem === null; next = this.#missing()) {
-        const cells = await this.#read(next);
-        this.#blocks.set(key(next.row / ROWS, next.column / COLUMNS), cells);
+        this.#keep(next, await this.#read(next));
         this.#forget();
       }
     } catch (error) {
@@ -76,18 +78,50 @@ export class Cells {
     }
   }
 
+  /**
+   * The next cells to ask for. One request has as many missing blocks as it can, because a jump to another place needs
+   * a few of them and a person waits for all.
+   */
   #missing(): Block | undefined {
-    return this.#wanted.find((block) => !this.#blocks.has(key(block.row / ROWS, block.column / COLUMNS)));
+    const missing = this.#wanted.filter((block) => !this.#blocks.has(nameOf(block)));
+    const first = missing[0];
+    if (first === undefined) return undefined;
+    const near = missing.filter(
+      ({ row, column }) =>
+        row >= first.row &&
+        row < first.row + MOST_ROWS &&
+        column >= first.column &&
+        column < first.column + MOST_COLUMNS,
+    );
+    return {
+      ...first,
+      rows: Math.max(...near.map((block) => block.row)) + ROWS - first.row,
+      columns: Math.max(...near.map((block) => block.column)) + COLUMNS - first.column,
+    };
+  }
+
+  /** Divides the cells of a request into blocks. */
+  #keep({ row, rows, column, columns }: Block, cells: (string | null)[][]): void {
+    for (let down = 0; down < rows; down += ROWS) {
+      for (let right = 0; right < columns; right += COLUMNS) {
+        const block = cells.slice(right, right + COLUMNS).map((values) => values.slice(down, down + ROWS));
+        this.#blocks.set(key((row + down) / ROWS, (column + right) / COLUMNS), block);
+      }
+    }
   }
 
   /** Removes the oldest blocks that are not visible. */
   #forget(): void {
-    const visible = this.#wanted.map((block) => key(block.row / ROWS, block.column / COLUMNS));
+    const visible = this.#wanted.map(nameOf);
     for (const name of this.#blocks.keys()) {
       if (this.#blocks.size <= KEPT) return;
       if (!visible.includes(name)) this.#blocks.delete(name);
     }
   }
+}
+
+function nameOf(block: Block): string {
+  return key(block.row / ROWS, block.column / COLUMNS);
 }
 
 function key(row: number, column: number): string {
