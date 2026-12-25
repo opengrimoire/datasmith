@@ -17,6 +17,7 @@ fn app(home: &Path) -> App {
     App::new(Folders {
         data: home.join("data"),
         cache: home.join("cache"),
+        documents: home.to_path_buf(),
     })
 }
 

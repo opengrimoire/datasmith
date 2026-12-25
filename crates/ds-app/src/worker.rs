@@ -1,8 +1,11 @@
 //! The thread that does all long work of an open project, one piece after the other.
 //!
-//! What a person waits for goes first: files that they add, then the tables, then other rows that they want to see.
+//! What a person waits for goes first: files that they add, a run, the tables, and then other rows that they want to
+//! see.
 
-use crate::session::{Current, DraftJob, Listed, Shared, SheetChoice, State, lock};
+use crate::session::{
+    Current, DraftJob, KeyLook, Listed, SaveRequest, Shared, SheetChoice, State, Subject, lock,
+};
 use crate::view::{Taker, View};
 use ds_engine::Work;
 use ds_engine::fit::with_state;
@@ -11,10 +14,12 @@ use ds_import::Limits;
 use ds_recipe::ids::TableId;
 use ds_recipe::reading::text::TextFormat;
 use ds_run::RunError;
+use ds_run::evidence::{Keys, keys};
 use ds_run::files::{Opened, RawRow};
 use ds_run::prepare::{Context, Ready, Snapshot, prepare};
 use ds_run::propose::{Draft, DraftTable};
 use ds_run::run::Run;
+use ds_run::save::{End, Target, save};
 use ds_run::tables::{Areas, plan};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -40,6 +45,12 @@ enum Task {
         revision: u64,
         snapshot: Snapshot,
         areas: Areas,
+    },
+    Save(Box<SaveRequest>),
+    Keys {
+        revision: u64,
+        snapshot: Snapshot,
+        areas: Arc<Areas>,
     },
     View {
         revision: u64,
@@ -76,6 +87,25 @@ pub(crate) fn run(shared: &Shared, base: &Work) {
                 let result =
                     run.work(|run| prepare(run, &work, &snapshot, areas, context(), &mut see));
                 finish_tables(shared, revision, result);
+            }
+            Task::Save(request) => {
+                let runs = lock(&shared.state).project.runs();
+                let target = Target {
+                    place: &request.place,
+                    runs: &runs,
+                    accepted: &request.accepted,
+                };
+                let saved = |run: &Run| save(run, &work, &request.snapshot, context(), target);
+                let result = run.work(saved);
+                finish_save(shared, &request, result);
+            }
+            Task::Keys {
+                revision,
+                snapshot,
+                areas,
+            } => {
+                let result = run.work(|_| keys(&work, &snapshot, &areas));
+                finish_keys(shared, revision, result);
             }
             Task::View {
                 revision,
@@ -118,9 +148,12 @@ fn next(shared: &Shared, base: &Work) -> Option<(Task, Work, Arc<Run>)> {
                 let run = Arc::new(Run::new(&work));
                 state.current = Some(Current {
                     run: Arc::clone(&run),
-                    draft: match &task {
-                        Task::Draft { id, .. } => Some(*id),
-                        Task::Prepare { .. } | Task::View { .. } => None,
+                    about: match &task {
+                        Task::Draft { id, .. } => Subject::Draft(*id),
+                        Task::Save(_) => Subject::Save,
+                        Task::Prepare { .. } | Task::Keys { .. } | Task::View { .. } => {
+                            Subject::Tables
+                        }
                     },
                     by_person: false,
                 });
@@ -132,7 +165,12 @@ fn next(shared: &Shared, base: &Work) -> Option<(Task, Work, Arc<Run>)> {
                         slot.problem = Some(error.into());
                     }
                 }
+                Task::Save(_) => state.save_problem = Some(error.into()),
                 Task::Prepare { .. } => state.problem = Some(error.into()),
+                Task::Keys { .. } => {
+                    state.keys = KeyLook::Failed;
+                    state.problem = Some(error.into());
+                }
                 Task::View { table, view, .. } => {
                     state.views.insert((table, view), Err(error.into()));
                 }
@@ -155,12 +193,23 @@ fn pick(state: &mut State) -> Option<Task> {
             });
         }
     }
+    if let Some(request) = state.save.take() {
+        return Some(Task::Save(Box::new(request)));
+    }
     if state.prepare {
         state.prepare = false;
         return Some(Task::Prepare {
             revision: state.revision,
             snapshot: state.snapshot.clone(),
             areas: Areas::clone(&state.areas),
+        });
+    }
+    if matches!(state.keys, KeyLook::Asked) {
+        state.keys = KeyLook::Working;
+        return Some(Task::Keys {
+            revision: state.revision,
+            snapshot: state.snapshot.clone(),
+            areas: Arc::clone(&state.areas),
         });
     }
     while let Some((table, view)) = state.wanted.pop_front() {
@@ -365,6 +414,47 @@ fn finish_tables(shared: &Shared, revision: u64, result: Result<(), RunError>) {
         // Something else went first, so it continues later. What was ready is in the working data.
         Err(error) if error.is_stopped() && !by_person => state.prepare = true,
         Err(error) => state.problem = Some(error.into()),
+    }
+}
+
+/// Shows the end of a run. It counts also when a person decided something else during the run.
+fn finish_save(shared: &Shared, request: &SaveRequest, result: Result<End, RunError>) {
+    let mut state = lock(&shared.state);
+    state.current = None;
+    state.changes += 1;
+    match result {
+        Ok(End::Saved(saved)) => {
+            if let Err(problem) = state.saved(&request.snapshot, saved) {
+                state.save_problem = Some(problem);
+            }
+        }
+        // What the run needs can be decided already.
+        Ok(End::Waits(decision)) if state.revision == request.revision => {
+            state.decision = Some(decision);
+        }
+        Ok(End::Waits(_)) => {}
+        Err(error) if error.is_stopped() => {}
+        Err(error) => state.save_problem = Some(error.into()),
+    }
+}
+
+fn finish_keys(shared: &Shared, revision: u64, result: Result<Keys, RunError>) {
+    let mut state = lock(&shared.state);
+    let by_person = state
+        .current
+        .take()
+        .is_some_and(|current| current.by_person);
+    state.changes += 1;
+    if state.revision != revision {
+        return;
+    }
+    match result {
+        Ok(keys) => state.keys = KeyLook::Done(keys),
+        Err(error) if error.is_stopped() && !by_person => state.keys = KeyLook::Asked,
+        Err(error) => {
+            state.keys = KeyLook::Failed;
+            state.problem = Some(error.into());
+        }
     }
 }
 

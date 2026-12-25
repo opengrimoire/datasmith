@@ -16,10 +16,12 @@ use ds_recipe::private::Value;
 use ds_recipe::reading::text::TextFormat;
 use ds_recipe::recipe::{Area, AreaColumn, AreaDoubt, FileFormat, Recipe, RowChoice, RowChoices};
 use ds_run::RunError;
+use ds_run::evidence::Keys;
 use ds_run::files::RawRow;
 use ds_run::prepare::Snapshot;
 use ds_run::propose::{ColumnStudy, Draft, Keep};
 use ds_run::run::Run;
+use ds_run::save::{Accepted, Decision, Saved};
 use ds_run::tables::{Areas, Count};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -46,6 +48,8 @@ impl Session {
     pub(crate) fn open(project: Project, resources: Resources) -> Result<Self, Problem> {
         let base = open_work(&project.working(), resources)?;
         let desk = Mutex::new(base.another()?);
+        // The project opens also when its records cannot be put in order. The next time tries it again.
+        let _ = ds_run::save::tidy(&project.runs());
         let shared = Arc::new(Shared {
             state: Mutex::new(State::new(project)),
             wake: Condvar::new(),
@@ -67,7 +71,9 @@ impl Session {
         {
             let mut state = lock(&self.shared.state);
             state.closing = true;
-            state.stop_current(None);
+            if let Some(current) = &state.current {
+                current.run.stop();
+            }
         }
         self.shared.wake.notify_all();
         let worker = self.worker.join();
@@ -140,7 +146,17 @@ pub(crate) struct State {
     next_draft: u32,
     /// The work that waits, the first kind first.
     pub(crate) jobs: VecDeque<(u32, DraftJob)>,
+    /// A run that a person started. It goes before the tables and uses the decisions of its start.
+    pub(crate) save: Option<SaveRequest>,
     pub(crate) prepare: bool,
+    /// What the rows say about the keys, with the present decisions.
+    pub(crate) keys: KeyLook,
+    /// What a person accepted for the next runs. Each answer is only good for one content.
+    pub(crate) accepted: Accepted,
+    /// What the last run needs.
+    pub(crate) decision: Option<Decision>,
+    /// Why the last run failed.
+    pub(crate) save_problem: Option<Problem>,
     pub(crate) wanted: VecDeque<(TableId, View)>,
     pub(crate) current: Option<Current>,
     /// Why the last preparation did not finish.
@@ -148,13 +164,46 @@ pub(crate) struct State {
     pub(crate) closing: bool,
 }
 
+/// What the work of this moment is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Subject {
+    /// A file that is not in the project yet.
+    Draft(u32),
+    /// The tables with the present decisions. A new decision stops it.
+    Tables,
+    /// The destination. A new decision does not stop it.
+    Save,
+}
+
 /// The work of this moment.
 pub(crate) struct Current {
     pub(crate) run: Arc<Run>,
-    /// The draft that it is about, or nothing when it is about the tables of the project.
-    pub(crate) draft: Option<u32>,
+    pub(crate) about: Subject,
     /// True when a person stopped it, so it does not start again.
     pub(crate) by_person: bool,
+}
+
+/// Where the look at the keys of the tables is.
+pub(crate) enum KeyLook {
+    /// Nobody needs them.
+    Unasked,
+    /// They wait for their turn.
+    Asked,
+    /// The worker looks at them.
+    Working,
+    /// They are known.
+    Done(Keys),
+    /// It did not work, or a person stopped it. The next decision allows a new try.
+    Failed,
+}
+
+/// A run that waits for its turn.
+pub(crate) struct SaveRequest {
+    /// The revision that it saves.
+    pub(crate) revision: u64,
+    pub(crate) snapshot: Snapshot,
+    pub(crate) place: PathBuf,
+    pub(crate) accepted: Accepted,
 }
 
 /// Rows in the working data, with the source tables that they point to.
@@ -243,7 +292,12 @@ impl State {
             drafts: BTreeMap::new(),
             next_draft: 1,
             jobs: VecDeque::new(),
+            save: None,
             prepare: true,
+            keys: KeyLook::Unasked,
+            accepted: Accepted::default(),
+            decision: None,
+            save_problem: None,
             wanted: VecDeque::new(),
             current: None,
             problem: None,
@@ -260,25 +314,27 @@ impl State {
     }
 
     pub(crate) fn is_busy(&self) -> bool {
-        self.current.is_some() || self.prepare || !self.jobs.is_empty() || !self.wanted.is_empty()
+        self.current.is_some()
+            || self.save.is_some()
+            || self.prepare
+            || matches!(self.keys, KeyLook::Asked)
+            || !self.jobs.is_empty()
+            || !self.wanted.is_empty()
     }
 
-    /// Stops the present work, when it is about this draft, or about any without one.
-    pub(crate) fn stop_current(&mut self, draft: Option<u32>) {
+    /// Stops the present work, when it is about this.
+    pub(crate) fn stop(&self, about: Subject) {
         if let Some(current) = &self.current
-            && (draft.is_none() || current.draft == draft)
+            && current.about == about
         {
             current.run.stop();
         }
     }
 
-    /// Stops the work on the tables, because something else goes first or its result is old.
-    pub(crate) fn stop_tables(&self) {
-        if let Some(current) = &self.current
-            && current.draft.is_none()
-        {
-            current.run.stop();
-        }
+    /// True when a run waits or works.
+    pub(crate) fn is_saving(&self) -> bool {
+        let current = self.current.as_ref();
+        self.save.is_some() || current.is_some_and(|current| current.about == Subject::Save)
     }
 
     /// Changes the recipe in one step that a person can undo.
@@ -305,6 +361,9 @@ impl State {
         self.changes += 1;
         self.prepare = true;
         self.problem = None;
+        self.keys = KeyLook::Unasked;
+        self.decision = None;
+        self.save_problem = None;
         self.views.clear();
         self.wanted.clear();
         let recipe = &self.snapshot.recipe;
@@ -324,7 +383,39 @@ impl State {
         Arc::make_mut(&mut self.areas).retain(|id, _| here(id));
         self.studies.retain(|id, _| here(id));
         self.area_problems.clear();
-        self.stop_tables();
+        self.stop(Subject::Tables);
+    }
+
+    /// Takes what a run found out about the files. A file that changed since the tables were prepared makes them old.
+    pub(crate) fn saved(&mut self, before: &Snapshot, saved: Saved) -> Result<(), Problem> {
+        let place = |snapshot: &Snapshot, id: AreaId| {
+            let mut sources = snapshot.recipe.sources.iter();
+            let source = sources.find(|source| source.areas.iter().any(|area| area.id == id))?;
+            snapshot.private.places.get(&source.id).cloned()
+        };
+        // A person can change how a file is read while the run saves it.
+        let mut files = saved.files;
+        files.retain(|(id, ..)| {
+            let now = reading(&self.snapshot.recipe, *id);
+            now.is_some()
+                && now == reading(&before.recipe, *id)
+                && place(&self.snapshot, *id) == place(before, *id)
+        });
+        self.project.change_private(|private| {
+            for (id, found, hash) in &files {
+                private.shapes.insert(*id, found.remembered(hash));
+            }
+        })?;
+        self.refresh_private();
+        files.retain(|(id, found, _)| self.areas.get(id) != Some(found));
+        if !files.is_empty() {
+            for (id, found, _) in files {
+                self.studies.remove(&id);
+                Arc::make_mut(&mut self.areas).insert(id, found);
+            }
+            self.decided();
+        }
+        Ok(())
     }
 
     /// Takes the private part again after it changed without a decision.
@@ -402,13 +493,13 @@ impl State {
             self.jobs.push_back((draft, job));
         }
         self.changes += 1;
-        self.stop_tables();
+        self.stop(Subject::Tables);
     }
 
     /// Forgets a draft and its work.
     pub(crate) fn drop_draft(&mut self, draft: u32) -> Option<DraftSlot> {
         self.jobs.retain(|(id, _)| *id != draft);
-        self.stop_current(Some(draft));
+        self.stop(Subject::Draft(draft));
         self.changes += 1;
         self.drafts.remove(&draft)
     }

@@ -11,12 +11,13 @@ mod example;
 mod overview;
 mod problem;
 mod projects;
+mod saving;
 mod session;
 mod table;
 mod view;
 mod worker;
 
-pub use problem::{FileProblem, Problem};
+pub use problem::{DestinationProblem, FileProblem, Problem};
 
 use ds_engine::Resources;
 use ds_project::store::Store;
@@ -38,6 +39,8 @@ pub struct Folders {
     pub data: PathBuf,
     /// For what the app can make again.
     pub cache: PathBuf,
+    /// For the results of files that the app made, such as the examples.
+    pub documents: PathBuf,
 }
 
 /// The state of the app. It has one owner, and every command borrows it. One project is open at a time.

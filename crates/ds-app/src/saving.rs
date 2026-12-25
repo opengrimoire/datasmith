@@ -1,0 +1,522 @@
+//! Commands that save the open project into a database, and what a screen shows about it.
+
+use crate::changes::set_key;
+use crate::projects::{FilePath, Nothing};
+use crate::session::{KeyLook, SaveRequest, State, Subject};
+use crate::view::{KeyChoice, RunCause, RunOutcome};
+use crate::{App, Folders, Problem, view};
+use ds_output::names::names;
+use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
+use ds_recipe::recipe::{Destination, Key, Recipe, Way};
+use ds_run::evidence::KeyFacts;
+use ds_run::save::Decision;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// How many runs a screen shows.
+const RUNS: usize = 20;
+
+/// What a database file is called when nobody wrote an ending.
+const ENDING: &str = "sqlite";
+
+/// Names that Windows keeps for devices, with any ending.
+const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
+
+/// How the project is saved, and what happened before.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SavingView {
+    /// The file of the database.
+    pub place: String,
+    /// True when a person chose the place, or a run used it already.
+    pub chosen: bool,
+    /// True when each table has a key or a proposal, so a run can start.
+    pub ready: bool,
+    /// The tables of the database.
+    pub tables: Vec<TableKeyView>,
+    /// What the last run needs. The database did not change.
+    pub decision: Option<DecisionView>,
+    /// Why the last run failed. The database did not change.
+    pub problem: Option<Problem>,
+    /// The last runs, with the newest first.
+    pub runs: Vec<RunView>,
+}
+
+/// What names each row of a table.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct TableKeyView {
+    /// The table.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub table: TableId,
+    /// The key, or nothing while the app looks for one.
+    pub key: Option<KeyView>,
+    /// True when the key is a decision, and false when it is a proposal.
+    pub chosen: bool,
+    /// Rows with the key of an earlier row, when they are counted.
+    pub repeated: Option<u64>,
+    /// Why nobody can count them.
+    pub problem: Option<Problem>,
+}
+
+/// A key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum KeyView {
+    /// Columns of the table.
+    Columns {
+        /// The columns.
+        #[cfg_attr(test, ts(as = "Vec<String>"))]
+        columns: Vec<ColumnId>,
+    },
+    /// A number that the app gives.
+    Generated {
+        /// The name of its column, when it is decided.
+        name: Option<String>,
+    },
+}
+
+/// Something that a run needs from a person.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum DecisionView {
+    /// Guesses without an answer.
+    Questions {
+        /// How many.
+        count: usize,
+    },
+    /// A file is not there or cannot be read.
+    File {
+        /// The file.
+        #[cfg_attr(test, ts(as = "String"))]
+        source: SourceId,
+        /// Why.
+        problem: Problem,
+    },
+    /// A file does not have a table of the project anymore.
+    NoTable {
+        /// The table of the file.
+        #[cfg_attr(test, ts(as = "String"))]
+        area: AreaId,
+    },
+    /// A file does not have columns that the project uses.
+    NoColumns {
+        /// The table of the file.
+        #[cfg_attr(test, ts(as = "String"))]
+        area: AreaId,
+        /// The names of the columns.
+        columns: Vec<String>,
+    },
+    /// A file has far fewer rows than the last time. A person can accept it.
+    FewRows {
+        /// The table of the file.
+        #[cfg_attr(test, ts(as = "String"))]
+        area: AreaId,
+        /// The rows of the last time.
+        before: u64,
+        /// The rows now.
+        now: u64,
+    },
+    /// Values do not fit, and a step says that the run must stop then.
+    Misfits {
+        /// The table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The step.
+        #[cfg_attr(test, ts(as = "String"))]
+        step: StepId,
+        /// Rows with such a value.
+        rows: u64,
+    },
+    /// Rows have the key of an earlier row.
+    Key {
+        /// The table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// How many.
+        rows: u64,
+    },
+    /// The place has another database. A person can accept to replace it.
+    Destination {
+        /// True when this project wrote it, and somebody changed it after that.
+        changed: bool,
+    },
+}
+
+/// One run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct RunView {
+    /// When it started, as `2026-01-31T08:00:00Z`.
+    pub started: String,
+    /// When it ended.
+    pub ended: Option<String>,
+    /// How it ended.
+    pub outcome: RunOutcome,
+    /// Why it did not save.
+    pub cause: Option<RunCause>,
+    /// The file of the database.
+    pub destination: String,
+    /// The tables, when they were counted.
+    pub tables: Vec<RunTableView>,
+}
+
+/// A table of a run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct RunTableView {
+    /// Its name then.
+    pub name: String,
+    /// Where its rows ended.
+    pub count: view::Count,
+}
+
+/// The start of a run.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct SaveInput {
+    /// The revision that the person saw.
+    pub revision: u64,
+    /// True to accept what the last run asks: fewer rows, or another database at the place.
+    pub accept: bool,
+    /// The name of the column that numbers the rows of a table without a key.
+    pub number: String,
+}
+
+fn decision_view(recipe: &Recipe, decision: &Decision) -> DecisionView {
+    match decision {
+        Decision::Questions(count) => DecisionView::Questions { count: *count },
+        Decision::File { source, error } => DecisionView::File {
+            source: *source,
+            problem: (*error).into(),
+        },
+        Decision::NoTable(area) => DecisionView::NoTable { area: *area },
+        Decision::NoColumns { area, columns } => {
+            let areas = recipe.sources.iter().flat_map(|source| &source.areas);
+            let of_area = areas.filter(|known| known.id == *area);
+            let known = of_area.flat_map(|area| &area.columns);
+            DecisionView::NoColumns {
+                area: *area,
+                columns: known
+                    .filter(|column| columns.contains(&column.id))
+                    .map(|column| column.header.clone())
+                    .collect(),
+            }
+        }
+        Decision::FewRows {
+            area, before, now, ..
+        } => DecisionView::FewRows {
+            area: *area,
+            before: *before,
+            now: *now,
+        },
+        Decision::Misfits { table, step, rows } => DecisionView::Misfits {
+            table: *table,
+            step: *step,
+            rows: *rows,
+        },
+        Decision::Key { table, rows } => DecisionView::Key {
+            table: *table,
+            rows: *rows,
+        },
+        Decision::Destination { changed, .. } => DecisionView::Destination { changed: *changed },
+    }
+}
+
+/// What the rows say about the key of a table, when they are counted.
+fn facts(state: &State, table: TableId) -> Option<&Result<Option<KeyFacts>, ds_run::RunError>> {
+    match &state.keys {
+        KeyLook::Done(keys) => keys.get(&table),
+        _ => None,
+    }
+}
+
+fn key_view(state: &State, table: &ds_recipe::recipe::Table) -> TableKeyView {
+    let facts = facts(state, table.id);
+    let found = match facts {
+        Some(Ok(Some(found))) => Some(found),
+        _ => None,
+    };
+    let key = match (&table.key, facts) {
+        (Some(Key::Columns { columns }), _) => Some(KeyView::Columns {
+            columns: columns.clone(),
+        }),
+        (Some(Key::Generated { column }), _) => Some(KeyView::Generated {
+            name: Some(column.name.clone()),
+        }),
+        (None, Some(Ok(Some(found)))) => Some(KeyView::Columns {
+            columns: found.columns.clone(),
+        }),
+        (None, Some(Ok(None))) => Some(KeyView::Generated { name: None }),
+        (None, Some(Err(_)) | None) => None,
+    };
+    TableKeyView {
+        table: table.id,
+        key,
+        chosen: table.key.is_some(),
+        repeated: found.map(|found| found.repeated),
+        problem: match facts {
+            Some(Err(error)) => Some((*error).into()),
+            _ => None,
+        },
+    }
+}
+
+/// A name for the file of the database that each system accepts.
+fn file_name(project: &str) -> String {
+    let name = names([project], "database").pop().unwrap_or_default();
+    // A word such as `order` gets a mark as the name of a table, but a file does not need it.
+    let name = name.trim_end_matches('_');
+    let is_port = |start: &str| {
+        let number = name.strip_prefix(start);
+        number.is_some_and(|number| number.len() == 1 && number.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let mark = if DEVICES.contains(&name) || is_port("com") || is_port("lpt") {
+        "_"
+    } else {
+        ""
+    };
+    format!("{mark}{name}.{ENDING}")
+}
+
+/// Where the database goes: the place that a person chose, or beside the first file.
+fn place(state: &State, folders: &Folders) -> PathBuf {
+    let private = &state.snapshot.private;
+    if let Some(place) = &private.destination {
+        return place.clone();
+    }
+    let recipe = &state.snapshot.recipe;
+    let mut files = recipe.sources.iter();
+    let first = files.find_map(|source| private.places.get(&source.id));
+    let folder = first
+        .and_then(|file| file.parent())
+        // Nobody finds a database in the folder of the app.
+        .filter(|folder| folder.is_absolute() && !folder.starts_with(&folders.data))
+        .unwrap_or(&folders.documents);
+    folder.join(file_name(&recipe.name))
+}
+
+fn is_ready(state: &State) -> bool {
+    let tables = &state.snapshot.recipe.tables;
+    let is_known = |table: &ds_recipe::recipe::Table| {
+        table.key.is_some() || matches!(facts(state, table.id), Some(Ok(_)))
+    };
+    !tables.is_empty() && tables.iter().all(is_known)
+}
+
+fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
+    let recipe = &state.snapshot.recipe;
+    let runs = state.project.runs().last(RUNS)?.into_iter();
+    Ok(SavingView {
+        place: place(state, folders).to_string_lossy().into_owned(),
+        chosen: state.snapshot.private.destination.is_some(),
+        ready: is_ready(state),
+        tables: recipe
+            .tables
+            .iter()
+            .map(|table| key_view(state, table))
+            .collect(),
+        decision: state
+            .decision
+            .as_ref()
+            .map(|decision| decision_view(recipe, decision)),
+        problem: state.save_problem,
+        runs: runs
+            .map(|(_, record)| RunView {
+                started: record.started.to_string(),
+                ended: record.ended.map(|ended| ended.to_string()),
+                outcome: record.outcome.into(),
+                cause: record.cause.map(Into::into),
+                destination: record.destination.to_string_lossy().into_owned(),
+                tables: record
+                    .tables
+                    .into_iter()
+                    .map(|table| RunTableView {
+                        count: view::Count {
+                            read: table.read,
+                            saved: table.saved,
+                            joined: table.joined,
+                            set_aside: table.set_aside,
+                            removed: table.removed,
+                            rows: table.rows,
+                        },
+                        name: table.name,
+                    })
+                    .collect(),
+            })
+            .collect(),
+    })
+}
+
+/// The keys that a run needs and that nobody decided. The first one that does not name each row is a question.
+fn missing_keys(state: &State, number: &str) -> Result<Vec<(TableId, KeyChoice)>, Decision> {
+    let mut keys = Vec::new();
+    let tables = state.snapshot.recipe.tables.iter();
+    for table in tables.filter(|table| table.key.is_none()) {
+        let key = match facts(state, table.id) {
+            Some(Ok(Some(found))) if found.repeated > 0 => {
+                return Err(Decision::Key {
+                    table: table.id,
+                    rows: found.repeated,
+                });
+            }
+            Some(Ok(Some(found))) => KeyChoice::Columns {
+                columns: found.columns.clone(),
+            },
+            _ => KeyChoice::Generated {
+                name: number.to_owned(),
+            },
+        };
+        keys.push((table.id, key));
+    }
+    Ok(keys)
+}
+
+/// Remembers that a person accepts what the last run asked.
+fn accept(state: &mut State) -> Result<(), Problem> {
+    match state.decision.take() {
+        Some(Decision::FewRows { hash, .. }) => {
+            state.accepted.files.insert(hash);
+        }
+        Some(Decision::Destination { mark, .. }) => state.accepted.database = Some(mark),
+        other => {
+            state.decision = other;
+            return Err(Problem::Stale);
+        }
+    }
+    Ok(())
+}
+
+/// Starts a run with the present decisions. Proposals become decisions, because the person saw them.
+fn start(state: &mut State, folders: &Folders, input: &SaveInput) -> Result<(), Problem> {
+    state.is_current(input.revision)?;
+    if state.is_saving() {
+        return Ok(());
+    }
+    if input.accept {
+        accept(state)?;
+    }
+    if !is_ready(state) {
+        return Err(Problem::Stale);
+    }
+    state.changes += 1;
+    let keys = match missing_keys(state, &input.number) {
+        Ok(keys) => keys,
+        Err(decision) => {
+            state.decision = Some(decision);
+            state.save_problem = None;
+            return Ok(());
+        }
+    };
+    let place = place(state, folders);
+    if state.snapshot.private.destination.as_ref() != Some(&place) {
+        let place = place.clone();
+        state
+            .project
+            .change_private(|private| private.destination = Some(place))?;
+        state.refresh_private();
+    }
+    let destination = Some(Destination::Sqlite { way: Way::Replace });
+    if !keys.is_empty() || state.snapshot.recipe.destination != destination {
+        state.change(|recipe, _| {
+            for (table, key) in keys {
+                set_key(recipe, table, key)?;
+            }
+            recipe.destination = destination;
+            Ok(())
+        })?;
+    }
+    state.decision = None;
+    state.save_problem = None;
+    state.save = Some(SaveRequest {
+        revision: state.revision,
+        snapshot: state.snapshot.clone(),
+        place,
+        accepted: state.accepted.clone(),
+    });
+    state.stop(Subject::Tables);
+    Ok(())
+}
+
+/// The place that a person chose, with an ending.
+fn chosen(path: &Path) -> Result<PathBuf, Problem> {
+    if !path.is_absolute() || path.file_name().is_none() {
+        return Err(Problem::Request);
+    }
+    if path.extension().is_some() {
+        return Ok(path.to_path_buf());
+    }
+    Ok(path.with_extension(ENDING))
+}
+
+impl App {
+    /// Shows how the project is saved. The first question after a decision starts to look at the keys.
+    pub(crate) fn saving(&self, _: Nothing) -> Result<SavingView, Problem> {
+        self.with(|session| {
+            let mut state = session.state();
+            let has_tables = !state.snapshot.recipe.tables.is_empty();
+            if has_tables && matches!(state.keys, KeyLook::Unasked) {
+                state.keys = KeyLook::Asked;
+                session.shared.wake.notify_all();
+            }
+            saving(&state, &self.folders)
+        })
+    }
+
+    pub(crate) fn save(&self, input: SaveInput) -> Result<SavingView, Problem> {
+        self.with(|session| {
+            let mut state = session.state();
+            start(&mut state, &self.folders, &input)?;
+            session.shared.wake.notify_all();
+            saving(&state, &self.folders)
+        })
+    }
+
+    /// Changes the file of the database. The next run writes there.
+    pub(crate) fn save_to(&self, input: FilePath) -> Result<SavingView, Problem> {
+        self.with(|session| {
+            let place = chosen(&input.path)?;
+            let mut state = session.state();
+            state
+                .project
+                .change_private(|private| private.destination = Some(place))?;
+            state.refresh_private();
+            state.changes += 1;
+            // What the last run said about another place is not about this one.
+            if matches!(state.decision, Some(Decision::Destination { .. })) {
+                state.decision = None;
+            }
+            state.save_problem = None;
+            saving(&state, &self.folders)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{chosen, file_name};
+    use crate::Problem;
+    use std::path::Path;
+
+    #[test]
+    fn the_file_has_a_name_that_each_system_accepts() {
+        assert_eq!(file_name("Ventas de marzo"), "ventas_de_marzo.sqlite");
+        assert_eq!(file_name("Order"), "order.sqlite");
+        assert_eq!(file_name("CON"), "_con.sqlite");
+        assert_eq!(file_name("com1"), "_com1.sqlite");
+        assert_eq!(file_name("Company"), "company.sqlite");
+        assert_eq!(file_name("../.."), "database.sqlite");
+    }
+
+    #[test]
+    fn a_chosen_place_gets_an_ending_when_it_has_none() {
+        let folder = std::env::temp_dir();
+        let place = chosen(&folder.join("sales")).unwrap();
+        assert_eq!(place, folder.join("sales.sqlite"));
+        assert_eq!(chosen(&folder.join("a.db")).unwrap(), folder.join("a.db"));
+        assert_eq!(chosen(Path::new("sales")), Err(Problem::Request));
+    }
+}

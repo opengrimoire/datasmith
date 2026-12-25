@@ -1,6 +1,6 @@
 //! Makes the view of the open project from its state.
 
-use crate::session::{Prepared, State};
+use crate::session::{Prepared, State, Subject};
 use crate::view::{
     AreaView, ColumnView, DraftCard, ProjectView, SourceView, Status, StepAction, StepView, Strip,
     TableView, Taken, Taker, WorkView, columns_of,
@@ -24,7 +24,11 @@ pub(crate) fn status(state: &State) -> Status {
             let progress = current.run.progress();
             WorkView {
                 state: current.run.state().into(),
-                draft: current.draft,
+                draft: match current.about {
+                    Subject::Draft(draft) => Some(draft),
+                    Subject::Tables | Subject::Save => None,
+                },
+                saving: current.about == Subject::Save,
                 done: progress.done,
                 all: progress.all,
             }
@@ -35,7 +39,7 @@ pub(crate) fn status(state: &State) -> Status {
 /// True when a draft still waits for work that can change it.
 pub(crate) fn is_reading(state: &State, draft: u32) -> bool {
     let is_now = state.current.as_ref();
-    is_now.is_some_and(|current| current.draft == Some(draft))
+    is_now.is_some_and(|current| current.about == Subject::Draft(draft))
         || state.jobs.iter().any(|(id, _)| *id == draft)
 }
 

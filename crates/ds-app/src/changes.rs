@@ -3,15 +3,16 @@
 use crate::projects::Nothing;
 use crate::session::{Session, State, lock};
 use crate::table::{Found, PageCell, find, steps_of, table_of};
-use crate::view::{AreaDoubt, Misfits, ProjectView, Reading, RowChoice, View};
+use crate::view::{AreaDoubt, KeyChoice, Misfits, ProjectView, Reading, RowChoice, View};
 use crate::{App, Problem, overview};
 use ds_engine::preview;
 use ds_recipe::cells::Program;
+use ds_recipe::check::check;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
 use ds_recipe::names::Names;
 use ds_recipe::private::{Pair, Value};
 use ds_recipe::reading::Stored;
-use ds_recipe::recipe::{Action, Recipe, Step};
+use ds_recipe::recipe::{Action, Key, NewColumn, Recipe, Step};
 use ds_run::propose::Keep;
 use ds_run::tables::plan;
 use serde::Deserialize;
@@ -126,6 +127,14 @@ pub enum Change {
         #[cfg_attr(test, ts(as = "String"))]
         step: StepId,
     },
+    /// What names each row of a table.
+    SetKey {
+        /// The table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The key.
+        key: KeyChoice,
+    },
 }
 
 /// Another text for a cell. All equal cells of the column change with it, also in the next files.
@@ -224,7 +233,41 @@ fn apply(change: Change, recipe: &mut Recipe, keep: &mut Keep<'_>) -> Result<(),
         } => recipe.answer_area(area, doubt.into(), choice.into())?,
         Change::SetOff { table, step, off } => recipe.set_off(table, step, off)?,
         Change::RemoveStep { table, step } => recipe.remove_step(table, step)?,
+        Change::SetKey { table, key } => set_key(recipe, table, key)?,
     }
+    Ok(())
+}
+
+/// Decides what names each row of a table. The column of a number keeps its id when only its name changes.
+pub(crate) fn set_key(recipe: &mut Recipe, table: TableId, key: KeyChoice) -> Result<(), Problem> {
+    let key = match key {
+        KeyChoice::Columns { columns } => Key::Columns { columns },
+        KeyChoice::Generated { name } => {
+            let mut tables = recipe.tables.iter();
+            let known = tables.find(|known| known.id == table);
+            let id = match known.ok_or(Problem::NotThere)?.key.as_ref() {
+                Some(Key::Generated { column }) => column.id,
+                _ => ColumnId(recipe.take_id()),
+            };
+            let states = check(recipe).map_err(|_| Problem::DoesNotFit)?;
+            let mut names = Names::default();
+            let columns = states.tables.get(&table).map(|states| &states.last);
+            for column in columns
+                .into_iter()
+                .flatten()
+                .filter(|column| column.id != id)
+            {
+                names.take(&column.name);
+            }
+            Key::Generated {
+                column: NewColumn {
+                    id,
+                    name: names.make(&name),
+                },
+            }
+        }
+    };
+    recipe.set_key(table, Some(key))?;
     Ok(())
 }
 

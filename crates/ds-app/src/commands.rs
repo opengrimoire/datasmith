@@ -9,6 +9,7 @@ use crate::drafts::{
 use crate::projects::{
     CopyInput, Done, ExampleInput, FilePath, Nothing, ProjectCard, ProjectKey, ProjectName,
 };
+use crate::saving::{SaveInput, SavingView};
 use crate::table::{ColumnHead, CopyCellsInput, PageCell, TablePage, TablePageInput, ViewInput};
 use crate::view::{ProjectView, Status};
 use crate::{App, Problem};
@@ -95,6 +96,12 @@ commands! {
     stop(Nothing) -> ProjectView;
     /// Prepares the tables again, after a problem or a stop.
     prepare(Nothing) -> ProjectView;
+    /// Shows how the project is saved, and the last runs.
+    saving(Nothing) -> SavingView;
+    /// Chooses the file of the database.
+    save_to(FilePath) -> SavingView;
+    /// Saves the project into its database.
+    save(SaveInput) -> SavingView;
     /// Lists the columns of a view.
     columns(ViewInput) -> Vec<ColumnHead>;
     /// Reads some cells of a view.
@@ -188,6 +195,7 @@ mod tests {
         let app = App::new(Folders {
             data: home.path().join("data"),
             cache: home.path().join("cache"),
+            documents: home.path().to_path_buf(),
         });
         assert_eq!(app.call("nothing", json!({})), Err(Problem::Request));
         assert_eq!(

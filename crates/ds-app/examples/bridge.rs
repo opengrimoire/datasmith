@@ -118,6 +118,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         app: App::new(Folders {
             data: home.join("data"),
             cache: home.join("cache"),
+            documents: home.clone(),
         }),
         files: temporary.path().join("files"),
         count: AtomicU32::new(0),

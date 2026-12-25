@@ -3,6 +3,7 @@
 use ds_engine::rows::Reason;
 use ds_import::layout::Start;
 use ds_model::{ColumnQuestion, ColumnWarning};
+use ds_project::runs;
 use ds_recipe::cells;
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
@@ -121,6 +122,40 @@ mirror! {
         /// It did not fit, and a decision made it empty.
         MisfitEmptied,
     }
+    /// How a run ended.
+    RunOutcome = runs::Outcome {
+        /// It works, or it ended without a word.
+        Started,
+        /// The database has the new tables.
+        Saved,
+        /// It waits for an answer.
+        NeedsDecision,
+        /// It did not work.
+        Failed,
+        /// A person stopped it.
+        Cancelled,
+    }
+    /// What a run needed, or what was wrong.
+    RunCause = runs::Cause {
+        /// Questions are open.
+        Questions,
+        /// A file is not there or cannot be read.
+        File,
+        /// A file does not look like the one before.
+        Shape,
+        /// Values do not fit.
+        Misfits,
+        /// Rows have the same key.
+        Key,
+        /// The place has another database.
+        Destination,
+        /// The database cannot be written.
+        Write,
+        /// A step has no values on this computer.
+        Step,
+        /// The program or the computer.
+        Program,
+    }
     /// Where long work is.
     WorkState = run::State {
         /// It reads files.
@@ -140,6 +175,24 @@ mirror! {
         /// A person stopped it.
         Cancelled,
     }
+}
+
+/// What names each row of a table.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum KeyChoice {
+    /// Columns of the table.
+    Columns {
+        /// The columns.
+        #[cfg_attr(test, ts(as = "Vec<String>"))]
+        columns: Vec<ColumnId>,
+    },
+    /// A number that the app gives.
+    Generated {
+        /// The name of its column.
+        name: String,
+    },
 }
 
 /// The type of a column.
@@ -589,7 +642,7 @@ pub struct Taken {
 pub struct Count {
     /// All rows.
     pub read: u64,
-    /// Rows of the result.
+    /// Rows of the files that are in the result.
     pub saved: u64,
     /// Rows that became one with another row.
     pub joined: u64,
@@ -597,6 +650,8 @@ pub struct Count {
     pub set_aside: u64,
     /// Rows that are not wanted.
     pub removed: u64,
+    /// Rows of the result. One row of a file can become several, and several can become one.
+    pub rows: u64,
 }
 
 impl From<tables::Count> for Count {
@@ -607,6 +662,7 @@ impl From<tables::Count> for Count {
             joined: count.joined,
             set_aside: count.set_aside,
             removed: count.removed,
+            rows: count.rows,
         }
     }
 }
@@ -851,8 +907,10 @@ pub struct SourceView {
 pub struct WorkView {
     /// Where it is.
     pub state: WorkState,
-    /// The draft that it is about, or nothing when it is about the tables.
+    /// The draft that it is about, or nothing when it is about the tables or the database.
     pub draft: Option<u32>,
+    /// True when it saves the database. A new decision does not stop it.
+    pub saving: bool,
     /// How much is done, in the unit of the state.
     pub done: u64,
     /// How much there is, or 0 when nobody knows.

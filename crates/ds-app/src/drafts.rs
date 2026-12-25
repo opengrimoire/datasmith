@@ -574,6 +574,10 @@ impl App {
                 current.by_person = true;
                 current.run.stop();
             }
+            // A run that did not start is only a wish.
+            if state.save.take().is_some() {
+                state.changes += 1;
+            }
             Ok(overview::project(&state))
         })
     }

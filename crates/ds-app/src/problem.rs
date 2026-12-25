@@ -2,6 +2,7 @@
 
 use ds_engine::EngineError;
 use ds_import::ReadError;
+use ds_output::OutputError;
 use ds_project::project::ProjectError;
 use ds_recipe::edit::NotThere;
 use ds_run::RunError;
@@ -60,6 +61,12 @@ pub enum Problem {
         /// Which one.
         why: FileProblem,
     },
+    /// The database cannot be saved.
+    #[error("the database cannot be saved")]
+    Destination {
+        /// Why.
+        why: DestinationProblem,
+    },
     /// More cells than another program can take.
     #[error("there are too many cells")]
     TooMany,
@@ -102,6 +109,43 @@ pub enum FileProblem {
     Unsupported,
 }
 
+/// Why a database cannot be saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum DestinationProblem {
+    /// Its folder is not there.
+    NoFolder,
+    /// The place has something that is not a database.
+    NotADatabase,
+    /// Another program uses it.
+    InUse,
+    /// Another program changed it during the work.
+    Changed,
+    /// The system does not allow to write there.
+    Denied,
+    /// It is a source file of the project.
+    IsSource,
+    /// It cannot be written for another reason.
+    Write,
+}
+
+impl From<OutputError> for Problem {
+    fn from(error: OutputError) -> Self {
+        let why = match error {
+            OutputError::Full => return Self::DiskFull,
+            OutputError::Value => return Self::Internal,
+            OutputError::NoFolder => DestinationProblem::NoFolder,
+            OutputError::NotADatabase => DestinationProblem::NotADatabase,
+            OutputError::InUse => DestinationProblem::InUse,
+            OutputError::Changed => DestinationProblem::Changed,
+            OutputError::Denied => DestinationProblem::Denied,
+            OutputError::Write => DestinationProblem::Write,
+        };
+        Self::Destination { why }
+    }
+}
+
 impl From<ReadError> for Problem {
     fn from(error: ReadError) -> Self {
         let why = match error {
@@ -139,6 +183,11 @@ impl From<RunError> for Problem {
             RunError::NeedsValues(_) => Self::NeedsValues,
             RunError::Value(_) => Self::BadValue,
             RunError::NeedsHeader => Self::NeedsHeader,
+            RunError::Output(error) => error.into(),
+            RunError::IsSource => Self::Destination {
+                why: DestinationProblem::IsSource,
+            },
+            RunError::Record => Self::Folder,
             RunError::Unknown | RunError::Broken | RunError::Random => Self::Internal,
         }
     }
