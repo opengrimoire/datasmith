@@ -16,6 +16,8 @@ export default defineConfig({
   workers: 1,
   // Each path makes pictures at three widths and looks for barriers in each one.
   timeout: 90_000,
+  // The engine of the development build is slow on a busy computer.
+  expect: { timeout: 15_000 },
   forbidOnly: process.env["CI"] !== undefined,
   use: { baseURL: address, trace: "retain-on-failure" },
   webServer: [

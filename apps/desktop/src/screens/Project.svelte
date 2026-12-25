@@ -78,11 +78,14 @@
 <svelte:window onkeydown={pressed} />
 
 <div class="flex h-full min-h-0">
-  <nav class="flex w-60 shrink-0 flex-col border-r border-rule bg-frame" aria-label={project.name}>
+  <nav
+    class="flex w-60 max-w-[35vw] shrink-0 flex-col border-r border-rule bg-frame"
+    aria-label={project.name}
+  >
     <div class="flex flex-col gap-1 px-2 pt-2 pb-3">
       <div>
         <Button kind="quiet" onclick={() => void workbench.close()}>
-          <ArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />
+          <ArrowLeft size="1rem" strokeWidth={1.75} aria-hidden="true" />
           {t.projects.title}
         </Button>
       </div>
@@ -107,7 +110,9 @@
   </nav>
 
   <main class="flex min-w-0 flex-1 flex-col">
-    <div class="flex h-11 shrink-0 items-stretch justify-between gap-4 border-b border-rule pr-3 pl-4">
+    <div
+      class="flex min-h-11 shrink-0 flex-wrap items-stretch justify-between gap-x-4 border-b border-rule pr-3 pl-4"
+    >
       <div bind:this={tabList} role="tablist" class="flex gap-5">
         {#each tabs as tab (tab)}
           {const waiting = $derived(questions(tab))}
@@ -120,7 +125,7 @@
             onclick={() => (place.tab = tab)}
             onkeydown={moveTab}
             class={[
-              "-mb-px border-b-2 px-0.5 font-semibold",
+              "-mb-px min-h-11 border-b-2 px-0.5 font-semibold whitespace-nowrap",
               place.tab === tab ? "border-accent" : "border-transparent text-text-2 hover:text-text",
             ]}
           >

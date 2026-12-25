@@ -8,6 +8,7 @@
   import { preferences } from "../settings/preferences.svelte.ts";
   import Trouble from "../ui/Trouble.svelte";
   import { type Anchor, point } from "../ui/floating.ts";
+  import { scale } from "../ui/scale.svelte.ts";
   import type { Cells } from "./cells.svelte.ts";
   import { type TableColumn, limitWidth } from "./columns.ts";
   import { isNumber, show } from "./format.ts";
@@ -51,17 +52,17 @@
     onmenu,
   }: Props = $props();
 
-  /** Sizes in pixels. */
-  const ROW = 28;
-  const STRIP = 8;
-  const GUTTER = 64;
+  /** Sizes in pixels. They are whole, so that every line has the same width. */
+  const ROW = $derived(Math.round(28 * scale.value));
+  const STRIP = $derived(Math.round(8 * scale.value));
+  const GUTTER = $derived(Math.round(64 * scale.value));
   /** Rows that are ready above and below the visible ones. */
   const EXTRA = 8;
 
   const id = $props.id();
   const t = $derived(preferences.t);
   const rows = $derived(cells.total ?? 0);
-  const edges = $derived(columnEdges(columns.map((column) => column.width)));
+  const edges = $derived(columnEdges(columns.map((column) => Math.round(column.width * scale.value))));
   const width = $derived((edges.at(-1) ?? 0) + GUTTER);
   const head = $derived(columns.some((column) => column.strip !== null) ? ROW + STRIP : ROW);
 
@@ -89,9 +90,26 @@
   });
   const range = $derived(start !== null && active !== null && inside(active) ? rangeOf(start, active) : null);
 
+  /** The name of the active cell on the page, when it is not scrolled away. */
+  const drawn = $derived.by(() => {
+    if (range === null || active === null) return undefined;
+    const { row, column } = active;
+    const isDrawn =
+      row >= shownRows.start &&
+      row < shownRows.end &&
+      column >= shownColumns.start &&
+      column < shownColumns.end;
+    return isDrawn ? `${id}-${row}-${column}` : undefined;
+  });
+
   $effect(() => {
     cells.want(shownRows, shownColumns);
   });
+
+  /** The width of a column as it is drawn. */
+  function widthAt(column: number): number {
+    return (edges[column + 1] ?? 0) - (edges[column] ?? 0);
+  }
 
   function list(first: number, end: number): number[] {
     return Array.from({ length: end - first }, (_, index) => first + index);
@@ -223,7 +241,7 @@
     const from = event.clientX;
     const before = column.width;
     const move = (next: PointerEvent): void => {
-      onwidth(column.id, limitWidth(before + next.clientX - from));
+      onwidth(column.id, limitWidth(before + (next.clientX - from) / scale.value));
     };
     handle.addEventListener("pointermove", move);
     handle.addEventListener(
@@ -274,7 +292,7 @@
     aria-rowcount={cells.total === null ? -1 : rows + 1}
     aria-colcount={columns.length}
     aria-multiselectable="true"
-    aria-activedescendant={range === null ? undefined : `${id}-${active?.row}-${active?.column}`}
+    aria-activedescendant={drawn}
     tabindex="0"
   >
     <div class="relative" style:height="{areaHeight(extent.content) + head}px" style:width="{width}px">
@@ -295,6 +313,7 @@
           onmenu(place, point(event.clientX, event.clientY), range ?? rangeOf(place, place));
         }}
         class="sticky top-0 left-0 overflow-hidden select-none"
+        style:--row="{ROW}px"
         style:height="{viewHeight}px"
         style:width="{viewWidth}px"
       >
@@ -303,7 +322,7 @@
           <div
             role="row"
             aria-rowindex={row + 2}
-            class="absolute top-0 left-0 h-7"
+            class="absolute top-0 left-0 h-(--row)"
             style:transform="translate({GUTTER - left}px, {row * ROW - top + head}px)"
           >
             {#each columnList as index (index)}
@@ -319,7 +338,7 @@
                   aria-selected={selected}
                   aria-invalid={cell?.state === "misfit" ? "true" : undefined}
                   class={[
-                    "absolute h-7 truncate border-r border-b border-rule px-2 font-mono text-[0.8125rem] leading-7 whitespace-pre",
+                    "absolute h-(--row) truncate border-r border-b border-rule px-2 font-mono text-[0.8125rem] leading-(--row) whitespace-pre",
                     selected && "bg-hover",
                     isNumber(column.kind) && "text-right",
                     cell !== undefined && cell.text === null && "text-text-3",
@@ -327,7 +346,7 @@
                       "underline decoration-problem decoration-dotted decoration-2 underline-offset-4",
                   ]}
                   style:left="{edges[index]}px"
-                  style:width="{column.width}px"
+                  style:width="{widthAt(index)}px"
                 >
                   {#if cell === undefined}
                     <span class="mt-2.5 block h-2 w-3/5 animate-late bg-rule"></span>
@@ -338,7 +357,7 @@
             <div
               role="rowheader"
               title={line === undefined ? undefined : t.table.place(files[line.part] ?? "", line.line)}
-              class="absolute h-7 truncate border-r border-b border-rule bg-surface px-2 text-right text-[0.78125rem] leading-7 text-text-3"
+              class="absolute h-(--row) truncate border-r border-b border-rule bg-surface px-2 text-right text-[0.78125rem] leading-[calc(var(--row)-2px)] text-text-3"
               style:left="{left - GUTTER}px"
               style:width="{GUTTER}px"
             >
@@ -368,7 +387,7 @@
             <div
               class="absolute border-2 border-accent"
               style:left="{(edges[active.column] ?? 0) - left - 1}px"
-              style:width="{(columns[active.column]?.width ?? 0) + 1}px"
+              style:width="{widthAt(active.column) + 1}px"
               style:top="{active.row * ROW - top - 1}px"
               style:height="{ROW + 1}px"
             ></div>
@@ -394,9 +413,9 @@
                 onclick={() => onopen(column.id)}
                 class="group absolute h-full border-r border-b border-rule border-b-rule-strong bg-surface hover:bg-hover"
                 style:left="{edges[index]}px"
-                style:width="{column.width}px"
+                style:width="{widthAt(index)}px"
               >
-                <div class="flex h-7 items-center gap-1 px-2 leading-7" title={column.name}>
+                <div class="flex h-(--row) items-center gap-1 px-2 leading-(--row)" title={column.name}>
                   <span class="truncate font-semibold text-text-2">{column.name}</span>
                   {#if column.asks}
                     <span class="font-semibold text-problem" aria-label={t.table.question}>?</span>

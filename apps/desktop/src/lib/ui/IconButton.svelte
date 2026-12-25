@@ -24,5 +24,5 @@
   {@attach tip(keys === undefined ? label : `${label} (${keys})`)}
   class="inline-flex size-8 shrink-0 items-center justify-center rounded text-text-2 transition-colors duration-120 hover:bg-hover hover:text-text disabled:bg-transparent disabled:text-text-3 disabled:opacity-60"
 >
-  <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
+  <Icon size="1rem" strokeWidth={1.75} aria-hidden="true" />
 </button>

@@ -1,0 +1,116 @@
+import { type Page, expect, test } from "@playwright/test";
+import { en } from "../src/lib/text/en.ts";
+import { look, prefer } from "./look.ts";
+
+const t = en;
+const COLUMNS = 200;
+const ROWS = 60;
+const LONG_NAME = "Name of a column that somebody wrote as a complete sentence ".repeat(2).trim();
+const LONG_TEXT = "A long note. ".repeat(400).trim();
+
+interface Upload {
+  name: string;
+  mimeType: string;
+  buffer: Buffer;
+}
+
+function file(name: string, lines: readonly (readonly string[])[]): Upload {
+  const text = lines.map((cells) => `${cells.join(",")}\n`).join("");
+  return { name, mimeType: "text/csv", buffer: Buffer.from(text) };
+}
+
+/** A table that is wide, with a long name, a long text and a column without values. */
+function wide(): Upload {
+  const names = Array.from({ length: COLUMNS }, (_, place) => `Measure ${place + 1}`);
+  names.splice(0, 4, "Code", LONG_NAME, "Note", "Nothing");
+  const rows = Array.from({ length: ROWS }, (_, row) =>
+    names.map((_, place) => {
+      if (place === 0) return `K-${String(row + 1).padStart(3, "0")}`;
+      if (place === 2) return row === 0 ? LONG_TEXT : `Note ${row + 1}`;
+      return place === 3 ? "" : (row * 1.25 + place).toFixed(2);
+    }),
+  );
+  return file("wide.csv", [names, ...rows]);
+}
+
+async function open(page: Page, upload: Upload): Promise<void> {
+  await page.goto("/");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: t.files.choose }).click();
+  await (await chooser).setFiles([upload]);
+}
+
+test("a wide table with long texts stays readable", async ({ page }) => {
+  await prefer(page, "en", "light");
+  await open(page, wide());
+  await expect(page.getByRole("cell", { name: "K-001" })).toBeVisible();
+  await look(page, "hard-wide-files");
+  await page.getByRole("button", { name: t.files.add(1) }).click();
+  const grid = page.getByRole("grid");
+  await expect(grid).toContainText("K-001");
+  await look(page, "hard-wide-clean");
+
+  // The column without values and the one with the long name say what they are.
+  const panel = page.getByRole("complementary");
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await grid.getByRole("columnheader", { name: "Nothing" }).click();
+  await expect(panel).toContainText("Nothing");
+  await look(page, "hard-wide-nothing");
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await grid.getByRole("columnheader", { name: LONG_NAME }).click();
+  await expect(panel).toContainText(LONG_NAME);
+  await look(page, "hard-wide-name");
+  await page.keyboard.press("Escape");
+
+  // The keyboard reaches the last cell.
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await grid.getByRole("gridcell", { name: "K-001" }).click();
+  await page.keyboard.press("Control+End");
+  await expect(grid.getByRole("columnheader", { name: `Measure ${COLUMNS}` })).toBeVisible();
+  await look(page, "hard-wide-end");
+});
+
+test("text at twice its size loses nothing", async ({ page }) => {
+  await prefer(page, "en", "dark");
+  await page.addInitScript(() => {
+    document.addEventListener("DOMContentLoaded", () => {
+      document.documentElement.style.fontSize = "200%";
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: t.projects.example }).waitFor();
+  await look(page, "hard-large-start");
+  await page.getByRole("button", { name: t.projects.example }).click();
+  await expect(page.getByRole("cell", { name: "00001" })).toBeVisible();
+  await look(page, "hard-large-files");
+  const add = page.getByRole("button", { name: t.files.add(1) });
+  const title = page.getByRole("heading", { level: 1 });
+  await add.click();
+  await expect(title).toHaveText("customers");
+  await expect(page.getByRole("cell", { name: "C001" })).toBeVisible();
+  await add.click();
+  await expect(page.getByRole("grid")).toContainText("C001");
+  await look(page, "hard-large-clean");
+  await page.getByRole("tab", { name: t.project.run }).click();
+  await expect(page.getByText(t.run.questions(2))).toBeVisible();
+  await look(page, "hard-large-run");
+});
+
+test("a file with nothing says so, and one row is enough", async ({ page }) => {
+  await prefer(page, "en", "light");
+  await open(page, file("nothing.csv", []));
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("nothing");
+  await expect(page.getByText(t.files.noTables)).toBeVisible();
+  await look(page, "hard-empty");
+  await open(
+    page,
+    file("one.csv", [
+      ["Name", "Amount", "Day"],
+      ["Example", "12.50", "2026-03-01"],
+    ]),
+  );
+  await page.getByRole("button", { name: t.files.add(1) }).click();
+  await expect(page.getByRole("grid")).toContainText("Example");
+  await look(page, "hard-one");
+});

@@ -110,7 +110,7 @@
   >
     <span id="{id}-value" class="truncate">{chosen?.label ?? "–"}</span>
     {#if !inline}<ChevronDown
-        size={16}
+        size="1rem"
         strokeWidth={1.75}
         class="shrink-0 text-text-2"
         aria-hidden="true"
@@ -143,7 +143,7 @@
           ]}
         >
           <span class="flex h-5 w-4 shrink-0 items-center text-accent">
-            {#if option.value === value}<Check size={16} strokeWidth={2} aria-hidden="true" />{/if}
+            {#if option.value === value}<Check size="1rem" strokeWidth={2} aria-hidden="true" />{/if}
           </span>
           <span class="min-w-0">
             {option.label}

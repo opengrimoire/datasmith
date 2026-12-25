@@ -2,7 +2,7 @@ import type { ColumnHead, ColumnKind, Strip } from "../api/generated/commands.ts
 
 /** A column as the table draws it. */
 export interface TableColumn extends ColumnHead {
-  /** Its width in pixels. */
+  /** Its width in pixels, for text of the normal size. */
   width: number;
   /** Its cells by their kind, or `null` when they are not counted. */
   strip: Strip | null;
