@@ -26,10 +26,11 @@ A person who only knows spreadsheets must be able to finish the complete path. A
 
 - Clean, transform and intelligently anonymize raw data into databases that are ready for production, for developers and end users.
 - The result can run without the app, as a script or an API, for people with little or no knowledge of data engineering.
-- Desktop only, for Linux and Windows. No phones, and no sync between devices.
+- Desktop only. No phones, and no sync between devices.
 
 **Proposed:**
 
+- The first systems are Linux and Windows.
 - It is not another canvas of nodes for data engineers. Good free ones exist. The person always sees their own table and a list of steps.
 - The app proposes tables, types, keys and relations, each with a plain sentence, its evidence and its exceptions. The person decides.
 - Every source row is counted until the end: saved, joined, removed by a step, or set aside. The count always balances.
