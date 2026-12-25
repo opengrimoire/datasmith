@@ -43,9 +43,9 @@ pub(super) const CASES: &[(&str, Make)] = &[
     ("pesos-mezclados", mixed_kinds),
 ];
 
-const DOS: &str = "\r\n";
+pub(super) const DOS: &str = "\r\n";
 
-fn name_en(random: &mut Random) -> String {
+pub(super) fn name_en(random: &mut Random) -> String {
     format!("{} {}", random.pick(FIRST_NAMES), random.pick(LAST_NAMES))
 }
 

@@ -17,3 +17,6 @@ pub mod write;
 
 /// The seed of the published cases.
 pub const SEED: u64 = 20_260_301;
+
+/// The year in which somebody opens the cases. It never moves, so that the measurements stay the same.
+pub const THIS_YEAR: u16 = 2026;

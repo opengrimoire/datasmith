@@ -1,5 +1,6 @@
 //! Prints what the app guesses about any file, to look at public files by eye.
 
+use crate::THIS_YEAR;
 use ds_import::layout::{Outline, RowKind, Table};
 use ds_import::{Limits, ReadError, Source};
 use ds_model::{ColumnProfile, guess_columns};
@@ -69,7 +70,7 @@ fn describe(
         .map(|column| column.name.as_str())
         .zip(&profiles)
         .collect();
-    for ((header, profile), guess) in named.iter().zip(guess_columns(&named)) {
+    for ((header, profile), guess) in named.iter().zip(guess_columns(&named, THIS_YEAR)) {
         let mut examples: Vec<&String> = profile.distinct.keys().collect();
         examples.sort_by_key(|value| std::cmp::Reverse(profile.distinct[*value]));
         let examples: Vec<String> = examples

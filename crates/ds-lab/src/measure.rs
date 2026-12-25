@@ -1,19 +1,30 @@
-//! Runs the reading of the app over a case, with the answers that the truth has, and gives the result to the score.
+//! Runs the path of the app over a case, with the answers that the truth has, and gives the result to the score.
 //!
-//! This is the short path of one file to one table: no cleaning, no keys and no relations.
+//! The files go into the working data, the proposal becomes a recipe, and the finished tables come out of the engine.
+//! Keys and relations are only measured as proposals.
 
+use crate::THIS_YEAR;
 use crate::score::{Outcome, Produced, Score, Totals, answer, score};
 use crate::structure::{Structure, structure};
 use crate::truth::{Column, Counts, Gate, Kind, Question, Refusal, Table, Truth, Warning};
-use ds_import::layout::{Doubt, Outline, RowKind};
-use ds_import::{Cell, Limits, ReadError, Row, Source};
+use ds_engine::export::texts;
+use ds_engine::{Resources, Work, rows};
+use ds_import::{Limits, ReadError};
 use ds_model::guess::{reading_with_mark, reading_with_order};
-use ds_model::{ColumnGuess, ColumnProfile, ColumnQuestion, ColumnWarning, guess_columns};
+use ds_model::{ColumnGuess, ColumnProfile, ColumnQuestion, ColumnWarning};
+use ds_recipe::check::ColumnType;
+use ds_recipe::file;
+use ds_recipe::ids::{ProjectId, TableId, ValueId};
+use ds_recipe::private::{Private, Value};
 use ds_recipe::reading::number::Mark;
 use ds_recipe::reading::{Reading, YesNo};
-use ds_recipe::words::trimmed;
-use std::ops::ControlFlow;
+use ds_recipe::recipe::{Area, AreaDoubt, Recipe, RowChoice};
+use ds_run::RunError;
+use ds_run::files::{FoundArea, Loaded, Opened};
+use ds_run::propose::{Studied, add_source, add_table, area, study};
+use ds_run::tables::{Areas, count, plan};
 use std::path::Path;
+use std::sync::Arc;
 
 /// The result of a case.
 #[derive(Clone, Debug)]
@@ -35,29 +46,28 @@ pub struct Measured {
 /// When the truth of the folder cannot be read.
 pub fn measure(folder: &Path) -> std::io::Result<Measured> {
     let truth: Truth = serde_json::from_slice(&std::fs::read(folder.join("truth.json"))?)?;
-    let mut run = Run {
-        truth: &truth,
-        tables: Vec::new(),
-        counts: Counts::default(),
-        warnings: Vec::new(),
-        questions: 0,
-        asked: Vec::new(),
-    };
+    let working = tempfile::tempdir()?;
+    let mut run = Run::new(&truth, working.path()).map_err(std::io::Error::other)?;
     let mut refused = None;
     for file in &truth.files {
-        if let Err(error) = run.file(&folder.join("files").join(file), file) {
-            refused = Some(match error {
-                ReadError::NoTable => Refusal::NoTable,
-                ReadError::TooLarge => Refusal::TooLarge,
-                ReadError::Password => Refusal::Password,
-                _ => Refusal::Broken,
-            });
+        match run.file(&folder.join("files").join(file), file) {
+            Ok(()) => {}
+            Err(RunError::Read(error)) => {
+                refused = Some(match error {
+                    ReadError::NoTable => Refusal::NoTable,
+                    ReadError::TooLarge => Refusal::TooLarge,
+                    ReadError::Password => Refusal::Password,
+                    _ => Refusal::Broken,
+                });
+            }
+            // Another failure is a mistake of the program, and not a result.
+            Err(error) => return Err(std::io::Error::other(error)),
         }
     }
+    let (tables, counts) = run.finish().map_err(std::io::Error::other)?;
     let (mut right, mut asked, mut wrong) = (0, 0, Vec::new());
     for column in truth.tables.iter().flat_map(|table| &table.columns) {
-        let found = run
-            .tables
+        let found = tables
             .iter()
             .flat_map(|table| &table.columns)
             .find(|found| found.header == column.header);
@@ -70,18 +80,16 @@ pub fn measure(folder: &Path) -> std::io::Result<Measured> {
         }
     }
     let columns = (right, asked, wrong.len());
-    let structure = (truth.gate == Gate::SeveralTables).then(|| structure(&truth, &run.tables));
-    let outcome = refused.map_or_else(
-        || {
-            Outcome::Finished(Produced {
-                tables: std::mem::take(&mut run.tables),
-                counts: run.counts,
-                warnings: std::mem::take(&mut run.warnings),
-                questions: run.questions,
-            })
-        },
-        Outcome::Refused,
-    );
+    let structure = (truth.gate == Gate::SeveralTables).then(|| structure(&truth, &tables));
+    let outcome = match refused {
+        Some(refusal) => Outcome::Refused(refusal),
+        None => Outcome::Finished(Produced {
+            tables,
+            counts,
+            warnings: std::mem::take(&mut run.warnings),
+            questions: run.questions,
+        }),
+    };
     Ok(Measured {
         score: (truth.gate == Gate::OneTable).then(|| score(&truth, &outcome)),
         columns,
@@ -160,161 +168,155 @@ pub fn measure_apart(folders: &[std::path::PathBuf]) -> std::io::Result<Report> 
 
 struct Run<'a> {
     truth: &'a Truth,
-    tables: Vec<Table>,
-    counts: Counts,
+    work: Work,
+    recipe: Recipe,
+    private: Private,
+    /// The tables of the files, by their place in the recipe.
+    areas: Areas,
+    /// The names of the measurement and the headers of each table of the recipe.
+    named: Vec<(TableId, String, Vec<String>)>,
     warnings: Vec<Warning>,
     questions: usize,
     /// Headers with a question.
     asked: Vec<String>,
 }
 
-impl Run<'_> {
+impl<'a> Run<'a> {
+    fn new(truth: &'a Truth, folder: &Path) -> Result<Self, RunError> {
+        let resources = Resources {
+            memory_mb: 512,
+            threads: 2,
+            disk_mb: 1024,
+        };
+        Ok(Self {
+            truth,
+            work: Work::open(folder, "work.duckdb", resources)?,
+            recipe: Recipe::new(ProjectId(1), truth.id.clone()),
+            private: Private::default(),
+            areas: Areas::new(),
+            named: Vec::new(),
+            warnings: Vec::new(),
+            questions: 0,
+            asked: Vec::new(),
+        })
+    }
+
     fn ask(&mut self, question: &Question) -> Option<Question> {
         self.questions += 1;
         answer(self.truth, question).cloned()
     }
 
-    fn file(&mut self, path: &Path, file: &str) -> Result<(), ReadError> {
-        let limits = Limits::default();
-        let mut source = Source::open(path, &limits)?;
-        let mut found_any = false;
-        for sheet in source.sheets() {
-            let merges = source.merges(&sheet.name)?;
-            let mut outline = Outline::default();
-            source.read_rows(&sheet.name, &limits, |row| {
-                outline.add(&row);
-                ControlFlow::Continue(())
-            })?;
-            for (position, table) in outline.tables(&merges).into_iter().enumerate() {
-                found_any = true;
-                let mut keep_hidden = true;
-                for doubt in &table.doubts {
-                    match doubt {
-                        Doubt::HeaderRow | Doubt::NoHeader => {
-                            let row = table.header.map_or(table.rows.0, |header| header.0);
-                            let row = usize::try_from(row).unwrap_or(0);
-                            self.ask(&Question::HeaderRow {
-                                file: file.to_owned(),
-                                row,
-                            });
-                        }
-                        Doubt::HiddenRows(_) => {
-                            let asked = Question::HiddenRows {
-                                file: file.to_owned(),
-                                keep: true,
-                            };
-                            if let Some(Question::HiddenRows { keep, .. }) = self.ask(&asked) {
-                                keep_hidden = keep;
-                            }
-                        }
-                        Doubt::TotalRow(_) | Doubt::SingleCells(_) => self.questions += 1,
-                    }
-                }
-                let mut rows: Vec<Row> = Vec::new();
-                source.read_rows(&sheet.name, &limits, |row| {
-                    let kind = table.kind(&row);
-                    self.counts.read += usize::from(kind != RowKind::Outside);
-                    match kind {
-                        RowKind::Data | RowKind::Single if row.hidden && !keep_hidden => {
-                            self.counts.removed += 1;
-                        }
-                        RowKind::Data | RowKind::Single => rows.push(row),
-                        RowKind::RepeatedHeader | RowKind::Total | RowKind::DoubtfulTotal => {
-                            self.counts.removed += 1;
-                        }
-                        RowKind::Broken => self.counts.set_aside += 1,
-                        RowKind::Outside => {}
-                    }
-                    ControlFlow::Continue(())
-                })?;
-                let name = format!("{file}/{}/{position}", sheet.name);
-                self.table(name, &table, &rows);
+    /// Reads a file and proposes its tables, with the answers of the truth in place of the questions.
+    fn file(&mut self, path: &Path, file: &str) -> Result<(), RunError> {
+        let mut opened = Opened::new(path, None, Limits::default(), Arc::default())?;
+        let found = opened.tables(&self.work)?;
+        let source = add_source(&mut self.recipe, file, found.format);
+        for (position, loaded) in found.tables.into_iter().enumerate() {
+            let mut area = area(&mut self.recipe, &loaded);
+            for doubt in std::mem::take(&mut area.open) {
+                self.answer_area(doubt, file, &loaded, &mut area);
             }
+            let mut guesses = Vec::with_capacity(loaded.columns.len());
+            for (header, Studied { profile, mut guess }) in loaded
+                .columns
+                .iter()
+                .zip(study(&self.work, &loaded, &area, THIS_YEAR)?)
+            {
+                self.answer_column(header, &profile, &mut guess);
+                guess.questions.clear();
+                let warnings = guess.warnings.iter();
+                self.warnings
+                    .extend(warnings.filter_map(|warning| to_warning(header, *warning)));
+                guesses.push(guess);
+            }
+            let sheet = loaded.sheet.as_deref().unwrap_or_default();
+            let name = format!("{file}/{sheet}/{position}");
+            let values = &mut self.private.values;
+            let mut keep = |value: Value| {
+                let id = ValueId(values.len() as u64 + 1);
+                values.insert(id, value);
+                Ok(id)
+            };
+            let table = add_table(&mut self.recipe, &mut keep, &name, &area, &guesses)?;
+            self.named.push((table, name, loaded.columns.clone()));
+            let places = (0..loaded.columns.len()).map(Some).collect();
+            self.areas.insert(area.id, FoundArea { loaded, places });
+            let source = self.recipe.sources.get_mut(source);
+            source.ok_or(RunError::Unknown)?.areas.push(area);
         }
-        if found_any {
-            Ok(())
-        } else {
-            Err(ReadError::NoTable)
+        Ok(())
+    }
+
+    fn answer_area(&mut self, doubt: AreaDoubt, file: &str, loaded: &Loaded, area: &mut Area) {
+        match doubt {
+            AreaDoubt::Header => {
+                let row = loaded.header.map_or(loaded.rows.0, |header| header.0);
+                self.ask(&Question::HeaderRow {
+                    file: file.to_owned(),
+                    row: usize::try_from(row).unwrap_or(0),
+                });
+            }
+            AreaDoubt::HiddenRows => {
+                let asked = Question::HiddenRows {
+                    file: file.to_owned(),
+                    keep: true,
+                };
+                if let Some(Question::HiddenRows { keep: false, .. }) = self.ask(&asked) {
+                    area.answer(doubt, RowChoice::Remove);
+                }
+            }
+            AreaDoubt::Letters | AreaDoubt::DoubtfulTotals | AreaDoubt::SingleCells => {
+                self.questions += 1;
+            }
         }
     }
 
-    fn table(&mut self, name: String, table: &ds_import::layout::Table, rows: &[Row]) {
-        let empty = Cell::default();
-        let cell = |row: &'_ Row, place: usize| {
-            row.cells
-                .get(place)
-                .cloned()
-                .unwrap_or_else(|| empty.clone())
-        };
-        let profiles: Vec<ColumnProfile> = table
-            .columns
-            .iter()
-            .map(|column| {
-                let mut profile = ColumnProfile::default();
-                for row in rows {
-                    let cell = cell(row, column.place);
-                    profile.add(&cell.text, cell.stored);
-                }
-                profile
-            })
-            .collect();
-        let named: Vec<(&str, &ColumnProfile)> = table
-            .columns
-            .iter()
-            .map(|column| column.name.as_str())
-            .zip(&profiles)
-            .collect();
-        let mut guesses = guess_columns(&named);
-        for ((header, profile), guess) in named.iter().zip(&mut guesses) {
-            self.answer_column(header, profile, guess);
-            self.warnings.extend(
-                guess
-                    .warnings
-                    .iter()
-                    .filter_map(|warning| to_warning(header, *warning)),
-            );
-        }
-        let mut saved = Vec::new();
-        for row in rows {
-            let values: Option<Vec<Option<String>>> = table
-                .columns
+    /// Runs the steps of all tables and reads the finished ones.
+    fn finish(&self) -> Result<(Vec<Table>, Counts), RunError> {
+        // The recipe goes through its file, because a run also reads it from there.
+        let text = file::write(&self.recipe).map_err(|_| RunError::Unknown)?;
+        let (recipe, checked) = file::read(text.as_bytes()).map_err(|_| RunError::Unknown)?;
+        let mut tables = Vec::with_capacity(self.named.len());
+        let mut counts = Counts::default();
+        for (id, name, headers) in &self.named {
+            let plan = plan(&recipe, &checked, &self.private, &self.areas, *id)?;
+            let (rows, count) = count(&self.work, &plan)?;
+            let size = |count: u64| usize::try_from(count).unwrap_or(usize::MAX);
+            counts.read += size(count.read);
+            counts.saved += size(count.saved);
+            counts.set_aside += size(count.set_aside);
+            counts.removed += size(count.removed);
+            let finished = rows::finish(&self.work, &plan, &rows)?;
+            let kinds = &plan.states.last;
+            let columns: Vec<Column> = headers
                 .iter()
-                .zip(&guesses)
-                .map(|(column, guess)| {
-                    let cell = cell(row, column.place);
-                    let missing = cell.is_blank()
-                        || guess.missing.iter().any(|word| word == trimmed(&cell.text));
-                    if missing {
-                        Some(None)
-                    } else {
-                        guess
-                            .reading
-                            .convert(&cell.text, cell.stored)
-                            .ok()
-                            .map(Some)
-                    }
-                })
-                .collect();
-            match values {
-                Some(values) => saved.push(values),
-                None => self.counts.set_aside += 1,
-            }
-        }
-        self.counts.saved += saved.len();
-        let columns = table.columns.iter().zip(&guesses);
-        self.tables.push(Table {
-            name,
-            columns: columns
-                .map(|(column, guess)| Column {
-                    header: column.name.clone(),
-                    kind: kind(&guess.reading),
+                .zip(kinds)
+                .map(|(header, column)| Column {
+                    header: header.clone(),
+                    kind: kind(column.kind),
                     also: None,
                 })
-                .collect(),
-            key: Vec::new(),
-            relations: Vec::new(),
-            rows: saved,
-        });
+                .collect();
+            let mut rows = Vec::new();
+            let types: Vec<ColumnType> = kinds.iter().map(|column| column.kind).collect();
+            texts::<RunError>(&self.work, &finished, &types, |row| {
+                let cells = row.iter().zip(&columns);
+                rows.push(
+                    cells
+                        .map(|(text, column)| text.map(|text| plain(text, column.kind)))
+                        .collect(),
+                );
+                Ok(())
+            })?;
+            tables.push(Table {
+                name: name.clone(),
+                columns,
+                key: Vec::new(),
+                relations: Vec::new(),
+                rows,
+            });
+        }
+        Ok((tables, counts))
     }
 
     fn answer_column(&mut self, header: &str, profile: &ColumnProfile, guess: &mut ColumnGuess) {
@@ -416,6 +418,7 @@ impl Run<'_> {
                 | ColumnQuestion::Mostly(_)
                 | ColumnQuestion::Currencies
                 | ColumnQuestion::Percentages
+                | ColumnQuestion::Century
                 | ColumnQuestion::SerialDates => self.questions += 1,
             }
         }
@@ -442,14 +445,23 @@ fn to_warning(header: &str, warning: ColumnWarning) -> Option<Warning> {
     }
 }
 
-const fn kind(reading: &Reading) -> Kind {
-    match reading {
-        Reading::Text => Kind::Text,
-        Reading::Integer { .. } => Kind::Integer,
-        Reading::Decimal { .. } => Kind::Decimal,
-        Reading::Date { .. } => Kind::Date,
-        Reading::DateTime { .. } => Kind::DateTime,
-        Reading::Time => Kind::Time,
-        Reading::Boolean { .. } => Kind::Boolean,
+const fn kind(kind: ColumnType) -> Kind {
+    match kind {
+        ColumnType::Raw | ColumnType::Text => Kind::Text,
+        ColumnType::Integer => Kind::Integer,
+        ColumnType::Decimal { .. } => Kind::Decimal,
+        ColumnType::Date => Kind::Date,
+        ColumnType::DateTime => Kind::DateTime,
+        ColumnType::Time => Kind::Time,
+        ColumnType::Boolean => Kind::Boolean,
+    }
+}
+
+/// A decimal as the truth writes it, without the zeros that only its column needs.
+fn plain(text: &str, kind: Kind) -> String {
+    if kind == Kind::Decimal && text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        text.to_owned()
     }
 }

@@ -1,12 +1,12 @@
 //! Reading and types, without cleaning.
 
 use super::{DOS, cells, date, float, locked, name_en};
-use crate::case::{Case, Cents, all_saved, planted, some_removed, table};
+use crate::case::{Case, Cents, all_saved, planted, table};
 use crate::cases::Make;
 use crate::random::Random;
 use crate::truth::{Gate, Kind, Question, Refusal, Warning};
 use crate::words::{
-    APELLIDOS, CIUDADES, Day, LAST_NAMES, PRODUCTOS, PRODUCTS, clabe, money, persona,
+    APELLIDOS, CIUDADES, Day, LAST_NAMES, PRODUCTOS, PRODUCTS, cents, clabe, money, persona,
     rfc_check_digit, with_wrong_digit,
 };
 use crate::write::sheet::{Cell, Sheet, Workbook};
@@ -15,189 +15,22 @@ use crate::write::{ods, xls, xlsx};
 use crate::{line, row};
 
 pub(super) const CASES: &[(&str, Make)] = &[
-    ("estado-de-cuenta", bank_statement),
-    ("night-shift-clock", night_shift),
     ("mileage-old-mac", mileage),
     ("padron-de-socios", club_register),
     ("facturas-numeros-como-texto", numbers_as_text),
     ("movimientos-de-material", stock_movements),
-    ("encuesta-con-codigos", survey_codes),
     ("proveedores-mixtos", mixed_suppliers),
     ("lists-one-below-the-other", stacked_lists),
     ("barcodes-through-excel", barcodes),
     ("filter-left-on", filter_left_on),
     ("workbook-with-password", password),
     ("mes-sin-movimientos", nothing_to_report),
+    ("school-clothes-by-age", school_clothes),
+    ("hours-on-the-phone", phone_hours),
+    ("diario-contable", ledger),
+    ("meter-round", meter_round),
+    ("veterinaria-de-guardia", vet_calls),
 ];
-
-fn bank_statement(random: &mut Random) -> Case {
-    const SHORT_MONTHS: [&str; 2] = ["ene", "feb"];
-    let mark = planted(random);
-    let holder = persona(random, 0);
-    let mut lines = vec![
-        line!["Estado de cuenta"],
-        line!["Titular", holder.completo()],
-        line!["CLABE", clabe(random)],
-        line!["Periodo", "01/01/2026 al 28/02/2026"],
-        line![""],
-        line!["Fecha", "Concepto", "Referencia", "Cargo", "Abono", "Saldo"],
-    ];
-    let mut rows = Vec::new();
-    let mut balance = 50_000_000;
-    let (mut charges, mut deposits) = (0, 0);
-    for number in 0..56 {
-        let day = Day::new(2026, 1, 2).plus(number);
-        let month = SHORT_MONTHS[usize::from(day.month == 2)];
-        let shown_day = format!("{:02}-{month}-{}", day.day, day.year);
-        let is_charge = number % 3 != 1;
-        let concept = if number == 23 {
-            format!("Pago {mark}")
-        } else if is_charge {
-            random
-                .pick(&[
-                    "Pago de servicios",
-                    "Transferencia enviada",
-                    "Comisión",
-                    "Retiro",
-                ])
-                .to_owned()
-        } else {
-            random
-                .pick(&["Depósito en efectivo", "Transferencia recibida"])
-                .to_owned()
-        };
-        let reference = format!("{:07}", random.between(1_200, 99_999));
-        let amount = random.between(5_000, 800_000);
-        let (charge, deposit) = if is_charge {
-            charges += amount;
-            balance -= amount;
-            (money(amount, ',', Some('.')), String::new())
-        } else {
-            deposits += amount;
-            balance += amount;
-            (String::new(), money(amount, ',', Some('.')))
-        };
-        lines.push(line![
-            shown_day,
-            concept,
-            reference,
-            charge,
-            deposit,
-            money(balance, ',', Some('.'))
-        ]);
-        rows.push(row![
-            day,
-            concept,
-            reference,
-            is_charge.then_some(Cents(amount)),
-            (!is_charge).then_some(Cents(amount)),
-            Cents(balance),
-        ]);
-    }
-    lines.push(line![
-        "Totales",
-        "",
-        "",
-        money(charges, ',', Some('.')),
-        money(deposits, ',', Some('.')),
-        "",
-    ]);
-    let columns = [
-        ("Fecha", Kind::Date),
-        ("Concepto", Kind::Text),
-        ("Referencia", Kind::Text),
-        ("Cargo", Kind::Decimal),
-        ("Abono", Kind::Decimal),
-        ("Saldo", Kind::Decimal),
-    ];
-    Case::new(
-        "estado-de-cuenta",
-        Gate::OneTable,
-        "es",
-        "El banco entrega los movimientos con los datos de la cuenta arriba, meses con letras y totales abajo.",
-    )
-    .file("estado_de_cuenta.csv", encode(&csv(&lines, ';', DOS), Encoding::Windows1252))
-    .table(table("movimientos", &columns).rows(rows))
-    .counts(some_removed(56, 1))
-    .question(Question::HeaderRow { file: "estado_de_cuenta.csv".into(), row: 6 })
-    .canaries([mark])
-}
-
-/// A time of the day as an American clock shows it, from the minutes after midnight.
-fn american_time(minutes: i64) -> String {
-    let hour = match minutes / 60 % 12 {
-        0 => 12,
-        hour => hour,
-    };
-    let half = if minutes / 60 % 24 < 12 { "AM" } else { "PM" };
-    format!("{hour}:{:02} {half}", minutes % 60)
-}
-
-/// A time of the day as the truth writes it, from the minutes after midnight.
-fn exact_time(minutes: i64) -> String {
-    format!("{:02}:{:02}:00", minutes / 60 % 24, minutes % 60)
-}
-
-fn night_shift(random: &mut Random) -> Case {
-    let mark = planted(random);
-    let mut lines = vec![line![
-        "Badge",
-        "Clock in",
-        "Clock out",
-        "Break minutes",
-        "Gate"
-    ]];
-    let mut rows = Vec::new();
-    for number in 0..64 {
-        // The days go from the 2nd of March to the 2nd of April, so many are above 12.
-        let day = Day::new(2026, 3, 2).plus(number / 2);
-        let start = match number % 9 {
-            4 => random.between(1, 55),
-            7 => 12 * 60 + random.between(0, 50),
-            _ => random.between(5 * 60, 22 * 60),
-        };
-        let end = start + random.between(4 * 60, 9 * 60);
-        let badge = format!("{:04}", random.between(3, 85));
-        let pause = 15 * random.between(1, 4);
-        let gate = if number == 37 {
-            format!("Dock {mark}")
-        } else {
-            random.pick(&["Main", "Dock 2", "Parking"]).to_owned()
-        };
-        let shown_day = format!("{}/{}/{}", day.month, day.day, day.year);
-        lines.push(line![
-            badge,
-            format!("{shown_day} {}", american_time(start)),
-            american_time(end),
-            pause,
-            gate,
-        ]);
-        rows.push(row![
-            badge,
-            format!("{}T{}", day.iso(), exact_time(start)),
-            exact_time(end),
-            pause,
-            gate
-        ]);
-    }
-    let columns = [
-        ("Badge", Kind::Text),
-        ("Clock in", Kind::DateTime),
-        ("Clock out", Kind::Time),
-        ("Break minutes", Kind::Integer),
-        ("Gate", Kind::Text),
-    ];
-    Case::new(
-        "night-shift-clock",
-        Gate::OneTable,
-        "en",
-        "The clock at the door exports American dates with AM and PM, and some shifts start just after midnight.",
-    )
-    .file("clock.csv", encode(&csv(&lines, ',', DOS), Encoding::Utf8Mark))
-    .table(table("clock", &columns).rows(rows))
-    .counts(all_saved(64))
-    .canaries([mark])
-}
 
 fn mileage(random: &mut Random) -> Case {
     let mark = planted(random);
@@ -488,65 +321,6 @@ fn stock_movements(random: &mut Random) -> Case {
     .file("movimientos.txt", encode(&csv(&lines, '|', DOS), Encoding::Windows1252))
     .table(table("movimientos", &columns).rows(rows))
     .counts(all_saved(62))
-    .canaries([mark])
-}
-
-fn survey_codes(random: &mut Random) -> Case {
-    let mark = planted(random);
-    let mut lines = vec![line![
-        "Encuesta",
-        "Municipio",
-        "Edad",
-        "Satisfacción",
-        "Visitas"
-    ]];
-    let mut rows = Vec::new();
-    for number in 0..72 {
-        let survey = if number == 60 {
-            mark.clone()
-        } else {
-            format!("E-{:04}", number + 1)
-        };
-        let city = CIUDADES[random.index(CIUDADES.len())].0;
-        let age = if number % 8 == 3 {
-            None
-        } else {
-            Some(random.between(18, 84))
-        };
-        // A grade of 0 is a real answer: not satisfied at all.
-        let grade = if number % 9 == 2 {
-            0
-        } else {
-            random.between(1, 10)
-        };
-        let visits = if number % 10 == 6 {
-            None
-        } else {
-            Some(random.between(1, 30))
-        };
-        let shown_age = age.map_or_else(|| "99".to_owned(), |age| age.to_string());
-        let shown_visits = visits.map_or_else(|| "s/d".to_owned(), |visits| visits.to_string());
-        lines.push(line![survey, city, shown_age, grade, shown_visits]);
-        rows.push(row![survey, city, age, grade, visits]);
-    }
-    let columns = [
-        ("Encuesta", Kind::Text),
-        ("Municipio", Kind::Text),
-        ("Edad", Kind::Integer),
-        ("Satisfacción", Kind::Integer),
-        ("Visitas", Kind::Integer),
-    ];
-    Case::new(
-        "encuesta-con-codigos",
-        Gate::OneTable,
-        "es",
-        "En la encuesta, 99 quiere decir que la persona no dio su edad, pero 0 es una calificación de verdad.",
-    )
-    .file("encuesta.csv", encode(&csv(&lines, ';', DOS), Encoding::Utf8Mark))
-    .table(table("encuesta", &columns).rows(rows))
-    .counts(all_saved(72))
-    .question(Question::MissingWord { column: "Edad".into(), word: "99".into(), missing: true })
-    .question(Question::MissingWord { column: "Satisfacción".into(), word: "0".into(), missing: false })
     .canaries([mark])
 }
 
@@ -909,4 +683,333 @@ fn nothing_to_report(_random: &mut Random) -> Case {
     )
     .file("devoluciones.xlsx", xlsx::write(&Workbook::one(sheet)))
     .refused(Refusal::NoTable)
+}
+
+fn school_clothes(random: &mut Random) -> Case {
+    let mark = planted(random);
+    let mut lines = vec![line![
+        "Style", "Garment", "Ages", "Lot", "Price", "In stock"
+    ]];
+    let mut rows = Vec::new();
+    for number in 0..60 {
+        let style = format!("KW-{}", 104 + number);
+        let garment = if number == 22 {
+            format!("Jumper {mark}")
+        } else {
+            random
+                .pick(&[
+                    "Jumper",
+                    "Polo shirt",
+                    "Pleated skirt",
+                    "Shorts",
+                    "Cardigan",
+                ])
+                .to_owned()
+        };
+        // Neither the ages are days of a month, nor the lots are numbers with an exponent.
+        let ages = random.pick(&["3-4", "5-6", "7-8", "9-10", "11-12"]);
+        let lot = format!("{}E{}", random.between(11, 980), random.between(1, 12));
+        let price = random.between(450, 3_800);
+        let stock = random.between(0, 140);
+        lines.push(line![
+            style,
+            garment,
+            ages,
+            lot,
+            money(price, '.', None),
+            stock
+        ]);
+        rows.push(row![style, garment, ages, lot, Cents(price), stock]);
+    }
+    let columns = [
+        ("Style", Kind::Text),
+        ("Garment", Kind::Text),
+        ("Ages", Kind::Text),
+        ("Lot", Kind::Text),
+        ("Price", Kind::Decimal),
+        ("In stock", Kind::Integer),
+    ];
+    Case::new(
+        "school-clothes-by-age",
+        Gate::OneTable,
+        "en",
+        "A shop of school clothes has sizes such as 5-6, and lots such as 417E3 that a spreadsheet takes for a number.",
+    )
+    .file(
+        "school_clothes.csv",
+        encode(&csv(&lines, ',', DOS), Encoding::Utf8Mark),
+    )
+    .table(table("clothes", &columns).rows(rows))
+    .counts(all_saved(60))
+    .question(Question::Identifier {
+        column: "Lot".into(),
+        text: true,
+    })
+    .canaries([mark])
+}
+
+fn phone_hours(random: &mut Random) -> Case {
+    let mark = planted(random);
+    let agents: Vec<String> = (0..12)
+        .map(|number| {
+            if number == 8 {
+                format!("Dana {mark}")
+            } else {
+                name_en(random)
+            }
+        })
+        .collect();
+    let mut lines = vec![line![
+        "Agent ID",
+        "Agent",
+        "Week ending",
+        "Logged in (h:mm)",
+        "Calls"
+    ]];
+    let mut rows = Vec::new();
+    for week in 0..5 {
+        let day = Day::new(2026, 3, 6).plus(week * 7);
+        for (number, agent) in agents.iter().enumerate() {
+            let id = format!("A{:03}", 12 + number * 5);
+            // Most people work a few hours. Only the full weeks go over the hours of one day.
+            let minutes = if number.is_multiple_of(5) {
+                random.between(25 * 60, 41 * 60)
+            } else {
+                random.between(6 * 60, 23 * 60)
+            };
+            let logged = format!("{}:{:02}", minutes / 60, minutes % 60);
+            let calls = random.between(18, 420);
+            lines.push(line![
+                id,
+                agent,
+                format!("{}/{}/{}", day.month, day.day, day.year),
+                logged,
+                calls
+            ]);
+            // It is an amount of time and not a time of the day, so only the exact text keeps every value.
+            rows.push(row![id, agent, day, logged, calls]);
+        }
+    }
+    let columns = [
+        ("Agent ID", Kind::Text),
+        ("Agent", Kind::Text),
+        ("Week ending", Kind::Date),
+        ("Logged in (h:mm)", Kind::Text),
+        ("Calls", Kind::Integer),
+    ];
+    Case::new(
+        "hours-on-the-phone",
+        Gate::OneTable,
+        "en",
+        "A call center in the United States adds the hours of each week, and a full week has more than 24.",
+    )
+    .file(
+        "phone_hours.csv",
+        encode(&csv(&lines, ',', DOS), Encoding::Utf8),
+    )
+    .table(table("hours", &columns).rows(rows))
+    .counts(all_saved(60))
+    .canaries([mark])
+}
+
+fn ledger(random: &mut Random) -> Case {
+    let mark = planted(random);
+    // The program groups thousands with a space that does not break, and uses the minus sign of a printed text.
+    let shown = |value: i64| money(value, ',', Some('\u{a0}')).replace('-', "\u{2212}");
+    let mut lines = vec![line!["Asiento", "Fecha", "Concepto", "Importe", "Saldo"]];
+    let mut rows = Vec::new();
+    let mut balance = 5_000_000;
+    for number in 0..58 {
+        let entry = format!("A-{:04}", 81 + number);
+        let day = Day::new(2026, 1, 7).plus(number * 2);
+        let concept = if number == 35 {
+            format!("Factura {mark}")
+        } else {
+            random
+                .pick(&["Alquiler", "Suministros", "Cobro de cliente", "Mensajería"])
+                .to_owned()
+        };
+        let amount = random.between(1_500, 420_000);
+        let amount = if number % 3 == 1 { -amount } else { amount };
+        balance += amount;
+        lines.push(line![
+            entry,
+            day.iso().replace('-', ""),
+            concept,
+            shown(amount),
+            shown(balance)
+        ]);
+        rows.push(row![entry, day, concept, Cents(amount), Cents(balance)]);
+    }
+    let columns = [
+        ("Asiento", Kind::Text),
+        ("Fecha", Kind::Date),
+        ("Concepto", Kind::Text),
+        ("Importe", Kind::Decimal),
+        ("Saldo", Kind::Decimal),
+    ];
+    Case::new(
+        "diario-contable",
+        Gate::OneTable,
+        "es",
+        "Un programa de contabilidad escribe las fechas sin separadores y agrupa los miles con un espacio especial.",
+    )
+    .file(
+        "diario.csv",
+        encode(&csv(&lines, ';', DOS), Encoding::Utf8Mark),
+    )
+    .table(table("diario", &columns).rows(rows))
+    .counts(all_saved(58))
+    .canaries([mark])
+}
+
+fn meter_round(random: &mut Random) -> Case {
+    const ROWS: i64 = 2_400;
+    let mark = planted(random);
+    let mut lines = vec![line![
+        "Visit", "Read on", "House no", "Street", "Reading", "Note"
+    ]];
+    let mut rows = Vec::new();
+    for number in 0..ROWS {
+        let visit = format!("MR-{:05}", 1 + number);
+        let day = Day::new(2026, 1, 5).plus(number / 20);
+        // Everything is regular for two thousand rows, and only the end of the file shows what a column can have.
+        let house = match number {
+            2_130 => "14A".to_owned(),
+            2_131 => "7-9".to_owned(),
+            2_288 => "62B".to_owned(),
+            _ => random.between(1, 240).to_string(),
+        };
+        let street = if number == 1_207 {
+            format!("{mark} Street")
+        } else {
+            format!("{} Street", random.pick(LAST_NAMES))
+        };
+        let half = if matches!(number, 2_201 | 2_350) {
+            50
+        } else {
+            0
+        };
+        let reading = random.between(1_000, 99_999) * 100 + half;
+        let note = match number {
+            2_050 => Some("Dog in the garden"),
+            2_190 => Some("Meter behind the shed"),
+            2_333 => Some("Ring twice"),
+            _ => None,
+        };
+        lines.push(line![
+            visit,
+            day.day_first(),
+            house,
+            street,
+            cents(reading),
+            note.unwrap_or_default()
+        ]);
+        rows.push(row![visit, day, house, street, Cents(reading), note]);
+    }
+    let read = rows.len();
+    let columns = [
+        ("Visit", Kind::Text),
+        ("Read on", Kind::Date),
+        ("House no", Kind::Text),
+        ("Street", Kind::Text),
+        ("Reading", Kind::Decimal),
+        ("Note", Kind::Text),
+    ];
+    Case::new(
+        "meter-round",
+        Gate::OneTable,
+        "en",
+        "A British company reads meters in many homes, and the few unusual values are near the end of a long file.",
+    )
+    .file(
+        "meter_round.csv",
+        encode(&csv(&lines, ',', DOS), Encoding::Utf8),
+    )
+    .table(table("readings", &columns).rows(rows))
+    .counts(all_saved(read))
+    .question(Question::Identifier {
+        column: "House no".into(),
+        text: true,
+    })
+    .canaries([mark])
+}
+
+fn vet_calls(random: &mut Random) -> Case {
+    let mark = planted(random);
+    let mut sheet_rows = vec![cells(&[
+        "Aviso",
+        "Fecha",
+        "Llegada",
+        "Mascota",
+        "Teléfono",
+        "Minutos",
+        "Resuelto",
+    ])];
+    let mut rows = Vec::new();
+    for number in 0..56 {
+        let call = format!("AV-{:03}", 1 + number);
+        let day = Day::new(2026, 2, 4).plus(number);
+        // Midnight is a real time, and its cell has the number 0.
+        let arrival = if number % 14 == 5 {
+            0
+        } else {
+            random.between(1, 24 * 60 - 1)
+        };
+        let pet = if number == 30 {
+            mark.clone()
+        } else {
+            random
+                .pick(&["Canela", "Pinto", "Luna", "Bigotes", "Nube", "Rocky"])
+                .to_owned()
+        };
+        // Somebody typed the phone in a normal cell, so the workbook has it as a number.
+        let phone = random.between(5_510_000_000, 5_599_999_999);
+        let minutes = random.between(10, 95);
+        let solved = number % 5 != 2;
+        sheet_rows.push(vec![
+            call.as_str().into(),
+            date(day, "dd/mm/yyyy"),
+            Cell::Number(float(arrival) / 1440.0, "hh:mm"),
+            pet.as_str().into(),
+            Cell::whole(phone),
+            Cell::whole(minutes),
+            Cell::Boolean(solved),
+        ]);
+        rows.push(row![
+            call,
+            day,
+            format!("{:02}:{:02}:00", arrival / 60, arrival % 60),
+            pet,
+            phone,
+            minutes,
+            solved
+        ]);
+    }
+    let columns = [
+        ("Aviso", Kind::Text),
+        ("Fecha", Kind::Date),
+        ("Llegada", Kind::Time),
+        ("Mascota", Kind::Text),
+        ("Teléfono", Kind::Text),
+        ("Minutos", Kind::Integer),
+        ("Resuelto", Kind::Boolean),
+    ];
+    Case::new(
+        "veterinaria-de-guardia",
+        Gate::OneTable,
+        "es",
+        "Una veterinaria de guardia anota sus visitas en un libro: la hora, el teléfono como número y si se resolvió.",
+    )
+    .file(
+        "avisos.xlsx",
+        xlsx::write(&Workbook::one(Sheet::new("Avisos", sheet_rows))),
+    )
+    .table(table("avisos", &columns).rows(rows))
+    .counts(all_saved(56))
+    .question(Question::Identifier {
+        column: "Teléfono".into(),
+        text: true,
+    })
+    .canaries([mark])
 }

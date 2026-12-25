@@ -3,6 +3,7 @@
 mod cleaning;
 mod one_table;
 mod open_data;
+mod opened;
 mod people;
 mod several_tables;
 
@@ -21,6 +22,7 @@ pub fn all(seed: u64) -> Vec<Case> {
         cleaning::CASES,
         several_tables::CASES,
         people::CASES,
+        opened::CASES,
     ]
     .into_iter()
     .flatten()

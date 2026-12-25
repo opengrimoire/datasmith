@@ -119,9 +119,11 @@ fn facts(table: &Table) -> TableFacts {
                 },
                 Kind::Date => Reading::Date {
                     formats: Vec::new(),
+                    short_years: None,
                 },
                 Kind::DateTime => Reading::DateTime {
                     formats: Vec::new(),
+                    short_years: None,
                 },
                 Kind::Time => Reading::Time,
                 Kind::Boolean => Reading::Boolean { values: None },
