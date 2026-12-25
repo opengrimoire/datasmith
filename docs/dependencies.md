@@ -1,0 +1,38 @@
+# Dependencies
+
+Every direct dependency that ships in the app has a line here. Licenses are permissive, or weak copyleft by file. `pnpm run check:licenses` and `pnpm run check:audit` check the complete list, with the indirect ones.
+
+## Rust
+
+| Package                 | Why                                                                                                                                         | License                              |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `duckdb`                | The engine. It uses the disk when memory is short, and it needs no server. The default features are off, because they include a downloader. | MIT                                  |
+| `tauri`, `tauri-build`  | The window, and the typed bridge between the interface and Rust                                                                             | Apache 2.0 or MIT                    |
+| `thiserror`             | Typed errors without repeated code                                                                                                          | MIT or Apache 2.0                    |
+| `calamine`              | Reads Excel files (XLSX, XLSB and XLS)                                                                                                      | MIT                                  |
+| `chardetng`             | Guesses the encoding of a text file. Browsers use it.                                                                                       | Apache 2.0 or MIT                    |
+| `encoding_rs`           | Decodes text files. Browsers use it.                                                                                                        | (Apache 2.0 or MIT) and BSD 3-Clause |
+| `serde`, `serde_json`   | Typed reading and writing of the recipe and of the messages between Rust and the interface                                                  | MIT or Apache 2.0                    |
+| `unicode-normalization` | Compares texts with and without accents                                                                                                     | MIT or Apache 2.0                    |
+| `zip`                   | Reads the parts of XLSX and ODS files that `calamine` does not show, such as hidden rows and the text of a cell                             | MIT                                  |
+
+## Interface
+
+| Package                                                           | Why                                         | License           |
+| ----------------------------------------------------------------- | ------------------------------------------- | ----------------- |
+| `svelte`                                                          | The interface                               | MIT               |
+| `tailwindcss`                                                     | Styles from the tokens                      | MIT               |
+| `@tauri-apps/api`                                                 | Calls the commands in Rust                  | Apache 2.0 or MIT |
+| `@floating-ui/dom`                                                | Places menus and tooltips inside the window | MIT               |
+| `@lucide/svelte`                                                  | Icons for actions without room for a word   | ISC               |
+| `@fontsource-variable/ibm-plex-sans`, `@fontsource/ibm-plex-mono` | The two fonts, included in the app          | OFL 1.1           |
+
+## Development only
+
+| Package                                                                                          | Why                                                             |
+| ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| `vite`, `@sveltejs/vite-plugin-svelte`, `@tailwindcss/vite`, `@tauri-apps/cli`                   | Build                                                           |
+| `typescript`, `svelte-check`, `eslint`, `typescript-eslint`, `prettier` and their Svelte plugins | Types, rules and format                                         |
+| `vitest`, `@playwright/test`, `@axe-core/playwright`                                             | Tests and pictures of the interface                             |
+| `cargo-deny`, `cargo-audit`                                                                      | Licenses and known problems                                     |
+| `ts-rs`                                                                                          | Writes the TypeScript types of the commands from the Rust types |

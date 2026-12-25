@@ -1,0 +1,129 @@
+name: check
+
+# One trigger, so that a commit is never checked twice. There are no path filters, so every commit has a result.
+on:
+  push:
+    branches: ["**"]
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      # actions/checkout v7.0.1. The complete history is needed to check the commit messages.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # actions/setup-node v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+
+      - name: Install tools
+        run: |
+          corepack enable
+          rustup show
+          sudo apt-get update --quiet
+          sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev
+          .github/install-cargo-tools.sh
+
+      # actions/cache v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      # The app embeds the built interface, so it comes before Rust.
+      - name: Install packages and build the interface
+        run: pnpm install --frozen-lockfile && pnpm run build:web
+
+      # The engine is built first and stored, so that a failed test does not cost the build again. The complete workspace
+      # is built, because one package alone gives the engine other features, and it would compile two times.
+      - name: Build dependencies
+        run: cargo test --workspace --locked --no-run --keep-going
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Run every check
+        run: pnpm run validate
+
+  windows:
+    name: Windows
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      # actions/setup-node v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+
+      - name: Install tools
+        run: |
+          corepack enable
+          rustup show
+
+      # actions/cache v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: Install packages and build the interface
+        run: pnpm install --frozen-lockfile && pnpm run build:web
+
+      - name: Build dependencies
+        run: cargo test --workspace --locked --no-run --keep-going
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      # The rules, the licenses and the audit do not depend on the system, so Linux checks them.
+      - name: Run the checks
+        run: pnpm run validate --skip rules,licenses,audit

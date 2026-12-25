@@ -89,4 +89,8 @@ A person who only knows spreadsheets must be able to finish the complete path. A
 
 ## Commands
 
-None yet. Add them here when the workspace exists, and keep them current.
+- `pnpm install`, then `pnpm run setup` one time for the commit hook.
+- `pnpm run validate` runs every check. `--skip name,name` leaves out steps.
+- `pnpm run format` writes the format. `pnpm run check:windows` checks the Rust code for Windows from Linux.
+- `pnpm run app` starts the app for development.
+- The first build compiles DuckDB, which is slow. Keep its result: do not run `cargo clean` without `-p`.

@@ -1,0 +1,6 @@
+goal/
+target/
+dist/
+pnpm-lock.yaml
+**/src-tauri/gen/
+**/src/lib/api/generated/
