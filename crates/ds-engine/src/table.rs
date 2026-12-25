@@ -49,7 +49,8 @@ impl Plan<'_> {
     }
 
     /// The columns after the first steps.
-    pub(crate) fn columns(&self, steps: usize) -> Cow<'_, [Column]> {
+    #[must_use]
+    pub fn columns(&self, steps: usize) -> Cow<'_, [Column]> {
         self.states.after(self.table, steps)
     }
 

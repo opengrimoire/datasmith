@@ -9,10 +9,11 @@ use crate::source::{LINE, stored};
 use crate::table::Plan;
 use crate::work::Work;
 use crate::{EngineError, quote};
-use ds_recipe::cells::{Program, State};
+use ds_recipe::cells::{Outcome, State};
 use ds_recipe::ids::ColumnId;
 use ds_recipe::reading::Stored;
 use duckdb::params;
+use std::borrow::Cow;
 use std::ops::Range;
 
 /// A cell of a page.
@@ -57,6 +58,45 @@ pub fn page(
 ) -> Result<Vec<PageRow>, Problem> {
     let end = rows.end.min(rows.start.saturating_add(LIMITS.rows));
     let columns = columns.get(..LIMITS.columns).unwrap_or(columns);
+    let found = read(work, plan, order, steps, rows.start..end, columns, show)?;
+    Ok(found
+        .into_iter()
+        .map(|(part, line, cells)| PageRow { part, line, cells })
+        .collect())
+}
+
+/// Reads the complete text of one cell after the first steps, and how it was stored. An empty cell has no text.
+///
+/// # Errors
+///
+/// When a step has no values, the row is not there, or the engine fails.
+pub fn cell(
+    work: &Work,
+    plan: &Plan<'_>,
+    order: &Order,
+    steps: usize,
+    row: u64,
+    column: ColumnId,
+) -> Result<(Option<String>, Stored), Problem> {
+    let whole = |outcome: Outcome<'_>| (outcome.text.map(Cow::into_owned), outcome.stored);
+    let rows = row..row.saturating_add(1);
+    let found = read(work, plan, order, steps, rows, &[column], whole)?;
+    let first = found.into_iter().flat_map(|(_, _, cells)| cells).next();
+    Ok(first.ok_or(EngineError::Query)?)
+}
+
+/// The rows of a range with the place of their source table, their number in the file and their cells.
+type Found<T> = Vec<(usize, u64, Vec<T>)>;
+
+fn read<T>(
+    work: &Work,
+    plan: &Plan<'_>,
+    order: &Order,
+    steps: usize,
+    rows: Range<u64>,
+    columns: &[ColumnId],
+    show: impl Fn(Outcome<'_>) -> T,
+) -> Result<Found<T>, Problem> {
     let programs = columns
         .iter()
         .map(|column| plan.program(*column, steps))
@@ -82,14 +122,14 @@ pub fn page(
         );
         let mut read = work.connection().prepare(&sql).map_err(EngineError::from)?;
         let mut found = read
-            .query(params![rows.start, end, place as u64])
+            .query(params![rows.start, rows.end, place as u64])
             .map_err(EngineError::from)?;
         while let Some(row) = found.next().map_err(EngineError::from)? {
             let mut next = 1;
             let mut cells = Vec::with_capacity(columns.len());
             for (place, program) in places.iter().zip(&programs) {
                 if place.is_none() {
-                    cells.push(show(program, None));
+                    cells.push(show(program.absent()));
                     continue;
                 }
                 let text: Option<String> = row.get(next).map_err(EngineError::from)?;
@@ -100,23 +140,16 @@ pub fn page(
                     kind = Stored::of_number(number).ok_or(EngineError::Storage)?;
                     next += 1;
                 }
-                cells.push(show(program, Some((text.as_deref().unwrap_or(""), kind))));
+                let text = text.as_deref().unwrap_or("");
+                cells.push(show(program.run(text, kind)));
             }
-            page.push(PageRow {
-                part: place,
-                line: row.get(0).map_err(EngineError::from)?,
-                cells,
-            });
+            page.push((place, row.get(0).map_err(EngineError::from)?, cells));
         }
     }
     Ok(page)
 }
 
-fn show(program: &Program, cell: Option<(&str, Stored)>) -> PageCell {
-    let outcome = match cell {
-        Some((text, stored)) => program.run(text, stored),
-        None => program.absent(),
-    };
+fn show(outcome: Outcome<'_>) -> PageCell {
     let most = LIMITS.characters as usize;
     PageCell {
         text: outcome
