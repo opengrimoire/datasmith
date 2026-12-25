@@ -4,6 +4,7 @@
 
 use crate::RunError;
 use crate::files::{FoundArea, Opened, known};
+use crate::propose::{ColumnStudy, study};
 use crate::run::{Run, State};
 use crate::tables::{Areas, Count, count, plan};
 use ds_engine::Work;
@@ -27,11 +28,20 @@ pub struct Snapshot {
     pub private: Arc<Private>,
 }
 
+/// What does not depend on the project.
+#[derive(Clone, Copy, Debug)]
+pub struct Context {
+    /// What a file can have at most.
+    pub limits: Limits,
+    /// The year of today, for years with two digits.
+    pub this_year: u16,
+}
+
 /// Something that is ready before the complete work is.
 #[derive(Clone, Debug)]
 pub enum Ready {
-    /// A table of a file is in the working data.
-    Area(AreaId, Box<FoundArea>),
+    /// A table of a file is in the working data, with the hash of the file.
+    Area(AreaId, Box<FoundArea>, String),
     /// A table of a file cannot be used.
     NoArea(AreaId, RunError),
     /// The rows of a table before any value decides about them.
@@ -40,6 +50,8 @@ pub enum Ready {
     Counted(TableId, Rows, Count, Order),
     /// What the cells of each column are.
     Fits(TableId, Vec<Fit>),
+    /// What the values of the columns of a table of a file show.
+    Studied(AreaId, Vec<ColumnStudy>),
     /// A table cannot be prepared.
     NoTable(TableId, RunError),
 }
@@ -55,11 +67,11 @@ pub fn prepare(
     work: &Work,
     snapshot: &Snapshot,
     mut areas: Areas,
-    limits: Limits,
+    context: Context,
     see: &mut dyn FnMut(Ready),
 ) -> Result<(), RunError> {
     for source in &snapshot.recipe.sources {
-        load(run, work, snapshot, source, &mut areas, limits, see)?;
+        load(run, work, snapshot, source, &mut areas, context.limits, see)?;
     }
     run.go(State::Preparing);
     let Snapshot {
@@ -96,6 +108,12 @@ pub fn prepare(
     for (table, plan, rows) in counted {
         see(Ready::Fits(table, fit(work, &plan, &rows)?));
     }
+    for area in recipe.sources.iter().flat_map(|source| &source.areas) {
+        if let Some(found) = areas.get(&area.id) {
+            let studied = study(work, &found.loaded, area.rows, context.this_year)?;
+            see(Ready::Studied(area.id, studied));
+        }
+    }
     Ok(())
 }
 
@@ -122,7 +140,12 @@ fn load(
         match found {
             Some(found) => {
                 areas.insert(area.id, found.clone());
-                see(Ready::Area(area.id, Box::new(found)));
+                let hash = shape.map(|shape| shape.hash.clone());
+                see(Ready::Area(
+                    area.id,
+                    Box::new(found),
+                    hash.unwrap_or_default(),
+                ));
             }
             None => missing.push(area),
         }
@@ -141,7 +164,8 @@ fn load(
         match opened.area(work, area) {
             Ok(Some(found)) => {
                 areas.insert(area.id, found.clone());
-                see(Ready::Area(area.id, Box::new(found)));
+                let hash = opened.hash().to_owned();
+                see(Ready::Area(area.id, Box::new(found), hash));
             }
             Ok(None) => see(Ready::NoArea(area.id, ReadError::NoTable.into())),
             Err(error) => not_there(error, std::iter::once(area.id), see)?,

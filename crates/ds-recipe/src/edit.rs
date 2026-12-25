@@ -63,12 +63,66 @@ impl Recipe {
         };
         let action = Action::Missing { column, words };
         self.put(table, is_missing, action, |steps| {
-            let typed = steps.iter().position(|step| {
-                matches!(step.action, Action::SetType { column: known, .. } if known == column)
-            });
-            typed.unwrap_or_else(|| preparation(steps))
+            before_type(steps, column)
         })
         .map(Some)
+    }
+
+    /// Gives a column another name.
+    ///
+    /// # Errors
+    ///
+    /// When the recipe does not have the table.
+    pub fn rename(
+        &mut self,
+        table: TableId,
+        column: ColumnId,
+        name: String,
+    ) -> Result<StepId, NotThere> {
+        let is_name = |action: &Action| matches!(action, Action::Rename { column: known, .. } if *known == column);
+        self.put(table, is_name, Action::Rename { column, name }, preparation)
+    }
+
+    /// Changes complete values of a column before it gets its type.
+    ///
+    /// # Errors
+    ///
+    /// When the recipe does not have the table.
+    pub fn replace(
+        &mut self,
+        table: TableId,
+        column: ColumnId,
+        pairs: ValueId,
+    ) -> Result<StepId, NotThere> {
+        let is_replace = |action: &Action| matches!(action, Action::Replace { column: known, .. } if *known == column);
+        let action = Action::Replace { column, pairs };
+        self.put(table, is_replace, action, |steps| {
+            before_type(steps, column)
+        })
+    }
+
+    /// Stops using a step, or uses it again. It keeps its place and its decisions.
+    ///
+    /// # Errors
+    ///
+    /// When the recipe does not have the step.
+    pub fn set_off(&mut self, table: TableId, step: StepId, off: bool) -> Result<(), NotThere> {
+        let table = self.table_mut(table)?;
+        let step = table.steps.iter_mut().find(|known| known.id == step);
+        step.ok_or(NotThere)?.off = off;
+        Ok(())
+    }
+
+    /// Removes a step.
+    ///
+    /// # Errors
+    ///
+    /// When the recipe does not have the step.
+    pub fn remove_step(&mut self, table: TableId, step: StepId) -> Result<(), NotThere> {
+        let steps = &mut self.table_mut(table)?.steps;
+        let place = steps.iter().position(|known| known.id == step);
+        steps.remove(place.ok_or(NotThere)?);
+        Ok(())
     }
 
     /// Accepts the guess of a step as it is.
@@ -155,6 +209,14 @@ impl Area {
         self.rows.answer(doubt, choice);
         self.open.retain(|open| *open != doubt);
     }
+}
+
+/// The place before the step that gives a column its type.
+fn before_type(steps: &[Step], column: ColumnId) -> usize {
+    let typed = steps.iter().position(
+        |step| matches!(step.action, Action::SetType { column: known, .. } if known == column),
+    );
+    typed.unwrap_or_else(|| preparation(steps))
 }
 
 /// The number of steps at the start that only prepare columns. New types go after them, and before the other steps, which
@@ -274,6 +336,44 @@ mod tests {
             .unwrap();
         let ids: Vec<u32> = steps(&recipe).iter().map(|step| step.0).collect();
         assert_eq!(ids, [10, 11, 12]);
+    }
+
+    #[test]
+    fn a_step_can_rest_or_go_away() {
+        let mut recipe = recipe(vec![missing(1), typed(INTEGER), filter()]);
+        recipe.set_off(TABLE, StepId(10), true).unwrap();
+        assert!(recipe.tables[0].steps[0].off);
+        recipe.set_off(TABLE, StepId(10), false).unwrap();
+        recipe.remove_step(TABLE, StepId(11)).unwrap();
+        let ids: Vec<u32> = steps(&recipe).iter().map(|step| step.0).collect();
+        assert_eq!(ids, [10, 12]);
+        assert!(!recipe.tables[0].steps[0].off);
+        assert_eq!(recipe.remove_step(TABLE, StepId(11)), Err(NotThere));
+        assert_eq!(recipe.set_off(TABLE, StepId(11), true), Err(NotThere));
+    }
+
+    #[test]
+    fn a_repair_and_a_name_change_the_step_that_is_there() {
+        let mut recipe = recipe(vec![typed(INTEGER), filter()]);
+        recipe.replace(TABLE, COLUMN, ValueId(1)).unwrap();
+        recipe.replace(TABLE, COLUMN, ValueId(2)).unwrap();
+        recipe.rename(TABLE, COLUMN, "a".to_owned()).unwrap();
+        recipe.rename(TABLE, COLUMN, "b".to_owned()).unwrap();
+        let replace = Action::Replace {
+            column: COLUMN,
+            pairs: ValueId(2),
+        };
+        let rename = Action::Rename {
+            column: COLUMN,
+            name: "b".to_owned(),
+        };
+        let expected = [
+            (12, false, replace),
+            (10, true, typed(INTEGER)),
+            (13, false, rename),
+            (11, true, filter()),
+        ];
+        assert_eq!(steps(&recipe), expected);
     }
 
     #[test]

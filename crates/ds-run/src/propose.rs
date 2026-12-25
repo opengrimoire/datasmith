@@ -3,7 +3,9 @@
 //! A guess that is not sure becomes an open question in the recipe, and a run waits for its answer.
 
 use crate::RunError;
-use crate::files::{FileTables, FoundArea, Loaded, SheetInfo, read_note, remember, write_note};
+use crate::files::{
+    FileTables, FoundArea, Loaded, SheetInfo, SheetTables, read_note, remember, write_note,
+};
 use ds_engine::column::{SourceColumn, different};
 use ds_engine::{Work, cache};
 use ds_model::{ColumnGuess, ColumnProfile, ColumnQuestion, ColumnSummary, guess_columns};
@@ -177,6 +179,37 @@ impl Draft {
             format: file.format,
             sheets: file.sheets,
         })
+    }
+
+    /// Takes other tables for a sheet, after a person said where they start.
+    ///
+    /// # Errors
+    ///
+    /// As [`study`].
+    pub fn replace(
+        &mut self,
+        work: &Work,
+        sheet: Option<&str>,
+        found: SheetTables,
+        this_year: u16,
+    ) -> Result<(), RunError> {
+        let is_here = |name: &Option<String>| name.as_deref() == sheet;
+        let mut sheets = self.sheets.iter_mut();
+        let known = sheets.find(|known| is_here(&known.name));
+        let known = known.ok_or(RunError::Unknown)?;
+        let tables = found.tables.into_iter();
+        let new = tables
+            .map(|loaded| DraftTable::new(work, loaded, this_year))
+            .collect::<Result<Vec<_>, _>>()?;
+        known.outside = found.outside;
+        let place = self
+            .tables
+            .iter()
+            .position(|table| is_here(&table.loaded.sheet));
+        self.tables.retain(|table| !is_here(&table.loaded.sheet));
+        let place = place.unwrap_or(self.tables.len());
+        self.tables.splice(place..place, new);
+        Ok(())
     }
 
     /// The tables that the app proposes, with their names. A table of a hidden sheet is not one of them.

@@ -2,12 +2,13 @@
 
 use crate::RunError;
 use crate::files::{FileTables, Opened};
-use crate::prepare::{Ready, Snapshot, prepare};
+use crate::prepare::{Context, Ready, Snapshot, prepare};
 use crate::propose::{Added, Draft, study};
 use crate::run::{Run, State};
 use crate::tables::{Areas, Count, count, plan};
 use ds_engine::export::texts;
 use ds_engine::{Resources, Work, rows};
+use ds_import::layout::Start;
 use ds_import::{Limits, ReadError, Watch};
 use ds_recipe::check::check;
 use ds_recipe::ids::{ProjectId, TableId, ValueId};
@@ -26,6 +27,13 @@ Luis;15/02/2026;7,25
 Eva;28/02/2026;sin dato
 Total;;1.241,75
 ";
+
+fn context() -> Context {
+    Context {
+        limits: Limits::default(),
+        this_year: 2026,
+    }
+}
 
 /// A folder with a project in memory.
 struct Test {
@@ -111,7 +119,8 @@ impl Test {
         let mut ready = Vec::new();
         let mut see = |found| {
             ready.push(match found {
-                Ready::Area(area, _) => format!("{area}"),
+                Ready::Area(area, ..) => format!("{area}"),
+                Ready::Studied(area, columns) => format!("{area} studied {}", columns.len()),
                 Ready::NoArea(area, error) => format!("{area}: {error}"),
                 Ready::First(table, order) => format!("{table} first {}", order.rows),
                 Ready::Counted(table, _, count, order) => {
@@ -123,8 +132,7 @@ impl Test {
             });
         };
         let areas = Areas::new();
-        let result =
-            run.work(|run| prepare(run, work, &snapshot, areas, Limits::default(), &mut see));
+        let result = run.work(|run| prepare(run, work, &snapshot, areas, context(), &mut see));
         (run, result, ready)
     }
 
@@ -312,13 +320,14 @@ fn a_project_shows_rows_before_it_counted_them() {
     test.add_file("ventas.csv", SALES);
     let (run, result, ready) = test.prepare(&test.work);
     assert_eq!((run.state(), result), (State::Finished, Ok(())));
-    let [area, first, counted, fits] = &ready[..] else {
+    let [area, first, counted, fits, studied] = &ready[..] else {
         panic!("{ready:?}")
     };
     assert!(area.starts_with('a') && !area.contains(':'));
     assert!(first.ends_with(" first 3"), "{first}");
     assert!(counted.ends_with(" 3 of 4"), "{counted}");
     assert!(fits.ends_with(" fits 3"), "{fits}");
+    assert!(studied.ends_with(" studied 3"), "{studied}");
 }
 
 #[test]
@@ -328,7 +337,7 @@ fn a_file_that_is_gone_is_not_needed_until_its_content_is() {
     test.add_file("otras.csv", &SALES.replace("Ana", "Juan"));
     std::fs::remove_file(test.folder.path().join("ventas.csv")).unwrap();
     let (.., ready) = test.prepare(&test.work);
-    assert_eq!(ready.len(), 8, "{ready:?}");
+    assert_eq!(ready.len(), 10, "{ready:?}");
     // On another computer the working data is empty.
     let resources = Resources {
         memory_mb: 256,
@@ -354,10 +363,8 @@ fn work_has_one_end_also_when_the_program_makes_a_mistake() {
     let run = Run::new(&work);
     run.stop();
     let snapshot = test.snapshot();
-    let result = run.work(|run| {
-        let limits = Limits::default();
-        prepare(run, &work, &snapshot, Areas::new(), limits, &mut |_| {})
-    });
+    let result =
+        run.work(|run| prepare(run, &work, &snapshot, Areas::new(), context(), &mut |_| {}));
     assert!(result.is_err_and(RunError::is_stopped));
     assert_eq!(run.state(), State::Cancelled);
 
@@ -369,4 +376,24 @@ fn work_has_one_end_also_when_the_program_makes_a_mistake() {
     );
     run.stop();
     assert_eq!(run.state(), State::Failed);
+}
+
+#[test]
+fn a_person_says_where_the_table_starts() {
+    let mut test = Test::new();
+    let mut file = test.open("ventas.csv", SALES);
+    let tables = file.tables(&test.work).unwrap();
+    let mut draft = Draft::new(&test.work, tables, 2026).unwrap();
+    let start = Start {
+        row: 4,
+        header_rows: 0,
+    };
+    let found = file.tables_at(&test.work, None, start).unwrap();
+    draft.replace(&test.work, None, found, 2026).unwrap();
+    let [table] = &draft.tables[..] else {
+        panic!("one table")
+    };
+    assert_eq!((table.loaded.header, table.loaded.rows.0), (None, 4));
+    let added = test.add_draft("ventas.csv", &draft);
+    assert!(added.is_ok(), "{added:?}, open: {:?}", draft.tables[0].open);
 }
