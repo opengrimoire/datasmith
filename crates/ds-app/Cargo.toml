@@ -1,0 +1,21 @@
+[package]
+name = "ds-app"
+description = "The commands of the app, without a window. The interface and its tests use the same ones."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ds-engine.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+ts-rs.workspace = true
