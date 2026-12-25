@@ -6,11 +6,24 @@ It is free and open source, and it works on your own computer. It needs no accou
 
 ## What works today
 
-Nothing yet. The first prototype is in development, and this section grows with it.
+- **Read** text files (CSV, TSV and others), Excel (`.xlsx` and `.xls`) and OpenDocument spreadsheets. The app finds the tables, the header, the letters and the separator, also when a file has titles, notes, total rows or several tables in one sheet.
+- **Understand** each column. The app proposes a type with its reason and shows the values that do not fit. When the file does not have the answer, for example if the day or the month comes first, it asks.
+- **Correct** a cell, a type, a name, or the words that mean "missing". Each change has undo.
+- **Count** every row. A row is saved, removed for a reason that you can see, or set aside. The numbers open the rows.
+- **Save** into a SQLite database with exact types and keys. The old database stays as it was until the new one is complete.
+
+The interface is in English and Spanish. More cleaning steps, relations between tables, Postgres, protected copies and work that repeats by itself are not ready.
 
 ## Build
 
-There is no code to build yet. The commands will be here with the first part of the app.
+You need [Node.js](https://nodejs.org) 24, [pnpm](https://pnpm.io) 12, [Rust](https://rustup.rs), a C++ compiler, and the [system packages of Tauri](https://tauri.app/start/prerequisites/).
+
+```sh
+pnpm install
+pnpm run app
+```
+
+The first build compiles a database engine, so it can take an hour on a small computer. The next ones are fast. The app has an example with invented data, so you can try it without a file of your own.
 
 ## License
 
