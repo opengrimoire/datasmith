@@ -4,6 +4,7 @@
 
 use ds_app::{App, Folders, Problem};
 use serde_json::Value;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use tauri::{AppHandle, Manager, State};
@@ -44,6 +45,25 @@ async fn choose_recipe(app: AppHandle) -> Result<Option<String>, Problem> {
     Ok(file.and_then(place))
 }
 
+/// Asks the person where a file goes. The window starts at a place that is already known.
+#[tauri::command]
+async fn choose_destination(app: AppHandle, place: PathBuf) -> Result<Option<String>, Problem> {
+    let choose = move || {
+        let mut window = app.dialog().file();
+        if let Some(folder) = place.parent().filter(|folder| folder.is_dir()) {
+            window = window.set_directory(folder);
+        }
+        if let Some(name) = place.file_name() {
+            window = window.set_file_name(name.to_string_lossy());
+        }
+        window.blocking_save_file()
+    };
+    let file = tauri::async_runtime::spawn_blocking(choose)
+        .await
+        .map_err(|_| Problem::Internal)?;
+    Ok(file.and_then(self::place))
+}
+
 fn main() -> ExitCode {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -51,11 +71,20 @@ fn main() -> ExitCode {
             let folders = Folders {
                 data: app.path().app_data_dir()?,
                 cache: app.path().app_cache_dir()?,
+                documents: app
+                    .path()
+                    .document_dir()
+                    .or_else(|_| app.path().home_dir())?,
             };
             app.manage(Arc::new(App::new(folders)));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![call, choose_files, choose_recipe])
+        .invoke_handler(tauri::generate_handler![
+            call,
+            choose_files,
+            choose_recipe,
+            choose_destination
+        ])
         .run(tauri::generate_context!());
     match result {
         Ok(()) => ExitCode::SUCCESS,

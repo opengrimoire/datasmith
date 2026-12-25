@@ -36,11 +36,35 @@ function choose(multiple: boolean): Promise<string[]> {
   });
 }
 
+/** A browser does not say where it saves a file, so the person writes the place. */
+function write(place: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const dialog = document.createElement("dialog");
+    const form = document.createElement("form");
+    const input = document.createElement("input");
+    form.method = "dialog";
+    input.ariaLabel = "Path";
+    input.value = place;
+    form.append(input);
+    dialog.append(form);
+    dialog.addEventListener("cancel", () => {
+      input.value = "";
+    });
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      resolve(input.value === "" ? null : input.value);
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
 /** The commands of the app in a browser. */
 export const bridge: System = {
   call: (name, input) => send(`call/${name}`, JSON.stringify(input)),
   chooseFiles: () => choose(true),
   chooseRecipe: async () => (await choose(false))[0] ?? null,
+  chooseDestination: write,
   onDrop: (listener) => {
     const stop = new AbortController();
     const { signal } = stop;

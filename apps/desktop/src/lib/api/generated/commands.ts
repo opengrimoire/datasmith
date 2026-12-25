@@ -152,7 +152,15 @@ table: string,
 /**
  * The step.
  */
-step: string, };
+step: string, } | { "type": "setKey", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The key.
+ */
+key: KeyChoice, };
 
 /**
  * A decision of a person.
@@ -379,7 +387,7 @@ export type Count = {
  */
 read: number, 
 /**
- * Rows of the result.
+ * Rows of the files that are in the result.
  */
 saved: number, 
 /**
@@ -393,12 +401,86 @@ setAside: number,
 /**
  * Rows that are not wanted.
  */
-removed: number, };
+removed: number, 
+/**
+ * Rows of the result. One row of a file can become several, and several can become one.
+ */
+rows: number, };
 
 /**
  * How a date is written.
  */
 export type DateFormat = "yearFirst" | "dayFirst" | "monthFirst" | "named" | "serial";
+
+/**
+ * Something that a run needs from a person.
+ */
+export type DecisionView = { "type": "questions", 
+/**
+ * How many.
+ */
+count: number, } | { "type": "file", 
+/**
+ * The file.
+ */
+source: string, 
+/**
+ * Why.
+ */
+problem: Problem, } | { "type": "noTable", 
+/**
+ * The table of the file.
+ */
+area: string, } | { "type": "noColumns", 
+/**
+ * The table of the file.
+ */
+area: string, 
+/**
+ * The names of the columns.
+ */
+columns: Array<string>, } | { "type": "fewRows", 
+/**
+ * The table of the file.
+ */
+area: string, 
+/**
+ * The rows of the last time.
+ */
+before: number, 
+/**
+ * The rows now.
+ */
+now: number, } | { "type": "misfits", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The step.
+ */
+step: string, 
+/**
+ * Rows with such a value.
+ */
+rows: number, } | { "type": "key", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * How many.
+ */
+rows: number, } | { "type": "destination", 
+/**
+ * True when this project wrote it, and somebody changed it after that.
+ */
+changed: boolean, };
+
+/**
+ * Why a database cannot be saved.
+ */
+export type DestinationProblem = "no_folder" | "not_a_database" | "in_use" | "changed" | "denied" | "is_source" | "write";
 
 /**
  * A command without an answer.
@@ -708,6 +790,32 @@ encoding: Encoding,
 separator: string | null, } | { "type": "book", };
 
 /**
+ * What names each row of a table.
+ */
+export type KeyChoice = { "type": "columns", 
+/**
+ * The columns.
+ */
+columns: Array<string>, } | { "type": "generated", 
+/**
+ * The name of its column.
+ */
+name: string, };
+
+/**
+ * A key.
+ */
+export type KeyView = { "type": "columns", 
+/**
+ * The columns.
+ */
+columns: Array<string>, } | { "type": "generated", 
+/**
+ * The name of its column, when it is decided.
+ */
+name: string | null, };
+
+/**
  * The language of the example.
  */
 export type Language = "en" | "es";
@@ -794,7 +902,11 @@ export type Problem = { "code": "request" } | { "code": "nothing_open" } | { "co
 /**
  * Which one.
  */
-why: FileProblem, } | { "code": "too_many" } | { "code": "storage" } | { "code": "resources" } | { "code": "stopped" } | { "code": "internal" };
+why: FileProblem, } | { "code": "destination", 
+/**
+ * Why.
+ */
+why: DestinationProblem, } | { "code": "too_many" } | { "code": "storage" } | { "code": "resources" } | { "code": "stopped" } | { "code": "internal" };
 
 /**
  * A project in the list.
@@ -1009,6 +1121,108 @@ doubtfulTotals: RowChoice,
  * Rows with only one cell.
  */
 singleCells: RowChoice, };
+
+/**
+ * What a run needed, or what was wrong.
+ */
+export type RunCause = "questions" | "file" | "shape" | "misfits" | "key" | "destination" | "write" | "step" | "program";
+
+/**
+ * How a run ended.
+ */
+export type RunOutcome = "started" | "saved" | "needsDecision" | "failed" | "cancelled";
+
+/**
+ * A table of a run.
+ */
+export type RunTableView = { 
+/**
+ * Its name then.
+ */
+name: string, 
+/**
+ * Where its rows ended.
+ */
+count: Count, };
+
+/**
+ * One run.
+ */
+export type RunView = { 
+/**
+ * When it started, as `2026-01-31T08:00:00Z`.
+ */
+started: string, 
+/**
+ * When it ended.
+ */
+ended: string | null, 
+/**
+ * How it ended.
+ */
+outcome: RunOutcome, 
+/**
+ * Why it did not save.
+ */
+cause: RunCause | null, 
+/**
+ * The file of the database.
+ */
+destination: string, 
+/**
+ * The tables, when they were counted.
+ */
+tables: Array<RunTableView>, };
+
+/**
+ * The start of a run.
+ */
+export type SaveInput = { 
+/**
+ * The revision that the person saw.
+ */
+revision: number, 
+/**
+ * True to accept what the last run asks: fewer rows, or another database at the place.
+ */
+accept: boolean, 
+/**
+ * The name of the column that numbers the rows of a table without a key.
+ */
+number: string, };
+
+/**
+ * How the project is saved, and what happened before.
+ */
+export type SavingView = { 
+/**
+ * The file of the database.
+ */
+place: string, 
+/**
+ * True when a person chose the place, or a run used it already.
+ */
+chosen: boolean, 
+/**
+ * True when each table has a key or a proposal, so a run can start.
+ */
+ready: boolean, 
+/**
+ * The tables of the database.
+ */
+tables: Array<TableKeyView>, 
+/**
+ * What the last run needs. The database did not change.
+ */
+decision: DecisionView | null, 
+/**
+ * Why the last run failed. The database did not change.
+ */
+problem: Problem | null, 
+/**
+ * The last runs, with the newest first.
+ */
+runs: Array<RunView>, };
 
 /**
  * A sheet of a file.
@@ -1240,6 +1454,31 @@ doesNotFit: number,
 missing: number, };
 
 /**
+ * What names each row of a table.
+ */
+export type TableKeyView = { 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The key, or nothing while the app looks for one.
+ */
+key: KeyView | null, 
+/**
+ * True when the key is a decision, and false when it is a proposal.
+ */
+chosen: boolean, 
+/**
+ * Rows with the key of an earlier row, when they are counted.
+ */
+repeated: number | null, 
+/**
+ * Why nobody can count them.
+ */
+problem: Problem | null, };
+
+/**
  * Some rows of a table.
  */
 export type TablePage = { 
@@ -1459,9 +1698,13 @@ export type WorkView = {
  */
 state: WorkState, 
 /**
- * The draft that it is about, or nothing when it is about the tables.
+ * The draft that it is about, or nothing when it is about the tables or the database.
  */
 draft: number | null, 
+/**
+ * True when it saves the database. A new decision does not stop it.
+ */
+saving: boolean, 
 /**
  * How much is done, in the unit of the state.
  */
@@ -1525,6 +1768,12 @@ export interface Commands {
   stop: { input: Nothing; output: ProjectView };
   /** Prepares the tables again, after a problem or a stop. */
   prepare: { input: Nothing; output: ProjectView };
+  /** Shows how the project is saved, and the last runs. */
+  saving: { input: Nothing; output: SavingView };
+  /** Chooses the file of the database. */
+  save_to: { input: FilePath; output: SavingView };
+  /** Saves the project into its database. */
+  save: { input: SaveInput; output: SavingView };
   /** Lists the columns of a view. */
   columns: { input: ViewInput; output: Array<ColumnHead> };
   /** Reads some cells of a view. */

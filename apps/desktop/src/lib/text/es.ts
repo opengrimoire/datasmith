@@ -138,6 +138,7 @@ export const es: Catalog = {
     rename: "Cambiar el nombre del proyecto",
     files: "Archivos",
     clean: "Limpiar",
+    run: "Guardar",
     questions: (count) => some(count, "pregunta abierta", "preguntas abiertas"),
     work: {
       reading: "Leyendo",
@@ -323,8 +324,68 @@ export const es: Catalog = {
         : `${some(values, "valor", "valores")}, ${some(different, "distinto", "distintos")}`,
     longest: (letters) => `El más largo tiene ${some(letters, "letra", "letras")}`,
   },
+  run: {
+    title: (tables) =>
+      tables === 1 ? "Guardar esta tabla en la base de datos" : "Guardar estas tablas en la base de datos",
+    choosePlace: "Cambiar dónde se guarda la base de datos",
+    knownBy: "cada fila se reconoce por",
+    changeKey: (table) => `Cambiar cómo se reconoce cada fila de ${table}`,
+    looking: "Buscando qué distingue a cada fila",
+    number: "un número nuevo",
+    numberName: "número",
+    save: "Guardar",
+    questions: (count) => `Hay ${some(count, "pregunta abierta", "preguntas abiertas")}.`,
+    answer: "Responder",
+    repeated: (count, table, columns) =>
+      `${some(count, "fila", "filas")} de ${table} ${count === 1 ? "repite" : "repiten"} el valor de ${columns} de otra fila.`,
+    repeatedRows: (count, table) =>
+      `${some(count, "fila", "filas")} de ${table} no se ${count === 1 ? "distingue" : "distinguen"} de otra fila.`,
+    useNumber: "Dar un número a cada fila",
+    file: (name) => `${name}:`,
+    noTable: (name) => `La tabla ya no está en ${name}.`,
+    noColumns: (name, columns) => `Estas columnas ya no están en ${name}: ${columns}.`,
+    fewRows: (name, now, before) => `${name} solo tiene ${rows(now)}. La última vez tenía ${n(before)}.`,
+    misfits: (table, count) =>
+      `${some(count, "fila", "filas")} de ${table} ${count === 1 ? "tiene un valor que no coincide" : "tienen valores que no coinciden"}.`,
+    otherDatabase: (name) =>
+      `Ya hay una base de datos llamada ${name} y este proyecto no la hizo. Al guardar se reemplaza todo lo que tiene.`,
+    changedDatabase: (name) =>
+      `Alguien cambió ${name} después de la última vez. Al guardar se reemplazan esos cambios.`,
+    seeFile: "Ver el archivo",
+    seeRows: "Ver las filas",
+    saveAnyway: "Guardar de todos modos",
+    replace: "Reemplazarla",
+    otherPlace: "Elegir otro lugar",
+    last: "Últimas veces",
+    outcomes: {
+      started: "En proceso",
+      saved: "Guardado",
+      needsDecision: "Sin guardar, faltaba una decisión",
+      failed: "Sin guardar",
+      cancelled: "Detenido",
+    },
+    causes: {
+      questions: "Había preguntas abiertas.",
+      file: "No se pudo leer un archivo.",
+      shape: "Un archivo era diferente de la última vez.",
+      misfits: "Algunos valores no coincidían.",
+      key: "Algunas filas no se podían distinguir.",
+      destination: "En ese lugar había otra base de datos.",
+      write: "No se pudo escribir la base de datos.",
+      step: "Algunos valores de los pasos no estaban en esta computadora.",
+      program: "La aplicación se cerró antes del final, o algo falló en ella.",
+    },
+    counts: {
+      saved: (count) => some(count, "guardada", "guardadas"),
+      joined: (count) => some(count, "unida", "unidas"),
+      setAside: (count) => some(count, "apartada", "apartadas"),
+      removed: (count) => some(count, "quitada", "quitadas"),
+    },
+    of: (count) => `de ${rows(count)}`,
+  },
   kinds,
   formats,
+
   marks,
   evidence,
   asks,
@@ -350,6 +411,16 @@ export const es: Catalog = {
     resources: "Faltó memoria o espacio en el disco. Tus archivos no cambiaron.",
     stopped: "Detenido.",
     internal: "Algo falló en la aplicación. Tus archivos no cambiaron.",
+  },
+  destinationProblems: {
+    no_folder: "La carpeta de la base de datos no está. Elige otro lugar.",
+    not_a_database: "En ese lugar hay un archivo que no es una base de datos. Elige otro nombre.",
+    in_use: "Otro programa usa la base de datos. Ciérrala ahí e inténtalo de nuevo.",
+    changed:
+      "Otro programa cambió la base de datos durante el trabajo. No se reemplazó nada. Inténtalo de nuevo.",
+    denied: "El sistema no permite escribir ahí. Elige otro lugar.",
+    is_source: "Este es uno de los archivos que lee el proyecto. Elige otro nombre.",
+    write: "No se pudo escribir la base de datos. La anterior no cambió.",
   },
   fileProblems: {
     unreadable: "Este archivo no se puede leer como una tabla.",

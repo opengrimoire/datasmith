@@ -20,20 +20,22 @@
   import Steps from "./clean/Steps.svelte";
   import FileList from "./files/FileList.svelte";
   import Files from "./files/Files.svelte";
+  import Run from "./run/Run.svelte";
+  import Sums from "./run/Sums.svelte";
   import Work from "./Work.svelte";
 
   const { project }: { project: ProjectView } = $props();
 
   const place = new Place(() => project);
   const t = $derived(preferences.t);
-  const tabs = $derived<Tab[]>(project.tables.length > 0 ? ["files", "clean"] : ["files"]);
+  const tabs = $derived<Tab[]>(project.tables.length > 0 ? ["files", "clean", "run"] : ["files"]);
 
   let settings = $state(false);
   let tabList = $state<HTMLDivElement>();
 
   /** Questions that a tab has. */
   function questions(tab: Tab): number {
-    return tab === "clean" ? project.questions : project.drafts.length;
+    return { files: project.drafts.length, clean: project.questions, run: 0 }[tab];
   }
 
   /** True when the person writes in a field, where the keys belong to the text. */
@@ -52,6 +54,8 @@
       if (event.shiftKey ? project.canRedo : project.canUndo) void workbench.act(command, {});
     } else if (control && tab !== undefined) {
       place.tab = tab;
+    } else if (control && event.key === "Enter" && place.tab !== "run" && tabs.includes("run")) {
+      place.tab = "run";
     } else if (event.key === "Escape" && !writes(event) && place.column !== null) {
       place.column = null;
     } else {
@@ -94,6 +98,8 @@
     <div class="min-h-0 flex-1 overflow-y-auto">
       {#if place.tab === "files"}
         <FileList {project} {place} />
+      {:else if place.tab === "run"}
+        <Sums {project} {place} />
       {:else if place.table !== null}
         <Steps table={place.table} {place} />
       {/if}
@@ -152,6 +158,8 @@
     <div class="min-h-0 flex-1">
       {#if place.tab === "files"}
         <Files {project} {place} />
+      {:else if place.tab === "run"}
+        <Run {project} {place} />
       {:else if place.table !== null}
         <Clean {project} table={place.table} {place} />
       {/if}

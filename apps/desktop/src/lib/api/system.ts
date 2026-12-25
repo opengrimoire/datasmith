@@ -6,6 +6,8 @@ export interface System {
   chooseFiles: () => Promise<string[]>;
   /** Asks the person for one file with a recipe. */
   chooseRecipe: () => Promise<string | null>;
+  /** Asks the person where a file goes. It starts at a place, and gives the chosen one. */
+  chooseDestination: (place: string) => Promise<string | null>;
   /** Listens to files that somebody drags over the window. It gives a function that stops it. */
   onDrop: (listener: DropListener) => Promise<() => void>;
 }

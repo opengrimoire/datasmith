@@ -4,6 +4,7 @@ import { es } from "../src/lib/text/es.ts";
 import { look, prefer } from "./look.ts";
 
 const texts = { en, es };
+type Language = keyof typeof texts;
 /** The names of the example tables in both languages. */
 const SALES = /^(sales|ventas)$/;
 const CUSTOMERS = /^(customers|clientes)$/;
@@ -17,12 +18,13 @@ function problemsOf(page: Page): string[] {
   page.on("pageerror", (error) => problems.push(error.message));
   page.on("console", (message) => {
     // The answers below say more than this line of the browser.
-    if (message.type() === "error" && !message.text().startsWith("Failed to load resource")) {
+    const isWrong = message.type() === "error" || message.type() === "warning";
+    if (isWrong && !message.text().startsWith("Failed to load resource")) {
       problems.push(message.text());
     }
   });
   page.on("response", async (response) => {
-    if (response.ok()) return;
+    if (response.status() < 400) return;
     const text = await response.text();
     if (!text.includes('"stale"')) problems.push(`${new URL(response.url()).pathname}: ${text}`);
   });
@@ -31,6 +33,16 @@ function problemsOf(page: Page): string[] {
 
 /** The last number of the list of steps, which are the saved rows. */
 const saved = (count: number): RegExp => new RegExp(`(Saved|Guardadas)\\s*${String(count)}$`);
+
+/** Answers the two questions of the example with the proposal of the app, and stays where the project is saved. */
+async function answerAll(page: Page, t: (typeof texts)[Language]): Promise<void> {
+  for (const count of [2, 1]) {
+    await expect(page.getByText(t.run.questions(count))).toBeVisible();
+    await page.getByRole("button", { name: t.run.answer }).click();
+    await page.getByRole("complementary").getByRole("button", { name: t.column.confirm }).click();
+    await page.getByRole("tab", { name: t.project.run }).click();
+  }
+}
 
 for (const [language, theme] of [
   ["en", "light"],
@@ -101,9 +113,74 @@ for (const [language, theme] of [
     await project.click();
     await page.getByRole("button", { name: SALES }).click();
     await expect(steps).toContainText(saved(158));
+
+    // The words of the sentence are proposals. A run saves both tables, and says where their rows ended.
+    await page.getByRole("tab", { name: t.project.run }).click();
+    const save = page.getByRole("button", { name: t.run.save, exact: true });
+
+    // Two questions are open. Each answer keeps the proposal of the app.
+    await expect(save).toBeDisabled();
+    await answerAll(page, t);
+    await expect(save).toBeEnabled();
+    await look(page, name("run"));
+    await page.keyboard.press("Control+Enter");
+    const done = page.getByText(t.run.outcomes.saved, { exact: true });
+    await expect(done).toHaveCount(1);
+    const main = page.getByRole("main");
+    await expect(main).toContainText(t.run.counts.saved(158));
+    await expect(main).toContainText(t.run.counts.saved(24));
+    await expect(save).toBeEnabled();
+    await look(page, name("saved"));
+
+    // The next run replaces the database of the first one without a question.
+    await save.click();
+    await expect(done).toHaveCount(2);
     expect(problems).toEqual([]);
   });
 }
+
+test("the database of another project is replaced only after an answer", async ({ page }) => {
+  const t = en;
+  const problems = problemsOf(page);
+  await prefer(page, "en", "light");
+  const save = page.getByRole("button", { name: t.run.save, exact: true });
+  const done = page.getByText(t.run.outcomes.saved, { exact: true });
+
+  for (const isFirst of [true, false]) {
+    await page.goto("/");
+    await page.getByRole("button", { name: t.projects.example }).click();
+    const title = page.getByRole("heading", { level: 1 });
+    const add = page.getByRole("button", { name: t.files.add(1) });
+    await expect(title).toHaveText(SALES);
+    await expect(page.getByRole("cell", { name: "00001" })).toBeVisible();
+    await add.click();
+    await expect(title).toHaveText(CUSTOMERS);
+    await expect(page.getByRole("cell", { name: "C001" })).toBeVisible();
+    await add.click();
+    await expect(page.getByRole("list", { name: t.steps.label })).toContainText(saved(24));
+    await page.getByRole("tab", { name: t.project.run }).click();
+    await answerAll(page, t);
+
+    // A person chooses the same place for both projects.
+    await page.getByTitle(t.run.choosePlace).click();
+    const path = page.getByRole("textbox", { name: "Path" });
+    await path.fill((await path.inputValue()).replace(/[^/]+$/, "shared.sqlite"));
+    await path.press("Enter");
+    await expect(title).toContainText("shared.sqlite");
+    await save.click();
+    if (isFirst) {
+      await expect(done).toHaveCount(1);
+      continue;
+    }
+    await expect(page.getByText(t.run.otherDatabase("shared.sqlite"))).toBeVisible();
+    await expect(page.getByText(t.run.causes.destination)).toBeVisible();
+    await look(page, "decision-en-light");
+    await page.getByRole("button", { name: t.run.replace }).click();
+    await expect(done).toHaveCount(1);
+    await expect(page.getByText(t.run.otherDatabase("shared.sqlite"))).toBeHidden();
+  }
+  expect(problems).toEqual([]);
+});
 
 /** A file of a month, with invented payments. */
 function month(

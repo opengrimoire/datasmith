@@ -6,6 +6,8 @@ import type {
   Encoding,
   Evidence,
   Mark,
+  RunCause,
+  RunOutcome,
 } from "../api/generated/commands.ts";
 
 const numbers = new Intl.NumberFormat("en-US");
@@ -140,6 +142,7 @@ export const en = {
     rename: "Change the name of the project",
     files: "Files",
     clean: "Clean",
+    run: "Run",
     questions: (count: number) => some(count, "open question", "open questions"),
     work: {
       reading: "Reading",
@@ -325,8 +328,69 @@ export const en = {
         : `${some(values, "value", "values")}, ${n(different)} different`,
     longest: (letters: number) => `The longest has ${some(letters, "letter", "letters")}`,
   },
+  run: {
+    title: (tables: number): string =>
+      tables === 1 ? "Save this table in the database" : "Save these tables in the database",
+    choosePlace: "Change where the database is saved",
+    knownBy: "each row is known by",
+    changeKey: (table: string) => `Change what each row of ${table} is known by`,
+    looking: "Looking for what makes each row different",
+    number: "a new number",
+    numberName: "number",
+    save: "Save",
+    questions: (count: number) => `${some(count, "question is", "questions are")} open.`,
+    answer: "Answer",
+    repeated: (count: number, table: string, columns: string) =>
+      `${some(count, "row", "rows")} of ${table} ${count === 1 ? "has" : "have"} the same ${columns} as another row.`,
+    repeatedRows: (count: number, table: string) =>
+      `${some(count, "row", "rows")} of ${table} cannot be told apart from another row.`,
+    useNumber: "Give each row a number",
+    file: (name: string) => `${name}:`,
+    noTable: (name: string) => `The table is not in ${name} anymore.`,
+    noColumns: (name: string, columns: string) => `These columns are not in ${name} anymore: ${columns}.`,
+    fewRows: (name: string, now: number, before: number) =>
+      `${name} has only ${rows(now)}. The last time it had ${n(before)}.`,
+    misfits: (table: string, count: number) =>
+      `${some(count, "row", "rows")} of ${table} ${count === 1 ? "has a value that does" : "have values that do"} not fit.`,
+    otherDatabase: (name: string) =>
+      `There is already a database called ${name}, and this project did not make it. Saving replaces everything in it.`,
+    changedDatabase: (name: string) =>
+      `Somebody changed ${name} after the last time. Saving replaces those changes.`,
+    seeFile: "See the file",
+    seeRows: "See the rows",
+    saveAnyway: "Save anyway",
+    replace: "Replace it",
+    otherPlace: "Choose another place",
+    last: "Last runs",
+    outcomes: {
+      started: "In progress",
+      saved: "Saved",
+      needsDecision: "Not saved, it needed a decision",
+      failed: "Not saved",
+      cancelled: "Stopped",
+    } satisfies Record<RunOutcome, string>,
+    causes: {
+      questions: "There were open questions.",
+      file: "A file could not be read.",
+      shape: "A file was different from the last time.",
+      misfits: "Some values did not fit.",
+      key: "Some rows could not be told apart.",
+      destination: "The place had another database.",
+      write: "The database could not be written.",
+      step: "Some values of the steps were not on this computer.",
+      program: "The app closed before the end, or something failed in it.",
+    } satisfies Record<RunCause, string>,
+    counts: {
+      saved: (count: number) => `${n(count)} saved`,
+      joined: (count: number) => `${n(count)} joined`,
+      setAside: (count: number) => `${n(count)} set aside`,
+      removed: (count: number) => `${n(count)} removed`,
+    },
+    of: (count: number) => `of ${rows(count)}`,
+  },
   kinds,
   formats,
+
   marks,
   evidence,
   asks,
@@ -351,6 +415,15 @@ export const en = {
     resources: "There was not enough memory or disk space. Your files were not changed.",
     stopped: "Stopped.",
     internal: "Something went wrong in the app. Your files were not changed.",
+  },
+  destinationProblems: {
+    no_folder: "The folder of the database is not there. Choose another place.",
+    not_a_database: "The place has a file that is not a database. Choose another name.",
+    in_use: "Another program uses the database. Close it there and try again.",
+    changed: "Another program changed the database during the work. Nothing was replaced. Try again.",
+    denied: "The system does not allow to write there. Choose another place.",
+    is_source: "This is one of the files that the project reads. Choose another name.",
+    write: "The database could not be written. The old one did not change.",
   },
   fileProblems: {
     unreadable: "This file cannot be read as a table.",

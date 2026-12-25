@@ -52,6 +52,19 @@ export class Workbench {
     return worked;
   }
 
+  /**
+   * Runs a command that changes the open project and answers with something else, and asks for the project after it. A
+   * problem stands in `attempt`.
+   */
+  async tell(work: () => Promise<unknown>): Promise<boolean> {
+    const worked = await this.attempt.run(async () => {
+      await work();
+      await this.refresh();
+    });
+    if (this.attempt.problem?.code === "stale") await this.refresh();
+    return worked;
+  }
+
   /** A decision about the project. */
   change(change: Change): Promise<boolean> {
     return this.act("change", { revision: this.revision, change });
@@ -72,6 +85,15 @@ export class Workbench {
   /** Asks for the project again. */
   async refresh(): Promise<void> {
     this.#show(await call("project", {}));
+  }
+
+  /** Asks for the project again without closing the buttons, because no person waits for it. */
+  async look(): Promise<void> {
+    try {
+      await this.refresh();
+    } catch (error) {
+      if (this.project !== null && !this.#closes) this.attempt.problem = problemOf(error);
+    }
   }
 
   /** Goes back to the list of projects. */

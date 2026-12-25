@@ -14,6 +14,8 @@ const env = {
 export default defineConfig({
   testDir: "tests",
   workers: 1,
+  // Each path makes pictures at three widths and looks for barriers in each one.
+  timeout: 90_000,
   forbidOnly: process.env["CI"] !== undefined,
   use: { baseURL: address, trace: "retain-on-failure" },
   webServer: [

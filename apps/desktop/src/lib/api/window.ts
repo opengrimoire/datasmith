@@ -7,6 +7,7 @@ export const appWindow: System = {
   call: (name, input) => invoke("call", { name, input }),
   chooseFiles: () => invoke<string[]>("choose_files"),
   chooseRecipe: () => invoke<string | null>("choose_recipe"),
+  chooseDestination: (place) => invoke<string | null>("choose_destination", { place }),
   onDrop: (listener) =>
     getCurrentWebview().onDragDropEvent(({ payload }) => {
       if (payload.type === "over") return;

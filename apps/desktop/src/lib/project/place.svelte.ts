@@ -2,7 +2,7 @@ import { SvelteMap } from "svelte/reactivity";
 import type { ProjectView, SourceView, TableView, View } from "../api/generated/commands.ts";
 
 /** The parts of a project that the window can show. */
-export type Tab = "files" | "clean";
+export type Tab = "files" | "clean" | "run";
 /** A file: one that is not in the project yet, or one that is. */
 export type Chosen = { type: "draft"; id: number } | { type: "source"; id: string };
 
@@ -97,6 +97,25 @@ export class Place {
     }
     this.#table = table;
     this.#tab = "clean";
+  }
+
+  /** Shows what the first open question is about. */
+  openQuestion(): void {
+    const { sources, tables } = this.#project();
+    const source = sources.find((source) => source.areas.some((area) => area.open.length > 0));
+    if (source !== undefined) {
+      this.#file = { type: "source", id: source.id };
+      this.#tab = "files";
+      return;
+    }
+    for (const table of tables) {
+      const step = table.steps.find((step) => step.open && !step.off);
+      if (step === undefined) continue;
+      this.open(table.id);
+      this.#view = ALL;
+      this.#column = step.columns[0] ?? null;
+      return;
+    }
   }
 }
 
