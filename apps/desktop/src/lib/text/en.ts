@@ -928,8 +928,8 @@ export const en = {
     treatAsBefore: "Save anyway",
     filesGone: (folder: string, names: string, count: number) =>
       count === 1
-        ? `${names} is not in ${folder} anymore, so its rows would go from the database.`
-        : `These files are not in ${folder} anymore, so their rows would go from the database: ${names}.`,
+        ? `The content of ${names} is not in ${folder} anymore, so its rows would go from the database.`
+        : `The content of these files is not in ${folder} anymore, so their rows would go from the database: ${names}.`,
     withoutGone: "Save without those rows",
     unclearInFolder: (name: string) => `${name} has more than one table with the columns of the other files.`,
     newFile: {

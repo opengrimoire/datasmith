@@ -2,7 +2,7 @@
 
 use crate::{
     app, balances, call, change, files_with, has_nothing_new, named, number, page, saving, say,
-    settled, start, write,
+    settled, start, step_of, write,
 };
 use ds_app::{App, Problem};
 use ds_lab::write::sheet::{Cell, Sheet, Workbook};
@@ -286,6 +286,118 @@ fn files_that_are_gone_are_a_question() {
     let project = settled(&app);
     assert_eq!(project["tables"][0]["count"]["read"], 6);
     assert_eq!(project["sources"][0]["files"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_file_with_the_content_of_another_one_is_gone() {
+    let home = tempfile::tempdir().unwrap();
+    let files = [("1.csv", JANUARY), ("2.csv", FEBRUARY), ("3.csv", MARCH)];
+    let folder = folder(home.path(), &files);
+    let app = app(home.path());
+    let draft = read(&app, &folder);
+    add(&app, &uses(&app, &draft, "2.csv", false));
+    assert!(is_saved(&save(&app)));
+
+    // One that the project reads, and one that it leaves out.
+    for copied in [JANUARY, FEBRUARY] {
+        write(&folder, "3.csv", copied);
+        let asked = save(&app);
+        assert_eq!(asked["decision"]["type"], "filesGone", "{asked}");
+        assert_eq!(asked["decision"]["names"], json!(["3.csv"]));
+    }
+
+    // The same new content in both files has the rows of only one of them.
+    let next = MARCH.replace("C-", "F-");
+    write(&folder, "1.csv", &next);
+    write(&folder, "3.csv", &next);
+    let asked = save(&app);
+    assert_eq!(asked["decision"]["type"], "filesGone", "{asked}");
+    assert_eq!(asked["decision"]["names"], json!(["3.csv"]));
+
+    // A new content of its own is only a file that changed.
+    write(&folder, "1.csv", JANUARY);
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+}
+
+#[test]
+fn a_value_from_above_stays_in_its_file() {
+    let home = tempfile::tempdir().unwrap();
+    let text = |code: char, first: &str| {
+        format!(
+            "Order;Day;City\n{code}-1;01/02/2026;{first}\n{code}-2;13/02/2026;\n\
+             {code}-3;14/02/2026;Puebla\n{code}-4;15/02/2026;\n"
+        )
+    };
+    let files = [("1.csv", text('A', "Mérida")), ("2.csv", text('B', ""))];
+    let files = files.each_ref().map(|(name, text)| (*name, text.as_str()));
+    let folder = folder(home.path(), &files);
+    let app = app(home.path());
+    let project = add(&app, &read(&app, &folder));
+    crate::accept_open(&app, &project);
+    let project = settled(&app);
+    let table = &project["tables"][0];
+    let column = &named(&table["columns"], "City")["id"];
+    let to = json!({ "type": "fill", "columns": [column] });
+    let input = json!({
+        "revision": project["status"]["revision"], "table": table["id"], "step": null, "to": to,
+    });
+    let number = call(&app, "try_step", input)["trial"]["number"].clone();
+    settled(&app);
+    call(&app, "accept_trial", json!({ "number": number }));
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+    let database = PathBuf::from(after["place"].as_str().unwrap());
+    let count = |condition: &str| {
+        let sql = format!("select count(*) from sales_1_2 where {condition}");
+        crate::number(&database, &sql)
+    };
+    for (order, city) in [("A-2", "Mérida"), ("A-4", "Puebla"), ("B-4", "Puebla")] {
+        let condition = format!("order_ = '{order}' and city = '{city}'");
+        assert_eq!(count(&condition), 1, "{order}");
+    }
+    // Both are in the second file.
+    assert_eq!(count("city is null"), 2);
+}
+
+/// Ten sales with an amount in another writing.
+fn amounts(code: char, amount: impl Fn(u32) -> String) -> String {
+    let line = |row: u32| format!("{code}-{row};{:02}/03/2026;{}\n", row + 12, amount(row));
+    let lines: String = (1..=10).map(line).collect();
+    format!("Order;Day;Amount\n{lines}")
+}
+
+#[test]
+fn an_offer_never_changes_the_values_of_another_file() {
+    for (known, has_offer) in [("see note", true), ("$7,50", false)] {
+        let home = tempfile::tempdir().unwrap();
+        let first = amounts('A', |row| match row {
+            1 => known.to_owned(),
+            _ => format!("{row},50"),
+        });
+        let folder = folder(home.path(), &[("1.csv", &first), ("2.csv", FEBRUARY)]);
+        let app = app(home.path());
+        let project = add(&app, &read(&app, &folder));
+        crate::accept_open(&app, &project);
+        // Without the unit, the amount that has it does not fit.
+        let table = &settled(&app)["tables"][0];
+        let column = &named(&table["columns"], "Amount")["id"];
+        let mut to = step_of(table, column, "setType")["action"]["to"].clone();
+        to["unit"] = Value::Null;
+        let change = json!({
+            "type": "setType", "table": table["id"], "column": column,
+            "to": to, "misfits": "setAside", "settles": true,
+        });
+        crate::change(&app, &change);
+        let after = save(&app);
+        assert!(is_saved(&after), "{after}");
+
+        write(&folder, "3.csv", &amounts('G', |row| format!("${row},25")));
+        let asked = save(&app);
+        assert_eq!(asked["decision"]["why"]["type"], "noFit", "{asked}");
+        let more = &asked["decision"]["why"]["more"];
+        assert_eq!(*more != Value::Null, has_offer, "{known}: {asked}");
+    }
 }
 
 #[test]
@@ -684,6 +796,10 @@ fn a_column_that_other_files_miss_too_can_stay_missing() {
     assert_eq!(same["canMiss"], true);
     let after = say(&app, &asked, "no");
     assert!(is_saved(&after), "{after}");
+    // It is still a column that a person can want.
+    let area = &settled(&app)["sources"][0]["areas"][0];
+    assert_eq!(area["newColumns"], json!(["Tax"]));
+    assert_eq!(area["ignored"], json!([]));
     // The answer is good for the next file too.
     let next = MARCH.replace("Amount", "Tax").replace("C-", "F-");
     write(&folder, "4.csv", &next);

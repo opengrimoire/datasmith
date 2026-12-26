@@ -42,9 +42,11 @@ pub(crate) fn stages(table: &Table, states: &States) -> Vec<Stage> {
         let steps = table.steps.get(first..end).unwrap_or_default().to_vec();
         let start = columns.clone();
         let mut last = start.clone();
-        for step in &steps {
+        for (place, step) in steps.iter().enumerate() {
             // The last step of a stage that is not the last one makes the columns of the next stage.
-            last.clone_from(&columns);
+            if place + 1 == steps.len() {
+                last.clone_from(&columns);
+            }
             if !step.off {
                 apply(&step.action, &mut columns, &states.found);
             }
@@ -390,7 +392,7 @@ mod tests {
         assert_eq!(
             figures,
             "figure 50: Integer, figure 51: Integer, figure 52: decimal 2, figure 53: decimal 6, \
-             figure 54: decimal 9, figure 55: decimal 9, figure 56: text"
+             figure 54: decimal 9, figure 55: decimal 9, figure 56: raw"
         );
     }
 

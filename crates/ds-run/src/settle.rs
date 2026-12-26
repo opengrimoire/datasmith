@@ -28,10 +28,10 @@ impl Decision {
     }
 }
 
-/// Writes an answer in the recipe. "Yes" to a new column gives the old one another header, and "no" says that nobody
-/// needs the new one. "Yes" to values in another order reads the column in that order from now on, and "yes" to values that
-/// do not fit reads their way too. "Yes" to new columns
-/// turns them into rows too, and "no" says that nobody needs them.
+/// Writes an answer in the recipe. "Yes" to a new column gives the old one another header, and "no" says that it is
+/// another column, which is still new. "Yes" to values in another order reads the column in that order from now on, and
+/// "yes" to values that do not fit reads their way too. "Yes" to new columns turns them into rows too, and "no" says that
+/// nobody needs them.
 ///
 /// # Errors
 ///
@@ -51,14 +51,15 @@ pub fn settle(recipe: &mut Recipe, decision: &Decision, yes: bool) -> Result<(),
             let area = areas
                 .find(|known| known.id == *area)
                 .ok_or(RunError::Unknown)?;
-            if yes {
-                let mut columns = area.columns.iter_mut();
-                let column = columns.find(|column| column.id == same.column);
-                let column = column.ok_or(RunError::Unknown)?;
-                column.also.push(same.header.clone());
+            let mut columns = area.columns.iter_mut();
+            let column = columns.find(|column| column.id == same.column);
+            let column = column.ok_or(RunError::Unknown)?;
+            let headers = if yes {
+                &mut column.also
             } else {
-                area.ignored.push(same.header.clone());
-            }
+                &mut column.never
+            };
+            headers.push(same.header.clone());
             Ok(())
         }
         Decision::NewColumns { area, columns, .. } if yes => add_to_rows(recipe, *area, columns),

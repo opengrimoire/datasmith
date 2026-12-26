@@ -278,6 +278,9 @@ pub struct AreaColumn {
     /// Other headers that a person said are the same column.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also: Vec<String>,
+    /// Headers that a person said are another column, so nobody is asked about them again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub never: Vec<String>,
 }
 
 impl AreaColumn {
@@ -288,6 +291,7 @@ impl AreaColumn {
             id,
             header,
             also: Vec::new(),
+            never: Vec::new(),
         }
     }
 
@@ -302,6 +306,13 @@ impl AreaColumn {
     pub fn is(&self, header: &str) -> bool {
         let header = plain(header);
         self.headers().any(|known| plain(known) == header)
+    }
+
+    /// True when a person said that a header is another column.
+    #[must_use]
+    pub fn is_never(&self, header: &str) -> bool {
+        let header = plain(header);
+        self.never.iter().any(|known| plain(known) == header)
     }
 
     /// True when a header is the same name in the writing of another program, such as `order_id` for `Order ID`.

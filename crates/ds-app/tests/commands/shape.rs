@@ -341,7 +341,7 @@ fn rows_become_one_for_each_group() {
         .iter()
         .map(|(_, _, name)| &named(&table["columns"], name)["kind"]["type"])
         .collect();
-    assert_eq!(kinds, ["integer", "decimal", "decimal", "decimal", "text"]);
+    assert_eq!(kinds, ["integer", "decimal", "decimal", "decimal", "raw"]);
     let step = step(&done, "group");
     assert_eq!(step["names"], json!(["Kind"]));
     // The form opens with what the person wrote.

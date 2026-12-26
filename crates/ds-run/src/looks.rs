@@ -147,30 +147,66 @@ pub enum Unlike {
     },
 }
 
+/// What an [`Unlike`] is about, without the values. An answer about one of them says nothing about the others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Reason {
+    /// The form of codes.
+    Written,
+    /// The zeros at the start of codes. True when they are gone.
+    Zeros(bool),
+    /// The decimal mark.
+    NoMark,
+    /// The order of dates.
+    Dates,
+    /// The years.
+    Years,
+    /// The size of numbers.
+    Size,
+    /// The words of a list.
+    Words,
+    /// Rows without a value.
+    Empty,
+    /// Something that no value has now.
+    Lost(Feature),
+    /// The style of texts. True when it is new.
+    Rewritten(Style, bool),
+    /// Damaged letters.
+    Broken,
+}
+
 impl Unlike {
+    /// What it is about.
+    #[must_use]
+    pub const fn reason(&self) -> Reason {
+        match self {
+            Self::Written { .. } => Reason::Written,
+            Self::Zeros { are_gone, .. } => Reason::Zeros(*are_gone),
+            Self::NoMark { .. } => Reason::NoMark,
+            Self::Dates { .. } => Reason::Dates,
+            Self::Years { .. } => Reason::Years,
+            Self::Size { .. } => Reason::Size,
+            Self::Words { .. } => Reason::Words,
+            Self::Empty => Reason::Empty,
+            Self::Lost(feature) => Reason::Lost(*feature),
+            Self::Rewritten { style, is_new, .. } => Reason::Rewritten(*style, *is_new),
+            Self::Broken { .. } => Reason::Broken,
+        }
+    }
+
     /// True when one sentence can say it about two columns. A new form has its own example, and the answer about dates
     /// can change one step.
-    const fn says_the_same(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Zeros { are_gone: one, .. }, Self::Zeros { are_gone: two, .. }) => *one == *two,
-            (Self::NoMark { .. }, Self::NoMark { .. })
-            | (Self::Empty, Self::Empty)
-            | (Self::Broken { .. }, Self::Broken { .. }) => true,
-            (Self::Lost(one), Self::Lost(two)) => *one as u8 == *two as u8,
-            (
-                Self::Rewritten {
-                    style: one,
-                    is_new: is_one_new,
-                    ..
-                },
-                Self::Rewritten {
-                    style: two,
-                    is_new: is_two_new,
-                    ..
-                },
-            ) => *one as u8 == *two as u8 && *is_one_new == *is_two_new,
-            _ => false,
-        }
+    fn says_the_same(&self, other: &Self) -> bool {
+        let reason = self.reason();
+        let is_general = matches!(
+            reason,
+            Reason::Zeros(_)
+                | Reason::NoMark
+                | Reason::Empty
+                | Reason::Broken
+                | Reason::Lost(_)
+                | Reason::Rewritten(..)
+        );
+        is_general && reason == other.reason()
     }
 }
 
@@ -849,38 +885,56 @@ pub(crate) fn has_same_values(one: &Look, other: &Look) -> bool {
     both > 1 && both * 2 >= one.marks.len().min(other.marks.len())
 }
 
-/// What is different now. Free text and names have no form that can change.
-fn unlike(before: &Look, now: &Seen, way: &Way) -> Option<Unlike> {
+/// True when too few values came to say how a column is written.
+fn is_few(look: &Look) -> bool {
+    look.values.max(look.numbers) < ENOUGH
+}
+
+/// True when two looks can be compared: the steps are the same, or only the type reads its texts in another way.
+fn is_comparable(before: &Look, look: &Look) -> bool {
+    before.steps == look.steps || (!before.base.is_empty() && before.base == look.base)
+}
+
+/// The look that the next run compares with. A file with a few values does not say how a column is written, so then the
+/// old one stays.
+fn learn(before: Option<&Look>, now: Look) -> Look {
+    match before {
+        Some(before) if is_few(&now) && !is_few(before) && is_comparable(before, &now) => Look {
+            filled: now.filled,
+            ..before.clone()
+        },
+        _ => now,
+    }
+}
+
+/// Everything that is different now, each with its own answer. Free text and names have no form that can change.
+fn unlike(before: &Look, now: &Seen, way: &Way) -> Vec<Unlike> {
     let (look, example) = (&now.look, || now.example.clone());
-    let is_few = |look: &Look| look.values.max(look.numbers) < ENOUGH;
-    let has_other_steps = before.steps != look.steps;
-    if has_other_steps && (before.base.is_empty() || before.base != look.base) {
-        return None;
+    if !is_comparable(before, look) {
+        return Vec::new();
     }
-    if is_emptied(before, look) {
-        return Some(Unlike::Empty);
-    }
+    let mut all = Vec::new();
+    all.extend(is_emptied(before, look).then_some(Unlike::Empty));
     if is_few(before) || is_few(look) {
-        return None;
+        return all;
     }
-    if has_other_steps {
-        // The type reads more texts than before, or reads them in another order. The values can still be compared.
-        let other = match &way.kind {
-            Kind::Number(_) => other_size(before, now),
-            Kind::Date(..) => other_years(before.spread?, look.spread?),
-            Kind::Text | Kind::Time | Kind::Other => None,
-        };
-        return other.or_else(|| lost(before, look).map(Unlike::Lost));
-    }
-    if before.broken == 0 && look.broken >= ENOUGH {
-        return Some(Unlike::Broken {
+    // With another type, the texts can be written in another way because a person said so. The values stay comparable.
+    let is_same_way = before.steps == look.steps;
+    if is_same_way && before.broken == 0 && look.broken >= ENOUGH {
+        // Damaged letters explain every other change of a text.
+        all.push(Unlike::Broken {
             example: now.broken.clone(),
         });
+        return all;
     }
-    let other = match &way.kind {
-        Kind::Text => other_code(before, now)
-            .or_else(|| has_other_words(before, look).then(|| Unlike::Words { example: example() }))
-            .or_else(|| other_style(before, now)),
+    match &way.kind {
+        Kind::Text if is_same_way => all.extend(
+            other_code(before, now)
+                .or_else(|| {
+                    has_other_words(before, look).then(|| Unlike::Words { example: example() })
+                })
+                .or_else(|| other_style(before, now)),
+        ),
         Kind::Number(_) => {
             let lost_mark = |old: Portion, new: Portion| {
                 let was_always = is_most(old.rows, old.of, ALWAYS);
@@ -888,16 +942,25 @@ fn unlike(before: &Look, now: &Seen, way: &Way) -> Option<Unlike> {
                 is_enough && was_always && new.rows == 0
             };
             let marks = before.with_mark.zip(look.with_mark);
-            marks
-                .is_some_and(|(old, new)| lost_mark(old, new))
-                .then(|| Unlike::NoMark { example: example() })
-                .or_else(|| other_size(before, now))
+            let is_lost = is_same_way && marks.is_some_and(|(old, new)| lost_mark(old, new));
+            all.extend(is_lost.then(|| Unlike::NoMark { example: example() }));
+            // Without its mark, an amount with two decimals is a hundred times larger. That is the same change.
+            let is_explained = |size: &Unlike| {
+                let grown = |before: &Spread, now: &Spread| now.middle - before.middle;
+                is_lost
+                    && matches!(size, Unlike::Size { before, now, .. } if grown(before, now) == OTHER_UNIT)
+            };
+            all.extend(other_size(before, now).filter(|size| !is_explained(size)));
         }
-        Kind::Date(step, turned) => other_order(before, look, (*step, turned.as_ref()))
-            .or_else(|| other_years(before.spread?, look.spread?)),
-        Kind::Time | Kind::Other => None,
-    };
-    other.or_else(|| lost(before, look).map(Unlike::Lost))
+        Kind::Date(step, turned) => {
+            all.extend(other_order(before, look, (*step, turned.as_ref())));
+            let years = before.spread.zip(look.spread);
+            all.extend(years.and_then(|(before, now)| other_years(before, now)));
+        }
+        Kind::Text | Kind::Time | Kind::Other => {}
+    }
+    all.extend(lost(before, look).map(Unlike::Lost));
+    all
 }
 
 /// A style that nearly all texts had and nearly none has now, or the other way around. One name in capitals is normal,
@@ -1087,11 +1150,11 @@ pub(crate) fn other_look(
                     continue;
                 };
                 let now = look(work, plan, &own, (column.id, &way))?;
-                if let Some(unlike) = unlike(before, &now, &way)
-                    && !(matches!(unlike, Unlike::Dates { .. })
-                        && is_answered(&way, changed, accepted))
-                {
-                    asked.push((column.id, unlike, changed));
+                for unlike in unlike(before, &now, &way) {
+                    let is_order = unlike.reason() == Reason::Dates;
+                    if !is_order || !is_answered(&way, changed, accepted) {
+                        asked.push((column.id, unlike, changed));
+                    }
                 }
             }
             let is_same = |before: &&Look| {
@@ -1104,7 +1167,7 @@ pub(crate) fn other_look(
                     base: way.base(column.id, plan, part.area.rows)?,
                     ..before.clone()
                 },
-                None => look(work, plan, part, (column.id, &way))?.look,
+                None => learn(before, look(work, plan, part, (column.id, &way))?.look),
             };
             let area = learned.entry(read.area).or_default();
             area.insert(column.id, now);
@@ -1120,9 +1183,10 @@ pub(crate) fn other_look(
 fn is_answered(way: &Way, changed: &Changed, accepted: &Accepted) -> bool {
     let step = way.steps.iter().rev();
     let mut step = step.filter(|step| matches!(step.action, Action::SetType { .. }));
-    let is_known = |asked| accepted.files.contains(&(asked, changed.hash.clone()));
-    step.next()
-        .is_some_and(|step| is_known(Asked::NoFit(step.id)) || is_known(Asked::OtherWay(step.id)))
+    step.next().is_some_and(|step| {
+        let asked = Asked::OtherWay(step.id);
+        accepted.files.contains(&(asked, changed.hash.clone()))
+    })
 }
 
 /// One question for the columns of a file with the same change.
@@ -1189,6 +1253,8 @@ mod tests {
 
     fn change(before: &Seen, now: &Seen) -> Option<Unlike> {
         unlike(&before.look, now, &way(Kind::Text))
+            .into_iter()
+            .next()
     }
 
     fn named(names: &[&str]) -> Seen {
@@ -1313,7 +1379,7 @@ mod tests {
     fn prices_without_a_mark_are_different_only_when_all_had_one() {
         let kind = way(Kind::Number(Mark::Point));
         let none = numbers(0, 40);
-        let is_asked = |before: &Seen, now: &Seen| unlike(&before.look, now, &kind).is_some();
+        let is_asked = |before: &Seen, now: &Seen| !unlike(&before.look, now, &kind).is_empty();
         assert!(is_asked(&numbers(40, 40), &none));
         assert!(!is_asked(&numbers(20, 40), &none), "it mixed them before");
         assert!(!is_asked(&numbers(40, 40), &numbers(1, 40)));
@@ -1324,7 +1390,7 @@ mod tests {
     fn dates_are_different_when_the_other_order_brings_them_together() {
         let turned = TypeChoice::Text {};
         let kind = way(Kind::Date(StepId(1), Some(turned)));
-        let is_asked = |before: &Seen, now: &Seen| unlike(&before.look, now, &kind).is_some();
+        let is_asked = |before: &Seen, now: &Seen| !unlike(&before.look, now, &kind).is_empty();
         let normal = dates(None);
         assert!(is_asked(&normal, &dates(Some((12, 1)))));
         assert!(!is_asked(&normal, &dates(Some((1, 12)))));
@@ -1342,7 +1408,7 @@ mod tests {
         assert_eq!(size("0.5"), Some(0));
         assert_eq!(size("0"), None);
         let kind = way(Kind::Number(Mark::Point));
-        let is_asked = |before: &Seen, now: &Seen| unlike(&before.look, now, &kind).is_some();
+        let is_asked = |before: &Seen, now: &Seen| !unlike(&before.look, now, &kind).is_empty();
         let thousands = sized([4, 5, 5, 5, 5, 5, 6]);
         assert!(is_asked(&thousands, &sized([1, 2, 2, 2, 2, 2, 3])));
         assert!(is_asked(&sized([1, 2, 2, 2, 2, 2, 3]), &thousands));
@@ -1355,7 +1421,7 @@ mod tests {
     #[test]
     fn dates_of_far_years_are_different_and_the_next_years_are_not() {
         let kind = way(Kind::Date(StepId(1), None));
-        let is_asked = |before: &Seen, now: &Seen| unlike(&before.look, now, &kind).is_some();
+        let is_asked = |before: &Seen, now: &Seen| !unlike(&before.look, now, &kind).is_empty();
         let before = years([2026; 30]);
         assert!(is_asked(&before, &years(2001..2029)));
         assert!(!is_asked(&before, &years([2027; 30])));

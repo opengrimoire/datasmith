@@ -430,6 +430,7 @@ impl State {
         self.wanted_values.clear();
         self.trial = None;
         let recipe = &self.snapshot.recipe;
+        self.accepted.forget(&before, recipe);
         let is_there = |id: &TableId| recipe.tables.iter().any(|table| table.id == *id);
         self.tables.retain(|id, _| is_there(id));
         self.made.retain(|id, _| is_there(id));
@@ -452,7 +453,10 @@ impl State {
         let same = |id: &TableId| {
             let needed = reads(recipe, checked, *id);
             let mut needed = needed.iter().chain([id]);
-            needed.all(|id| is_same(&before, recipe, *id))
+            needed.all(|id| {
+                let mut areas = areas_of(recipe, *id);
+                is_same(&before, recipe, *id) && areas.all(|area| here(&area))
+            })
         };
         areas.finished.retain(|id, _| same(id));
         self.suggestions.retain(|id, _| same(id));
@@ -694,6 +698,16 @@ fn reading(recipe: &Recipe, id: AreaId) -> Option<Reading<'_>> {
         header_rows: area.header_rows,
         columns: &area.columns,
     })
+}
+
+/// The parts of files that a table has.
+fn areas_of(recipe: &Recipe, id: TableId) -> impl Iterator<Item = AreaId> {
+    let table = recipe.tables.iter().find(move |table| table.id == id);
+    let areas = table.map(|table| match &table.input {
+        Input::Areas { areas, .. } => areas.as_slice(),
+        Input::Split { .. } => &[],
+    });
+    areas.unwrap_or_default().iter().copied()
 }
 
 /// True when a table has the same rows of the same files, and the same steps. A refused suggestion changes no row.

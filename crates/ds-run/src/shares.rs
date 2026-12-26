@@ -18,7 +18,7 @@ use ds_model::{Unread, wider};
 use ds_recipe::cells::Outcome;
 use ds_recipe::check::made_by;
 use ds_recipe::ids::{AreaId, ColumnId, StepId, TableId};
-use ds_recipe::private::{Portion, Private, Shape, Share};
+use ds_recipe::private::{FolderFile, Portion, Private, Shape, Share};
 use ds_recipe::program::Program;
 use ds_recipe::recipe::{Action, Input, Misfits, Rule, Step, TypeChoice};
 use std::collections::{BTreeMap, BTreeSet};
@@ -166,8 +166,23 @@ fn decides(steps: &[Step], column: ColumnId) -> Option<StepId> {
     (!stops).then_some(step.id)
 }
 
+/// How much of the files of a folder each table could use before a new content came: of the file with the same name, or
+/// the worst of all files.
+pub(crate) fn shares_before(
+    earlier: &[&FolderFile],
+    same_name: Option<&FolderFile>,
+    area: AreaId,
+) -> BTreeMap<TableId, Share> {
+    let shape = |file: &FolderFile| file.shapes.get(&area).cloned();
+    let own = same_name.and_then(shape).map(|shape| shape.shares);
+    own.filter(|shares| !shares.is_empty()).unwrap_or_else(|| {
+        let shapes = earlier.iter().filter_map(|file| shape(file));
+        worst(&shapes.collect::<Vec<_>>())
+    })
+}
+
 /// The worst that a person accepted in one of these files, for a file that has no last time.
-pub(crate) fn worst(shapes: &[Shape]) -> BTreeMap<TableId, Share> {
+fn worst(shapes: &[Shape]) -> BTreeMap<TableId, Share> {
     let mut all: BTreeMap<TableId, Share> = BTreeMap::new();
     for (table, share) in shapes.iter().flat_map(|shape| &shape.shares) {
         let Some(known) = all.get_mut(table) else {
@@ -224,6 +239,8 @@ pub(crate) struct Compared<'a> {
     pub id: TableId,
     pub plans: &'a [Plan<'a>],
     pub measured: &'a Measured,
+    /// The files of the project, as this run reads them.
+    pub read: &'a [ReadArea],
     pub this_year: u16,
 }
 
@@ -232,9 +249,9 @@ pub(crate) fn less_fits(
     work: &Work,
     (recipe, checked, private): crate::tables::Decisions<'_>,
     table: Compared<'_>,
-    read: &[ReadArea],
     accepted: &Accepted,
 ) -> Result<Option<Decision>, RunError> {
+    let read = table.read;
     let mut answered = Answered::default();
     for (area, place, one) in &table.measured.files {
         let read = read.iter().find(|read| read.area == *area);
@@ -303,7 +320,7 @@ pub(crate) fn less_fits(
     let Measured {
         table: now, taken, ..
     } = table.measured;
-    let mut arrived = now.arrived;
+    let mut arrived = now.arrived + answered.rows;
     for (step, portion) in now.steps.iter().filter(|(step, _)| counts(step)) {
         if answered.steps.contains(step) || !is_worse(*portion, step_of(before, *step)) {
             continue;
@@ -323,9 +340,6 @@ pub(crate) fn less_fits(
         }
         arrived += taken.get(step).unwrap_or(&0);
     }
-    if answered.rows {
-        return Ok(None);
-    }
     let now = Portion {
         rows: arrived.min(now.rows),
         of: now.rows,
@@ -337,8 +351,8 @@ pub(crate) fn less_fits(
 #[derive(Default)]
 struct Answered {
     steps: BTreeSet<StepId>,
-    /// That fewer rows arrive.
-    rows: bool,
+    /// Rows that do not arrive, and that a person knows about.
+    rows: u64,
 }
 
 /// Compares one file that changed.
@@ -360,7 +374,9 @@ fn file(
         // Who reads the values as before knows that some of them do not fit.
         if is_answered(Asked::NoFit(*step)) || is_answered(Asked::OtherWay(*step)) {
             answered.steps.insert(*step);
-            arrived += one.taken.get(step).unwrap_or(&0);
+            let lost = one.taken.get(step).unwrap_or(&0);
+            answered.rows += lost;
+            arrived += lost;
             continue;
         }
         let Unfit { examples, more } = unfit(work, (table, private), (area, changed), *step)?;
@@ -383,7 +399,9 @@ fn file(
         return Ok(None);
     };
     let open = accepted.open(decision);
-    answered.rows |= open.is_none();
+    if open.is_none() {
+        answered.rows += now.of - now.rows;
+    }
     Ok(open)
 }
 
@@ -428,10 +446,16 @@ pub struct More {
 
 /// A type that can read more, while the values say if it does.
 struct Trial {
+    /// The place of its program.
+    program: usize,
     to: TypeChoice,
     group: usize,
     /// True while it reads all values that do not fit now, and each other one is what it was.
     is_right: bool,
+    /// Rows of the files that changed that it reads and that do not fit now.
+    more: u64,
+    /// The same for all files of the table.
+    more_of_all: u64,
     /// What the examples are.
     values: BTreeMap<String, String>,
 }
@@ -503,9 +527,12 @@ fn unfit(
         }
         programs.push(program(&steps)?);
         trials.push(Trial {
+            program: programs.len() - 1,
             to,
             group,
             is_right: true,
+            more: 0,
+            more_of_all: 0,
             values: BTreeMap::new(),
         });
     }
@@ -534,6 +561,10 @@ fn unfit(
         }
     })?;
     trials.retain(|trial| trial.is_right);
+    if !trials.is_empty() {
+        compare_all(work, table, (plan, &programs), &mut trials)?;
+        trials.retain(|trial| trial.is_right && trial.more == trial.more_of_all);
+    }
     let first = trials.first().map(|trial| trial.group);
     trials.retain(|trial| Some(trial.group) == first);
     // Two of them would give a value two meanings.
@@ -547,6 +578,50 @@ fn unfit(
         })
     });
     Ok(Unfit { examples, more })
+}
+
+/// Reads all files of a table with the types of the trials, because a type is for all of them. What fits now must stay as
+/// it is. In a file that did not change, a person knows already what does not fit, so that must stay too.
+fn compare_all(
+    work: &Work,
+    table: Compared<'_>,
+    (plan, programs): (&Plan<'_>, &[&Program]),
+    trials: &mut [Trial],
+) -> Result<(), RunError> {
+    // The first program has the present type, and the next ones belong to the trials that were there at the start.
+    let types: Vec<&Program> = std::iter::once(programs.first())
+        .chain(trials.iter().map(|trial| programs.get(trial.program)))
+        .map(|program| program.copied().ok_or(RunError::Unknown))
+        .collect::<Result<_, _>>()?;
+    let mut compare = |part: &Part<'_>, is_all: bool| {
+        read(work, (plan, part), &types, |outcomes, rows| {
+            let Some((now, others)) = outcomes.split_first() else {
+                return;
+            };
+            for (trial, other) in trials.iter_mut().zip(others) {
+                if other.state == now.state && other.text == now.text {
+                    continue;
+                }
+                if !is_misfit(now.state) {
+                    trial.is_right = false;
+                } else if is_all {
+                    trial.more_of_all += rows;
+                } else {
+                    trial.more += rows;
+                }
+            }
+        })
+    };
+    for part in &plan.parts {
+        compare(part, true)?;
+        let read = table.read.iter().filter(|read| read.area == part.area.id);
+        for changed in read.flat_map(|read| &read.changed) {
+            if let Some(own) = own_part(plan, part.area.id, changed) {
+                compare(&own, false)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Runs programs over the values that a file gives to a column.

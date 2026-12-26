@@ -21,7 +21,7 @@ pub mod tables;
 
 pub use added::NewColumn;
 pub use error::RunError;
-pub use looks::Unlike;
+pub use looks::{Reason, Unlike};
 pub use renamed::{Same, new_headers};
 pub use shares::More;
 

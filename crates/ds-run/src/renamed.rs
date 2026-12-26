@@ -203,9 +203,10 @@ fn pair(
     let mut fits = Vec::new();
     for column in &missing {
         for &place in &new {
-            if studies
-                .get(place)
-                .is_some_and(|study| is_same_kind(recipe, column.id, study))
+            if !column.is_never(&found.loaded.columns[place])
+                && studies
+                    .get(place)
+                    .is_some_and(|study| is_same_kind(recipe, column.id, study))
             {
                 fits.push((column.id, place));
             }

@@ -161,6 +161,10 @@ pub struct Shape {
     /// How much of it each table could use. Empty until a run saved it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub shares: BTreeMap<TableId, Share>,
+    /// True when a person read this content in the place of another one, and no run saved it yet. Then the shares are the
+    /// ones of the content before it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsaved: bool,
 }
 
 /// A part of some rows.

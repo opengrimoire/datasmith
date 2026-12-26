@@ -938,6 +938,7 @@ impl FoundArea {
             twin: self.twin,
             doubts: Some(self.loaded.doubts.clone()),
             shares: BTreeMap::new(),
+            unsaved: false,
         }
     }
 

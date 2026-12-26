@@ -1,6 +1,6 @@
 //! Files that every step accepts and that are written in another way than before.
 
-use crate::{add_all, app, call, number, saving, say, start, write};
+use crate::{add_all, app, call, named, number, saving, say, settled, start, step_of, write};
 use ds_app::App;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -564,4 +564,150 @@ fn values_that_stay_outside_do_not_hide_another_change() {
     assert_eq!(after["decision"]["type"], "noFit", "{after}");
     let after = say(&app, &after, "accept");
     assert_eq!(after["decision"]["why"]["type"], "size", "{after}");
+}
+
+#[test]
+fn an_answer_about_short_years_does_not_hide_another_order() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, _) = project(home.path());
+    let turned = Writing {
+        day: |row| format!("02/{:02}/26", row % 12 + 1),
+        ..NORMAL
+    };
+    write(home.path(), "sales.csv", &sales(41, turned));
+    let after = save(&app);
+    assert_eq!(after["decision"]["type"], "noFit", "{after}");
+    let after = say(&app, &after, "yes");
+    assert_eq!(after["decision"]["why"]["type"], "dates", "{after}");
+}
+
+#[test]
+fn days_that_stay_outside_do_not_hide_another_order() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, _) = project(home.path());
+    let turned = Writing {
+        day: |row| match row % 6 {
+            0 => "unknown".to_owned(),
+            _ => format!("02/{:02}/2026", row % 12 + 1),
+        },
+        ..NORMAL
+    };
+    write(home.path(), "sales.csv", &sales(41, turned));
+    let after = save(&app);
+    assert_eq!(after["decision"]["type"], "noFit", "{after}");
+    let after = say(&app, &after, "accept");
+    assert_eq!(after["decision"]["why"]["type"], "dates", "{after}");
+}
+
+#[test]
+fn an_answer_does_not_hide_another_change_of_the_same_column() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, _) = project(home.path());
+    let large = Writing {
+        price: |row| ((row % 90 + 1) * 10_000).to_string(),
+        ..NORMAL
+    };
+    write(home.path(), "sales.csv", &sales(41, large));
+    let first = save(&app);
+    assert_eq!(first["decision"]["type"], "otherLook", "{first}");
+    let second = say(&app, &first, "accept");
+    assert_eq!(second["decision"]["type"], "otherLook", "{second}");
+    assert_eq!(second["decision"]["columns"], first["decision"]["columns"]);
+    assert_ne!(
+        second["decision"]["why"]["type"],
+        first["decision"]["why"]["type"]
+    );
+    let after = say(&app, &second, "accept");
+    assert!(is_saved(&after), "{after}");
+}
+
+#[test]
+fn a_file_with_a_few_rows_does_not_teach_how_a_column_is_written() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, _) = project(home.path());
+    let short: String = sales(41, NORMAL)
+        .lines()
+        .take(3)
+        .fold(String::new(), |text, line| text + line + "\n");
+    write(home.path(), "sales.csv", &short);
+    let after = save(&app);
+    assert_eq!(after["decision"]["type"], "fewRows", "{after}");
+    let after = say(&app, &after, "accept");
+    assert!(is_saved(&after), "{after}");
+
+    let bare = Writing {
+        code: |row| row.to_string(),
+        ..NORMAL
+    };
+    write(home.path(), "sales.csv", &sales(81, bare));
+    let after = save(&app);
+    assert_eq!(after["decision"]["why"]["type"], "zeros", "{after}");
+}
+
+/// Six of thirty prices cannot be read.
+const UNKNOWN: Writing = Writing {
+    price: |row| match row % 5 {
+        0 => "see note".to_owned(),
+        _ => format!("{}.50", row % 90 + 1),
+    },
+    ..NORMAL
+};
+
+#[test]
+fn a_file_that_replaces_the_old_one_is_still_compared() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, _) = project(home.path());
+    write(home.path(), "sales.csv", &sales(41, UNKNOWN));
+    let project = settled(&app);
+    let source = &project["sources"][0]["id"];
+    let draft = call(&app, "read_again", json!({ "source": source }));
+    settled(&app);
+    let proposed = call(&app, "draft", json!({ "draft": draft }))["proposed"].clone();
+    let input = json!({ "draft": draft, "tables": proposed, "column": null });
+    call(&app, "add_draft", input);
+    settled(&app);
+
+    let after = save(&app);
+    assert_eq!(after["decision"]["type"], "noFit", "{after}");
+    let after = say(&app, &after, "accept");
+    assert!(is_saved(&after), "{after}");
+    write(home.path(), "sales.csv", &sales(81, UNKNOWN));
+    let after = save(&app);
+    assert!(is_saved(&after), "the save taught it: {after}");
+}
+
+#[test]
+fn an_answer_about_a_step_is_not_for_the_step_after_a_change() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, _) = project(home.path());
+    let both = Writing {
+        code: |row| row.to_string(),
+        ..UNKNOWN
+    };
+    write(home.path(), "sales.csv", &sales(41, both));
+    let after = save(&app);
+    assert_eq!(after["decision"]["type"], "noFit", "{after}");
+    let after = say(&app, &after, "accept");
+    assert_eq!(after["decision"]["why"]["type"], "zeros", "{after}");
+
+    // Another column does not matter.
+    let project = settled(&app);
+    let table = &project["tables"][0];
+    let set = |name: &str, change_type: fn(&mut Value)| {
+        let column = &named(&table["columns"], name)["id"];
+        let mut to = step_of(table, column, "setType")["action"]["to"].clone();
+        change_type(&mut to);
+        let change = json!({
+            "type": "setType", "table": table["id"], "column": column,
+            "to": to, "misfits": "setAside", "settles": true,
+        });
+        crate::change(&app, &change);
+    };
+    set("Day", |to| *to = json!({ "type": "text" }));
+    let after = save(&app);
+    assert_eq!(after["decision"]["why"]["type"], "zeros", "{after}");
+
+    set("Price", |to| to["scale"] = json!(4));
+    let after = save(&app);
+    assert_eq!(after["decision"]["type"], "noFit", "{after}");
 }

@@ -911,8 +911,8 @@ export const es: Catalog = {
     treatAsBefore: "Guardar de todos modos",
     filesGone: (folder, names, count) =>
       count === 1
-        ? `${names} ya no está en ${folder}, así que sus filas saldrían de la base de datos.`
-        : `Estos archivos ya no están en ${folder}, así que sus filas saldrían de la base de datos: ${names}.`,
+        ? `El contenido de ${names} ya no está en ${folder}, así que sus filas saldrían de la base de datos.`
+        : `El contenido de estos archivos ya no está en ${folder}, así que sus filas saldrían de la base de datos: ${names}.`,
     withoutGone: "Guardar sin esas filas",
     unclearInFolder: (name) => `${name} tiene más de una tabla con las columnas de los demás archivos.`,
     newFile: {

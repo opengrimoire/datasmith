@@ -334,7 +334,6 @@ pub fn summarized(what: Summary, from: Option<ColumnType>) -> Option<ColumnType>
     }
     let from = from?;
     match (what, from) {
-        (Summary::First | Summary::Last, ColumnType::Raw) => Some(ColumnType::Text),
         (Summary::First | Summary::Last, _) => Some(from),
         (Summary::Smallest | Summary::Largest, _) => from.has_order().then_some(from),
         (Summary::Sum, ColumnType::Integer | ColumnType::Decimal { .. }) => Some(from),
@@ -725,7 +724,9 @@ fn too_large(recipe: &Recipe) -> Option<Place> {
         for area in &source.areas {
             let others = area.columns.iter().map(|column| column.also.len());
             let headers = area.ids().count() + others.sum::<usize>();
+            let never = area.columns.iter().map(|column| column.never.len());
             if headers > limits::COLUMNS
+                || never.sum::<usize>() > limits::COLUMNS
                 || area.ignored.len() > limits::COLUMNS
                 || area.header_rows > limits::HEADER
             {
@@ -935,7 +936,9 @@ impl<'a> Checker<'a> {
                 for column in &area.columns {
                     self.new_column(column.id, place);
                     self.homes.insert(column.id, area.id);
-                    self.need(column.headers().all(is_short), place, Reason::Name);
+                    let mut never = column.never.iter().map(String::as_str);
+                    let is_good = column.headers().all(is_short) && never.all(is_short);
+                    self.need(is_good, place, Reason::Name);
                 }
                 let mut ignored = area.ignored.iter().map(String::as_str);
                 self.need(ignored.all(is_short), place, Reason::Name);
@@ -1751,6 +1754,10 @@ pub(crate) mod tests {
         assert_eq!(of_area(&|area| area.ignored = also("CITY")), area(double));
         let long = "x".repeat(limits::TEXT + 1);
         assert!(!of_area(&|area| area.ignored = also(&long)).is_empty());
+        assert!(!of_area(&|area| area.columns[0].never = also(&long)).is_empty());
+        assert!(of_area(&|area| area.columns[0].never = also("Amount")).is_empty());
+        let many = vec!["Total".to_owned(); limits::COLUMNS + 1];
+        assert!(!of_area(&|area| area.columns[0].never.clone_from(&many)).is_empty());
     }
 
     #[test]
@@ -2013,6 +2020,7 @@ pub(crate) mod tests {
             formula: Formula::Value {
                 value: ValueId(9),
                 kind,
+                scale: 1,
             },
             to: new(41, "result"),
         };

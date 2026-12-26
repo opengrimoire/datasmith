@@ -664,6 +664,7 @@ fn keep_headers(old: &Area, new: &mut Area) {
         }
         let also = &mut column.also;
         also.retain(|header| taken.insert(plain(header)));
+        column.never.clone_from(&before.never);
     }
     new.ignored.retain(|header| taken.insert(plain(header)));
     let ignored = old.ignored.iter();

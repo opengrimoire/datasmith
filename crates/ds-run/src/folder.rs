@@ -15,7 +15,7 @@ use crate::prepare::{Context, Snapshot, opened_as};
 use crate::renamed::{Missing, no_columns};
 use crate::run::Run;
 use crate::save::{Changed, Decision, ReadArea, ReadFile};
-use crate::shares::worst;
+use crate::shares::shares_before;
 use ds_engine::source::{FileRows, Shape, join};
 use ds_engine::{Work, cache};
 use ds_import::source::hash_of;
@@ -436,16 +436,20 @@ pub(crate) fn read(
         for (area, found) in source.areas.iter().zip(&found) {
             let Some(found) = found else { continue };
             shapes.insert(area.id, found.remembered(hash));
-            if known.is_none() {
-                let shape = |file: &'_ FolderFile| file.shapes.get(&area.id).cloned();
+            let known = known.map(|file| file.shapes.get(&area.id));
+            // A run compares a content until it saved it.
+            let unsaved = known.flatten().filter(|shape| shape.unsaved);
+            if known.is_none() || unsaved.is_some() {
                 let own = earlier.iter().find(|file| !file.out && file.name == name);
-                let own = own.and_then(shape);
-                let is_other = own.as_ref().is_some_and(|own| has_other_form(own, found));
-                let own = own.map(|shape| shape.shares);
-                let before = own.filter(|shares| !shares.is_empty()).unwrap_or_else(|| {
-                    let others = earlier.iter().filter(|file| !file.out);
-                    worst(&others.filter_map(shape).collect::<Vec<_>>())
-                });
+                let own_shape = own.and_then(|file| file.shapes.get(&area.id));
+                let is_other = own_shape.is_some_and(|own| has_other_form(own, found));
+                let before = unsaved.map_or_else(
+                    || {
+                        let files: Vec<_> = earlier.iter().filter(|file| !file.out).collect();
+                        shares_before(&files, own, area.id)
+                    },
+                    |shape| shape.shares.clone(),
+                );
                 changed.entry(area.id).or_default().push(Changed {
                     file: Some((source.id, name.to_owned())),
                     hash: hash.to_owned(),
@@ -518,16 +522,36 @@ fn once_each<'a>(
     files.filter(move |(name, hash)| names.get(hash) == Some(name))
 }
 
-/// Asks about files that are not there anymore. A file with another name and the same content is still there.
+/// Asks about files whose rows are not there anymore. A file with another name and the same content is still there. One
+/// with its name is there when its content is new. With the content of another file, its own rows are gone.
 fn files_gone(
     source: SourceId,
     earlier: &[FolderFile],
     now: &[(&str, String)],
     accepted: &Accepted,
 ) -> Option<Decision> {
+    let has_name = |name: &str| {
+        let mut files = earlier.iter().filter(|file| !file.out);
+        files.any(|file| file.name == name)
+    };
+    // A new content in several files is the one that `once_each` reads, so it follows only one of them.
+    let follows = |file: &FolderFile, hash: &str| {
+        let names = now
+            .iter()
+            .filter(|(name, one)| one == hash && has_name(name));
+        let holder = names.min_by_key(|(name, _)| name.chars().count());
+        holder.is_some_and(|(name, _)| *name == file.name)
+    };
     let is_there = |file: &&FolderFile| {
-        now.iter()
-            .any(|(name, hash)| file.name == *name || file.hash == *hash)
+        if now.iter().any(|(_, hash)| *hash == file.hash) {
+            return true;
+        }
+        let Some((_, hash)) = now.iter().find(|(name, _)| *name == file.name) else {
+            return false;
+        };
+        let is_new = earlier.iter().all(|known| known.hash != *hash);
+        let left_out = accepted.out.contains(&(source, hash.clone()));
+        is_new && (left_out || follows(file, hash))
     };
     let gone = earlier.iter().filter(|file| !file.out && !is_there(file));
     let names: Vec<String> = gone.map(|file| file.name.clone()).collect();

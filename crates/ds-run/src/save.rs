@@ -12,7 +12,7 @@ use crate::looks::{Unlike, other_look};
 use crate::prepare::{Context, Snapshot, open, wanted};
 use crate::renamed::{Missing, Same, becomes_rows, needed, no_columns};
 use crate::run::{Run, State};
-use crate::shares::{Compared, Measured, More, less_fits, measure};
+use crate::shares::{Compared, Measured, More, less_fits, measure, shares_before};
 use crate::tables::{self, Areas, Count, Stop, chain, finish_read, plan, stop};
 use crate::{RunError, folder};
 use ds_engine::export::texts;
@@ -76,6 +76,43 @@ pub fn remember(private: &mut Private, recipe: &Recipe, learned: Learned) {
     let is_there = |id: TableId| recipe.tables.iter().any(|table| table.id == id);
     private.tables.retain(|id, _| is_there(*id));
     private.looks = looks;
+}
+
+/// Writes down the content of a source that a person read. What the runs learned about the content before it stays, so
+/// the next run can still say that less of the new one can be used.
+pub fn read_instead(
+    private: &mut Private,
+    source: SourceId,
+    shapes: Vec<(AreaId, Shape)>,
+    folder: Option<Vec<FolderFile>>,
+) {
+    for (area, mut shape) in shapes {
+        if let Some(known) = private.shapes.get(&area) {
+            let is_same = known.hash == shape.hash;
+            shape.shares.clone_from(&known.shares);
+            shape.unsaved = known.unsaved || (!is_same && !known.shares.is_empty());
+        }
+        private.shapes.insert(area, shape);
+    }
+    let Some(mut files) = folder else {
+        return;
+    };
+    let earlier = private.folders.get(&source).map_or(&[][..], Vec::as_slice);
+    let earlier: Vec<&FolderFile> = earlier.iter().filter(|file| !file.out).collect();
+    for file in files.iter_mut().filter(|file| !file.out) {
+        let same = earlier.iter().find(|known| known.hash == file.hash);
+        let same_name = earlier.iter().find(|known| known.name == file.name);
+        for (area, shape) in &mut file.shapes {
+            if let Some(known) = same.and_then(|known| known.shapes.get(area)) {
+                shape.shares.clone_from(&known.shares);
+                shape.unsaved = known.unsaved;
+                continue;
+            }
+            shape.shares = shares_before(&earlier, same_name.copied(), *area);
+            shape.unsaved = !shape.shares.is_empty();
+        }
+    }
+    private.folders.insert(source, files);
 }
 
 /// How a run ends when nothing fails.
@@ -435,9 +472,14 @@ impl Decision {
             } => Some((Asked::NoColumns(*area), hash)),
             Self::NoFit { step, hash, .. } => Some((Asked::NoFit(*step), hash)),
             Self::FewSaved { table, hash, .. } => Some((Asked::FewSaved(*table), hash)),
-            Self::OtherLook { columns, hash, .. } => {
+            Self::OtherLook {
+                columns,
+                unlike,
+                hash,
+                ..
+            } => {
                 let first = columns.first()?;
-                Some((Asked::OtherLook(*first), hash))
+                Some((Asked::OtherLook(*first, unlike.reason()), hash))
             }
             Self::Rows { area, hash, .. } => Some((Asked::Rows(*area), hash)),
             Self::FilesGone { source, hash, .. } => Some((Asked::FilesGone(*source), hash)),
@@ -881,7 +923,7 @@ fn read(
             if let Some(decision) = size(area.id, shape(area), (&found, &hash), accepted) {
                 return Ok(Err(decision));
             }
-            let is_changed = shape(area).is_some_and(|shape| shape.hash != hash);
+            let is_changed = shape(area).is_some_and(|shape| shape.hash != hash || shape.unsaved);
             let changed = is_changed.then(|| Changed {
                 file: None,
                 hash: hash.clone(),
@@ -981,9 +1023,10 @@ fn prepare(
             id: *id,
             plans: &plans,
             measured: &measured,
+            read: files,
             this_year: context.this_year,
         };
-        if let Some(decision) = less_fits(work, decisions, table, files, accepted)? {
+        if let Some(decision) = less_fits(work, decisions, table, accepted)? {
             return Ok(Err(decision));
         }
         if let Some(first) = plans.first() {

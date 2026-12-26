@@ -144,6 +144,30 @@ fn a_change_of_the_other_table_reaches_the_columns_that_came() {
 }
 
 #[test]
+fn another_table_that_is_read_again_gives_its_new_values() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = with_cities(home.path(), CITIES);
+    let to = lookup(&project, &[("Country", "Country")]);
+    let done = accepted(&app, &tried(&app, &project, &Value::Null, &to));
+    let countries = |project: &Value| texts(&app, project, &json!({ "type": "all" }), "Country");
+    assert_eq!(countries(&done), ["Peru", "-", "-", "-"]);
+
+    write(
+        home.path(),
+        "cities.csv",
+        &CITIES.replace("Peru", "Republic of Peru"),
+    );
+    let input = json!({ "source": done["sources"][1]["id"] });
+    let draft = call(&app, "read_again", input);
+    settled(&app);
+    let read = call(&app, "draft", json!({ "draft": draft }));
+    let input = json!({ "draft": draft, "tables": read["proposed"], "column": null });
+    call(&app, "add_draft", input);
+    let again = settled(&app);
+    assert_eq!(countries(&again), ["Republic of Peru", "-", "-", "-"]);
+}
+
+#[test]
 fn a_repeated_key_is_said_and_the_step_cannot_be_accepted() {
     let home = tempfile::tempdir().unwrap();
     let cities = format!("{CITIES}Lima;Ohio;1820\n");

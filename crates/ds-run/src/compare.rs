@@ -5,17 +5,19 @@
 
 use crate::RunError;
 use crate::files::{FoundArea, Letters};
+use crate::looks::Reason;
 use crate::save::{Changed, Decision, ReadArea};
 use ds_engine::Work;
 use ds_engine::column::results;
 use ds_engine::table::{Part, Plan};
 use ds_recipe::cells::{Outcome, State};
+use ds_recipe::check::{columns_of, made_by};
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
 use ds_recipe::private::{Private, Shape};
 use ds_recipe::program::Program;
 use ds_recipe::reading::date::month_number;
 use ds_recipe::reading::text::Encoding;
-use ds_recipe::recipe::{Action, AreaDoubt, Input, TypeChoice};
+use ds_recipe::recipe::{Action, AreaDoubt, Input, Recipe, Step, TypeChoice};
 use ds_recipe::words::{joined, plain, words};
 use std::collections::BTreeSet;
 
@@ -38,8 +40,8 @@ pub enum Asked {
     NoFit(StepId),
     /// Far fewer rows that arrive in a table.
     FewSaved(TableId),
-    /// Values of some columns that are written in another way. It has the first one.
-    OtherLook(ColumnId),
+    /// Values of some columns that are written in another way. It has the first one, and what is different.
+    OtherLook(ColumnId, Reason),
     /// Values of a step that only fit the other order of a date or the other decimal mark.
     OtherWay(StepId),
     /// Rows of a kind that nobody saw in the file before.
@@ -84,6 +86,41 @@ impl Accepted {
         }
     }
 
+    /// Forgets the answers about steps that changed since then. What a person said about the files themselves stays.
+    pub fn forget(&mut self, before: &Recipe, now: &Recipe) {
+        self.files.retain(|(asked, _)| match asked {
+            Asked::NoFit(step) | Asked::OtherWay(step) => {
+                let columns = |recipe: &Recipe| {
+                    let mut steps = recipe.tables.iter().flat_map(|table| &table.steps);
+                    let step = steps.find(|known| known.id == *step);
+                    step.map(|step| touched(&step.action))
+                };
+                let columns = (columns(before), columns(now));
+                matches!(&columns, (Some(old), Some(new))
+                    if steps_with(before, old) == steps_with(now, new))
+            }
+            Asked::OtherLook(column, _) => {
+                let column = BTreeSet::from([*column]);
+                steps_with(before, &column) == steps_with(now, &column)
+            }
+            Asked::FewSaved(table) => {
+                let steps = |recipe: &Recipe| {
+                    let table = recipe.tables.iter().find(|known| known.id == *table);
+                    table.map(|table| table.steps.clone())
+                };
+                steps(before) == steps(now)
+            }
+            Asked::Letters(_)
+            | Asked::FewRows(_)
+            | Asked::RowsOutside(_)
+            | Asked::MoreTables(_)
+            | Asked::MoreSheets(_)
+            | Asked::NoColumns(_)
+            | Asked::Rows(_)
+            | Asked::FilesGone(_) => true,
+        });
+    }
+
     /// Gives the decision when nobody accepted it yet.
     pub(crate) fn open(&self, decision: Decision) -> Option<Decision> {
         let is_accepted = decision
@@ -91,6 +128,19 @@ impl Accepted {
             .is_some_and(|(asked, hash)| self.files.contains(&(asked, hash.to_owned())));
         (!is_accepted).then_some(decision)
     }
+}
+
+/// The columns that a step reads or makes.
+fn touched(action: &Action) -> BTreeSet<ColumnId> {
+    let made = made_by(action).into_iter().map(|new| new.id);
+    columns_of(action).into_iter().chain(made).collect()
+}
+
+/// The steps that read or make one of the columns.
+fn steps_with<'a>(recipe: &'a Recipe, columns: &BTreeSet<ColumnId>) -> Vec<&'a Step> {
+    let steps = recipe.tables.iter().flat_map(|table| &table.steps);
+    let steps = steps.filter(|step| !touched(&step.action).is_disjoint(columns));
+    steps.collect()
 }
 
 /// Asks when the letters of a file show another encoding than the one that the recipe reads.

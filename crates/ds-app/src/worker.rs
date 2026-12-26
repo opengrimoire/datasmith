@@ -562,9 +562,14 @@ fn remember(state: &mut State, id: AreaId, found: &FoundArea, hash: String) -> R
     let source = sources.find(|source| source.areas.iter().any(|area| area.id == id));
     let source = source.ok_or(Problem::Internal)?;
     let private = &state.snapshot.private;
-    let shape = found.remembered(&hash);
+    let mut shape = found.remembered(&hash);
     // Each file of a folder has its own shape.
     let known = private.shapes.get(&id).filter(|_| !source.folder);
+    if let Some(known) = known {
+        // Only a run knows more about a content.
+        shape.shares.clone_from(&known.shares);
+        shape.unsaved = known.unsaved;
+    }
     let source = source.id;
     let is_other = known.is_some_and(|known| known.hash == hash && *known != shape);
     if !is_other && private.contents.get(&source) == Some(&hash) {
@@ -595,8 +600,11 @@ fn see(shared: &Shared, revision: u64, snapshot: &Snapshot, ready: Ready) {
                 state.problem = Some(error);
             }
             state.area_problems.remove(&id);
-            Arc::make_mut(&mut state.areas).files.insert(id, *found);
-            // What was found is about the file as it was.
+            let known = Arc::make_mut(&mut state.areas);
+            known.files.insert(id, *found);
+            // What was found is about the file as it was, and other tables can read it.
+            known.finished.clear();
+            known.borders.clear();
             state.suggestions.clear();
         }
         Ready::NoArea(id, error) => {

@@ -16,6 +16,7 @@ use ds_run::files::{KindCount, Outside, RawRow};
 use ds_run::folder::{DraftFile, DraftFolder, FileState, Unfit};
 use ds_run::join::{Fitting, Target, fittings};
 use ds_run::propose::{Chosen, ColumnStudy, Draft, DraftTable};
+use ds_run::save::read_instead;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -781,17 +782,19 @@ impl App {
             state.project.change_private(|private| {
                 private.places.insert(added.source, path);
                 private.contents.insert(added.source, draft.hash.clone());
-                private.shapes.extend(shapes);
-                private
-                    .folders
-                    .extend(folder.map(|files| (added.source, files)));
+                read_instead(private, added.source, shapes, folder);
             })?;
             state.refresh_private();
             let areas = added
                 .tables
                 .into_iter()
                 .map(|(_, area, found)| (area, found));
-            Arc::make_mut(&mut state.areas).files.extend(areas);
+            let known = Arc::make_mut(&mut state.areas);
+            known.files.extend(areas);
+            // Other tables can read a table that has another content now.
+            known.finished.clear();
+            known.borders.clear();
+            state.suggestions.clear();
             state.drop_draft(input.draft);
             session.shared.wake(&state);
             Ok(overview::project(&state))
