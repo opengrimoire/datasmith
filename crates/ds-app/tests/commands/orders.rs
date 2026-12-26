@@ -1,6 +1,8 @@
 //! Any steps in any order: each row still has one place, or the app says clearly why it cannot do it.
 
-use crate::{add_all, app, balances, call, named, number, page, saving, settled, start, write};
+use crate::{
+    accept_open, add_all, app, balances, call, named, number, page, saving, settled, start, write,
+};
 use ds_app::{App, Problem};
 use ds_lab::random::Random;
 use serde_json::{Value, json};
@@ -275,27 +277,6 @@ fn has_all_rows(app: &App, project: &Value, files: &[(&str, usize)], story: &[St
     }
 }
 
-/// Answers what waits for a person: each guess is right, and a step that does not work goes away.
-fn answer_all(app: &App, project: &Value) {
-    for table in project["tables"].as_array().unwrap() {
-        for step in table["steps"].as_array().unwrap() {
-            let kind = if step["broken"].is_null() {
-                "accept"
-            } else {
-                "removeStep"
-            };
-            if kind == "accept" && step["open"] != true {
-                continue;
-            }
-            let revision = call(app, "project", json!({}))["status"]["revision"].clone();
-            let answer = json!({ "type": kind, "table": table["id"], "step": step["id"] });
-            // An answer before can take this step away too.
-            let _ = app.call("change", json!({ "revision": revision, "change": answer }));
-        }
-    }
-    settled(app);
-}
-
 /// Saves, and compares the database with the counts of the run. A question or a clear problem changes nothing.
 fn ends_well(app: &App, home: &Path, story: &[String]) -> bool {
     saving(app);
@@ -347,7 +328,7 @@ fn any_order_of_steps_balances_or_is_refused() {
             project = settled(&app);
             has_all_rows(&app, &project, &files, &story);
         }
-        answer_all(&app, &project);
+        accept_open(&app, &project);
         saved += u64::from(ends_well(&app, home.path(), &story));
     }
     // The test says something only when most of its steps are possible and most projects can be saved.

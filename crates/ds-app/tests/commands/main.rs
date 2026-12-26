@@ -15,6 +15,7 @@ mod next;
 mod orders;
 mod path;
 mod rules;
+mod same;
 mod saving;
 mod shape;
 mod spellings;
@@ -104,6 +105,27 @@ fn add_all(app: &App) -> Value {
         call(app, "add_draft", input);
     }
     settled(app)
+}
+
+/// Answers what waits for a person: each guess is right, and a step that does not work goes away.
+fn accept_open(app: &App, project: &Value) {
+    for table in project["tables"].as_array().unwrap() {
+        for step in table["steps"].as_array().unwrap() {
+            let kind = if step["broken"].is_null() {
+                "accept"
+            } else {
+                "removeStep"
+            };
+            if kind == "accept" && step["open"] != true {
+                continue;
+            }
+            let revision = call(app, "project", json!({}))["status"]["revision"].clone();
+            let answer = json!({ "type": kind, "table": table["id"], "step": step["id"] });
+            // An answer before can take this step away too.
+            let _ = app.call("change", json!({ "revision": revision, "change": answer }));
+        }
+    }
+    settled(app);
 }
 
 /// Each row that was read has one place.
