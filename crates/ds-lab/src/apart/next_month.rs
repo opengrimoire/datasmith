@@ -247,66 +247,46 @@ fn gym_payments(random: &mut Random) -> Case {
             .collect()
     };
     let base = payments(0, 64);
-    let grown = [base.clone(), payments(64, 30)].concat();
-    let usual = |records: &[Record]| lines(&headers(COLUMNS), records, FORM);
-    let write = |lines: &[Vec<String>]| encode(&csv(lines, ';', DOS), Encoding::Windows1252);
-
-    // Somebody deleted the content of the last rows, and the program still writes their separators.
-    let mut with_blank_rows = usual(&grown);
-    with_blank_rows.extend(vec![vec![String::new(); COLUMNS.len()]; 4]);
-    let moved = lines(
-        &[
-            "FORMA DE PAGO",
-            "recibo",
-            "Fecha  de pago",
-            "Socio ",
-            "CUOTA",
-        ],
-        &arranged(&grown, &[4, 0, 2, 1, 3]),
-        FORM,
-    );
-    let ended = with_column(&grown, 3, |number| {
-        if number % 19 == 5 {
-            Field::Day(Day::new(2026, 3, 31))
-        } else {
-            Field::Empty
-        }
-    });
-    let ended = lines(
-        &[
-            "Recibo",
-            "Socio",
-            "Fecha de pago",
-            "Fecha de baja",
-            "Cuota",
-            "Forma de pago",
-        ],
-        &ended,
-        FORM,
-    );
+    // The program lists the newest payments first in this report.
+    let mut newest = payments(64, 58);
+    newest.reverse();
+    let shared = payments(64, 73);
+    let terminal = payments(64, 66);
+    let text = |records: &[Record], form: Form, separator: char| {
+        csv(&lines(&headers(COLUMNS), records, form), separator, DOS)
+    };
+    let usual = |records: &[Record]| encode(&text(records, FORM, ';'), Encoding::Windows1252);
+    // A spreadsheet saved the export as Unicode text.
+    let unicode = encode(&text(&shared, FORM, '\t'), Encoding::Utf16);
+    // The payment terminal has its own way to write amounts.
+    let point = Form {
+        number: |value| money(value, '.', Some(',')),
+        ..FORM
+    };
+    let point = encode(&text(&terminal, point, ';'), Encoding::Windows1252);
     Case::new(
         "cobros-del-gimnasio",
         Gate::Cleaning,
         "es",
-        "Un gimnasio exporta sus cobros cada mes, y después cambia de programa y agrega la fecha de baja.",
+        "Un gimnasio exporta sus cobros cada mes, desde su programa, desde una hoja de cálculo o desde la terminal.",
     )
-    .file(FILE, write(&usual(&base)))
+    .file(FILE, usual(&base))
     .table(result(COLUMNS, &base))
     .counts(all_saved(base.len()))
     .next(
         Change::NewRows,
-        vec![(FILE, write(&with_blank_rows))],
-        continues(COLUMNS, &grown),
+        vec![(FILE, usual(&newest))],
+        continues(COLUMNS, &newest),
     )
     .next(
         Change::SameColumns,
-        vec![(FILE, encode(&csv(&moved, ',', "\n"), Encoding::Utf8Mark))],
-        continues(COLUMNS, &grown),
+        vec![(FILE, unicode)],
+        continues(COLUMNS, &shared),
     )
     .next(
-        Change::NewColumn,
-        vec![(FILE, write(&ended))],
-        continues(COLUMNS, &grown),
+        Change::OtherFormat,
+        vec![(FILE, point)],
+        asks(COLUMNS, &terminal),
     )
     .canaries([mark])
 }
@@ -902,16 +882,6 @@ fn clients(random: &mut Random) -> Case {
     .canaries([mark])
 }
 
-/// The records with their days as text, in the columns at these positions.
-fn typed_days(records: &[Record], places: &[usize], form: fn(Day) -> String) -> Vec<Record> {
-    places.iter().fold(records.to_vec(), |records, &place| {
-        changed(&records, place, |field| match field {
-            Field::Day(day) => form(*day).into(),
-            other => other.clone(),
-        })
-    })
-}
-
 fn invoices(random: &mut Random) -> Case {
     const FILE: &str = "facturas.xlsx";
     const COLUMNS: &Columns = &[
@@ -943,45 +913,58 @@ fn invoices(random: &mut Random) -> Case {
             .collect()
     };
     let base = received(2_041, 63, Day::new(2026, 1, 7), 3);
-    let busy = received(2_104, 98, Day::new(2026, 2, 3), 4);
-    let new = received(2_104, 69, Day::new(2026, 2, 3), 3);
-    // The program has the settings of another country now, and it exports each value as text.
-    let american = changed(
-        &typed_days(&new, &[2, 3], Day::month_first),
-        4,
-        |field| match field {
-            Field::Hundredths(total) => format!("${}", money(*total, '.', Some(','))).into(),
-            other => other.clone(),
-        },
-    );
-    // The short report writes the year with two digits.
-    let short = typed_days(&new, &[2, 3], |day| {
-        format!("{:02}/{:02}/{:02}", day.day, day.month, day.year % 100)
-    });
+    // A quiet month, in which each supplier gives its own time to pay.
+    let mut quiet = received(2_104, 44, Day::new(2026, 2, 3), 2);
+    for (record, days) in quiet
+        .iter_mut()
+        .zip([30, 15, 30, 60, 0].into_iter().cycle())
+    {
+        if let Field::Day(issued) = record[2] {
+            record[3] = Field::Day(issued.plus(days));
+        }
+    }
+    let printed = received(2_104, 71, Day::new(2026, 2, 3), 3);
+    // Some suppliers bill in dollars, and the program writes the currency only for them.
+    let mut dollars = received(2_104, 67, Day::new(2026, 2, 3), 3);
+    for record in dollars.iter_mut().skip(3).step_by(8) {
+        if let Field::Hundredths(total) = record[4] {
+            record[4] = format!("USD {}", money(total, '.', Some(','))).into();
+        }
+    }
     let write = |records: &[Record]| workbook("Facturas", sheet_rows(&headers(COLUMNS), records));
+    // The report for the printer has a title, and its header is in capitals.
+    let mut report = vec![
+        cells(&["Despacho de ejemplo"]),
+        cells(&["Facturas recibidas en febrero de 2026"]),
+        vec![],
+    ];
+    report.extend(sheet_rows(
+        &["FACTURA", "PROVEEDOR", "EMITIDA", "VENCE", "TOTAL"],
+        &printed,
+    ));
     Case::new(
         "facturas-de-proveedores",
         Gate::Cleaning,
         "es",
-        "Un despacho exporta las facturas de sus proveedores, a veces desde otra computadora o con otro reporte.",
+        "Un despacho exporta de su programa de contabilidad las facturas que recibe, no siempre con el mismo reporte.",
     )
     .file(FILE, write(&base))
     .table(result(COLUMNS, &base))
     .counts(all_saved(base.len()))
     .next(
+        Change::SameColumns,
+        vec![(FILE, workbook("Reporte", report))],
+        continues(COLUMNS, &printed),
+    )
+    .next(
+        Change::OtherFormat,
+        vec![(FILE, write(&dollars))],
+        stops(),
+    )
+    .next(
         Change::NewRows,
-        vec![(FILE, write(&busy))],
-        continues(COLUMNS, &busy),
-    )
-    .next(
-        Change::OtherFormat,
-        vec![(FILE, write(&american))],
-        asks(COLUMNS, &new),
-    )
-    .next(
-        Change::OtherFormat,
-        vec![(FILE, write(&short))],
-        asks(COLUMNS, &new),
+        vec![(FILE, write(&quiet))],
+        continues(COLUMNS, &quiet),
     )
     .canaries([mark])
 }
@@ -1127,23 +1110,27 @@ fn payroll(random: &mut Random) -> Case {
             .collect()
     };
     let base = pay(58, Day::new(2026, 1, 30), 11);
-    // The people who only worked in the high season are not there, and many others took days off.
-    let quiet = pay(49, Day::new(2026, 2, 13), 6);
-    let new = pay(64, Day::new(2026, 2, 13), 11);
-    // Somebody chose the report for the managers, which gives the money in thousands.
-    let thousands = changed(&new, 5, |field| match field {
-        Field::Hundredths(net) => Field::Hundredths((net + 500) / 1_000),
+    // Three people left, six are new, and the new ones did not work all the days.
+    let mut renewed = pay(64, Day::new(2026, 2, 13), 10);
+    for record in renewed.iter_mut().skip(58) {
+        record[4] = Field::Whole(4);
+    }
+    for left in [44, 27, 12] {
+        renewed.remove(left);
+    }
+    let new = pay(61, Day::new(2026, 2, 13), 11);
+    // The report for other departments does not say who the people are.
+    let nameless = arranged(&new, &[0, 2, 3, 4, 5]);
+    // The new version of the program has numbers of seven digits for the employees, without the letter.
+    let renumbered = changed(&new, 0, |field| match field {
+        Field::Text(employee) => format!("{:0>7}", employee.trim_start_matches("E-")).into(),
         other => other.clone(),
     });
-    // The new version writes the surnames first and everything in capitals.
-    let mut capitals = new.clone();
-    for (record, (person, _)) in capitals.iter_mut().zip(&staff) {
-        let name = format!("{} {}, {}", person.paterno, person.materno, person.nombre);
-        record[1] = name.to_uppercase().into();
-    }
-    let write = |records: &[Record]| {
-        let rows = sheet_rows(&headers(COLUMNS), records);
-        ods::write(&Workbook::one(Sheet::new("Nómina", rows)))
+    let write = |header: &[&str], records: &[Record]| {
+        ods::write(&Workbook::one(Sheet::new(
+            "Nómina",
+            sheet_rows(header, records),
+        )))
     };
     Case::new(
         "nomina-de-la-quincena",
@@ -1151,20 +1138,30 @@ fn payroll(random: &mut Random) -> Case {
         "es",
         "Una empresa exporta su nómina cada quincena, y el programa tiene varios reportes y una versión nueva.",
     )
-    .file(FILE, write(&base))
+    .file(FILE, write(&headers(COLUMNS), &base))
     .table(result(COLUMNS, &base))
     .counts(all_saved(base.len()))
     .next(
-        Change::NewRows,
-        vec![(FILE, write(&quiet))],
-        continues(COLUMNS, &quiet),
-    )
-    .next(
         Change::OtherFormat,
-        vec![(FILE, write(&thousands))],
+        vec![(FILE, write(&headers(COLUMNS), &renumbered))],
         stops(),
     )
-    .next(Change::OtherFormat, vec![(FILE, write(&capitals))], stops())
+    .next(
+        Change::NewRows,
+        vec![(FILE, write(&headers(COLUMNS), &renewed))],
+        continues(COLUMNS, &renewed),
+    )
+    .next(
+        Change::MissingColumn,
+        vec![(
+            FILE,
+            write(
+                &["Empleado", "Puesto", "Fecha de pago", "Días", "Neto"],
+                &nameless,
+            ),
+        )],
+        stops(),
+    )
     .canaries([mark])
 }
 
