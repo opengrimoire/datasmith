@@ -839,6 +839,7 @@ export const es: Catalog = {
     neverReadThem: "No, nunca leerlas",
     withoutColumns: (count) => (count === 1 ? "Continuar sin ella" : "Continuar sin ellas"),
     readOtherWay: "Leer la columna al revés desde ahora",
+    readThemToo: "Leer también estas fechas desde ahora",
     newForm: (name, column, before, example) =>
       `Hasta ahora, ${column} se escribía como ${before}. En ${name} se escribe como ${example}.`,
     zerosGone: (name, columns, example) =>

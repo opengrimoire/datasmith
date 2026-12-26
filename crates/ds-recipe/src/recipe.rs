@@ -1047,6 +1047,33 @@ impl TypeChoice {
             Self::Text {} | Self::Time {} | Self::Boolean { .. } => None,
         }
     }
+
+    /// The type of a date that also reads one more way to write it, for each way that it does not read yet. An order
+    /// of the day and the month is one only when the type has none, so no date that fits now gets another meaning.
+    #[must_use]
+    pub fn with_more(&self) -> Vec<Self> {
+        let (Self::Date { formats, .. } | Self::DateTime { formats, .. }) = self else {
+            return Vec::new();
+        };
+        let orders = [DateFormat::DayFirst, DateFormat::MonthFirst];
+        let has_order = formats.iter().any(|format| orders.contains(format));
+        let ways = [
+            DateFormat::YearFirst,
+            DateFormat::Named,
+            DateFormat::DayFirst,
+            DateFormat::MonthFirst,
+        ];
+        ways.into_iter()
+            .filter(|way| !formats.contains(way) && !(has_order && orders.contains(way)))
+            .map(|way| {
+                let mut more = self.clone();
+                if let Self::Date { formats, .. } | Self::DateTime { formats, .. } = &mut more {
+                    formats.push(way);
+                }
+                more
+            })
+            .collect()
+    }
 }
 
 /// The row that stays when more than one says the same.
@@ -1201,7 +1228,7 @@ impl Recipe {
 
 #[cfg(test)]
 mod tests {
-    use super::{AreaDoubt, Question};
+    use super::{AreaDoubt, DateFormat, Question, TypeChoice};
     use crate::check::tests::orders;
 
     #[test]
@@ -1220,5 +1247,26 @@ mod tests {
         let open = &recipe.tables[1].steps[..last];
         expected.extend(open.iter().map(|step| Question::Step(table, step.id)));
         assert_eq!(recipe.questions().collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn a_type_of_dates_never_reads_both_orders() {
+        let date = |formats: &[DateFormat]| TypeChoice::Date {
+            formats: formats.to_vec(),
+            short_years: None,
+        };
+        use DateFormat::{DayFirst, MonthFirst, Named, YearFirst};
+        assert_eq!(
+            date(&[DayFirst]).with_more(),
+            [date(&[DayFirst, YearFirst]), date(&[DayFirst, Named])]
+        );
+        assert_eq!(
+            date(&[YearFirst, Named]).with_more(),
+            [
+                date(&[YearFirst, Named, DayFirst]),
+                date(&[YearFirst, Named, MonthFirst])
+            ]
+        );
+        assert!(TypeChoice::Text {}.with_more().is_empty());
     }
 }

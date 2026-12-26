@@ -853,6 +853,7 @@ export const en = {
     neverReadThem: "No, never read them",
     withoutColumns: (count: number): string => (count === 1 ? "Go on without it" : "Go on without them"),
     readOtherWay: "Read the column the other way from now on",
+    readThemToo: "Read these dates too from now on",
     newForm: (name: string, column: string, before: string, example: string) =>
       `Until now, ${column} was written like ${before}. In ${name} it is written like ${example}.`,
     zerosGone: (name: string, columns: string, example: string) =>

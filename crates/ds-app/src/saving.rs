@@ -200,6 +200,9 @@ pub enum DecisionView {
         now: PortionView,
         /// Some of the values, when the step is about one value.
         examples: Vec<String>,
+        /// True when "yes" reads these values too from now on.
+        #[serde(rename = "canAdd")]
+        can_add: bool,
     },
     /// A far smaller part of the rows arrives in a table than the last time. A person can accept it.
     FewSaved {
@@ -633,6 +636,7 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             before: before.into(),
             now: now.into(),
             examples: examples.clone(),
+            can_add: decision.can_be_settled(true),
         },
         Decision::FewSaved {
             area,

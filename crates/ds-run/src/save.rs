@@ -305,6 +305,8 @@ pub enum Decision {
         now: Portion,
         /// Some of the values.
         examples: Vec<String>,
+        /// The type that also reads all of these values, when they are dates in one more way to write them.
+        more: Option<Box<TypeChoice>>,
         /// The hash of the file, or of all of them, to accept it.
         hash: String,
     },

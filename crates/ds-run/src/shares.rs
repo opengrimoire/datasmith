@@ -5,7 +5,7 @@
 //! files would hide it.
 
 use crate::RunError;
-use crate::compare::{Accepted, Asked, own_part};
+use crate::compare::{Accepted, Asked, is_misfit, own_part};
 use crate::save::{Changed, Decision, ReadArea};
 use crate::tables::{Count, reads};
 use ds_engine::Work;
@@ -14,12 +14,12 @@ use ds_engine::column::results;
 use ds_engine::rows::{Reason, Rows};
 use ds_engine::share::{self, shares};
 use ds_engine::table::Plan;
-use ds_recipe::cells::{Outcome, State};
+use ds_recipe::cells::Outcome;
 use ds_recipe::check::made_by;
 use ds_recipe::ids::{AreaId, ColumnId, StepId, TableId};
 use ds_recipe::private::{Portion, Shape, Share};
 use ds_recipe::program::Program;
-use ds_recipe::recipe::{Action, Input, Misfits, Rule, Step};
+use ds_recipe::recipe::{Action, Input, Misfits, Rule, Step, TypeChoice};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A step that suddenly cannot use more than these rows of each hundred is a question.
@@ -312,6 +312,7 @@ pub(crate) fn less_fits(
             before: step_of(before, *step),
             now: *portion,
             examples: Vec::new(),
+            more: None,
             hash: hash.clone(),
         };
         if let Some(decision) = accepted.open(decision) {
@@ -359,13 +360,15 @@ fn file(
             arrived += one.taken.get(step).unwrap_or(&0);
             continue;
         }
+        let Unfit { examples, more } = unfit(work, table.plans, (area, changed), *step)?;
         return Ok(Some(Decision::NoFit {
             area: Some(area),
             table: table.id,
             step: *step,
             before: earlier,
             now: *now,
-            examples: examples(work, table.plans, (area, changed), *step)?,
+            examples,
+            more: more.map(Box::new),
             hash: changed.hash.clone(),
         }));
     }
@@ -402,38 +405,65 @@ fn few(
     })
 }
 
-/// Some values of the file that do not fit the type of a step. Other steps are not about one value.
-fn examples(
+/// The values of a file that do not fit a step.
+#[derive(Default)]
+struct Unfit {
+    examples: Vec<String>,
+    /// The type that also reads all of them, when there is only one.
+    more: Option<TypeChoice>,
+}
+
+/// Looks at the values of the file that do not fit the type of a step. Other steps are not about one value.
+fn unfit(
     work: &Work,
     plans: &[Plan<'_>],
     (area, changed): (AreaId, &Changed),
     step: StepId,
-) -> Result<Vec<String>, RunError> {
+) -> Result<Unfit, RunError> {
     // The engine gives the values in no fixed order, and the same file must ask the same question.
     let mut found: BTreeSet<String> = BTreeSet::new();
     let Some(plan) = plans.first() else {
-        return Ok(Vec::new());
+        return Ok(Unfit::default());
     };
     let steps = &plan.table.steps;
     let Some(at) = steps.iter().position(|known| known.id == step) else {
-        return Ok(Vec::new());
+        return Ok(Unfit::default());
     };
-    let (Action::SetType { column, .. }, Some(part)) =
+    let (Action::SetType { column, to, .. }, Some(part)) =
         (&steps[at].action, own_part(plan, area, changed))
     else {
-        return Ok(Vec::new());
+        return Ok(Unfit::default());
     };
-    let program = Program::of(&steps[..=at], *column, &plan.states.found, plan.private)
-        .map_err(|error| RunError::NeedsValues(error.0))?;
+    let program = |steps: &[Step]| {
+        Program::of(steps, *column, &plan.states.found, plan.private)
+            .map_err(|error| RunError::NeedsValues(error.0))
+    };
+    let mut programs = vec![program(&steps[..=at])?];
+    let mut more = to.with_more();
+    for choice in &more {
+        let mut steps = steps[..=at].to_vec();
+        if let Some(Action::SetType { to, .. }) = steps.last_mut().map(|step| &mut step.action) {
+            to.clone_from(choice);
+        }
+        programs.push(program(&steps)?);
+    }
+    let programs: Vec<&Program> = programs.iter().collect();
+    let mut reads_all = vec![true; more.len()];
     let see = |outcomes: &[Outcome<'_>], _| {
-        for outcome in outcomes {
-            let is_misfit = matches!(outcome.state, State::Misfit | State::MisfitEmptied);
-            let text = outcome.text.as_deref().unwrap_or_default();
-            if is_misfit && !text.is_empty() {
-                found.insert(text.to_owned());
-                if found.len() > EXAMPLES {
-                    found.pop_last();
-                }
+        let Some((now, others)) = outcomes.split_first() else {
+            return;
+        };
+        if !is_misfit(now.state) {
+            return;
+        }
+        for (reads, other) in reads_all.iter_mut().zip(others) {
+            *reads &= !is_misfit(other.state);
+        }
+        let text = now.text.as_deref().unwrap_or_default();
+        if !text.is_empty() {
+            found.insert(text.to_owned());
+            if found.len() > EXAMPLES {
+                found.pop_last();
             }
         }
     };
@@ -442,11 +472,17 @@ fn examples(
         &part.source,
         part.shape,
         part.area.rows,
-        &[&program],
+        &programs,
         |column| plan.place(&part, column),
         see,
     )?;
-    Ok(found.into_iter().collect())
+    let mut reads = reads_all.into_iter();
+    more.retain(|_| reads.next().unwrap_or_default());
+    Ok(Unfit {
+        examples: found.into_iter().collect(),
+        // Two of them would give a date two meanings.
+        more: more.pop().filter(|_| more.is_empty()),
+    })
 }
 
 #[cfg(test)]

@@ -54,9 +54,13 @@
   const same = $derived(cause.type === "noColumns" && canAnswer && refused !== decision ? cause.same : null);
   /** New columns that can become rows, like the ones beside them. */
   const added = $derived(cause.type === "newColumns" && canAnswer ? cause : null);
-  const canTurn = $derived(
-    (cause.type === "otherWay" || cause.type === "otherLook") && canAnswer && cause.canTurn,
-  );
+  /** What the button says that reads the values in the way of the file from now on. */
+  const reads = $derived.by(() => {
+    if (!canAnswer) return null;
+    if (cause.type === "noFit") return cause.canAdd ? t.run.readThemToo : null;
+    const canTurn = (cause.type === "otherWay" || cause.type === "otherLook") && cause.canTurn;
+    return canTurn ? t.run.readOtherWay : null;
+  });
 
   /** The file that a decision is about. */
   function sourceOf(decision: DecisionView): ProjectView["sources"][number] | undefined {
@@ -290,6 +294,9 @@
       <Button onclick={() => onsave("no")}>{isOne ? t.run.neverRead : t.run.neverReadThem}</Button>
       <Button onclick={seeFile}>{seeSource}</Button>
     {:else if decision.type === "inFolder"}
+      {#if reads !== null}
+        <Button onclick={() => onsave("yes")}>{reads}</Button>
+      {/if}
       {#if decision.canAccept && accept !== null}
         <Button onclick={() => onsave("accept")}>{accept}</Button>
       {/if}
@@ -309,14 +316,14 @@
       <Button onclick={seeFile}>{seeSource}</Button>
     {:else if decision.type === "otherWay"}
       {const step = $derived(decision.step)}
-      {#if canTurn}
-        <Button onclick={() => onsave("yes")}>{t.run.readOtherWay}</Button>
+      {#if reads !== null}
+        <Button onclick={() => onsave("yes")}>{reads}</Button>
       {/if}
       <Button onclick={() => onsave("accept")}>{t.run.readAsBefore}</Button>
       <Button onclick={() => seeRows(step)}>{t.run.seeRows}</Button>
     {:else if accept !== null}
-      {#if canTurn}
-        <Button onclick={() => onsave("yes")}>{t.run.readOtherWay}</Button>
+      {#if reads !== null}
+        <Button onclick={() => onsave("yes")}>{reads}</Button>
       {/if}
       <Button onclick={() => onsave("accept")}>{accept}</Button>
       {#if source !== undefined}

@@ -790,3 +790,29 @@ fn a_file_with_headers_of_another_program_is_part_of_the_same_table() {
     let after = add(&app, &again);
     assert_eq!(names(&after), names(&project));
 }
+
+#[test]
+fn a_new_file_with_the_year_first_enters_after_the_answer() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = folder(home.path(), &[("1.csv", JANUARY), ("2.csv", FEBRUARY)]);
+    let app = app(home.path());
+    let draft = read(&app, &folder);
+    add(&app, &draft);
+    assert!(is_saved(&save(&app)));
+
+    let next = "Order;Day;Amount\nF-1;2026-04-01;1,50\nF-2;2026-04-02;2,50\nF-3;2026-04-03;3,50\n";
+    write(&folder, "4.csv", next);
+    let asked = save(&app);
+    let decision = &asked["decision"];
+    assert_eq!(decision["type"], "inFolder", "{asked}");
+    assert_eq!(decision["why"]["type"], "noFit");
+    assert_eq!(decision["why"]["canAdd"], true);
+    let after = say(&app, &asked, "yes");
+    assert!(is_saved(&after), "{after}");
+    let count = &after["runs"][0]["tables"][0]["count"];
+    assert_eq!(
+        count["set_aside"].as_u64().or(count["setAside"].as_u64()),
+        Some(0),
+        "{after}"
+    );
+}

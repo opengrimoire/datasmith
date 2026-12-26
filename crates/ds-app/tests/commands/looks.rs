@@ -150,3 +150,55 @@ fn months_that_are_written_the_same_ask_nothing() {
         assert!(is_saved(&after), "{first}: {after}");
     }
 }
+
+#[test]
+fn dates_with_the_year_first_are_read_too_after_the_answer() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, database) = project(home.path());
+    let iso = Writing {
+        day: |row| format!("2026-02-{:02}", row % 28 + 1),
+        ..NORMAL
+    };
+    write(home.path(), "sales.csv", &sales(41, iso));
+    let after = save(&app);
+    assert_eq!(after["decision"]["type"], "noFit", "{after}");
+    assert_eq!(after["decision"]["canAdd"], true);
+    let after = say(&app, &after, "yes");
+    assert!(is_saved(&after), "{after}");
+    let february = "select count(*) from sales where day like '2026-02-%'";
+    assert_eq!(number(&database, february), 30);
+
+    // Both ways to write a date are read now, and each one keeps its meaning.
+    for (first, writing, month) in [(81, NORMAL, "2026-01"), (121, iso, "2026-02")] {
+        write(home.path(), "sales.csv", &sales(first, writing));
+        let after = save(&app);
+        assert!(is_saved(&after), "{first}: {after}");
+        let days = format!("select count(*) from sales where day like '{month}-%'");
+        assert_eq!(number(&database, &days), 30);
+    }
+}
+
+#[test]
+fn values_that_are_not_all_dates_can_only_stay_outside() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, _) = project(home.path());
+    let mixed = Writing {
+        day: |row| {
+            if row % 5 == 0 {
+                "soon".to_owned()
+            } else {
+                format!("2026-02-{:02}", row % 28 + 1)
+            }
+        },
+        ..NORMAL
+    };
+    write(home.path(), "sales.csv", &sales(41, mixed));
+    let after = save(&app);
+    assert_eq!(after["decision"]["type"], "noFit", "{after}");
+    assert_eq!(after["decision"]["canAdd"], false);
+    assert_ne!(
+        after["asked"],
+        Value::Null,
+        "a person can save without them"
+    );
+}

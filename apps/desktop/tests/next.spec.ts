@@ -20,6 +20,7 @@ const inDays = (row: number): string => `${String(13 + (row % 15))}/01/2026`;
 const inWords = (row: number): string => (row < 9 ? `week ${String(row + 1)}` : inDays(row));
 const inTwoWays = (row: number): string => `${String(1 + (row % 12)).padStart(2, "0")}/03/2026`;
 const inMonths = (row: number): string => `02/${String(13 + (row % 15))}/2026`;
+const withYearFirst = (row: number): string => `2026-02-${String(13 + (row % 15))}`;
 
 for (const [language, theme] of [
   ["en", "light"],
@@ -61,6 +62,15 @@ for (const [language, theme] of [
     await anyway.click();
     await expect(saved).toHaveCount(2);
 
+    // Dates in another way to write them.
+    writeFileSync(place, month(HEADER, withYearFirst));
+    await save.click();
+    const readToo = page.getByRole("button", { name: t.run.readThemToo });
+    await expect(readToo).toBeVisible();
+    await see("year-first");
+    await readToo.click();
+    await expect(saved).toHaveCount(3);
+
     // Another name for a column.
     writeFileSync(place, month("Order;Date of sale;Amount", inDays));
     await save.click();
@@ -68,7 +78,7 @@ for (const [language, theme] of [
     await expect(same).toBeVisible();
     await see("name");
     await same.click();
-    await expect(saved).toHaveCount(3);
+    await expect(saved).toHaveCount(4);
 
     // The other order of the date.
     writeFileSync(place, month(HEADER, inMonths));
@@ -77,13 +87,13 @@ for (const [language, theme] of [
     await expect(other).toBeVisible();
     await see("order");
     await other.click();
-    await expect(saved).toHaveCount(4);
+    await expect(saved).toHaveCount(5);
 
     // The same file again.
     await save.click();
     await expect(page.getByText(t.run.outcomes.nothingNew, { exact: true })).toBeVisible();
     await expect(page.getByText(t.run.nothingNew)).toBeVisible();
-    await expect(saved).toHaveCount(4);
+    await expect(saved).toHaveCount(5);
     await see("nothing");
 
     // Every date can be read in two ways. The column is read with the month first now.
@@ -92,7 +102,7 @@ for (const [language, theme] of [
     await expect(other).toBeVisible();
     await see("two-ways");
     await other.click();
-    await expect(saved).toHaveCount(5);
+    await expect(saved).toHaveCount(6);
 
     // Codes in another form.
     writeFileSync(place, month(HEADER, inTwoWays).replaceAll("V-", "V/"));
@@ -100,7 +110,7 @@ for (const [language, theme] of [
     await expect(page.getByText(/V\/001/)).toBeVisible();
     await see("codes");
     await anyway.click();
-    await expect(saved).toHaveCount(6);
+    await expect(saved).toHaveCount(7);
     expect(problems).toEqual([]);
   });
 }

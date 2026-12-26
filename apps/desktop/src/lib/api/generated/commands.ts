@@ -755,7 +755,11 @@ now: PortionView,
 /**
  * Some of the values, when the step is about one value.
  */
-examples: Array<string>, } | { "type": "fewSaved", 
+examples: Array<string>, 
+/**
+ * True when "yes" reads these values too from now on.
+ */
+canAdd: boolean, } | { "type": "fewSaved", 
 /**
  * The table of the file. `null` when the rows of several files are in question.
  */
