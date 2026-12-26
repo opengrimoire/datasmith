@@ -6,10 +6,13 @@ use crate::borders::{Border, Ends, border, ends};
 use crate::export::texts;
 use crate::rows::{Problem, Reason, Rows, finish, rows};
 use crate::table::Plan;
+use ds_recipe::formula::number::Number;
 use ds_recipe::ids::{ColumnId, StepId, ValueId};
 use ds_recipe::private::Value;
 use ds_recipe::reading::Stored;
-use ds_recipe::recipe::{Action, Condition, Misfits, NewColumn, NoValue, TypeChoice};
+use ds_recipe::recipe::{
+    Action, Condition, Figure, Misfits, NewColumn, NoValue, Summary, TypeChoice,
+};
 use ds_recipe::rows::RowKind;
 
 const SALES: Cells<'static> = &[
@@ -333,4 +336,264 @@ fn the_same_decisions_make_the_same_table() {
     let test = Test::new(&[SALES], steps(), vec![]);
     let one = test.chain().unwrap().borders;
     assert_eq!(test.chain().unwrap().borders, one);
+}
+
+fn figure(what: Summary, column: Option<ColumnId>, id: u32) -> Figure {
+    Figure {
+        what,
+        column,
+        to: new(ColumnId(id), &format!("figure {id}")),
+    }
+}
+
+fn group(columns: &[ColumnId], figures: Vec<Figure>) -> Action {
+    Action::Group {
+        columns: columns.to_vec(),
+        figures,
+    }
+}
+
+/// All figures of a column, with ids from 40.
+fn all_of(column: ColumnId) -> Vec<Figure> {
+    let what = [
+        Summary::Count,
+        Summary::Sum,
+        Summary::Average,
+        Summary::Smallest,
+        Summary::Largest,
+        Summary::First,
+        Summary::Last,
+    ];
+    let figures = (40..).zip(what);
+    figures
+        .map(|(id, what)| figure(what, Some(column), id))
+        .collect()
+}
+
+#[test]
+fn rows_that_say_the_same_become_one() {
+    let more: Cells<'_> = &[
+        (DATA, false, "nobody", "-0,01", Stored::Text),
+        (DATA, true, "nobody", "6", Stored::Text),
+        (DATA, false, "nobody", "", Stored::Text),
+    ];
+    let mut figures = vec![figure(Summary::Count, None, 39)];
+    figures.extend(all_of(AMOUNT));
+    let sales: Cells<'_> = &[
+        (DATA, false, "Ana", "1,50", Stored::Text),
+        (DATA, false, "", "2", Stored::Text),
+        (DATA, false, "Eva", "", Stored::Text),
+        (DATA, false, "Ana", "tres", Stored::Text),
+        (RowKind::Total, false, "Total", "9", Stored::Number),
+        (DATA, false, "Ana", "-4", Stored::Text),
+        (DATA, false, "ana", "7", Stored::Text),
+        (DATA, false, "Ana", "0,25", Stored::Text),
+    ];
+    // The second file has no names, so its rows are in the group without a name.
+    let test = Test::new(
+        &[sales, more],
+        vec![amounts(Misfits::SetAside), group(&[NAME], figures)],
+        vec![],
+    );
+    let chain = test.chain().unwrap();
+    assert_eq!(
+        chain.result,
+        [
+            "Ana|3|3|-2.25|-0.750000|-4.00|1.50|1.50|0.25",
+            "-|3|2|1.99|0.995000|-0.01|2.00|2.00|-0.01",
+            "Eva|1|0|-|-|-|-|-|-",
+            "ana|1|1|7.00|7.000000|7.00|7.00|7.00|7.00",
+        ]
+    );
+    let border = &chain.borders[0];
+    let sql = format!(
+        "SELECT made, part, origin FROM \"{}\" ORDER BY position",
+        border.lineage
+    );
+    let mut read = test.data.get().connection().prepare(&sql).unwrap();
+    let rows = read.query_map([], |row| {
+        Ok((row.get::<_, u64>(0)?, row.get::<_, u32>(1)?, row.get(2)?))
+    });
+    let lineage: Vec<(u64, u32, u64)> = rows.unwrap().map(Result::unwrap).collect();
+    let expected = [
+        (0, 0, 0),
+        (1, 0, 1),
+        (2, 0, 2),
+        (0, 0, 5),
+        (3, 0, 6),
+        (0, 0, 7),
+        (1, 1, 0),
+        (1, 1, 2),
+    ];
+    assert_eq!(lineage, expected);
+    assert_eq!(
+        test.ends(&chain),
+        Ends {
+            there: 8,
+            waiting: 2,
+            removed: 1
+        }
+    );
+    // A number has one text, so later steps can compare it.
+    let sql = format!(
+        "SELECT string_agg(c3, '|' ORDER BY position) || '|' || string_agg(c4, '|' ORDER BY position) FROM \"{}\"",
+        border.base
+    );
+    let connection = test.data.get().connection();
+    let texts: String = connection.query_row(&sql, [], |row| row.get(0)).unwrap();
+    assert_eq!(texts, "-2.25|1.99|7|-0.75|0.995|7");
+    // Only the lineage and the new rows stay in the working data.
+    let made = test.data.get().tables().unwrap();
+    let made = made.iter().filter(|name| name.starts_with("b_"));
+    assert_eq!(made.count(), 2);
+    assert_eq!(test.chain().unwrap().borders, chain.borders);
+}
+
+#[test]
+fn a_group_after_other_new_rows_counts_each_row_of_the_file_one_time() {
+    let test = Test::new(
+        &[SALES],
+        vec![
+            amounts(Misfits::SetAside),
+            copy(),
+            unpivot(&[AMOUNT, COPY], (LABEL, VALUE), NoValue::Keep),
+            group(&[LABEL], vec![figure(Summary::Sum, Some(VALUE), 40)]),
+            // The key was only a name of a column, and the sum is a number like any other one.
+            filter(true, not_empty(ColumnId(40))),
+        ],
+        vec![],
+    );
+    let chain = test.chain().unwrap();
+    assert_eq!(chain.result, ["amount|3.50", "again|3.50"]);
+    assert_eq!(
+        test.ends(&chain),
+        Ends {
+            there: 3,
+            waiting: 1,
+            removed: 1
+        }
+    );
+}
+
+#[test]
+fn the_rows_of_a_removed_group_are_removed() {
+    let test = Test::new(
+        &[SALES],
+        vec![
+            amounts(Misfits::SetAside),
+            group(&[NAME], vec![figure(Summary::Average, Some(AMOUNT), 40)]),
+            filter(true, not_empty(ColumnId(40))),
+        ],
+        vec![],
+    );
+    let chain = test.chain().unwrap();
+    assert_eq!(chain.result, ["Ana|1.500000", "-|2.000000"]);
+    assert_eq!(
+        test.ends(&chain),
+        Ends {
+            there: 2,
+            waiting: 1,
+            removed: 2
+        }
+    );
+}
+
+#[test]
+fn a_table_without_rows_has_no_groups() {
+    let test = Test::new(
+        &[&[(DATA, false, "Ana", "x", Stored::Text)]],
+        vec![amounts(Misfits::SetAside), group(&[NAME], all_of(AMOUNT))],
+        vec![],
+    );
+    assert!(test.chain().unwrap().result.is_empty());
+}
+
+#[test]
+fn a_sum_that_is_too_large_is_never_a_wrong_one() {
+    let largest = i64::MAX.to_string();
+    let half = (i64::MAX / 2).to_string();
+    let whole = Action::SetType {
+        column: AMOUNT,
+        to: TypeChoice::Integer {
+            mark: ds_recipe::reading::number::Mark::Point,
+            unit: None,
+        },
+        misfits: Misfits::Stop,
+    };
+    let sums = |numbers: [&str; 2]| {
+        let cells = numbers.map(|number| (DATA, false, "Ana", number, Stored::Number));
+        let figures = vec![
+            figure(Summary::Sum, Some(AMOUNT), 40),
+            figure(Summary::Average, Some(AMOUNT), 41),
+        ];
+        let test = Test::new(
+            &[&cells],
+            vec![whole.clone(), group(&[NAME], figures)],
+            vec![],
+        );
+        test.chain().map(|chain| chain.result)
+    };
+    let good = sums([&half, &half]).unwrap();
+    assert_eq!(good, [format!("Ana|{}|{half}.000000", i64::MAX - 1)]);
+    assert_eq!(
+        sums([&largest, "1"]).err(),
+        Some(Problem::TooLarge(StepId(301)))
+    );
+}
+
+/// The average is the same as the one of a formula, also at the border between two digits.
+#[test]
+fn an_average_is_exact() {
+    let mut seed = 7_u64;
+    let mut next = |most: u64| {
+        // A small generator that gives the same numbers on every computer.
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % most
+    };
+    let cells: Vec<(String, i64)> = (0..600)
+        .map(|_| {
+            let number = i64::try_from(next(2_000_001)).unwrap() - 1_000_000;
+            (format!("group {}", next(90)), number)
+        })
+        .collect();
+    let text = |number: i64| {
+        let sign = if number < 0 { "-" } else { "" };
+        format!("{sign}{},{:02}", number.abs() / 100, number.abs() % 100)
+    };
+    let written: Vec<(String, String)> = cells
+        .iter()
+        .map(|(name, number)| (name.clone(), text(*number)))
+        .collect();
+    let rows: Vec<_> = written
+        .iter()
+        .map(|(name, number)| (DATA, false, name.as_str(), number.as_str(), Stored::Text))
+        .collect();
+    let test = Test::new(
+        &[&rows],
+        vec![
+            amounts(Misfits::Stop),
+            group(&[NAME], vec![figure(Summary::Average, Some(AMOUNT), 40)]),
+        ],
+        vec![],
+    );
+    let mut expected: Vec<(String, i128, i128)> = Vec::new();
+    for (name, number) in &cells {
+        let found = expected.iter().position(|(known, ..)| known == name);
+        let place = found.unwrap_or_else(|| {
+            expected.push((name.clone(), 0, 0));
+            expected.len() - 1
+        });
+        expected[place].1 += i128::from(*number);
+        expected[place].2 += 1;
+    }
+    let expected: Vec<String> = expected
+        .into_iter()
+        .map(|(name, sum, count)| {
+            let average = Number::whole(sum).over(Number::whole(count * 100)).unwrap();
+            format!("{name}|{}", average.text(6).unwrap())
+        })
+        .collect();
+    assert_eq!(test.chain().unwrap().result, expected);
 }

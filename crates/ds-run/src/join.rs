@@ -593,6 +593,7 @@ const fn own_column(action: &Action) -> Option<ColumnId> {
         | Action::Duplicates { .. }
         | Action::Lookup { .. }
         | Action::Unpivot { .. }
+        | Action::Group { .. }
         | Action::Split { .. } => None,
     }
 }

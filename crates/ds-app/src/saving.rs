@@ -198,8 +198,8 @@ pub enum DecisionView {
         /// Rows of the other table with the key of another one.
         rows: u64,
     },
-    /// A step would make more rows than the app can work with.
-    TooManyRows {
+    /// The result of a step would have too many rows, or a sum with too many digits.
+    ResultTooLarge {
         /// The table of the step.
         #[cfg_attr(test, ts(as = "String"))]
         table: TableId,
@@ -324,7 +324,7 @@ fn decision_view(recipe: &Recipe, decision: &Decision) -> DecisionView {
             step: *step,
             rows: *rows,
         },
-        Decision::TooLarge { table, step } => DecisionView::TooManyRows {
+        Decision::TooLarge { table, step } => DecisionView::ResultTooLarge {
             table: *table,
             step: *step,
         },

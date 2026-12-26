@@ -117,7 +117,8 @@
 
   /** Where the rows of a table ended. Parts without rows do not appear. */
   function countText({ count }: RunView["tables"][number]): string {
-    const parts = PARTS.filter((part) => part === "saved" || count[part] > 0);
+    // When steps joined all rows into others, no row was saved as it is.
+    const parts = PARTS.filter((part) => count[part] > 0 || (part === "saved" && count.joined === 0));
     const texts = [t.common.list(parts.map((part) => t.run.counts[part](count[part]))), t.run.of(count.read)];
     // Steps can make more or fewer rows of the ones in the file.
     if (count.rows !== count.saved) texts.push(t.run.became(count.rows));

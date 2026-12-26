@@ -1,6 +1,7 @@
 import type { ColumnHead, PairInput, StepInput, TableView } from "../api/generated/commands.ts";
 import type { Catalog } from "../text/en.ts";
 import { aboutColumn, conditionOf, finishedCondition, hasOrder } from "./condition.ts";
+import { groupOf, isClearGroup, withKeys } from "./group.ts";
 import { type Other, isFinishedLookup, lookupOf, withOwnPicked } from "./lookup.ts";
 import { unused } from "./names.ts";
 
@@ -14,6 +15,7 @@ export const STEP_KINDS: readonly StepKind[] = [
   "duplicates",
   "lookup",
   "unpivot",
+  "group",
   "remove",
   "clean",
   "replace",
@@ -71,6 +73,8 @@ export function startInput(
       const names = { label: unused(label, heads), value: unused(value, heads) };
       return { type: kind, columns: all, ...names, leaveOut: false };
     }
+    case "group":
+      return groupOf(t, columns, heads);
     case "clean":
       return { type: kind, columns: all, spaces: true, accents: false, case: null };
     case "replace":
@@ -135,6 +139,7 @@ export function withColumns(
 ): StepInput {
   if (input.type === "filter" || input.type === "lookup") return input;
   if (input.type === "duplicates") return withSame(input, columns);
+  if (input.type === "group") return withKeys(t, input, columns, heads);
   const next =
     "columns" in input ? { ...input, columns: [...columns] } : { ...input, column: columns.at(-1) ?? "" };
   if (JSON.stringify(named(t, input, heads)) !== JSON.stringify(input)) return next;
@@ -210,6 +215,8 @@ export function finished(input: StepInput): StepInput | null {
       const hasNames = input.label.trim() !== "" && input.value.trim() !== "";
       return input.columns.length > 0 && hasNames ? input : null;
     }
+    case "group":
+      return isClearGroup(input) && input.figures.every(({ name }) => name.trim() !== "") ? input : null;
     case "clean":
       return input.columns.length > 0 && (input.spaces || input.accents || input.case !== null)
         ? input
@@ -244,5 +251,6 @@ export function withPair(
 export function lacksOnlyName(input: StepInput): boolean {
   if (input.type === "join") return input.columns.length > 1;
   if (input.type === "unpivot") return input.columns.length > 0;
+  if (input.type === "group") return isClearGroup(input);
   return (input.type === "copy" || input.type === "cut") && input.column !== "";
 }

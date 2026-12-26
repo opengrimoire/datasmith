@@ -99,8 +99,8 @@
         return t.run.repeatedRows(decision.rows, name);
       case "notUnique":
         return t.lookup.repeated(lookedIn(project, decision.step), decision.rows);
-      case "tooManyRows":
-        return t.unpivot.tooMany(name);
+      case "resultTooLarge":
+        return t.run.tooLarge(name);
       case "destination":
         return decision.changed ? t.run.changedDatabase(database) : t.run.otherDatabase(database);
     }
@@ -154,9 +154,9 @@
     {:else if decision.type === "notUnique"}
       {const step = $derived(decision.step)}
       <Button onclick={() => chooseOne(project, place, step)}>{t.lookup.chooseOne}</Button>
-    {:else if decision.type === "tooManyRows"}
+    {:else if decision.type === "resultTooLarge"}
       {const { table, step } = $derived(decision)}
-      <Button onclick={() => editStep(place, { table, step })}>{t.unpivot.change}</Button>
+      <Button onclick={() => editStep(place, { table, step })}>{t.steps.change}</Button>
     {:else if decision.type === "key"}
       {const id = $derived(decision.table)}
       <Button onclick={() => onnumber(id)}>{t.run.useNumber}</Button>

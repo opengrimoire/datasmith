@@ -411,6 +411,12 @@ fn keep_without(action: &mut Action, gone: &HashSet<ColumnId>) -> bool {
             columns.retain(|column| !gone.contains(column));
             true
         }
+        // Without one of its columns, a group would have other rows.
+        Action::Group { columns, figures } => {
+            let is_there = |column: &ColumnId| !gone.contains(column);
+            figures.retain(|figure| figure.column.as_ref().is_none_or(is_there));
+            columns.iter().all(is_there) && !figures.is_empty()
+        }
         // A condition without one of its parts would have another meaning, and with fewer columns more rows are the same.
         Action::Rename { .. }
         | Action::Missing { .. }

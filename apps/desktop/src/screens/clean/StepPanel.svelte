@@ -27,6 +27,7 @@
   import ColumnPicker from "./ColumnPicker.svelte";
   import Conditions from "./Conditions.svelte";
   import Duplicates from "./Duplicates.svelte";
+  import Figures from "./Figures.svelte";
   import Lookup from "./Lookup.svelte";
   import Repeated from "./Repeated.svelte";
 
@@ -86,19 +87,25 @@
   /** The rows that find nothing there. */
   const alone = $derived(last?.alone ?? null);
   /** True when the step cannot be used as it is, and another try would say the same. */
-  const isBlocked = $derived(repeated !== null || last?.problem?.code === "too_many_rows");
+  const isBlocked = $derived(repeated !== null || last?.problem?.code === "result_too_large");
   /** True for the steps about any number of columns. */
   const hasPicker = $derived(
-    ["remove", "clean", "fill", "join", "unpivot"].some((type) => type === input.type),
+    ["remove", "clean", "fill", "join", "unpivot", "group"].some((type) => type === input.type),
   );
+  /** True for the steps that make other rows from the ones of the table. */
+  const makesRows = $derived(input.type === "unpivot" || input.type === "group");
   /** The rows before and after a step that makes others, and the ones that became none. */
   const made = $derived.by(() => {
     const [before, after] = [table.count?.rows, last?.count?.rows];
-    if (input.type !== "unpivot" || before === undefined || after === undefined) return null;
-    return { before, after, gone: last?.gone?.removed ?? 0 };
+    if (!makesRows || before === undefined || after === undefined) return null;
+    return { before, after, gone: last?.gone?.removed ?? 0, apart: last?.count?.setAside ?? 0 };
   });
   /** The rows that the step takes. */
-  const gone = $derived(input.type === "unpivot" ? null : (last?.gone ?? null));
+  const gone = $derived(makesRows ? null : (last?.gone ?? null));
+  const pickerLabel = $derived.by(() => {
+    if (input.type === "unpivot") return t.unpivot.columns;
+    return input.type === "group" ? t.group.columns : t.forms.columns;
+  });
   const cells = $derived(last?.changed?.filter((column) => column.cells > 0) ?? null);
   const saved = $derived.by(() => {
     const [before, after] = [table.count?.saved, last?.count?.saved];
@@ -181,13 +188,7 @@
     }}
   >
     {#if hasPicker}
-      <ColumnPicker
-        label={input.type === "unpivot" ? t.unpivot.columns : t.forms.columns}
-        {heads}
-        {chosen}
-        onpick={pick}
-        ordered={input.type === "join"}
-      />
+      <ColumnPicker label={pickerLabel} {heads} {chosen} onpick={pick} ordered={input.type === "join"} />
     {/if}
 
     {#if input.type === "filter"}
@@ -212,6 +213,8 @@
           {t.unpivot.leaveOut}
         </Check>
       </div>
+    {:else if input.type === "group"}
+      <Figures {input} {heads} onchange={(next: StepInput) => form.change(next)} />
     {:else if input.type === "clean"}
       <div class="-mx-1">
         <Check checked={input.spaces} onchange={(spaces: boolean) => form.change({ ...input, spaces })}>
@@ -394,8 +397,12 @@
         {@render onlyTouched(alone.withoutPartner + alone.withoutValue > 0, t.lookup.onlyAlone)}
       {/if}
       {#if made !== null}
-        <p>{t.unpivot.rows(made.before, made.after)}</p>
-        {#if made.gone > 0}<p>{t.unpivot.gone(made.gone)}</p>{/if}
+        <p>{t.forms.becomes(made.before, made.after)}</p>
+        {#if input.type === "group"}
+          {#if made.apart > 0}<p class="text-problem">{t.group.partial(made.apart)}</p>{/if}
+        {:else if made.gone > 0}
+          <p>{t.unpivot.gone(made.gone)}</p>
+        {/if}
       {:else if saved !== null}
         <p>{t.forms.saved(saved.before, saved.after)}</p>
       {/if}

@@ -6,8 +6,9 @@ import type {
   Reading,
   StepAction,
   StepView,
+  Summary,
 } from "../api/generated/commands.ts";
-import { type Test, valuesOf } from "../project/condition.ts";
+import { type Test, isDay, valuesOf } from "../project/condition.ts";
 import { type Marks, show } from "../table/format.ts";
 import type { Catalog } from "./en.ts";
 
@@ -40,9 +41,10 @@ function cleanText(t: Catalog, action: Extract<StepAction, { type: "clean" }>): 
 /** The largest day has another word than the largest number. */
 const DAY_RULES = { largest: "latest", smallest: "earliest" } as const;
 
-/** True for days and hours, which come before and after. */
-export function isDay(kind: ColumnKind): boolean {
-  return kind.type === "date" || kind.type === "dateTime" || kind.type === "time";
+/** What a step calculates for a group. The largest day is the latest one. */
+export function summaryText(t: Catalog, what: Summary, kind: ColumnKind | undefined): string {
+  const isRule = what === "largest" || what === "smallest";
+  return isRule && kind !== undefined && isDay(kind) ? t.group.days[what] : t.group.summaries[what];
 }
 
 /** What a condition asks. Days come before and after, and numbers are more and less. */
@@ -113,6 +115,8 @@ export function stepText(
       return t.steps.lookup(t.common.list(action.to), action.from);
     case "unpivot":
       return t.steps.unpivot(ids.length, action.label, action.value);
+    case "group":
+      return t.steps.group(columns, t.common.list(action.to));
     case "split":
       return t.steps.split;
   }

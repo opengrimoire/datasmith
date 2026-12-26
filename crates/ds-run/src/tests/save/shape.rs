@@ -1,4 +1,4 @@
-//! A table whose columns became rows.
+//! Tables with other rows than their files.
 
 use super::{Saving, cells, context};
 use crate::evidence::keys;
@@ -9,7 +9,7 @@ use crate::tables::Areas;
 use ds_recipe::ids::{ColumnId, TableId};
 use ds_recipe::reading::date::DateFormat;
 use ds_recipe::reading::number::Mark;
-use ds_recipe::recipe::{Action, Misfits, NewColumn, NoValue, TypeChoice};
+use ds_recipe::recipe::{Action, Figure, Misfits, NewColumn, NoValue, Summary, TypeChoice};
 
 const MONTHS: &str = "Producto;Enero;Febrero;Marzo\nSal;1,50;2,00;3,10\nPan;4,00;;5,25\nMiel;;;\nTe;7,00;8,00;9,00\n";
 
@@ -163,4 +163,59 @@ fn the_key_is_looked_for_in_the_rows_that_the_step_gives() {
     let key = found[&months.table].as_ref().unwrap().as_ref().unwrap();
     assert_eq!(key.columns, [months.saving.columns()[0], months.label]);
     assert_eq!(key.repeated, 0);
+}
+
+#[test]
+fn the_rows_of_a_group_count_as_joined() {
+    let text = "Zona;Importe\nNorte;1,50\nSur;2,00\nNorte;3,25\nSur;4,00\nNorte;tres\nEste;1,00\n";
+    let mut saving = Saving::new("ventas.csv", text);
+    let columns = saving.columns();
+    let recipe = &mut saving.test.recipe;
+    let table = recipe.tables[0].id;
+    recipe.tables[0].steps.clear();
+    let decimal = TypeChoice::Decimal {
+        mark: Mark::Comma,
+        scale: 2,
+        unit: None,
+    };
+    recipe
+        .set_type(table, columns[1], decimal, Misfits::SetAside)
+        .unwrap();
+    let sum = ColumnId(recipe.take_id());
+    let group = Action::Group {
+        columns: vec![columns[0]],
+        figures: vec![Figure {
+            what: Summary::Sum,
+            column: Some(columns[1]),
+            to: new(sum, "Total"),
+        }],
+    };
+    let step = recipe.add_step(table, group).unwrap();
+    let rows = "SELECT zona, CAST(total AS TEXT) FROM ventas_csv ORDER BY rowid";
+    let count = |saving: &Saving| {
+        let table = saving.last().tables.remove(0);
+        let joined = (table.saved, table.joined);
+        (
+            table.read,
+            joined,
+            table.set_aside,
+            table.removed,
+            table.rows,
+        )
+    };
+    saving.saves();
+    let groups = [
+        cells(["Norte", "4.75"]),
+        cells(["Sur", "6"]),
+        cells(["Este", "1"]),
+    ];
+    assert_eq!(saving.rows(rows), groups);
+    assert_eq!(count(&saving), (6, (0, 5), 1, 0, 3));
+    // The same files give the same rows.
+    saving.saves();
+    assert_eq!(saving.rows(rows), groups);
+    // A group that is off joins nothing.
+    saving.test.recipe.set_off(table, step, true).unwrap();
+    saving.saves();
+    assert_eq!(count(&saving), (6, (5, 0), 1, 0, 5));
 }

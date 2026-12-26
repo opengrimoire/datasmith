@@ -284,3 +284,99 @@ fn a_column_that_a_step_made_and_another_took_is_still_there_to_look_at() {
     assert_eq!(detail["name"], "Start");
     assert_eq!(detail["kind"], json!({ "type": "decimal", "scale": 2 }));
 }
+
+fn group(project: &Value, columns: &[&str], figures: &[(&str, Option<&str>, &str)]) -> Value {
+    let columns: Vec<Value> = columns.iter().map(|name| id(project, name)).collect();
+    let figures: Vec<Value> = figures
+        .iter()
+        .map(|(what, column, name)| {
+            let column = column.map(|column| id(project, column));
+            json!({ "what": what, "column": column, "name": name })
+        })
+        .collect();
+    json!({ "type": "group", "columns": columns, "figures": figures })
+}
+
+#[test]
+fn rows_become_one_for_each_group() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = months(home.path());
+    let figures = [
+        ("count", None, "Products"),
+        ("sum", Some("January"), "Total"),
+        ("average", Some("January"), "Average"),
+        ("largest", Some("March"), "Best"),
+        ("first", Some("Product"), "First product"),
+    ];
+    let to = group(&project, &["Kind"], &figures);
+    let seen = tried(&app, &project, &Value::Null, &to);
+    let trial = view(&seen, false);
+    let new = Some("new".to_owned());
+    let known = heads(&app, &seen, &trial);
+    assert_eq!(known[0], ("Kind".to_owned(), None));
+    assert_eq!(known[1], ("Products".to_owned(), new.clone()));
+    assert_eq!(known[5], ("First product".to_owned(), new));
+    assert_eq!(texts(&app, &seen, &trial, "Total"), ["5.5", "7"]);
+    // Every row of the file is a part of a new row, so none of them is one itself.
+    let count = &seen["trial"]["count"];
+    assert_eq!((&count["saved"], &count["joined"]), (&json!(0), &json!(4)));
+    assert_eq!(count["rows"], 2);
+
+    let done = accepted(&app, &seen);
+    let table = &done["tables"][0];
+    assert_eq!(done["questions"], 0, "{}", table["steps"]);
+    balances(&table["count"]);
+    assert_eq!(table["count"]["joined"], 4);
+    assert_eq!(texts(&app, &done, &all(), "Average"), ["2.75", "7"]);
+    assert_eq!(
+        texts(&app, &done, &all(), "First product"),
+        ["Salt", "Soap"]
+    );
+    let kinds: Vec<&Value> = figures
+        .iter()
+        .map(|(_, _, name)| &named(&table["columns"], name)["kind"]["type"])
+        .collect();
+    assert_eq!(kinds, ["integer", "decimal", "decimal", "decimal", "text"]);
+    let step = step(&done, "group");
+    assert_eq!(step["names"], json!(["Kind"]));
+    // The form opens with what the person wrote.
+    let place = json!({ "table": table["id"], "step": step["id"] });
+    assert_eq!(call(&app, "step", place), to);
+
+    let place = home.path().join("sales.sqlite");
+    call(&app, "save_to", json!({ "path": place }));
+    let ready = saving(&app);
+    assert_eq!(ready["decision"], Value::Null, "{ready}");
+    start(&app, false);
+    let saved = saving(&app);
+    assert_eq!(saved["runs"][0]["outcome"], "saved", "{saved}");
+    assert_eq!(number(&place, "SELECT count(*) FROM sales"), 2);
+    let sum = "SELECT count(*) FROM sales WHERE products = 3 AND average = 2.75";
+    assert_eq!(number(&place, sum), 1);
+}
+
+#[test]
+fn a_group_needs_columns_and_figures_that_work() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = months(home.path());
+    let count = [("count", None, "Rows")];
+    let refused = |to: &Value| refused(&app, &project, to);
+    assert!(matches!(
+        refused(&group(&project, &[], &count)),
+        Problem::BadValue
+    ));
+    assert!(matches!(
+        refused(&group(&project, &["Kind"], &[])),
+        Problem::BadValue
+    ));
+    let same = [("count", None, "Kind")];
+    assert!(matches!(
+        refused(&group(&project, &["Kind"], &same)),
+        Problem::NameTaken
+    ));
+    let text = [("sum", Some("Product"), "Sum")];
+    assert!(matches!(
+        refused(&group(&project, &["Kind"], &text)),
+        Problem::DoesNotFit
+    ));
+}

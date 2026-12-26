@@ -10,6 +10,7 @@ import {
   withPair,
   withPicked,
 } from "./input.ts";
+import { withAnotherFigure, withFigure } from "./group.ts";
 
 const HEADS = [
   { id: "c1", name: "First", kind: { type: "text" } },
@@ -97,4 +98,34 @@ test("columns become rows only with the names of both new columns", () => {
   expect(finished(withPicked(en, start, "c3", HEADS))).toBeNull();
   const taken = [...HEADS, { id: "c4", name: start.value, kind: { type: "text" } }] as const;
   expect(startInput(en, "unpivot", [], taken)).toMatchObject({ columns: [], value: `${start.value} (2)` });
+});
+
+test("the results of a group have names that follow until a person writes one", () => {
+  const start = startInput(en, "group", ["c1"], HEADS);
+  if (start.type !== "group") throw new Error("another step");
+  expect(start.figures).toEqual([{ what: "count", column: null, name: en.group.start.rows }]);
+  expect(finished(start)).toEqual(start);
+  // The table has only one column with numbers, so a sum is about that one.
+  const two = withAnotherFigure(en, start, HEADS);
+  expect(two.figures[1]).toEqual({ what: "sum", column: "c3", name: en.group.start.sum("Last 1") });
+  // Another result of the same column has another name, and a text has no average.
+  expect(withFigure(en, two, 1, { what: "largest" }, HEADS).figures[1]?.name).toBe(
+    en.group.start.largest("Last 1"),
+  );
+  expect(withFigure(en, two, 0, { column: "c2", what: "average" }, HEADS).figures[0]?.column).toBe("c3");
+  const renamed = { ...two, figures: two.figures.map((figure) => ({ ...figure, name: "Mine" })) };
+  expect(withFigure(en, renamed, 1, { what: "average" }, HEADS).figures[1]?.name).toBe("Mine");
+  // A step without groups or without a name for a result is not finished.
+  expect(finished(withPicked(en, start, "c1", HEADS))).toBeNull();
+  expect(finished({ ...renamed, figures: [{ what: "sum", column: null, name: "Mine" }] })).toBeNull();
+  expect(finished({ ...renamed, figures: [{ what: "count", column: null, name: " " }] })).toBeNull();
+});
+
+test("a result does not take the name of a column that stays", () => {
+  const heads = [...HEADS, { id: "c4", name: en.group.start.rows, kind: { type: "text" } }] as const;
+  const start = startInput(en, "group", ["c1"], heads);
+  expect(start).toMatchObject({ figures: [{ name: en.group.start.rows }] });
+  const both = withPicked(en, start, "c4", heads);
+  expect(both).toMatchObject({ columns: ["c1", "c4"], figures: [{ name: `${en.group.start.rows} (2)` }] });
+  expect(withPicked(en, both, "c4", heads)).toEqual(start);
 });

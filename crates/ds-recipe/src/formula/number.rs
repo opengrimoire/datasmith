@@ -126,7 +126,11 @@ impl Number {
     }
 
     /// This number divided by another one.
-    pub(super) fn over(self, other: Self) -> Result<Self, Trouble> {
+    ///
+    /// # Errors
+    ///
+    /// When the other one is zero, or the result has too many digits.
+    pub fn over(self, other: Self) -> Result<Self, Trouble> {
         if other.above == 0 {
             return Err(Trouble::DividedByZero);
         }

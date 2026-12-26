@@ -11,6 +11,7 @@ pub mod export;
 pub mod facts;
 mod filter;
 pub mod fit;
+mod groups;
 pub mod inputs;
 pub mod lookup;
 pub mod pages;

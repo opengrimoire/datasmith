@@ -495,11 +495,11 @@ for (const [language, theme] of [
       await expect(header(month)).toHaveCount(0);
     }
     await expect(grid).toHaveAttribute("aria-rowcount", "17");
-    await expect(panel.getByText(t.unpivot.rows(4, 16))).toBeVisible();
+    await expect(panel.getByText(t.forms.becomes(4, 16))).toBeVisible();
     await panel.getByRole("textbox", { name: t.unpivot.label }).fill("Month");
     await panel.getByRole("textbox", { name: t.unpivot.value }).fill("Sales");
     await panel.getByRole("checkbox", { name: t.unpivot.leaveOut }).click();
-    await expect(panel.getByText(t.unpivot.rows(4, 8))).toBeVisible();
+    await expect(panel.getByText(t.forms.becomes(4, 8))).toBeVisible();
     await expect(panel.getByText(t.unpivot.gone(1))).toBeVisible();
     await expect(header("Sales")).toBeVisible();
     await expect(grid).toHaveAttribute("aria-rowcount", "9");
@@ -521,6 +521,70 @@ for (const [language, theme] of [
     await expect(grid.getByRole("gridcell", { name: "Honey" })).toBeVisible();
     await expect(header("January")).toBeVisible();
     await see("gone");
+    expect(problems).toEqual([]);
+  });
+}
+
+const SALES = file("sales.csv", [
+  ["Order", "Region", "Day", "Amount"],
+  ["A-01", "North", "2026-01-05", "10.50"],
+  ["A-02", "South", "2026-01-06", "20.00"],
+  ["A-03", "North", "2026-02-07", "5.25"],
+  ["A-04", "", "2026-02-08", "7.00"],
+  ["A-05", "South", "2026-03-09", "1.00"],
+  ["A-06", "North", "2026-03-10", "4.25"],
+  ["A-07", "South", "2026-03-11", "3.00"],
+]);
+
+for (const [language, theme] of [
+  ["en", "light"],
+  ["es", "dark"],
+] as const) {
+  test(`a person gets one row for each group (${language}, ${theme})`, async ({ page }) => {
+    const t = texts[language];
+    const problems = problemsOf(page);
+    const see = async (screen: string): Promise<void> => {
+      await look(page, `groups-${screen}-${language}-${theme}`);
+      await page.setViewportSize({ width: 1440, height: 860 });
+    };
+    await prefer(page, language, theme);
+    await open(page, t.files.choose, SALES);
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+    const grid = page.getByRole("grid");
+    const panel = page.getByRole("complementary");
+    const steps = page.getByRole("navigation");
+    const header = (column: string): Locator => grid.getByRole("columnheader").filter({ hasText: column });
+    const accept = page.getByRole("button", { name: t.forms.accept, exact: true });
+    const list = (label: string): Locator => panel.getByRole("combobox", { name: new RegExp(`^${label} `) });
+    const choose = async (label: string, option: string): Promise<void> => {
+      await list(label).click();
+      await page.getByRole("option", { name: option, exact: true }).click();
+    };
+    await expect(grid).toHaveAttribute("aria-rowcount", "8");
+
+    await addStep(page, t, t.forms.names.group);
+    await expect(accept).toBeDisabled();
+    await header("Region").click();
+    // Rows without a region are one group.
+    await expect(panel.getByText(t.forms.becomes(7, 3))).toBeVisible();
+    await expect(header(t.group.start.rows)).toBeVisible();
+    // The table has one column with numbers, so the sum is about it.
+    await panel.getByRole("button", { name: t.group.add }).click();
+    await expect(header(t.group.start.sum("Amount"))).toBeVisible();
+    await panel.getByRole("button", { name: t.group.add }).click();
+    await choose(t.group.whatAt(3), t.group.summaries.largest);
+    await choose(t.group.ofAt(3), "Day");
+    await expect(list(t.group.whatAt(3))).toContainText(t.group.days.largest);
+    await expect(grid).toHaveAttribute("aria-rowcount", "4");
+    await expect(header(t.group.start.latest("Day"))).toBeVisible();
+    await expect(grid.getByRole("gridcell", { name: "2026-03-11" })).toBeVisible();
+    await see("form");
+    await accept.click();
+    await expect(panel).toHaveCount(0);
+    await expect(grid).toHaveAttribute("aria-rowcount", "4");
+    await expect(grid.getByRole("gridcell", { name: "24.00" })).toBeVisible();
+    await expect(steps.getByText(t.steps.joined)).toBeVisible();
+    await see("done");
     expect(problems).toEqual([]);
   });
 }

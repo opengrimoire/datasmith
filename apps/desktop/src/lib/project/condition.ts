@@ -21,6 +21,11 @@ export function hasOrder(kind: ColumnKind): boolean {
   return kind.type !== "raw" && kind.type !== "text" && kind.type !== "boolean";
 }
 
+/** True for days and hours, which come before and after. */
+export function isDay(kind: ColumnKind): boolean {
+  return kind.type === "date" || kind.type === "dateTime" || kind.type === "time";
+}
+
 /** What a person can ask about a column of this type. */
 export function testsOf(kind: ColumnKind): readonly Test[] {
   switch (kind.type) {

@@ -66,6 +66,23 @@ mirror! {
         /// Rows with only one cell.
         SingleCells,
     }
+    /// What a value says about the rows of a group.
+    Summary = recipe::Summary {
+        /// The number of rows, or of cells with a value.
+        Count,
+        /// The sum.
+        Sum,
+        /// The average.
+        Average,
+        /// The smallest value.
+        Smallest,
+        /// The largest value.
+        Largest,
+        /// The first value.
+        First,
+        /// The last value.
+        Last,
+    }
     /// What happens with values that do not fit a type.
     Misfits = recipe::Misfits {
         /// Their row waits for a person.
@@ -872,6 +889,11 @@ pub enum StepAction {
         /// The name of the new column with their values.
         value: String,
     },
+    /// Rows that became one for each group.
+    Group {
+        /// The names of the new columns.
+        to: Vec<String>,
+    },
     /// Columns that become another table.
     Split {
         /// The table.
@@ -945,6 +967,12 @@ impl StepAction {
                 label: label.name.clone(),
                 value: value.name.clone(),
             },
+            Action::Group { figures, .. } => Self::Group {
+                to: figures
+                    .iter()
+                    .map(|figure| figure.to.name.clone())
+                    .collect(),
+            },
             Action::Split { into, .. } => Self::Split { into: *into },
         }
     }
@@ -964,6 +992,7 @@ pub(crate) fn columns_of(action: &Action) -> Vec<ColumnId> {
         | Action::Join { columns, .. }
         | Action::Clean { columns, .. }
         | Action::Unpivot { columns, .. }
+        | Action::Group { columns, .. }
         | Action::Split { columns, .. } => columns.clone(),
         Action::Filter { .. } | Action::Duplicates { .. } | Action::Lookup { .. } => {
             check::columns_of(action)

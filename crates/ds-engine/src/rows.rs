@@ -274,7 +274,8 @@ fn fates<'t>(
                 let when = format!("({})", empty.join(" AND "));
                 add(Reason::NoValue(step.id), &when.into());
             }
-            Action::Unpivot { .. }
+            Action::Group { .. }
+            | Action::Unpivot { .. }
             | Action::SetType { .. }
             | Action::Rename { .. }
             | Action::Remove { .. }

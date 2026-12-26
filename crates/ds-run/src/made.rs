@@ -14,11 +14,11 @@ use ds_recipe::reading::Reading;
 use ds_recipe::recipe::{Action, Misfits, NewColumn, Recipe, Table, TypeChoice};
 
 /// The new columns of a step whose values nobody read before. A copy has the values of its column, and a column of
-/// another table was studied there, so there is nothing new to see.
+/// another table was studied there, so there is nothing new to see. What a group says has a type from the start.
 #[must_use]
 pub fn new_columns(action: &Action) -> Vec<&NewColumn> {
     match action {
-        Action::Copy { .. } | Action::Lookup { .. } => Vec::new(),
+        Action::Copy { .. } | Action::Lookup { .. } | Action::Group { .. } => Vec::new(),
         action => made_by(action),
     }
 }

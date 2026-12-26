@@ -119,7 +119,8 @@ mod tests {
     use crate::ids::{ColumnId, StepId, TableId};
     use crate::reading::number::Mark;
     use crate::recipe::{
-        Action, Condition, Key, Misfits, NewColumn, NoValue, Recipe, Step, TypeChoice,
+        Action, Condition, Figure, Input, Key, Misfits, NewColumn, NoValue, Recipe, Step, Summary,
+        TypeChoice,
     };
 
     /// A table with the columns 11 to 14, all of them without a type.
@@ -348,5 +349,105 @@ mod tests {
         assert!(ends(vec![both("amount")]).1.is_empty());
         assert_eq!(ends(vec![both("Order")]).1, [Reason::SameName]);
         assert_eq!(ends(vec![both("value")]).1, [Reason::SameName]);
+    }
+
+    fn figure(what: Summary, column: Option<u32>, id: u32) -> Figure {
+        Figure {
+            what,
+            column: column.map(ColumnId),
+            to: new(id, &format!("figure {id}")),
+        }
+    }
+
+    fn group(columns: &[u32], figures: Vec<Figure>) -> Action {
+        Action::Group {
+            columns: columns.iter().copied().map(ColumnId).collect(),
+            figures,
+        }
+    }
+
+    #[test]
+    fn a_group_keeps_its_columns_and_adds_what_it_says() {
+        let figures = vec![
+            figure(Summary::Count, None, 50),
+            figure(Summary::Count, Some(12), 51),
+            figure(Summary::Sum, Some(13), 52),
+            figure(Summary::Average, Some(13), 53),
+            figure(Summary::Largest, Some(14), 54),
+            figure(Summary::Average, Some(14), 55),
+            figure(Summary::First, Some(12), 56),
+        ];
+        let recipe = recipe(vec![typed(13, 2), typed(14, 9), group(&[11], figures)]);
+        let checked = checked(&recipe);
+        assert!(checked.broken.is_empty());
+        assert_eq!(checked.last_stage(TABLE), 1);
+        let columns = line(&checked.tables[&TABLE].last);
+        let (key, figures) = columns.split_once(", ").unwrap();
+        assert!(key.ends_with(": text"), "{key}");
+        assert_eq!(
+            figures,
+            "figure 50: Integer, figure 51: Integer, figure 52: decimal 2, figure 53: decimal 6, \
+             figure 54: decimal 9, figure 55: decimal 9, figure 56: text"
+        );
+    }
+
+    #[test]
+    fn a_group_calculates_only_with_values_that_allow_it() {
+        let reason = |figures: Vec<Figure>| {
+            let found = check(&recipe(vec![typed(13, 2), group(&[11], figures)]));
+            match found {
+                Ok(checked) => checked.broken.first().map(|fault| fault.reason),
+                Err(faults) => faults.first().map(|fault| fault.reason),
+            }
+        };
+        assert_eq!(reason(vec![figure(Summary::Sum, Some(13), 50)]), None);
+        for what in [
+            Summary::Sum,
+            Summary::Average,
+            Summary::Smallest,
+            Summary::Largest,
+        ] {
+            let found = reason(vec![figure(what, Some(12), 50)]);
+            assert_eq!(found, Some(Reason::Type), "{what:?}");
+            let found = reason(vec![figure(what, None, 50)]);
+            assert_eq!(found, Some(Reason::List), "{what:?}");
+        }
+        assert_eq!(reason(Vec::new()), Some(Reason::List));
+        // The names of the columns that go away are free again, and those that stay are not.
+        let named = |name: u32| {
+            let columns = &recipe(Vec::new()).tables[0].input;
+            let Input::Areas { columns, .. } = columns else {
+                panic!("the table has a file");
+            };
+            let known = columns.iter().find(|known| known.id.0 == name).unwrap();
+            let mut figure = figure(Summary::Count, None, 50);
+            figure.to.name = known.name.to_uppercase();
+            vec![figure]
+        };
+        assert_eq!(reason(named(11)), Some(Reason::SameName));
+        assert_eq!(reason(named(12)), None);
+    }
+
+    #[test]
+    fn a_group_loses_only_what_speaks_about_a_column_that_goes() {
+        let mut recipe = recipe(vec![
+            Action::Copy {
+                column: ColumnId(12),
+                to: new(60, "copy"),
+            },
+            group(
+                &[11],
+                vec![
+                    figure(Summary::Count, None, 50),
+                    figure(Summary::First, Some(60), 51),
+                ],
+            ),
+            group(&[11], vec![figure(Summary::Last, Some(51), 52)]),
+        ]);
+        recipe.remove_step(TABLE, StepId(40)).unwrap();
+        assert_eq!(recipe.tables[0].steps.len(), 1);
+        // The second group had only the figure that is gone.
+        let left = group(&[11], vec![figure(Summary::Count, None, 50)]);
+        assert_eq!(recipe.tables[0].steps[0].action, left);
     }
 }

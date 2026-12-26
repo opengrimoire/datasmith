@@ -442,6 +442,14 @@ pub enum Action {
         /// What happens with a cell that has no value.
         missing: NoValue,
     },
+    /// Makes one row for all the rows that say the same in some columns. The rows come in the order in which their
+    /// groups start. The other columns go away.
+    Group {
+        /// The columns that must say the same. Two missing values are the same.
+        columns: Vec<ColumnId>,
+        /// What the new row says about the rows of its group.
+        figures: Vec<Figure>,
+    },
     /// Moves columns that repeat with a key to their own table, where each key is there one time.
     Split {
         /// The other table.
@@ -459,8 +467,47 @@ impl Action {
     /// True when the step gives the table other rows, so a row after it is not a row before it.
     #[must_use]
     pub const fn changes_shape(&self) -> bool {
-        matches!(self, Self::Unpivot { .. })
+        matches!(self, Self::Unpivot { .. } | Self::Group { .. })
     }
+
+    /// True when a row after the step can say something about many rows before it.
+    #[must_use]
+    pub const fn joins_rows(&self) -> bool {
+        matches!(self, Self::Group { .. })
+    }
+}
+
+/// One new column of a group of rows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Figure {
+    /// What it says.
+    pub what: Summary,
+    /// The column that it speaks about. Only a number of rows has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<ColumnId>,
+    /// The new column.
+    pub to: NewColumn,
+}
+
+/// What a value says about the rows of a group. Cells without a value do not count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Summary {
+    /// The number of rows, or of cells with a value when there is a column.
+    Count,
+    /// The sum.
+    Sum,
+    /// The average.
+    Average,
+    /// The smallest value, or the earliest one.
+    Smallest,
+    /// The largest value, or the latest one.
+    Largest,
+    /// The first value, in the order of the rows.
+    First,
+    /// The last value, in the order of the rows.
+    Last,
 }
 
 /// What happens with a cell that has no value, when each cell becomes a row.

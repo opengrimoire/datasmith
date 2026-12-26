@@ -6,6 +6,7 @@
 
 use crate::EngineError;
 use crate::filter::Sql;
+use crate::groups::group;
 use crate::pages::{POSITION, column, count};
 use crate::quote;
 use crate::rows::{GONE, ORIGIN, PART, Problem, Rows, create};
@@ -27,9 +28,10 @@ const MOST_ROWS: u64 = 50_000_000;
 pub struct Border {
     /// Its name. It has the form of a source table.
     pub base: String,
-    /// The table with the rows that each new row comes from: `position` is the new row, `part` and `origin` are the old
-    /// one.
+    /// The table with the rows that each new row comes from: `part` and `origin` are the old one.
     pub lineage: String,
+    /// The column of the lineage with the new row. Several rows can become one.
+    pub made: &'static str,
     /// Its columns, in their order.
     pub columns: Vec<ColumnId>,
 }
@@ -83,8 +85,48 @@ pub fn border(
             let expected = (*missing == NoValue::Keep).then_some(most);
             new.write(work, plan, rows, columns, (step.id, expected))
         }
+        Action::Group {
+            columns: keys,
+            figures,
+        } => group(work, plan, rows, columns, (step.id, keys, figures)),
         _ => Err(EngineError::Query.into()),
     }
+}
+
+/// A query with the rows that are there after all steps of a plan, in their order: `part`, `origin` and one column for
+/// each of `columns` cells. `write` adds a cell, with its place.
+pub(crate) fn kept(
+    work: &Work,
+    plan: &Plan<'_>,
+    rows: &Rows,
+    columns: usize,
+    mut write: impl FnMut(&mut Maker<'_, '_>, usize, &mut Sql) -> Result<(), Problem>,
+) -> Result<Sql, Problem> {
+    let mut all = Sql::default();
+    let mut makers = Vec::with_capacity(plan.parts.len());
+    for (place, (part, (fates, _))) in plan.parts.iter().zip(&rows.parts).enumerate() {
+        let mut maker = Maker::new(work, plan, part);
+        maker.steps = plan.table.steps.len();
+        if place > 0 {
+            all.push(" UNION ALL ");
+        }
+        all.push(&format!(
+            "SELECT CAST({place} AS UINTEGER) AS {PART}, s.{POSITION} AS {ORIGIN}"
+        ));
+        for index in 0..columns {
+            all.push(", ");
+            write(&mut maker, index, &mut all)?;
+            all.push(&format!(" AS {}", column(index)));
+        }
+        all.push(&format!(
+            " FROM {} POSITIONAL JOIN {} AS o WHERE o.{GONE} = 0",
+            maker.from(),
+            quote::name(fates)
+        ));
+        makers.push(maker);
+    }
+    prepare(work, &makers)?;
+    Ok(all)
 }
 
 /// Some columns of a plan after all its steps.
@@ -121,46 +163,30 @@ impl Unpivot<'_> {
         columns: &[Column],
         (step, expected): (StepId, Option<u64>),
     ) -> Result<Border, Problem> {
-        let mut all = Sql::default();
-        let mut makers = Vec::with_capacity(plan.parts.len());
-        for (place, (part, (fates, _))) in plan.parts.iter().zip(&rows.parts).enumerate() {
-            let mut maker = Maker::new(work, plan, part);
-            maker.steps = plan.table.steps.len();
-            if place > 0 {
-                all.push(" UNION ALL ");
+        let all = kept(work, plan, rows, columns.len(), |maker, index, all| {
+            let known = columns.get(index).ok_or(EngineError::Query)?;
+            if known.id == self.label.id {
+                self.each(all, |known, sql| {
+                    sql.push("CAST(? AS VARCHAR)");
+                    sql.values.push(known.name.clone());
+                    Ok(())
+                })
+            } else if known.id == self.value.id {
+                self.each(all, |known, sql| {
+                    sql.add(&maker.cell(known.id)?.value);
+                    Ok(())
+                })
+            } else {
+                all.add(&maker.cell(known.id)?.value);
+                Ok(())
             }
-            all.push(&format!(
-                "SELECT CAST({place} AS UINTEGER) AS {PART}, s.{POSITION} AS {ORIGIN}"
-            ));
-            for (index, known) in columns.iter().enumerate() {
-                all.push(", ");
-                if known.id == self.label.id {
-                    self.each(&mut all, |known, sql| {
-                        sql.push("CAST(? AS VARCHAR)");
-                        sql.values.push(known.name.clone());
-                        Ok(())
-                    })?;
-                } else if known.id == self.value.id {
-                    self.each(&mut all, |known, sql| {
-                        sql.add(&maker.cell(known.id)?.value);
-                        Ok(())
-                    })?;
-                } else {
-                    all.add(&maker.cell(known.id)?.value);
-                }
-                all.push(&format!(" AS {}", column(index)));
-            }
-            all.push(&format!(
-                " FROM {} POSITIONAL JOIN {} AS o WHERE o.{GONE} = 0",
-                maker.from(),
-                quote::name(fates)
-            ));
-            makers.push(maker);
-        }
-        prepare(work, &makers)?;
+        })?;
         let value = columns.iter().position(|known| known.id == self.value.id);
         let value = column(value.ok_or(EngineError::Query)?);
-        let mut sql = fixed(columns.len());
+        let mut sql = fixed("row_number() OVER () - 1");
+        for index in 0..columns.len() {
+            sql.push(&format!(", {}", column(index)));
+        }
         sql.push(&format!(", {PART}, {ORIGIN} FROM ("));
         sql.add(&all);
         sql.push(")");
@@ -173,6 +199,7 @@ impl Unpivot<'_> {
         }
         Ok(Border {
             lineage: base.clone(),
+            made: POSITION,
             base,
             columns: columns.iter().map(|column| column.id).collect(),
         })
@@ -196,18 +223,14 @@ impl Unpivot<'_> {
     }
 }
 
-/// The start of a query that writes a table with the form of a source table. Its rows get their numbers in the order in
-/// which they come.
-fn fixed(columns: usize) -> Sql {
-    let number = "row_number() OVER ()";
+/// The start of a query that writes a table with the form of a source table. `position` calculates the place of a row,
+/// and the columns come after it.
+pub(crate) fn fixed(position: &str) -> Sql {
     let data = RowKind::Data.number().unwrap_or_default();
-    let mut sql = format!(
-        "SELECT CAST({number} - 1 AS UBIGINT) AS {POSITION}, CAST({number} AS UBIGINT) AS {LINE}, \
+    let sql = format!(
+        "SELECT CAST({position} AS UBIGINT) AS {POSITION}, CAST({position} + 1 AS UBIGINT) AS {LINE}, \
          CAST({data} AS UTINYINT) AS {KIND}, false AS {HIDDEN}, CAST(NULL AS VARCHAR) AS {EXTRA}"
     );
-    for index in 0..columns {
-        sql.push_str(&format!(", {}", column(index)));
-    }
     sql.into()
 }
 
@@ -243,10 +266,11 @@ pub fn ends(work: &Work, stages: &[Rows], borders: &[&Border]) -> Result<Ends, E
             "SELECT o.{PART}, o.{ORIGIN}, CASE WHEN o.place = 0 THEN n.place ELSE o.place END AS place
              FROM ({}) AS o LEFT JOIN (
                 SELECT l.{PART}, l.{ORIGIN}, min(r.place) AS place
-                FROM ({sql}) AS r JOIN {} AS l ON l.{POSITION} = r.{ORIGIN} GROUP BY 1, 2
+                FROM ({sql}) AS r JOIN {} AS l ON l.{} = r.{ORIGIN} GROUP BY 1, 2
              ) AS n ON n.{PART} = o.{PART} AND n.{ORIGIN} = o.{ORIGIN}",
             places(rows),
             quote::name(&border.lineage),
+            border.made,
         );
     }
     let sql = format!(

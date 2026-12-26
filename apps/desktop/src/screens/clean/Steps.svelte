@@ -38,6 +38,7 @@
       (step) =>
         step.took === 0 &&
         step.action.type !== "unpivot" &&
+        step.action.type !== "group" &&
         tiesOf(step) === 0 &&
         aloneOf(step) === 0 &&
         !step.open &&
@@ -55,6 +56,8 @@
     const gone = table.taken.reduce((sum, taken) => sum + taken.rows, table.count.joined);
     return table.count.rows + gone - table.count.read;
   });
+  /** The rows that wait. A group does not have them. */
+  const apart = $derived(table.count?.setAside ?? 0);
   const byRequired = $derived(table.taken.filter((taken) => taken.by.type === "required"));
 
   let menu = $state.raw<{ step: StepView; anchor: Element } | null>(null);
@@ -238,6 +241,9 @@
               {t.lookup.alone(aloneOf(step))}
             </button>
           </p>
+        {/if}
+        {#if step.action.type === "group" && !step.off && step.broken === null && apart > 0}
+          <p class="mb-1.5 basis-full text-[0.78125rem] text-text-2">{t.group.without(apart)}</p>
         {/if}
         {#if step.broken !== null}
           <p class="mb-1.5 basis-full text-[0.78125rem] text-problem">{t.steps.broken[step.broken]}</p>

@@ -3,13 +3,14 @@
 //! The engine, the interface and the dictionary of a database all use this answer, so they never disagree.
 
 use crate::cells::value_of;
+use crate::formula::number::DECIMALS;
 use crate::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId, ValueId};
 use crate::names::is_good;
 use crate::private::{Private, Value, ValueKind};
 use crate::reading::date::ShortYears;
 use crate::recipe::{
-    Action, Condition, FORMAT, Input, Key, NewColumn, Question, Recipe, Relation, Separator, Step,
-    Table, Taken, TypeChoice,
+    Action, Condition, FORMAT, Figure, Input, Key, NewColumn, Question, Recipe, Relation,
+    Separator, Step, Summary, Table, Taken, TypeChoice,
 };
 use crate::stages::{Stage, stages};
 use serde::{Deserialize, Serialize};
@@ -225,6 +226,13 @@ impl Live {
                 let new = [label, value].map(|new| new.name.to_lowercase());
                 good_list(&stay.chain(new).collect::<Vec<_>>())
             }
+            Action::Group { columns, figures } => {
+                let keys: HashSet<&ColumnId> = columns.iter().collect();
+                let stay = self.columns.iter().filter(|known| keys.contains(&known.id));
+                let stay = stay.map(|known| known.name.to_lowercase());
+                let new = figures.iter().map(|figure| figure.to.name.to_lowercase());
+                good_list(&stay.chain(new).collect::<Vec<_>>())
+            }
             Action::Rename { column, name } => {
                 let new = name.to_lowercase();
                 let same = |known: &Column| known.id == *column && known.name.to_lowercase() == new;
@@ -310,6 +318,26 @@ fn together(kinds: impl IntoIterator<Item = ColumnType>) -> Option<ColumnType> {
     }
 }
 
+/// The type of what a group says about a column of this type. `None` when nobody can calculate it.
+#[must_use]
+pub fn summarized(what: Summary, from: Option<ColumnType>) -> Option<ColumnType> {
+    if what == Summary::Count {
+        return Some(ColumnType::Integer);
+    }
+    let from = from?;
+    match (what, from) {
+        (Summary::First | Summary::Last, ColumnType::Raw) => Some(ColumnType::Text),
+        (Summary::First | Summary::Last, _) => Some(from),
+        (Summary::Smallest | Summary::Largest, _) => from.has_order().then_some(from),
+        (Summary::Sum, ColumnType::Integer | ColumnType::Decimal { .. }) => Some(from),
+        (Summary::Average, ColumnType::Integer) => Some(ColumnType::Decimal { scale: DECIMALS }),
+        (Summary::Average, ColumnType::Decimal { scale }) => Some(ColumnType::Decimal {
+            scale: scale.max(DECIMALS),
+        }),
+        _ => None,
+    }
+}
+
 /// Gives a table with other rows its columns. The new ones stand in the place of those that go away. Without a type, a
 /// column that stays is text from here on, because the new rows do not know how a file stored their cells.
 fn reshape(columns: &mut Vec<Column>, gone: &[ColumnId], new: impl IntoIterator<Item = Column>) {
@@ -374,6 +402,26 @@ pub(crate) fn apply(action: &Action, columns: &mut Vec<Column>, found: &Found) {
             ];
             reshape(columns, from, new);
         }
+        Action::Group {
+            columns: keys,
+            figures,
+        } => {
+            let kinds: HashMap<ColumnId, ColumnType> =
+                columns.iter().map(|known| (known.id, known.kind)).collect();
+            let new: Vec<Column> = figures
+                .iter()
+                .map(|figure| {
+                    let from = figure.column.and_then(|id| kinds.get(&id).copied());
+                    let kind = summarized(figure.what, from);
+                    Column::new(&figure.to, kind.unwrap_or(ColumnType::Text))
+                })
+                .collect();
+            let keys: HashSet<&ColumnId> = keys.iter().collect();
+            let gone = columns.iter().filter(|known| !keys.contains(&known.id));
+            let gone: Vec<ColumnId> = gone.map(|known| known.id).collect();
+            reshape(columns, &gone, []);
+            columns.extend(new);
+        }
         Action::Clean { .. }
         | Action::Missing { .. }
         | Action::Replace { .. }
@@ -398,6 +446,7 @@ pub fn made_by(action: &Action) -> Vec<&NewColumn> {
         Action::Cut { to, .. } => to.iter().collect(),
         Action::Lookup { take, .. } => take.iter().map(|taken| &taken.to).collect(),
         Action::Unpivot { label, value, .. } => vec![label, value],
+        Action::Group { figures, .. } => figures.iter().map(|figure| &figure.to).collect(),
         Action::Rename { .. }
         | Action::Remove { .. }
         | Action::Clean { .. }
@@ -1099,6 +1148,10 @@ impl<'a> Checker<'a> {
             Action::Unpivot { columns, .. } => {
                 together(columns.iter().filter_map(|id| kinds.get(id).copied())).is_some()
             }
+            Action::Group { figures, .. } => figures.iter().all(|figure| {
+                let from = figure.column.and_then(|id| kinds.get(&id).copied());
+                summarized(figure.what, from).is_some()
+            }),
             Action::Rename { .. }
             | Action::Remove { .. }
             | Action::Copy { .. }
@@ -1178,6 +1231,12 @@ impl<'a> Checker<'a> {
                 let others: Vec<ColumnId> = pairs.iter().map(|pair| pair.other).collect();
                 let from: Vec<ColumnId> = take.iter().map(|taken| taken.from).collect();
                 self.need(good_list(&others) && good_list(&from), place, Reason::List);
+            }
+            Action::Group { columns, figures } => {
+                let speaks =
+                    |figure: &Figure| figure.column.is_some() || figure.what == Summary::Count;
+                let good = good_list(columns) && !figures.is_empty() && figures.iter().all(speaks);
+                self.need(good, place, Reason::List);
             }
             Action::Split {
                 into,
@@ -1319,6 +1378,13 @@ pub fn columns_of(action: &Action) -> Vec<ColumnId> {
             columns.iter().copied().chain(keep.column()).collect()
         }
         Action::Lookup { pairs, .. } => pairs.iter().map(|pair| pair.own).collect(),
+        Action::Group { columns, figures } => {
+            let mut seen: HashSet<ColumnId> = columns.iter().copied().collect();
+            let from = figures.iter().filter_map(|figure| figure.column);
+            let from = from.filter(|column| seen.insert(*column));
+            let from: Vec<ColumnId> = from.collect();
+            columns.iter().copied().chain(from).collect()
+        }
         Action::Split { key, columns, .. } => key.iter().chain(columns).copied().collect(),
     }
 }
@@ -1380,6 +1446,7 @@ pub fn values_of(action: &Action) -> Vec<(ValueId, ValueKind)> {
         | Action::Duplicates { .. }
         | Action::Lookup { .. }
         | Action::Unpivot { .. }
+        | Action::Group { .. }
         | Action::Split { .. } => Vec::new(),
     }
 }

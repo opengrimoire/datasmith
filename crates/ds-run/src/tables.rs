@@ -275,7 +275,7 @@ pub fn chain(
 ) -> Result<Chain, RunError> {
     let mut stages = Vec::new();
     let end = reach(work, decisions, areas, (table, usize::MAX), &mut stages)
-        .and_then(|()| end(work, areas, table, &stages));
+        .and_then(|()| end(work, decisions.1, areas, table, &stages));
     match end {
         Err(error) if !error.is_of_table() => Err(error),
         end => Ok(Chain { stages, end }),
@@ -309,7 +309,13 @@ pub fn reach(
 }
 
 /// Where the rows of the files ended, from the rows of all stages.
-fn end(work: &Work, areas: &Areas, table: TableId, stages: &[Rows]) -> Result<Count, RunError> {
+fn end(
+    work: &Work,
+    checked: &Checked,
+    areas: &Areas,
+    table: TableId,
+    stages: &[Rows],
+) -> Result<Count, RunError> {
     let count = if let [rows] = stages {
         Count::of(rows)
     } else {
@@ -319,10 +325,18 @@ fn end(work: &Work, areas: &Areas, table: TableId, stages: &[Rows]) -> Result<Co
         let (Some(first), Some(last)) = (stages.first(), stages.last()) else {
             return Err(RunError::Unknown);
         };
+        let parts = checked.stages(table).iter();
+        let mut steps = parts.flat_map(|stage| &stage.table.steps);
+        // A row that is only a part of a new one is in the database, but not as a row.
+        let (saved, joined) = if steps.any(|step| !step.off && step.action.joins_rows()) {
+            (0, ends.there)
+        } else {
+            (ends.there, 0)
+        };
         Count {
             read: first.all(),
-            saved: ends.there,
-            joined: 0,
+            saved,
+            joined,
             set_aside: ends.waiting,
             removed: ends.removed,
             rows: last.kept,

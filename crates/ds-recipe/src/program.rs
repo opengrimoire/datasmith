@@ -226,6 +226,7 @@ fn needed(steps: &[Step], column: ColumnId) -> Vec<(usize, Vec<ColumnId>)> {
             | Action::Filter { .. }
             | Action::Duplicates { .. }
             | Action::Unpivot { .. }
+            | Action::Group { .. }
             | Action::Split { .. } => false,
         };
         if needs {
@@ -318,6 +319,7 @@ impl Program {
                 | Action::Filter { .. }
                 | Action::Duplicates { .. }
                 | Action::Unpivot { .. }
+                | Action::Group { .. }
                 | Action::Split { .. } => {}
             }
         }

@@ -3,7 +3,9 @@
 
 use crate::session::{Listed, State, Subject};
 use crate::table::table_of;
-use crate::view::{Case, Count, ProjectView, Reading, Separator, Side, StepAction, columns_of};
+use crate::view::{
+    Case, Count, ProjectView, Reading, Separator, Side, StepAction, Summary, columns_of,
+};
 use crate::{App, Problem, overview};
 use ds_engine::lookup::Alone;
 use ds_engine::rows::Rows;
@@ -14,7 +16,7 @@ use ds_recipe::names::Names;
 use ds_recipe::private::{Pair, Private, Value};
 use ds_recipe::reading::Stored;
 use ds_recipe::recipe::{
-    self, Action, Clean, Condition, Match, NewColumn, NoValue, Recipe, Step, Table, Taken,
+    self, Action, Clean, Condition, Figure, Match, NewColumn, NoValue, Recipe, Step, Table, Taken,
 };
 use ds_run::made::{self, new_columns, place_of};
 use ds_run::prepare::Snapshot;
@@ -137,6 +139,28 @@ pub enum StepInput {
         /// True when a cell without a value becomes no row.
         leave_out: bool,
     },
+    /// One row for all the rows that say the same.
+    Group {
+        /// The columns that must say the same.
+        #[cfg_attr(test, ts(as = "Vec<String>"))]
+        columns: Vec<ColumnId>,
+        /// What the new row says about them.
+        figures: Vec<FigureInput>,
+    },
+}
+
+/// What a new row says about the rows of its group.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct FigureInput {
+    /// What it says.
+    pub what: Summary,
+    /// The column that it speaks about. Only a number of rows has none.
+    #[cfg_attr(test, ts(as = "Option<String>"))]
+    pub column: Option<ColumnId>,
+    /// The name of the new column.
+    pub name: String,
 }
 
 /// A column of the table and the one of the other table that says the same.
@@ -602,6 +626,11 @@ impl Trial {
         place_of(self.tried()?.0, self.step)
     }
 
+    /// True when the new columns of the step, if they need a type, have one.
+    fn knows_new(&self, action: &Action) -> bool {
+        self.studies.is_some() || new_columns(action).is_empty()
+    }
+
     /// True when nothing is missing that the decision needs.
     fn is_ready(&self) -> bool {
         match self.tried().map(|(_, step)| &step.action) {
@@ -610,9 +639,9 @@ impl Trial {
             Some(Action::Lookup { .. }) => self.alone.is_some(),
             // A step can give more rows than the app can work with.
             Some(action) if action.changes_shape() => {
-                self.studies.is_some() && self.count.is_some()
+                self.knows_new(action) && self.count.is_some()
             }
-            Some(action) => self.studies.is_some() || new_columns(action).is_empty(),
+            Some(action) => self.knows_new(action),
         }
     }
 }
@@ -948,6 +977,20 @@ fn action(
                 },
             }
         }
+        StepInput::Group { columns, figures } => {
+            if columns.is_empty() || figures.is_empty() {
+                return Err(Problem::BadValue);
+            }
+            let figures = figures.iter().map(|figure| Figure {
+                what: figure.what.into(),
+                column: figure.column,
+                to: new(&figure.name),
+            });
+            Action::Group {
+                columns: columns.clone(),
+                figures: figures.collect(),
+            }
+        }
         // Its values need the types of the columns, so `write` makes it.
         StepInput::Filter { .. } => return Err(Problem::Request),
     })
@@ -1077,6 +1120,17 @@ fn opened(action: &Action, private: &Private) -> Result<StepInput, Problem> {
             label: label.name.clone(),
             value: value.name.clone(),
             leave_out: *missing == NoValue::LeaveOut,
+        },
+        Action::Group { columns, figures } => StepInput::Group {
+            columns: columns.clone(),
+            figures: figures
+                .iter()
+                .map(|figure| FigureInput {
+                    what: figure.what.into(),
+                    column: figure.column,
+                    name: figure.to.name.clone(),
+                })
+                .collect(),
         },
         Action::Rename { .. }
         | Action::Missing { .. }

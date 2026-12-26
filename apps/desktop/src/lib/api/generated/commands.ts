@@ -679,7 +679,7 @@ step: string,
 /**
  * Rows of the other table with the key of another one.
  */
-rows: number, } | { "type": "tooManyRows", 
+rows: number, } | { "type": "resultTooLarge", 
 /**
  * The table of the step.
  */
@@ -974,6 +974,23 @@ name: string,
 language: Language, };
 
 /**
+ * What a new row says about the rows of its group.
+ */
+export type FigureInput = { 
+/**
+ * What it says.
+ */
+what: Summary, 
+/**
+ * The column that it speaks about. Only a number of rows has none.
+ */
+column: string | null, 
+/**
+ * The name of the new column.
+ */
+name: string, };
+
+/**
  * A file that a person chose.
  */
 export type FilePath = { 
@@ -1228,7 +1245,7 @@ why: FileProblem, } | { "code": "destination",
 /**
  * Why.
  */
-why: DestinationProblem, } | { "code": "too_many" } | { "code": "too_many_rows" } | { "code": "made_by_step" } | { "code": "too_large" } | { "code": "storage" } | { "code": "not_unique", 
+why: DestinationProblem, } | { "code": "too_many" } | { "code": "result_too_large" } | { "code": "made_by_step" } | { "code": "too_large" } | { "code": "storage" } | { "code": "not_unique", 
 /**
  * The step.
  */
@@ -1838,7 +1855,11 @@ label: string,
 /**
  * The name of the new column with their values.
  */
-value: string, } | { "type": "split", 
+value: string, } | { "type": "group", 
+/**
+ * The names of the new columns.
+ */
+to: Array<string>, } | { "type": "split", 
 /**
  * The table.
  */
@@ -1972,7 +1993,15 @@ value: string,
 /**
  * True when a cell without a value becomes no row.
  */
-leaveOut: boolean, };
+leaveOut: boolean, } | { "type": "group", 
+/**
+ * The columns that must say the same.
+ */
+columns: Array<string>, 
+/**
+ * What the new row says about them.
+ */
+figures: Array<FigureInput>, };
 
 /**
  * A step of a table.
@@ -2044,6 +2073,11 @@ doesNotFit: number,
  * Cells without a value.
  */
 missing: number, };
+
+/**
+ * What a value says about the rows of a group.
+ */
+export type Summary = "count" | "sum" | "average" | "smallest" | "largest" | "first" | "last";
 
 /**
  * A table of the project.
