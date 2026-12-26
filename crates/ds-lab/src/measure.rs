@@ -9,7 +9,7 @@ use crate::THIS_YEAR;
 use crate::score::{Outcome, Produced, Score, Totals, answer, score, wanted};
 use crate::structure::{Structure, structure};
 use crate::truth::{
-    Cleaning, Column, Counts, Gate, Kind, Question, Refusal, Table, Truth, Warning,
+    Change, Cleaning, Column, Counts, Gate, Kind, Question, Refusal, Table, Truth, Warning,
 };
 use ds_engine::export::texts;
 use ds_engine::{Resources, Work};
@@ -48,8 +48,8 @@ pub struct Measured {
     pub wrong: Vec<String>,
     /// The suggestions for cleaning.
     pub suggestions: Suggestions,
-    /// The files of the next month.
-    pub next: Vec<Score>,
+    /// The files of the next month, by what changed in them.
+    pub next: Vec<(Change, Score)>,
 }
 
 /// The suggestions of the app next to what a careful person wants.
@@ -160,8 +160,8 @@ pub struct Report {
     structures: Vec<Structure>,
     /// Offered and wanted, wanted and not offered, offered and not wanted.
     suggestions: (usize, usize, usize),
-    /// The files of the next month.
-    next: Vec<Score>,
+    /// The files of the next month, by what changed in them.
+    next: Vec<(Change, Score)>,
 }
 
 impl Report {
@@ -182,19 +182,25 @@ impl Report {
 
 impl std::fmt::Display for Report {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (name, scores) in [("files", &self.scores), ("next files", &self.next)] {
-            let totals = Totals::of(scores);
-            writeln!(
-                formatter,
-                "{name}: {} cases, {} right, {} right after a question, {} incomplete, {} refused, {} wrong in silence, middle number of questions {}",
-                totals.cases,
-                totals.right,
-                totals.asked,
-                totals.incomplete,
-                totals.refused,
-                totals.wrong,
-                totals.questions
-            )?;
+        writeln!(formatter, "files: {}", Totals::of(&self.scores))?;
+        let next = |change: Option<Change>| {
+            let scores: Vec<Score> = self
+                .next
+                .iter()
+                .filter(|(of, _)| change.is_none_or(|change| change == *of))
+                .map(|(_, score)| score.clone())
+                .collect();
+            Totals::of(&scores)
+        };
+        writeln!(formatter, "next files: {}", next(None))?;
+        let mut changes: Vec<Change> = Vec::new();
+        for (change, _) in &self.next {
+            if !changes.contains(change) {
+                changes.push(*change);
+            }
+        }
+        for change in changes {
+            writeln!(formatter, "next files, {change:?}: {}", next(Some(change)))?;
         }
         let (right, asked, wrong) = self.columns;
         writeln!(

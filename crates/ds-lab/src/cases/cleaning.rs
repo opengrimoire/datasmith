@@ -23,6 +23,11 @@ pub(super) const CASES: &[(&str, Make)] = &[
     ("next-month-same-shape", next_same_shape),
     ("mes-siguiente-columna-cambiada", next_columns),
     ("next-month-other-values", next_values),
+    ("next-month-new-sheet", next_sheets),
+    ("mes-siguiente-otro-programa", next_formats),
+    ("next-month-quiet-formats", next_quiet_formats),
+    ("next-month-other-headers", next_headers),
+    ("mes-siguiente-normal", next_normal),
 ];
 
 fn months_in_columns(random: &mut Random) -> Case {
@@ -618,6 +623,293 @@ fn next_values(random: &mut Random) -> Case {
         Change::FarFewerRows,
         vec![("sales.csv", sales_file(HEADERS, few))],
         NextResult::Asks { same_column: None, tables: Some(vec![sales_table(HEADERS, few)]) },
+    )
+    .canaries([mark])
+}
+
+fn next_sheets(random: &mut Random) -> Case {
+    const HEADERS: [&str; 5] = ["Order", "Date", "City", "Units", "Price"];
+    let mark = planted(random);
+    let base = sales(random, 1, 60, Day::new(2026, 1, 1), &mark);
+    let new = sales(random, 1, 75, Day::new(2026, 1, 1), &mark);
+    let sheet = |name: &str, sales: &[Sale]| {
+        let mut rows: Vec<Vec<Cell>> = vec![HEADERS.map(Cell::text).to_vec()];
+        rows.extend(sales.iter().map(|sale| {
+            vec![
+                Cell::text(&sale.order),
+                Cell::Number(sale.day.serial_1900() as f64, "dd/mm/yyyy"),
+                Cell::text(&sale.city),
+                Cell::general(sale.units as f64),
+                Cell::cents(sale.price),
+            ]
+        }));
+        Sheet::new(name, rows)
+    };
+    let book = |sheets: Vec<Sheet>| {
+        xlsx::write(&Workbook {
+            sheets,
+            system_1904: false,
+        })
+    };
+    let returns = sheet("Returns", &new[..12]);
+    let hidden = Sheet {
+        hidden: true,
+        ..sheet("Old", &new[..20])
+    };
+    Case::new(
+        "next-month-new-sheet",
+        Gate::Cleaning,
+        "en",
+        "One month the workbook gets a sheet with the returns. Another month it only has an empty sheet and a hidden one.",
+    )
+    .file("sales.xlsx", book(vec![sheet("Sales", &base)]))
+    .table(sales_table(HEADERS, &base))
+    .counts(all_saved(60))
+    .next(
+        Change::NewSheet,
+        vec![("sales.xlsx", book(vec![returns, sheet("Sales", &new)]))],
+        NextResult::Asks { same_column: None, tables: Some(vec![sales_table(HEADERS, &new)]) },
+    )
+    .next(
+        Change::NewRows,
+        vec![(
+            "sales.xlsx",
+            book(vec![sheet("Sales", &new), Sheet::new("Sheet2", vec![]), hidden]),
+        )],
+        NextResult::Continues { tables: vec![sales_table(HEADERS, &new)], counts: all_saved(75) },
+    )
+    .canaries([mark])
+}
+
+fn next_formats(random: &mut Random) -> Case {
+    const HEADERS: [&str; 5] = ["Pedido", "Fecha", "Ciudad", "Piezas", "Precio"];
+    let mark = planted(random);
+    let base = sales(random, 1, 60, Day::new(2026, 1, 1), &mark);
+    let new = sales(random, 1, 72, Day::new(2026, 1, 1), &mark);
+    let file = |day: fn(Day) -> String, decimal: char| {
+        let mut lines = vec![HEADERS.map(str::to_owned).to_vec()];
+        lines.extend(new.iter().map(|sale| {
+            line![
+                sale.order,
+                day(sale.day),
+                sale.city,
+                sale.units,
+                money(sale.price, decimal, None)
+            ]
+        }));
+        encode(&csv(&lines, ',', "\n"), Encoding::Utf8)
+    };
+    Case::new(
+        "mes-siguiente-otro-programa",
+        Gate::Cleaning,
+        "es",
+        "El proveedor cambia de programa: un mes todas las fechas empiezan con el año, y otro mes los precios llevan coma decimal.",
+    )
+    .file("pedidos.csv", sales_file(HEADERS, &base))
+    .table(sales_table(HEADERS, &base))
+    .counts(all_saved(60))
+    .next(
+        Change::OtherFormat,
+        vec![("pedidos.csv", file(Day::iso, '.'))],
+        NextResult::Asks { same_column: None, tables: Some(vec![sales_table(HEADERS, &new)]) },
+    )
+    .next(
+        Change::OtherFormat,
+        vec![("pedidos.csv", file(Day::day_first, ','))],
+        NextResult::Asks { same_column: None, tables: Some(vec![sales_table(HEADERS, &new)]) },
+    )
+    .canaries([mark])
+}
+
+/// The new values fit the types of the columns, but they do not mean the same.
+fn next_quiet_formats(random: &mut Random) -> Case {
+    const HEADERS: [&str; 5] = ["Product code", "Date", "City", "Units", "Price"];
+    let mark = planted(random);
+    let coded = |random: &mut Random, count: i64, start: Day| {
+        let mut made = sales(random, 1, count, start, &mark);
+        for sale in &mut made {
+            sale.order = format!("{:06}", random.between(100, 99_999));
+        }
+        made
+    };
+    let base = coded(random, 60, Day::new(2026, 1, 10));
+    // The first twelve days of a month, so each day is also a month.
+    let new = coded(random, 36, Day::new(2026, 3, 1));
+    let file = |code: fn(&str) -> String, day: fn(Day) -> String, price: fn(i64) -> String| {
+        let mut lines = vec![HEADERS.map(str::to_owned).to_vec()];
+        lines.extend(new.iter().map(|sale| {
+            line![
+                code(&sale.order),
+                day(sale.day),
+                sale.city,
+                sale.units,
+                price(sale.price)
+            ]
+        }));
+        vec![("stock.csv", encode(&csv(&lines, ',', "\n"), Encoding::Utf8))]
+    };
+    let same = |code: &str| code.to_owned();
+    let without_zeros = |code: &str| code.trim_start_matches('0').to_owned();
+    let with_dash = |code: &str| format!("{}-{}", &code[..3], &code[3..]);
+    let point = |price: i64| money(price, '.', None);
+    let asks = || NextResult::Asks {
+        same_column: None,
+        tables: None,
+    };
+    Case::new(
+        "next-month-quiet-formats",
+        Gate::Cleaning,
+        "en",
+        "The codes lose their zeros in a spreadsheet, get a dash, or the dates turn around in days that are also months.",
+    )
+    .file("stock.csv", sales_file(HEADERS, &base))
+    .table(sales_table(HEADERS, &base))
+    .counts(all_saved(60))
+    .next(Change::NewRows, file(same, Day::day_first, point), NextResult::Continues {
+        tables: vec![sales_table(HEADERS, &new)],
+        counts: all_saved(36),
+    })
+    .next(Change::OtherFormat, file(without_zeros, Day::day_first, point), asks())
+    .next(Change::OtherFormat, file(with_dash, Day::day_first, point), asks())
+    .next(Change::OtherFormat, file(same, Day::month_first, point), NextResult::Asks {
+        same_column: None,
+        tables: Some(vec![sales_table(HEADERS, &new)]),
+    })
+    .next(Change::OtherFormat, file(same, Day::day_first, |price| price.to_string()), asks())
+    .canaries([mark])
+}
+
+/// The same columns with headers of another program, and columns with another name that also moved.
+fn next_headers(random: &mut Random) -> Case {
+    const HEADERS: [&str; 5] = ["Order ID", "Order date", "City", "Units", "Unit price"];
+    let mark = planted(random);
+    let base = sales(random, 1, 60, Day::new(2026, 1, 1), &mark);
+    let new = sales(random, 1, 70, Day::new(2026, 1, 1), &mark);
+    // A column of the file is a header with a part of the sale. `Notes` is a column that nobody had.
+    let file = |columns: &[(&str, usize)]| {
+        let mut lines = vec![columns.iter().map(|(name, _)| (*name).to_owned()).collect()];
+        lines.extend(new.iter().enumerate().map(|(number, sale)| {
+            let cells = [
+                sale.order.clone(),
+                sale.day.day_first(),
+                sale.city.clone(),
+                sale.units.to_string(),
+                money(sale.price, '.', None),
+                ["sent", "waits", "sent late"][number % 3].to_owned(),
+            ];
+            columns
+                .iter()
+                .map(|(_, part)| cells[*part].clone())
+                .collect::<Vec<String>>()
+        }));
+        vec![("sales.csv", encode(&csv(&lines, ',', "\n"), Encoding::Utf8))]
+    };
+    let continues = || NextResult::Continues {
+        tables: vec![sales_table(HEADERS, &new)],
+        counts: all_saved(70),
+    };
+    let asks = |old: &str, name: &str| NextResult::Asks {
+        same_column: Some((old.to_owned(), name.to_owned())),
+        tables: Some(vec![sales_table(HEADERS, &new)]),
+    };
+    Case::new(
+        "next-month-other-headers",
+        Gate::Cleaning,
+        "en",
+        "Another program writes the same headers with underscores or without spaces, and columns get another name and another place.",
+    )
+    .file("sales.csv", sales_file(HEADERS, &base))
+    .table(sales_table(HEADERS, &base))
+    .counts(all_saved(60))
+    .next(
+        Change::SameColumns,
+        file(&[("order_id", 0), ("order_date", 1), ("city", 2), ("units", 3), ("unit_price", 4)]),
+        continues(),
+    )
+    .next(
+        Change::SameColumns,
+        file(&[("City", 2), ("OrderID", 0), ("OrderDate", 1), ("UnitPrice", 4), ("Units", 3)]),
+        continues(),
+    )
+    .next(
+        Change::RenamedColumn,
+        file(&[("Cost", 4), ("Units", 3), ("Order ID", 0), ("City", 2), ("Order date", 1)]),
+        asks("Unit price", "Cost"),
+    )
+    .next(
+        Change::RenamedColumn,
+        file(&[("Order ID", 0), ("Order date", 1), ("Town", 2), ("Notes", 5), ("Units", 3), ("Unit price", 4)]),
+        asks("City", "Town"),
+    )
+    .next(
+        Change::RenamedColumn,
+        file(&[("Notes", 5), ("Units", 3), ("Unit price", 4), ("City of the client", 2), ("Order ID", 0), ("Order date", 1)]),
+        asks("City", "City of the client"),
+    )
+    .next(
+        Change::RenamedColumn,
+        file(&[("Notes", 5), ("Units", 3), ("Unit price", 4), ("Folio", 0), ("City", 2), ("Order date", 1)]),
+        asks("Order ID", "Folio"),
+    )
+    .canaries([mark])
+}
+
+/// Months that change as months do. Nothing here is a reason to ask, except the last file.
+fn next_normal(random: &mut Random) -> Case {
+    const HEADERS: [&str; 5] = ["Contrato", "Vence", "Ciudad", "Meses", "Renta"];
+    let mark = planted(random);
+    // A number without letters that grows, the first day of each month, and prices with and without decimals.
+    let contracts = |random: &mut Random, first: i64, count: i64, month: i64| {
+        let mut made = sales(random, first, count, Day::new(2026, 1, 1), &mark);
+        for (number, sale) in made.iter_mut().enumerate() {
+            let number = number as i64;
+            sale.order = (first + number).to_string();
+            sale.day = Day::new(2026, (month + number % 6) as u32, 1);
+            sale.price = random.between(50, 950) * 100 + if number % 3 == 0 { 50 } else { 0 };
+        }
+        made
+    };
+    let file = |sales: &[Sale], day: fn(Day) -> String| {
+        let mut lines = vec![HEADERS.map(str::to_owned).to_vec()];
+        lines.extend(sales.iter().map(|sale| {
+            let price = match sale.price % 100 {
+                0 => (sale.price / 100).to_string(),
+                _ => money(sale.price, '.', None),
+            };
+            line![sale.order, day(sale.day), sale.city, sale.units, price]
+        }));
+        encode(&csv(&lines, ',', "\n"), Encoding::Utf8)
+    };
+    let continues = |sales: &[Sale]| NextResult::Continues {
+        tables: vec![sales_table(HEADERS, sales)],
+        counts: all_saved(sales.len()),
+    };
+    let base = contracts(random, 9_930, 60, 1);
+    let grown = contracts(random, 9_990, 54, 7);
+    let fewer = contracts(random, 10_044, 36, 3);
+    // Most rents of this month have no decimals.
+    let mut whole = contracts(random, 10_080, 48, 4);
+    for sale in whole.iter_mut().skip(3) {
+        sale.price -= sale.price % 100;
+    }
+    let turned = contracts(random, 10_128, 48, 1);
+    Case::new(
+        "mes-siguiente-normal",
+        Gate::Cleaning,
+        "es",
+        "Los contratos vencen el primer día de cada mes, sus números ganan un dígito y casi todas las rentas de un mes no tienen decimales. Un mes las fechas llegan al revés.",
+    )
+    .file("contratos.csv", file(&base, Day::day_first))
+    .table(sales_table(HEADERS, &base))
+    .counts(all_saved(60))
+    .question(Question::DateOrder { column: "Vence".into(), day_first: true })
+    .next(Change::NewRows, vec![("contratos.csv", file(&grown, Day::day_first))], continues(&grown))
+    .next(Change::NewRows, vec![("contratos.csv", file(&fewer, Day::day_first))], continues(&fewer))
+    .next(Change::NewRows, vec![("contratos.csv", file(&whole, Day::day_first))], continues(&whole))
+    .next(
+        Change::OtherFormat,
+        vec![("contratos.csv", file(&turned, Day::month_first))],
+        NextResult::Asks { same_column: None, tables: Some(vec![sales_table(HEADERS, &turned)]) },
     )
     .canaries([mark])
 }

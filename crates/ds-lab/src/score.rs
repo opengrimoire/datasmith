@@ -523,6 +523,22 @@ pub struct Totals {
     pub questions: usize,
 }
 
+impl std::fmt::Display for Totals {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{} cases, {} right, {} right after a question, {} incomplete, {} refused, {} wrong in silence, middle number of questions {}",
+            self.cases,
+            self.right,
+            self.asked,
+            self.incomplete,
+            self.refused,
+            self.wrong,
+            self.questions
+        )
+    }
+}
+
 impl Totals {
     /// Adds the results.
     #[must_use]

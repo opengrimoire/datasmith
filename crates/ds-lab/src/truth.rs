@@ -320,6 +320,8 @@ pub enum Change {
     MissingColumn,
     /// There is a new column.
     NewColumn,
+    /// There is a new sheet.
+    NewSheet,
     /// The values of a column have another format or do not fit its type any more.
     OtherFormat,
     /// There are far fewer rows than before.

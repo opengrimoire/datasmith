@@ -48,14 +48,14 @@ impl Places {
 }
 
 /// Measures all the files of the next month of a case. Each folder comes after the first files, not after another one.
-pub(super) fn measure(run: &Run<'_>, case: &Path) -> std::io::Result<Vec<Score>> {
+pub(super) fn measure(run: &Run<'_>, case: &Path) -> std::io::Result<Vec<(Change, Score)>> {
     let next = run.truth.next.iter();
     next.map(|next| {
         let folder = tempfile::tempdir()?;
         let places = Places::new(folder.path(), &case.join("files"))?;
         let mut run = run.again().map_err(std::io::Error::other)?;
         let outcome = after(&mut run, next, &places, &case.join(&next.folder))?;
-        Ok(score_next(run.truth, next, &outcome))
+        Ok((next.change, score_next(run.truth, next, &outcome)))
     })
     .collect()
 }
@@ -155,7 +155,16 @@ fn answers(run: &mut Run<'_>, next: &Next, decision: &Decision, accepted: &mut A
     if is_right && decision.can_be_settled(true) {
         return settle(&mut run.recipe, decision, true).is_ok();
     }
-    accepted.accept(decision)
+    !loses_rows(decision) && accepted.accept(decision)
+}
+
+/// True when accepting it leaves rows outside that the steps cannot read. The person wants all of them, and stops.
+fn loses_rows(decision: &Decision) -> bool {
+    match decision {
+        Decision::InFolder { why, .. } => loses_rows(why),
+        Decision::NoFit { .. } | Decision::OtherWay { .. } | Decision::FewSaved { .. } => true,
+        _ => false,
+    }
 }
 
 impl Run<'_> {
