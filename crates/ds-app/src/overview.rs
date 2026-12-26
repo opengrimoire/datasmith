@@ -8,7 +8,7 @@ use crate::view::{
 };
 use ds_engine::fit::Fit;
 use ds_recipe::cells::State as Cell;
-use ds_recipe::check::{Column, Place, made_by};
+use ds_recipe::check::{Column, Place, made_by, readable};
 use ds_recipe::ids::{AreaId, ColumnId, StepId};
 use ds_recipe::recipe::{Action, Input, Table};
 use ds_run::propose::ColumnStudy;
@@ -72,7 +72,7 @@ pub(crate) fn project(state: &State) -> ProjectView {
                         sheet: area.sheet.clone(),
                         open: area.open.iter().map(|&doubt| doubt.into()).collect(),
                         rows: area.rows.into(),
-                        start: state.areas.get(&area.id).map(|found| {
+                        start: state.areas.files.get(&area.id).map(|found| {
                             let header = found.loaded.header;
                             header.map_or(found.loaded.rows.0, |(first, _)| first)
                         }),
@@ -113,7 +113,7 @@ pub(crate) fn studies(state: &State, table: &Table) -> HashMap<ColumnId, ColumnS
         .collect();
     let study = |from: &ColumnId| {
         let (area, place) = places.get(from)?;
-        let place = (*state.areas.get(area)?.places.get(*place)?)?;
+        let place = (*state.areas.files.get(area)?.places.get(*place)?)?;
         state.studies.get(area)?.get(place)
     };
     let of_files = columns.iter().filter_map(|column| {
@@ -190,15 +190,17 @@ fn table(state: &State, table: &Table) -> TableView {
     for step in &table.steps {
         let columns = columns_of(&step.action);
         let known = columns.iter().filter_map(|column| names.get(column));
+        let mut alone = prepared.alone.iter();
         steps.push(StepView {
             id: step.id,
             off: step.off,
             open: step.open,
             broken: broken(step.id),
-            action: StepAction::of(&step.action, &state.snapshot.private),
+            action: StepAction::of(&step.action, &state.snapshot),
             names: known.map(|name| (*name).to_owned()).collect(),
             columns,
             took: took(&taken, step.id),
+            alone: alone.find(|(id, _)| *id == step.id).map(|(_, rows)| *rows),
         });
         if step.off {
             continue;
@@ -214,6 +216,7 @@ fn table(state: &State, table: &Table) -> TableView {
             Input::Areas { areas, .. } => areas.clone(),
             Input::Split { .. } => Vec::new(),
         },
+        reads: readable(&state.snapshot.recipe, table.id),
         columns: last.iter().map(column).collect(),
         steps,
         count: prepared.counted.as_ref().map(|(_, count)| (*count).into()),

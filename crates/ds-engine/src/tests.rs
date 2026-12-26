@@ -1,11 +1,13 @@
 //! Steps over source tables, from the raw cells to the final rows.
 
 mod duplicates;
+mod lookup;
 mod made;
 
 use crate::EngineError;
 use crate::export::texts;
 use crate::fit::{fit, with_state};
+use crate::lookup::Finished;
 use crate::preview::page;
 use crate::rows::{Problem, Reason, Rows, finish, order, reasons, rows, taken, taken_by};
 use crate::source::{Shape, SourceRow, SourceWriter};
@@ -34,7 +36,8 @@ struct Test {
     recipe: Recipe,
     private: Private,
     checked: Checked,
-
+    /// The finished tables that a step can read.
+    others: BTreeMap<TableId, Finished>,
     data: Temporary,
 }
 
@@ -125,12 +128,18 @@ impl Test {
             checked: check(&recipe).unwrap(),
             recipe,
             private,
+            others: BTreeMap::new(),
             data,
         }
     }
 
     fn plan(&self) -> Plan<'_> {
-        let parts = (0..).zip(&self.recipe.sources).map(|(file, source)| {
+        let files = match &self.recipe.tables[0].input {
+            Input::Areas { areas, .. } => areas.len(),
+            Input::Split { .. } => 0,
+        };
+        let sources = self.recipe.sources.iter().take(files);
+        let parts = (0..).zip(sources).map(|(file, source)| {
             let name = (file == 0).then_some((ColumnId(200), 0));
             let amount = (ColumnId(201 + file * 10), 1);
             Part {
@@ -148,6 +157,7 @@ impl Test {
             states: &self.checked.tables[&TABLE],
             private: &self.private,
             parts: parts.collect(),
+            others: self.others.clone(),
         }
     }
 

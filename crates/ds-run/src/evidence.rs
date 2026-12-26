@@ -2,7 +2,7 @@
 
 use crate::RunError;
 use crate::prepare::Snapshot;
-use crate::tables::{Areas, count, plan};
+use crate::tables::{Areas, count, finish_read, plan};
 use ds_engine::Work;
 use ds_engine::facts;
 use ds_engine::rows::{finish, keep_finished};
@@ -132,8 +132,9 @@ pub type Keys = BTreeMap<TableId, Result<Option<KeyFacts>, RunError>>;
 pub fn keys(work: &Work, snapshot: &Snapshot, areas: &Areas) -> Result<Keys, RunError> {
     let mut found = Keys::new();
     let mut ready = Vec::new();
+    let mut areas = areas.clone();
     for table in &snapshot.checked.usable(&snapshot.recipe).tables {
-        let result = key(work, snapshot, areas, table, &mut ready);
+        let result = key(work, snapshot, &mut areas, table, &mut ready);
         if let Err(error) = result
             && error.is_stopped()
         {
@@ -141,6 +142,7 @@ pub fn keys(work: &Work, snapshot: &Snapshot, areas: &Areas) -> Result<Keys, Run
         }
         found.insert(table.id, result);
     }
+    ready.extend(areas.finished.into_values());
     keep_finished(work, &ready)?;
     Ok(found)
 }
@@ -148,13 +150,19 @@ pub fn keys(work: &Work, snapshot: &Snapshot, areas: &Areas) -> Result<Keys, Run
 fn key(
     work: &Work,
     snapshot: &Snapshot,
-    areas: &Areas,
+    areas: &mut Areas,
     table: &Table,
     ready: &mut Vec<String>,
 ) -> Result<Option<KeyFacts>, RunError> {
     if matches!(table.key, Some(Key::Generated { .. })) {
         return Ok(None);
     }
+    let decisions = (
+        snapshot.recipe.as_ref(),
+        snapshot.checked.as_ref(),
+        snapshot.private.as_ref(),
+    );
+    finish_read(work, decisions, areas, table.id)?;
     let plan = plan(
         &snapshot.recipe,
         &snapshot.checked,

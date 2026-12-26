@@ -7,6 +7,7 @@
   import type { System } from "../../lib/api/system.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
+  import { chooseOne, lookedIn } from "../../lib/project/repeated.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import { problemText } from "../../lib/text/problem.ts";
   import Button from "../../lib/ui/Button.svelte";
@@ -95,6 +96,8 @@
         return t.run.misfits(name, decision.rows);
       case "key":
         return t.run.repeatedRows(decision.rows, name);
+      case "notUnique":
+        return t.lookup.repeated(lookedIn(project, decision.step), decision.rows);
       case "destination":
         return decision.changed ? t.run.changedDatabase(database) : t.run.otherDatabase(database);
     }
@@ -142,6 +145,9 @@
     {:else if decision.type === "misfits"}
       {const step = $derived(decision.step)}
       <Button onclick={() => seeRows(step)}>{t.run.seeRows}</Button>
+    {:else if decision.type === "notUnique"}
+      {const step = $derived(decision.step)}
+      <Button onclick={() => chooseOne(project, place, step)}>{t.lookup.chooseOne}</Button>
     {:else if decision.type === "key"}
       {const id = $derived(decision.table)}
       <Button onclick={() => onnumber(id)}>{t.run.useNumber}</Button>

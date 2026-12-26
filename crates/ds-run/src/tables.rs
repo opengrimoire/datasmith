@@ -3,18 +3,75 @@
 use crate::RunError;
 use crate::files::FoundArea;
 use ds_engine::Work;
-use ds_engine::rows::{Reason, Rows, rows};
+use ds_engine::lookup::Finished;
+use ds_engine::rows::{Reason, Rows, finish, rows};
 use ds_engine::table::{Part, Plan};
-use ds_recipe::check::Checked;
+use ds_recipe::check::{Checked, read_by};
 use ds_recipe::ids::{AreaId, TableId};
 use ds_recipe::private::Private;
 use ds_recipe::recipe::{Input, Misfits, Recipe, RowChoice};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-/// The tables of files that are in the working data, by their place in the recipe.
-pub type Areas = BTreeMap<AreaId, FoundArea>;
+/// The tables that are in the working data, by their place in the recipe.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Areas {
+    /// The tables of files.
+    pub files: BTreeMap<AreaId, FoundArea>,
+    /// The final tables that other tables read, for the present decisions.
+    pub finished: BTreeMap<TableId, String>,
+}
 
-/// Prepares the plan of a table. A broken step does nothing there.
+/// The tables that a table reads, also through others, in an order in which they can be prepared.
+#[must_use]
+pub fn reads(recipe: &Recipe, checked: &Checked, table: TableId) -> Vec<TableId> {
+    let recipe = checked.usable(recipe);
+    let mut needed = BTreeSet::from([table]);
+    let mut found = Vec::new();
+    for id in checked.order.iter().rev() {
+        if !needed.contains(id) {
+            continue;
+        }
+        if let Some(known) = recipe.tables.iter().find(|known| known.id == *id) {
+            needed.extend(read_by(known));
+        }
+        if *id != table {
+            found.push(*id);
+        }
+    }
+    found.reverse();
+    found
+}
+
+/// Finishes the tables that a table reads, and gives those that were not ready.
+///
+/// # Errors
+///
+/// When one of them cannot be prepared, the engine fails or the work was stopped.
+pub fn finish_read(
+    work: &Work,
+    (recipe, checked, private): (&Recipe, &Checked, &Private),
+    areas: &mut Areas,
+    table: TableId,
+) -> Result<Vec<(TableId, String)>, RunError> {
+    let mut new = Vec::new();
+    for id in reads(recipe, checked, table) {
+        // Another job can have removed it already.
+        if let Some(name) = areas.finished.get(&id)
+            && work.has(name)?
+        {
+            continue;
+        }
+        let plan = plan(recipe, checked, private, areas, id)?;
+        let (rows, _) = count(work, &plan)?;
+        let name = finish(work, &plan, &rows)?;
+        areas.finished.insert(id, name.clone());
+        new.push((id, name));
+    }
+    Ok(new)
+}
+
+/// Prepares the plan of a table. A broken step does nothing there, and a column of another table that is not finished
+/// waits.
 ///
 /// # Errors
 ///
@@ -23,7 +80,7 @@ pub fn plan<'a>(
     recipe: &'a Recipe,
     checked: &'a Checked,
     private: &'a Private,
-    files: &Areas,
+    ready: &Areas,
     table: TableId,
 ) -> Result<Plan<'a>, RunError> {
     let recipe = checked.usable(recipe);
@@ -41,7 +98,7 @@ pub fn plan<'a>(
             .flat_map(|source| &source.areas)
             .find(|area| area.id == *id)
             .ok_or(RunError::Unknown)?;
-        let found = files.get(id).ok_or(RunError::Unknown)?;
+        let found = ready.files.get(id).ok_or(RunError::Unknown)?;
         let columns = area.columns.iter().zip(&found.places);
         parts.push(Part {
             source: found.loaded.source.clone(),
@@ -52,11 +109,19 @@ pub fn plan<'a>(
                 .collect(),
         });
     }
+    let others = read_by(table).into_iter().filter_map(|id| {
+        let finished = Finished {
+            table: ready.finished.get(&id)?.clone(),
+            columns: checked.tables.get(&id)?.last.clone(),
+        };
+        Some((id, finished))
+    });
     Ok(Plan {
         table,
         states,
         private,
         parts,
+        others: others.collect(),
     })
 }
 

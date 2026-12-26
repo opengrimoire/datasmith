@@ -25,6 +25,13 @@ impl Debug for Sql {
 }
 
 impl Sql {
+    /// Everything that decides its result, for a name.
+    pub(crate) fn parts(&self) -> Vec<&[u8]> {
+        let mut parts = vec![self.text.as_bytes()];
+        parts.extend(self.values.iter().map(String::as_bytes));
+        parts
+    }
+
     pub(crate) fn add(&mut self, other: &Self) {
         self.text.push_str(&other.text);
         self.values.extend_from_slice(&other.values);

@@ -2,10 +2,11 @@
 //!
 //! A change can make a later step impossible, so check the recipe again before you keep it.
 
-use crate::check::{columns_of, made_by};
+use crate::check::{columns_of, made_by, read_there};
 use crate::ids::{AreaId, ColumnId, StepId, TableId, ValueId};
 use crate::recipe::{
-    Action, Area, AreaDoubt, Key, Misfits, Recipe, RowChoice, RowChoices, Step, Table, TypeChoice,
+    Action, Area, AreaDoubt, Key, Match, Misfits, Recipe, RowChoice, RowChoices, Step, Table,
+    TypeChoice,
 };
 use std::collections::HashSet;
 
@@ -89,9 +90,8 @@ impl Recipe {
         let before = std::mem::replace(&mut known.action, action);
         known.open = false;
         known.off = false;
-        let still: HashSet<ColumnId> = made_by(&known.action).iter().map(|new| new.id).collect();
-        let made = made_by(&before).iter().map(|new| new.id);
-        let gone = made.filter(|column| !still.contains(column)).collect();
+        let still = ids_of(&known.action);
+        let gone = ids_of(&before).difference(&still).copied().collect();
         Ok(self.forget(gone))
     }
 
@@ -187,8 +187,7 @@ impl Recipe {
         let steps = &mut self.table_mut(table)?.steps;
         let place = steps.iter().position(|known| known.id == step);
         let step = steps.remove(place.ok_or(NotThere)?);
-        let gone = made_by(&step.action).iter().map(|new| new.id).collect();
-        Ok(self.forget(gone))
+        Ok(self.forget(ids_of(&step.action)))
     }
 
     /// Takes away everything about columns that no step makes any more. A split that needs one stays, and then the check
@@ -197,18 +196,22 @@ impl Recipe {
         let mut removed = Vec::new();
         // The columns of a table can come from a table that is later in the list.
         loop {
-            let before = removed.len();
+            let before = gone.len();
             for table in &mut self.tables {
                 table.steps.retain_mut(|step| {
+                    let made = ids_of(&step.action);
                     let stays = keep_without(&mut step.action, &gone);
-                    if !stays {
-                        gone.extend(made_by(&step.action).iter().map(|new| new.id));
+                    if stays {
+                        let still = ids_of(&step.action);
+                        gone.extend(made.difference(&still));
+                    } else {
+                        gone.extend(made);
                         removed.push(step.id);
                     }
                     stays
                 });
             }
-            if removed.len() == before {
+            if gone.len() == before {
                 break;
             }
         }
@@ -363,15 +366,24 @@ fn after_maker(steps: &[Step], column: ColumnId) -> usize {
     steps.iter().position(makes).map_or(0, |place| place + 1)
 }
 
+/// The ids of the columns that an action makes.
+fn ids_of(action: &Action) -> HashSet<ColumnId> {
+    made_by(action).into_iter().map(|new| new.id).collect()
+}
+
 /// Takes columns out of an action. False when nothing useful is left of it.
 fn keep_without(action: &mut Action, gone: &HashSet<ColumnId>) -> bool {
-    if !columns_of(action)
-        .iter()
-        .any(|column| gone.contains(column))
-    {
+    let mut used = columns_of(action).into_iter().chain(read_there(action));
+    if !used.any(|column| gone.contains(&column)) {
         return true;
     }
     match action {
+        // With fewer pairs a row would find another partner.
+        Action::Lookup { pairs, take, .. } => {
+            take.retain(|taken| !gone.contains(&taken.from));
+            let is_whole = |pair: &Match| !gone.contains(&pair.own) && !gone.contains(&pair.other);
+            pairs.iter().all(is_whole) && !take.is_empty()
+        }
         Action::Remove { columns } | Action::Clean { columns, .. } | Action::Fill { columns } => {
             columns.retain(|column| !gone.contains(column));
             !columns.is_empty()
@@ -451,6 +463,41 @@ mod tests {
             notes: Vec::new(),
         });
         recipe
+    }
+
+    #[test]
+    fn a_step_goes_with_the_columns_of_the_other_table() {
+        let mut recipe = crate::check::tests::with_cities();
+        let cut = Action::Copy {
+            column: ColumnId(51),
+            to: NewColumn {
+                id: ColumnId(60),
+                name: "again".to_owned(),
+            },
+        };
+        let copy = recipe.add_step(TableId(50), cut).unwrap();
+        let (orders, step) = (TableId(10), StepId(40));
+        if let Action::Lookup { take, .. } = &mut recipe.step_mut(orders, step).unwrap().action {
+            take.push(crate::recipe::Taken {
+                from: ColumnId(60),
+                to: NewColumn {
+                    id: ColumnId(61),
+                    name: "again".to_owned(),
+                },
+            });
+        }
+        let missing = Action::Copy {
+            column: ColumnId(61),
+            to: NewColumn {
+                id: ColumnId(62),
+                name: "more".to_owned(),
+            },
+        };
+        let after = recipe.add_step(orders, missing).unwrap();
+        assert_eq!(recipe.remove_step(TableId(50), copy).unwrap(), [after]);
+        let action = recipe.step_mut(orders, step).unwrap().action.clone();
+        assert_eq!(made_by(&action).len(), 1, "the other column stays");
+        assert!(crate::check::check(&recipe).is_ok());
     }
 
     fn missing(words: u64) -> Action {

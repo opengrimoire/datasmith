@@ -14,7 +14,7 @@ const PEOPLE: &str = "Order;Region;Person;City;Price\n\
     P-0004;;Olga;Cusco;4,50\n";
 
 /// A project with one table of people.
-fn people(home: &Path) -> (App, Value) {
+pub(crate) fn people(home: &Path) -> (App, Value) {
     let app = app(home);
     let file = write(home, "people.csv", PEOPLE);
     call(&app, "create_project", json!({ "name": "People" }));
@@ -24,18 +24,18 @@ fn people(home: &Path) -> (App, Value) {
     (app, project)
 }
 
-fn id(project: &Value, column: &str) -> Value {
+pub(crate) fn id(project: &Value, column: &str) -> Value {
     named(&project["tables"][0]["columns"], column)["id"].clone()
 }
 
-fn input(project: &Value, step: &Value, to: &Value) -> Value {
+pub(crate) fn input(project: &Value, step: &Value, to: &Value) -> Value {
     json!({
         "revision": project["status"]["revision"], "table": project["tables"][0]["id"], "step": step, "to": to,
     })
 }
 
 /// Tries a step, and waits until everything about it is known.
-fn tried(app: &App, project: &Value, step: &Value, to: &Value) -> Value {
+pub(crate) fn tried(app: &App, project: &Value, step: &Value, to: &Value) -> Value {
     call(app, "try_step", input(project, step, to));
     let project = settled(app);
     let trial = &project["trial"];
@@ -45,7 +45,7 @@ fn tried(app: &App, project: &Value, step: &Value, to: &Value) -> Value {
     project
 }
 
-fn accepted(app: &App, project: &Value) -> Value {
+pub(crate) fn accepted(app: &App, project: &Value) -> Value {
     let number = &project["trial"]["number"];
     call(app, "accept_trial", json!({ "number": number }));
     let project = settled(app);
@@ -53,13 +53,13 @@ fn accepted(app: &App, project: &Value) -> Value {
     project
 }
 
-fn refused(app: &App, project: &Value, to: &Value) -> Problem {
+pub(crate) fn refused(app: &App, project: &Value, to: &Value) -> Problem {
     let refused = app.call("try_step", input(project, &Value::Null, to));
     refused.unwrap_err()
 }
 
 /// The names of the columns of a view, with what the trial does with them.
-fn heads(app: &App, project: &Value, view: &Value) -> Vec<(String, Option<String>)> {
+pub(crate) fn heads(app: &App, project: &Value, view: &Value) -> Vec<(String, Option<String>)> {
     let input = json!({ "table": project["tables"][0]["id"], "view": view });
     let heads = call(app, "columns", input);
     let head = |head: &Value| {
@@ -69,12 +69,12 @@ fn heads(app: &App, project: &Value, view: &Value) -> Vec<(String, Option<String
     heads.as_array().unwrap().iter().map(head).collect()
 }
 
-fn view(project: &Value, touched: bool) -> Value {
+pub(crate) fn view(project: &Value, touched: bool) -> Value {
     json!({ "type": "trial", "number": project["trial"]["number"], "touched": touched })
 }
 
 /// The texts of one column of a view. A cell without a text is "-".
-fn texts(app: &App, project: &Value, view: &Value, column: &str) -> Vec<String> {
+pub(crate) fn texts(app: &App, project: &Value, view: &Value, column: &str) -> Vec<String> {
     let place = heads(app, project, view);
     let place = place.iter().position(|(name, _)| name == column).unwrap();
     let page = page(app, project, &project["tables"][0], view);
@@ -341,7 +341,7 @@ fn a_step_without_its_column_still_names_it_and_a_changed_value_gives_the_width(
     assert_eq!(city["longest"], 18, "{city}");
 }
 
-fn filter(keep: bool, any: bool, conditions: &Value) -> Value {
+pub(crate) fn filter(keep: bool, any: bool, conditions: &Value) -> Value {
     json!({ "type": "filter", "keep": keep, "any": any, "conditions": conditions })
 }
 

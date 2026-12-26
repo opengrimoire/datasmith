@@ -5,16 +5,17 @@
 use crate::files::{FoundArea, Opened, Placed, known};
 use crate::propose::{ColumnStudy, study};
 use crate::run::{Run, State};
-use crate::tables::{Areas, Count, count, plan};
+use crate::tables::{Areas, Count, count, finish_read, plan};
 use crate::{RunError, made};
 use ds_engine::Work;
 use ds_engine::fit::{Fit, fit};
+use ds_engine::lookup::{Alone, alone};
 use ds_engine::rows::{Order, Rows, order, rows};
 use ds_import::{Limits, ReadError};
 use ds_recipe::check::Checked;
-use ds_recipe::ids::{AreaId, ColumnId, TableId};
+use ds_recipe::ids::{AreaId, ColumnId, StepId, TableId};
 use ds_recipe::private::{Private, Twin};
-use ds_recipe::recipe::{Area, FileFormat, Recipe, Source};
+use ds_recipe::recipe::{Action, Area, FileFormat, Recipe, Source};
 use std::sync::Arc;
 
 /// The decisions of a project at one moment. Long work uses them while a person already changes the next ones.
@@ -46,10 +47,14 @@ pub enum Ready {
     NoArea(AreaId, RunError),
     /// The rows of a table before any value decides about them.
     First(TableId, Order),
+    /// The final table of a table that others read.
+    Finished(TableId, String),
     /// What happened to each row of a table, and the rows that stay.
     Counted(TableId, Rows, Count, Order),
     /// What the cells of each column are.
     Fits(TableId, Vec<Fit>),
+    /// The rows of a table that got nothing from the other table of a step.
+    Alone(TableId, Vec<(StepId, Alone)>),
     /// What the values of the columns of a table of a file show.
     Studied(AreaId, Vec<ColumnStudy>),
     /// What the values of the columns that the steps of a table make show.
@@ -81,28 +86,39 @@ pub fn prepare(
         checked,
         private,
     } = snapshot;
-    let mut plans = Vec::with_capacity(checked.order.len());
+    let mut there = Vec::with_capacity(checked.order.len());
     for table in &checked.order {
         match plan(recipe, checked, private, &areas, *table) {
             Ok(plan) => {
                 let first = order(work, &plan, &rows(work, &plan, 0)?, 0)?;
                 see(Ready::First(*table, first));
-                plans.push((*table, plan));
+                there.push(*table);
             }
             Err(error) => see(Ready::NoTable(*table, error)),
         }
     }
-    let mut counted = Vec::with_capacity(plans.len());
-    for (table, plan) in plans {
-        match count(work, &plan) {
-            Ok((rows, count)) => {
-                let last = order(work, &plan, &rows, plan.table.steps.len())?;
-                see(Ready::Counted(table, rows.clone(), count, last));
-                counted.push((table, plan, rows));
+    let mut counted = Vec::with_capacity(there.len());
+    let decisions = (recipe.as_ref(), checked.as_ref(), private.as_ref());
+    for table in there {
+        let mut ready = || {
+            for (other, name) in finish_read(work, decisions, &mut areas, table)? {
+                see(Ready::Finished(other, name));
             }
-            Err(error @ (RunError::NeedsValues(_) | RunError::Value(_))) => {
-                see(Ready::NoTable(table, error));
-            }
+            let plan = plan(recipe, checked, private, &areas, table)?;
+            let (rows, count) = count(work, &plan)?;
+            let last = order(work, &plan, &rows, plan.table.steps.len())?;
+            see(Ready::Counted(table, rows.clone(), count, last));
+            Ok((table, plan, rows))
+        };
+        match ready() {
+            Ok(ready) => counted.push(ready),
+            // A table that another one reads can have a file that is not there.
+            Err(
+                error @ (RunError::NeedsValues(_)
+                | RunError::Value(_)
+                | RunError::NotUnique(..)
+                | RunError::Unknown),
+            ) => see(Ready::NoTable(table, error)),
             Err(error) => return Err(error),
         }
     }
@@ -110,15 +126,22 @@ pub fn prepare(
     for (table, plan, rows) in counted {
         see(Ready::Fits(table, fit(work, &plan, &rows)?));
         let mut studied = Vec::new();
-        for step in 0..plan.table.steps.len() {
-            studied.extend(made::study(work, &plan, step, context.this_year)?);
+        let mut without = Vec::new();
+        for (place, step) in plan.table.steps.iter().enumerate() {
+            studied.extend(made::study(work, &plan, place, context.this_year)?);
+            if matches!(step.action, Action::Lookup { .. }) && !step.off {
+                without.push((step.id, alone(work, &plan, &rows, step.id)?));
+            }
+        }
+        if !without.is_empty() {
+            see(Ready::Alone(table, without));
         }
         if !studied.is_empty() {
             see(Ready::Made(table, studied));
         }
     }
     for area in recipe.sources.iter().flat_map(|source| &source.areas) {
-        if let Some(found) = areas.get(&area.id) {
+        if let Some(found) = areas.files.get(&area.id) {
             let studied = study(work, &found.loaded, area.rows, context.this_year)?;
             see(Ready::Studied(area.id, studied));
         }
@@ -139,7 +162,7 @@ fn load(
     let content = snapshot.private.contents.get(&source.id);
     let mut missing = Vec::new();
     for area in &source.areas {
-        if areas.contains_key(&area.id) {
+        if areas.files.contains_key(&area.id) {
             continue;
         }
         let found = match content {
@@ -148,7 +171,7 @@ fn load(
         };
         match found {
             Some(found) => {
-                areas.insert(area.id, found.clone());
+                areas.files.insert(area.id, found.clone());
                 let hash = content.cloned();
                 see(Ready::Area(
                     area.id,
@@ -174,12 +197,12 @@ fn load(
         Err(error) => return not_there(error, missing.iter().map(|area| area.id), see),
     };
     for (area, placed) in source.areas.iter().zip(placed) {
-        if areas.contains_key(&area.id) {
+        if areas.files.contains_key(&area.id) {
             continue;
         }
         match placed {
             Placed::Found(found) => {
-                areas.insert(area.id, (*found).clone());
+                areas.files.insert(area.id, (*found).clone());
                 see(Ready::Area(area.id, found, opened.hash().to_owned()));
             }
             Placed::Missing => see(Ready::NoArea(area.id, ReadError::NoTable.into())),

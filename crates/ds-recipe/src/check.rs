@@ -9,7 +9,7 @@ use crate::private::{Private, Value, ValueKind};
 use crate::reading::date::ShortYears;
 use crate::recipe::{
     Action, Condition, FORMAT, Input, Key, NewColumn, Question, Recipe, Relation, Separator, Step,
-    Table, TypeChoice,
+    Table, Taken, TypeChoice,
 };
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -85,6 +85,21 @@ impl ColumnType {
         matches!(self, Self::Raw)
     }
 
+    /// True when the values of two columns can say the same. A column without a type is text.
+    #[must_use]
+    pub const fn says_as(self, other: Self) -> bool {
+        match self {
+            Self::Raw | Self::Text => other.is_text(),
+            Self::Integer | Self::Decimal { .. } => {
+                matches!(other, Self::Integer | Self::Decimal { .. })
+            }
+            Self::Date => matches!(other, Self::Date),
+            Self::DateTime => matches!(other, Self::DateTime),
+            Self::Time => matches!(other, Self::Time),
+            Self::Boolean => matches!(other, Self::Boolean),
+        }
+    }
+
     /// True for values with a smallest and a largest one that a person expects.
     const fn has_order(self) -> bool {
         matches!(
@@ -130,6 +145,9 @@ impl Column {
     }
 }
 
+/// The types of the columns that come from other tables.
+pub type Found = BTreeMap<ColumnId, ColumnType>;
+
 /// The columns of a table at its start and at its end.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct States {
@@ -137,6 +155,8 @@ pub struct States {
     pub start: Vec<Column>,
     /// The columns of the result.
     pub last: Vec<Column>,
+    /// The types of the columns that its steps bring from other tables.
+    pub found: Found,
 }
 
 impl States {
@@ -156,7 +176,7 @@ impl States {
         };
         let mut columns = self.start.clone();
         for step in first.iter().filter(|step| !step.off) {
-            apply(&step.action, &mut columns);
+            apply(&step.action, &mut columns, &self.found);
         }
         Cow::Owned(columns)
     }
@@ -203,7 +223,7 @@ impl Live {
     }
 
     /// Does a step that fits.
-    fn apply(&mut self, action: &Action) {
+    fn apply(&mut self, action: &Action, found: &Found) {
         match action {
             Action::Rename { column, name } => {
                 if let Some(known) = self.columns.iter().find(|known| known.id == *column) {
@@ -223,7 +243,7 @@ impl Live {
             }
             _ => {}
         }
-        apply(action, &mut self.columns);
+        apply(action, &mut self.columns, found);
         for new in made_by(action) {
             self.names.insert(new.name.to_lowercase());
             let kind = self.columns.iter().find(|known| known.id == new.id);
@@ -234,7 +254,7 @@ impl Live {
 }
 
 /// Changes the columns as a step does.
-fn apply(action: &Action, columns: &mut Vec<Column>) {
+fn apply(action: &Action, columns: &mut Vec<Column>, found: &Found) {
     match action {
         Action::Rename { column, name } => {
             for found in columns.iter_mut().filter(|found| found.id == *column) {
@@ -261,6 +281,14 @@ fn apply(action: &Action, columns: &mut Vec<Column>) {
             let new = to.iter().map(|to| Column::new(to, ColumnType::Raw));
             insert(columns, &[*column], new);
         }
+        Action::Lookup { pairs, take, .. } => {
+            let from: Vec<ColumnId> = pairs.iter().map(|pair| pair.own).collect();
+            let new = take.iter().map(|Taken { to, .. }| {
+                let kind = found.get(&to.id).copied();
+                Column::new(to, kind.unwrap_or(ColumnType::Text))
+            });
+            insert(columns, &from, new);
+        }
         Action::Clean { .. }
         | Action::Missing { .. }
         | Action::Replace { .. }
@@ -279,10 +307,11 @@ fn insert(columns: &mut Vec<Column>, from: &[ColumnId], new: impl IntoIterator<I
 
 /// The columns that an action makes.
 #[must_use]
-pub fn made_by(action: &Action) -> &[NewColumn] {
+pub fn made_by(action: &Action) -> Vec<&NewColumn> {
     match action {
-        Action::Copy { to, .. } | Action::Join { to, .. } => std::slice::from_ref(to),
-        Action::Cut { to, .. } => to,
+        Action::Copy { to, .. } | Action::Join { to, .. } => vec![to],
+        Action::Cut { to, .. } => to.iter().collect(),
+        Action::Lookup { take, .. } => take.iter().map(|taken| &taken.to).collect(),
         Action::Rename { .. }
         | Action::Remove { .. }
         | Action::Clean { .. }
@@ -292,8 +321,48 @@ pub fn made_by(action: &Action) -> &[NewColumn] {
         | Action::Fill { .. }
         | Action::Filter { .. }
         | Action::Duplicates { .. }
-        | Action::Split { .. } => &[],
+        | Action::Split { .. } => Vec::new(),
     }
+}
+
+/// The tables whose rows a table reads. A step that is off reads nothing.
+#[must_use]
+pub fn read_by(table: &Table) -> BTreeSet<TableId> {
+    let steps = table.steps.iter().filter(|step| !step.off);
+    let read = steps.filter_map(|step| match &step.action {
+        Action::Lookup { table, .. } => Some(*table),
+        _ => None,
+    });
+    read.collect()
+}
+
+/// The tables that must be known before a table.
+fn needed_by(table: &Table) -> BTreeSet<TableId> {
+    let mut needed = read_by(table);
+    if let Input::Split { table: other, .. } = &table.input {
+        needed.insert(*other);
+    }
+    needed
+}
+
+/// The tables that a step of this table can read, in the order of the recipe. The ones that need this table are not
+/// there, because then each one would wait for the other.
+#[must_use]
+pub fn readable(recipe: &Recipe, table: TableId) -> Vec<TableId> {
+    let mut waiting = BTreeSet::from([table]);
+    loop {
+        let before = waiting.len();
+        for other in &recipe.tables {
+            if !needed_by(other).is_disjoint(&waiting) {
+                waiting.insert(other.id);
+            }
+        }
+        if waiting.len() == before {
+            break;
+        }
+    }
+    let tables = recipe.tables.iter().map(|table| table.id);
+    tables.filter(|table| !waiting.contains(table)).collect()
 }
 
 /// A recipe without faults.
@@ -454,7 +523,8 @@ fn too_large(recipe: &Recipe) -> Option<Place> {
                 // Each filled column has its own copy of the steps before it.
                 work = work.saturating_add(used * place * 16);
             }
-            if made(step) > limits::CUTS || work > limits::WORK {
+            let is_cut = matches!(step.action, Action::Cut { .. });
+            if is_cut && made(step) > limits::CUTS || work > limits::WORK {
                 return Some(Place::Step(step.id));
             }
         }
@@ -515,6 +585,7 @@ fn run(recipe: &Recipe, private: Option<&Private>) -> Result<Checked, Vec<Fault>
         columns: HashSet::new(),
         areas: HashSet::new(),
         homes: HashMap::new(),
+        every: HashMap::new(),
         filled: HashSet::new(),
         broken: HashSet::new(),
         done: Checked::default(),
@@ -547,6 +618,8 @@ struct Checker<'a> {
     areas: HashSet<AreaId>,
     /// The table of a file that has each column.
     homes: HashMap<ColumnId, AreaId>,
+    /// All columns that each table has at some step.
+    every: HashMap<TableId, HashSet<ColumnId>>,
     /// Columns that have something of a column that a step filled.
     filled: HashSet<ColumnId>,
     /// Steps that do nothing.
@@ -621,10 +694,8 @@ impl<'a> Checker<'a> {
         while !open.is_empty() {
             let before = open.len();
             open.retain(|table| {
-                let ready = match &table.input {
-                    Input::Areas { .. } => true,
-                    Input::Split { table, .. } => self.done.tables.contains_key(table),
-                };
+                let mut needed = needed_by(table).into_iter();
+                let ready = needed.all(|other| self.done.tables.contains_key(&other));
                 if ready {
                     let states = self.table(table);
                     self.done.tables.insert(table.id, states);
@@ -634,13 +705,14 @@ impl<'a> Checker<'a> {
             });
             if open.len() == before {
                 for table in open {
-                    let reason = match &table.input {
-                        Input::Split { table: other, .. }
-                            if !self.recipe.tables.iter().any(|table| table.id == *other) =>
-                        {
-                            Reason::Unknown
-                        }
-                        _ => Reason::Circle,
+                    let known = |other: &TableId| {
+                        let mut tables = self.recipe.tables.iter();
+                        tables.any(|table| table.id == *other)
+                    };
+                    let reason = if needed_by(table).iter().all(known) {
+                        Reason::Circle
+                    } else {
+                        Reason::Unknown
                     };
                     self.fault(Place::Table(table.id), reason);
                 }
@@ -653,6 +725,7 @@ impl<'a> Checker<'a> {
         let place = Place::Table(table.id);
         let start = self.input(table);
         let mut live = Live::new(start.clone());
+        let mut found = Found::new();
         // All columns that this table can have at some step.
         let mut all: HashSet<ColumnId> = start.iter().map(|column| column.id).collect();
         for step in &table.steps {
@@ -668,11 +741,13 @@ impl<'a> Checker<'a> {
             let place = Place::Step(step.id);
             self.action(table, step.id, &step.action);
             self.exist(&columns_of(&step.action), &all, place);
+            self.partner(&step.action, place);
             let private = self.private;
             let values =
                 private.and_then(|private| bad_value(&step.action, &live.columns, private));
             // The step is not applied when its values are not good.
-            if let Some(reason) = values.or_else(|| self.step(&step.action, &mut live)) {
+            if let Some(reason) = values.or_else(|| self.step(&step.action, &mut live, &mut found))
+            {
                 self.done.broken.push(Fault { place, reason });
                 self.broken.insert(step.id);
             }
@@ -681,6 +756,7 @@ impl<'a> Checker<'a> {
         let states = States {
             start,
             last: last.clone(),
+            found,
         };
         let there: HashSet<ColumnId> = last.iter().map(|column| column.id).collect();
         match &table.key {
@@ -703,6 +779,7 @@ impl<'a> Checker<'a> {
             all.insert(column.id);
         }
         self.exist(&table.required, &all, place);
+        self.every.insert(table.id, all.clone());
         // The columns of the key are required too, so this also finds a broken key.
         let needed = match &table.key {
             Some(Key::Columns { columns }) => columns.as_slice(),
@@ -761,10 +838,11 @@ impl<'a> Checker<'a> {
                 let parent = self.recipe.tables.iter().find(|table| table.id == *other);
                 let found = parent.and_then(|parent| {
                     let place = parent.steps.iter().position(|found| found.id == *step)?;
-                    let mut before = self.done.tables.get(other)?.start.clone();
+                    let states = self.done.tables.get(other)?;
+                    let mut before = states.start.clone();
                     let works = |step: &&Step| !step.off && !self.broken.contains(&step.id);
                     for step in parent.steps.get(..place)?.iter().filter(works) {
-                        apply(&step.action, &mut before);
+                        apply(&step.action, &mut before, &states.found);
                     }
                     let step = parent.steps.get(place).filter(works)?;
                     Some((&step.action, before))
@@ -811,8 +889,53 @@ impl<'a> Checker<'a> {
         self.need(known, place, Reason::Unknown);
     }
 
+    /// Checks that some part of the other table has the columns that a step reads there.
+    fn partner(&mut self, action: &Action, place: Place) {
+        let (Action::Lookup { table, .. }, read) = (action, read_there(action)) else {
+            return;
+        };
+        let every = self.every.get(table);
+        let known = every.is_some_and(|every| read.iter().all(|column| every.contains(column)));
+        self.need(known, place, Reason::Unknown);
+    }
+
+    /// Finds the types of the columns that a step brings from another table, or says why it cannot.
+    fn bring(&self, action: &Action, live: &Live, found: &mut Found) -> Option<Reason> {
+        let Action::Lookup { table, pairs, take } = action else {
+            return None;
+        };
+        let states = self.done.tables.get(table);
+        let there: HashMap<ColumnId, ColumnType> = states
+            .into_iter()
+            .flat_map(|states| &states.last)
+            .map(|column| (column.id, column.kind))
+            .collect();
+        if !read_there(action).iter().all(|id| there.contains_key(id)) {
+            return Some(Reason::Unknown);
+        }
+        let same = pairs.iter().all(|pair| {
+            let kinds = live.kinds.get(&pair.own).zip(there.get(&pair.other));
+            kinds.is_some_and(|(own, other)| own.says_as(*other))
+        });
+        if !same {
+            return Some(Reason::Type);
+        }
+        for Taken { from, to } in take {
+            if let Some(kind) = there.get(from) {
+                // At the end of its table, a column without a type is text.
+                let kind = if kind.is_raw() {
+                    ColumnType::Text
+                } else {
+                    *kind
+                };
+                found.insert(to.id, kind);
+            }
+        }
+        None
+    }
+
     /// Does a step, or says why it does not work with the columns before it.
-    fn step(&mut self, action: &Action, live: &mut Live) -> Option<Reason> {
+    fn step(&mut self, action: &Action, live: &mut Live, found: &mut Found) -> Option<Reason> {
         let kinds = &live.kinds;
         let used = columns_of(action);
         if !used.iter().all(|id| kinds.contains_key(id)) {
@@ -839,10 +962,14 @@ impl<'a> Checker<'a> {
             Action::Rename { .. }
             | Action::Remove { .. }
             | Action::Copy { .. }
+            | Action::Lookup { .. }
             | Action::Split { .. } => true,
         };
         if !good {
             return Some(Reason::Type);
+        }
+        if let Some(reason) = self.bring(action, live, found) {
+            return Some(reason);
         }
         let gone = match action {
             Action::Remove { columns } | Action::Split { columns, .. } => columns.len(),
@@ -863,7 +990,7 @@ impl<'a> Checker<'a> {
         } else if is_filled {
             self.filled.extend(made_by(action).iter().map(|new| new.id));
         }
-        live.apply(action);
+        live.apply(action, found);
         None
     }
 
@@ -905,6 +1032,11 @@ impl<'a> Checker<'a> {
             Action::Duplicates { columns, keep } => {
                 let good = !columns.is_empty() || keep.column().is_none();
                 self.need(good, place, Reason::List);
+            }
+            Action::Lookup { pairs, take, .. } => {
+                let others: Vec<ColumnId> = pairs.iter().map(|pair| pair.other).collect();
+                let from: Vec<ColumnId> = take.iter().map(|taken| taken.from).collect();
+                self.need(good_list(&others) && good_list(&from), place, Reason::List);
             }
             Action::Split {
                 into,
@@ -1008,7 +1140,19 @@ fn fits(condition: &Condition, kinds: &HashMap<ColumnId, ColumnType>, depth: usi
     }
 }
 
-/// The columns that an action uses. A condition can use one of them many times.
+/// The columns of another table that an action reads.
+#[must_use]
+pub fn read_there(action: &Action) -> Vec<ColumnId> {
+    match action {
+        Action::Lookup { pairs, take, .. } => {
+            let pairs = pairs.iter().map(|pair| pair.other);
+            pairs.chain(take.iter().map(|taken| taken.from)).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The columns of its own table that an action uses. A condition can use one of them many times.
 #[must_use]
 pub fn columns_of(action: &Action) -> Vec<ColumnId> {
     match action {
@@ -1032,6 +1176,7 @@ pub fn columns_of(action: &Action) -> Vec<ColumnId> {
         Action::Duplicates { columns, keep } => {
             columns.iter().copied().chain(keep.column()).collect()
         }
+        Action::Lookup { pairs, .. } => pairs.iter().map(|pair| pair.own).collect(),
         Action::Split { key, columns, .. } => key.iter().chain(columns).copied().collect(),
     }
 }
@@ -1091,6 +1236,7 @@ pub fn values_of(action: &Action) -> Vec<(ValueId, ValueKind)> {
         | Action::Cut { .. }
         | Action::Fill { .. }
         | Action::Duplicates { .. }
+        | Action::Lookup { .. }
         | Action::Split { .. } => Vec::new(),
     }
 }
@@ -1155,15 +1301,15 @@ pub fn used_values(recipe: &Recipe) -> BTreeSet<ValueId> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{ColumnType, Fault, Place, Reason, check, check_with, used_values};
+    use super::{ColumnType, Fault, Place, Reason, check, check_with, readable, used_values};
     use crate::ids::{AreaId, ColumnId, ProjectId, RelationId, SourceId, StepId, TableId, ValueId};
     use crate::private::{Private, Value};
     use crate::reading::Reading;
     use crate::reading::number::Mark;
     use crate::recipe::{
         Action, Area, AreaColumn, Clean, Condition, Conflicts, FORMAT, FileFormat, Input,
-        InputColumn, Key, Misfits, NewColumn, Recipe, Relation, RowChoice, RowChoices, Separator,
-        Side, Source, Step, Table, TypeChoice, WithoutPartner,
+        InputColumn, Key, Match, Misfits, NewColumn, Recipe, Relation, RowChoice, RowChoices,
+        Separator, Side, Source, Step, Table, Taken, TypeChoice, WithoutPartner,
     };
 
     fn step(id: u32, action: Action) -> Step {
@@ -1676,6 +1822,171 @@ pub(crate) mod tests {
             )),
             [at(Reason::TooDeep)]
         );
+    }
+
+    /// The orders with a table of cities (50 to 52), and a step that brings its last column to the orders.
+    pub(crate) fn with_cities() -> Recipe {
+        let mut recipe = orders();
+        let column = |id: u32, name: &str, from| InputColumn {
+            id: ColumnId(id),
+            name: name.to_owned(),
+            from: vec![ColumnId(from)],
+        };
+        recipe.tables.push(Table {
+            id: TableId(50),
+            name: "cities".to_owned(),
+            input: Input::Areas {
+                areas: vec![AreaId(2)],
+                columns: vec![column(51, "city", 5), column(52, "people", 6)],
+            },
+            steps: vec![step(
+                53,
+                Action::SetType {
+                    column: ColumnId(52),
+                    to: TypeChoice::Integer {
+                        mark: Mark::Point,
+                        unit: None,
+                    },
+                    misfits: Misfits::SetAside,
+                },
+            )],
+            key: None,
+            required: Vec::new(),
+            notes: Vec::new(),
+        });
+        add(&mut recipe, lookup(13, 51, 52));
+        recipe
+    }
+
+    /// Finds the partner by one pair, and brings one column as the new column 41.
+    fn lookup(own: u32, other: u32, from: u32) -> Action {
+        Action::Lookup {
+            table: TableId(50),
+            pairs: vec![Match {
+                own: ColumnId(own),
+                other: ColumnId(other),
+            }],
+            take: vec![Taken {
+                from: ColumnId(from),
+                to: new(41, "people"),
+            }],
+        }
+    }
+
+    #[test]
+    fn a_column_of_another_table_comes_with_its_type() {
+        let recipe = with_cities();
+        let checked = check(&recipe).expect("the recipe has no faults");
+        assert!(checked.broken.is_empty());
+        assert_eq!(
+            checked.order,
+            [TableId(50), TableId(10), TableId(20)],
+            "a table comes after the one that it reads"
+        );
+        assert_eq!(line(&recipe), "order customer people amount");
+        let states = &checked.tables[&TableId(10)];
+        let kind = |columns: &[super::Column]| {
+            let found = columns.iter().find(|column| column.id == ColumnId(41));
+            found.map(|column| column.kind)
+        };
+        assert_eq!(kind(&states.last), Some(ColumnType::Integer));
+        assert_eq!(
+            kind(&states.after(&recipe.tables[1], 2)),
+            Some(ColumnType::Integer)
+        );
+        assert_eq!(kind(&states.after(&recipe.tables[1], 1)), None);
+    }
+
+    #[test]
+    fn a_change_in_the_other_table_can_break_the_step() {
+        let broken = |change: fn(&mut Recipe)| {
+            let mut recipe = with_cities();
+            change(&mut recipe);
+            check(&recipe).expect("the recipe has no faults").broken
+        };
+        let at = |reason| fault(Place::Step(StepId(40)), reason);
+        let gone = broken(|recipe| {
+            let columns = vec![ColumnId(52)];
+            recipe.tables[2]
+                .steps
+                .push(step(54, Action::Remove { columns }));
+        });
+        assert_eq!(gone, [at(Reason::Unknown)]);
+        let typed = broken(|recipe| {
+            recipe.tables[1].steps[1].action = lookup(13, 52, 51);
+        });
+        assert_eq!(typed, [at(Reason::Type)]);
+        let named = broken(|recipe| {
+            if let Action::Lookup { take, .. } = &mut recipe.tables[1].steps[1].action {
+                take[0].to.name = "Customer".to_owned();
+            }
+        });
+        assert_eq!(named, [at(Reason::SameName)]);
+    }
+
+    #[test]
+    fn a_table_reads_only_what_does_not_wait_for_it() {
+        let recipe = with_cities();
+        assert_eq!(readable(&recipe, TableId(10)), [TableId(50)]);
+        assert_eq!(
+            readable(&recipe, TableId(20)),
+            [TableId(10), TableId(50)],
+            "a table of a split can read the table that it comes from"
+        );
+        assert_eq!(readable(&recipe, TableId(50)), []);
+        let mut circle = with_cities();
+        let back = Action::Lookup {
+            table: TableId(20),
+            pairs: vec![Match {
+                own: ColumnId(51),
+                other: ColumnId(12),
+            }],
+            take: vec![Taken {
+                from: ColumnId(13),
+                to: new(56, "town"),
+            }],
+        };
+        circle.tables[2].steps.push(step(55, back));
+        let found = check(&circle).err().unwrap_or_default();
+        assert!(found.contains(&fault(Place::Table(TableId(50)), Reason::Circle)));
+        let mut off = circle;
+        off.tables[2].steps[1].off = true;
+        assert!(check(&off).is_ok(), "a step that is off reads nothing");
+    }
+
+    #[test]
+    fn a_step_cannot_read_what_no_table_has() {
+        let faults = |change: fn(&mut Action)| {
+            let mut recipe = with_cities();
+            change(&mut recipe.tables[1].steps[1].action);
+            check(&recipe).err().unwrap_or_default()
+        };
+        let step = Place::Step(StepId(40));
+        let other = |action: &mut Action, id| {
+            if let Action::Lookup { table, .. } = action {
+                *table = id;
+            }
+        };
+        assert!(
+            faults(|action| *action = lookup(13, 51, 14)).contains(&fault(step, Reason::Unknown))
+        );
+        assert!(
+            faults(|action| {
+                if let Action::Lookup { take, .. } = action {
+                    take.clear();
+                }
+            })
+            .contains(&fault(step, Reason::List))
+        );
+        let mut gone = with_cities();
+        other(&mut gone.tables[1].steps[1].action, TableId(99));
+        let table = Place::Table(TableId(10));
+        let found = check(&gone).err().unwrap_or_default();
+        assert!(found.contains(&fault(table, Reason::Unknown)));
+        let mut own = with_cities();
+        other(&mut own.tables[1].steps[1].action, TableId(10));
+        let found = check(&own).err().unwrap_or_default();
+        assert!(found.contains(&fault(table, Reason::Circle)));
     }
 
     #[test]

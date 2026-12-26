@@ -5,6 +5,7 @@ use ds_import::ReadError;
 use ds_output::OutputError;
 use ds_project::project::ProjectError;
 use ds_recipe::edit::NotThere;
+use ds_recipe::ids::StepId;
 use ds_run::RunError;
 use serde::Serialize;
 
@@ -82,6 +83,15 @@ pub enum Problem {
     /// The working data cannot be read.
     #[error("the working data cannot be read")]
     Storage,
+    /// The table where a step looks has rows with the same key, so nobody can say which one is right.
+    #[error("the other table of a step has {rows} rows with a repeated key")]
+    NotUnique {
+        /// The step.
+        #[cfg_attr(test, ts(as = "String"))]
+        step: StepId,
+        /// Rows with the key of another one.
+        rows: u64,
+    },
     /// The computer does not have enough memory or disk space.
     #[error("there is not enough memory or disk space")]
     Resources,
@@ -191,6 +201,7 @@ impl From<RunError> for Problem {
             RunError::Engine(error) => error.into(),
             RunError::NeedsValues(_) => Self::NeedsValues,
             RunError::Value(_) => Self::BadValue,
+            RunError::NotUnique(step, rows) => Self::NotUnique { step, rows },
             RunError::NeedsHeader => Self::NeedsHeader,
             RunError::Unclear => Self::UnclearTable,
             RunError::Output(error) => error.into(),

@@ -1,6 +1,6 @@
 //! What the interface sees. These types are its contract, so a change inside of a recipe does not change a screen.
 
-use crate::steps::{ConditionInput, Kept, conditions_of};
+use crate::steps::{AloneRows, ConditionInput, Kept, conditions_of};
 use ds_engine::rows::Reason;
 use ds_import::layout::Start;
 use ds_model::{ColumnQuestion, ColumnWarning};
@@ -13,6 +13,7 @@ use ds_recipe::reading::date::{self, ShortYears};
 use ds_recipe::reading::number::{self, Unit};
 use ds_recipe::reading::text;
 use ds_recipe::recipe::{self, Action, TypeChoice};
+use ds_run::prepare::Snapshot;
 use ds_run::propose::Keep;
 use ds_run::{RunError, run, tables};
 use serde::{Deserialize, Serialize};
@@ -606,6 +607,12 @@ pub enum View {
         #[cfg_attr(test, ts(as = "String"))]
         step: StepId,
     },
+    /// The rows that got nothing from the other table of a step.
+    Alone {
+        /// The step.
+        #[cfg_attr(test, ts(as = "String"))]
+        step: StepId,
+    },
     /// The rows that something took.
     Taken {
         /// Who took them.
@@ -847,6 +854,16 @@ pub enum StepAction {
         /// The row that stays. Its column is the last one of the step.
         keep: Kept,
     },
+    /// Columns that come from another table.
+    Lookup {
+        /// The other table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// Its name.
+        from: String,
+        /// The names of the new columns.
+        to: Vec<String>,
+    },
     /// Columns that become another table.
     Split {
         /// The table.
@@ -856,7 +873,8 @@ pub enum StepAction {
 }
 
 impl StepAction {
-    pub(crate) fn of(action: &Action, private: &Private) -> Self {
+    pub(crate) fn of(action: &Action, snapshot: &Snapshot) -> Self {
+        let private = snapshot.private.as_ref();
         match action {
             Action::Rename { name, .. } => Self::Rename { name: name.clone() },
             Action::Remove { .. } => Self::Remove {},
@@ -906,6 +924,15 @@ impl StepAction {
                 all: columns.is_empty(),
                 keep: (*keep).into(),
             },
+            Action::Lookup { table, take, .. } => {
+                let mut tables = snapshot.recipe.tables.iter();
+                let other = tables.find(|other| other.id == *table);
+                Self::Lookup {
+                    table: *table,
+                    from: other.map(|other| other.name.clone()).unwrap_or_default(),
+                    to: take.iter().map(|taken| taken.to.name.clone()).collect(),
+                }
+            }
             Action::Split { into, .. } => Self::Split { into: *into },
         }
     }
@@ -925,7 +952,9 @@ pub(crate) fn columns_of(action: &Action) -> Vec<ColumnId> {
         | Action::Join { columns, .. }
         | Action::Clean { columns, .. }
         | Action::Split { columns, .. } => columns.clone(),
-        Action::Filter { .. } | Action::Duplicates { .. } => check::columns_of(action),
+        Action::Filter { .. } | Action::Duplicates { .. } | Action::Lookup { .. } => {
+            check::columns_of(action)
+        }
     }
 }
 
@@ -995,6 +1024,8 @@ pub struct StepView {
     pub names: Vec<String>,
     /// The rows that it took, when they are counted.
     pub took: u64,
+    /// The rows that got nothing from the other table, when they are counted.
+    pub alone: Option<AloneRows>,
 }
 
 /// A column of a table at its end.
@@ -1034,6 +1065,9 @@ pub struct TableView {
     /// The tables of files that it has.
     #[cfg_attr(test, ts(as = "Vec<String>"))]
     pub areas: Vec<AreaId>,
+    /// The tables where a step of this one can look.
+    #[cfg_attr(test, ts(as = "Vec<String>"))]
+    pub reads: Vec<TableId>,
     /// Its columns at the end.
     pub columns: Vec<ColumnView>,
     /// Its steps.

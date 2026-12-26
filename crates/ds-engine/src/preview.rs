@@ -13,7 +13,7 @@ use crate::work::Work;
 use crate::{EngineError, quote};
 use ds_recipe::cells::{Outcome, State};
 use ds_recipe::ids::ColumnId;
-use ds_recipe::program::{Cell, Input, Program};
+use ds_recipe::program::{Cell, Program};
 use ds_recipe::reading::Stored;
 use duckdb::{Row, params};
 use std::borrow::Cow;
@@ -231,7 +231,7 @@ fn read<T>(
     let mut page = Vec::new();
     for (place, part) in plan.parts.iter().enumerate() {
         let with_stored = part.shape.with_stored;
-        let mut inputs = Inputs::new(plan, part);
+        let mut inputs = Inputs::new(work, plan, part);
         let mut reads = Reads {
             width: 1,
             ..Reads::default()
@@ -239,10 +239,17 @@ fn read<T>(
         // For each column, its inputs in the list, or nothing when one of them is not there.
         let mut wanted = Vec::with_capacity(programs.len());
         for program in &programs {
-            let places = inputs.places(program)?;
+            let places = match inputs.places(program) {
+                Ok(places) => places,
+                Err(Problem::Waits) => {
+                    wanted.push(None);
+                    continue;
+                }
+                Err(problem) => return Err(problem),
+            };
             let mut there = true;
-            for (place, input) in places.iter().zip(program.inputs()) {
-                if let (Place::Table(table), Input::Filled(_)) = (place, input) {
+            for place in &places {
+                if let Place::Table(table) = place {
                     there &= work.has(table)?;
                 }
             }

@@ -524,7 +524,9 @@ impl App {
                 private.places.insert(input.source, input.path);
                 private.contents.remove(&input.source);
             })?;
-            Arc::make_mut(&mut state.areas).retain(|id, _| !areas.contains(id));
+            let known = Arc::make_mut(&mut state.areas);
+            known.files.retain(|id, _| !areas.contains(id));
+            known.finished.clear();
             state.studies.retain(|id, _| !areas.contains(id));
             state.decided();
             session.shared.wake.notify_all();

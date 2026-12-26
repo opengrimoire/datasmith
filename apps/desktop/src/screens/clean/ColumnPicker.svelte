@@ -3,20 +3,21 @@
   The columns of a table, to choose some of them. With `ordered`, the order of the choice is visible.
 -->
 <script lang="ts">
-  import type { ColumnHead } from "../../lib/api/generated/commands.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import Check from "../../lib/ui/Check.svelte";
   import Field from "../../lib/ui/Field.svelte";
   import { plain } from "../../lib/ui/list.ts";
 
   interface Props {
-    heads: readonly ColumnHead[];
+    /** What the columns are for. */
+    label?: string;
+    heads: readonly { id: string; name: string }[];
     chosen: readonly string[];
     onpick: (column: string) => void;
     ordered?: boolean;
   }
 
-  const { heads, chosen, onpick, ordered = false }: Props = $props();
+  const { label, heads, chosen, onpick, ordered = false }: Props = $props();
 
   /** Columns that a person can look through without a search. */
   const MOST = 12;
@@ -28,7 +29,7 @@
 </script>
 
 <div role="group" aria-labelledby="{id}-label" class="flex min-w-0 flex-col gap-1">
-  <span id="{id}-label" class="text-text-2">{t.forms.columns}</span>
+  <span id="{id}-label" class="text-text-2">{label ?? t.forms.columns}</span>
   {#if heads.length > MOST}
     <Field label={t.forms.search} showLabel={false} placeholder={t.forms.search} bind:value={search} />
   {/if}

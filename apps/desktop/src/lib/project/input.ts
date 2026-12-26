@@ -1,6 +1,8 @@
-import type { ColumnHead, PairInput, StepInput } from "../api/generated/commands.ts";
+import type { ColumnHead, PairInput, StepInput, TableView } from "../api/generated/commands.ts";
 import type { Catalog } from "../text/en.ts";
 import { aboutColumn, conditionOf, finishedCondition, hasOrder } from "./condition.ts";
+import { type Other, isFinishedLookup, lookupOf, withOwnPicked } from "./lookup.ts";
+import { unused } from "./names.ts";
 
 /** The steps that have a form. */
 export type StepKind = StepInput["type"];
@@ -10,6 +12,7 @@ export type Addition = StepKind | "unite";
 export const STEP_KINDS: readonly StepKind[] = [
   "filter",
   "duplicates",
+  "lookup",
   "remove",
   "clean",
   "replace",
@@ -31,13 +34,26 @@ export function isStepKind(kind: string): kind is StepKind {
   return (STEP_KINDS as readonly string[]).includes(kind);
 }
 
+/** What a person can add to one of the tables. Some steps need another table. */
+export function additionsOf(table: TableView, tables: readonly TableView[]): Addition[] {
+  const steps = STEP_KINDS.filter((kind) => kind !== "lookup" || table.reads.length > 0);
+  return tables.length > 1 ? [...steps, "unite"] : steps;
+}
+
 /**
  * A new step for some columns, with what most people want.
  *
  * @param kind - What it does.
  * @param columns - The columns that the person looked at.
+ * @param others - The tables where the step can look.
  */
-export function startInput(t: Catalog, kind: StepKind, columns: readonly string[], heads: Heads): StepInput {
+export function startInput(
+  t: Catalog,
+  kind: StepKind,
+  columns: readonly string[],
+  heads: Heads,
+  others: readonly Other[] = [],
+): StepInput {
   const all = [...columns];
   const column = columns[0] ?? "";
   switch (kind) {
@@ -47,6 +63,8 @@ export function startInput(t: Catalog, kind: StepKind, columns: readonly string[
       return { type: kind, keep: true, any: false, conditions: [conditionOf(column, "oneOf")] };
     case "duplicates":
       return { type: kind, all: all.length === 0, columns: all, keep: { type: "first" } };
+    case "lookup":
+      return lookupOf(columns, heads, others);
     case "clean":
       return { type: kind, columns: all, spaces: true, accents: false, case: null };
     case "replace":
@@ -66,11 +84,14 @@ export function startInput(t: Catalog, kind: StepKind, columns: readonly string[
 export function columnsOf(input: StepInput): readonly string[] {
   if (input.type === "duplicates" && input.all) return [];
   if ("columns" in input) return input.columns;
-  if (input.type === "filter") {
-    const columns = input.conditions.map((condition) => condition.column);
-    return columns.filter((column, place) => column !== "" && columns.indexOf(column) === place);
-  }
-  return input.column === "" ? [] : [input.column];
+  if (input.type === "filter") return known(input.conditions.map((condition) => condition.column));
+  if (input.type === "lookup") return known(input.pairs.map((pair) => pair.own));
+  return known([input.column]);
+}
+
+/** Each chosen column one time. */
+function known(columns: readonly string[]): string[] {
+  return columns.filter((column, place) => column !== "" && columns.indexOf(column) === place);
 }
 
 /** The columns whose value can decide which of the equal rows stays. A column that is the same in all cannot. */
@@ -106,7 +127,7 @@ export function withColumns(
   columns: readonly string[],
   heads: Heads,
 ): StepInput {
-  if (input.type === "filter") return input;
+  if (input.type === "filter" || input.type === "lookup") return input;
   if (input.type === "duplicates") return withSame(input, columns);
   const next =
     "columns" in input ? { ...input, columns: [...columns] } : { ...input, column: columns.at(-1) ?? "" };
@@ -118,12 +139,22 @@ export function withColumns(
  * The step after a click on a column: many columns go in and out, a single one changes, and a condition starts for a
  * column that has none.
  */
-export function withPicked(t: Catalog, input: StepInput, column: string, heads: Heads): StepInput {
+export function withPicked(
+  t: Catalog,
+  input: StepInput,
+  column: string,
+  heads: Heads,
+  others: readonly Other[] = [],
+): StepInput {
   const now = columnsOf(input);
   if (input.type === "filter") {
     const last = input.conditions.length - 1;
     const isOpen = input.conditions[last]?.column === "";
     return now.includes(column) ? input : withConditionColumn(input, isOpen ? last : last + 1, column, heads);
+  }
+  if (input.type === "lookup") {
+    const other = others.find((one) => one.id === input.table);
+    return withOwnPicked(input, column, heads, other);
   }
   if (!("columns" in input)) return withColumns(t, input, [column], heads);
   const next = now.includes(column) ? now.filter((one) => one !== column) : [...now, column];
@@ -152,14 +183,6 @@ export function partName(input: Extract<StepInput, { type: "cut" }>, index: numb
   return name === undefined ? "" : unused(`${name} ${String(index + 1)}`, heads);
 }
 
-/** A name that no column has. */
-function unused(name: string, heads: Heads): string {
-  const isUsed = (one: string): boolean => heads.some((head) => head.name === one);
-  let next = name;
-  for (let number = 2; isUsed(next); number += 1) next = `${name} (${String(number)})`;
-  return next;
-}
-
 /** The step without what the person did not finish, or `null` when something that it needs is not there. */
 export function finished(input: StepInput): StepInput | null {
   switch (input.type) {
@@ -175,6 +198,8 @@ export function finished(input: StepInput): StepInput | null {
       // With every column the rows are equal, so it does not matter which one stays.
       if (input.all) return { ...input, columns: [], keep: { type: "first" } };
       return input.columns.length > 0 ? input : null;
+    case "lookup":
+      return isFinishedLookup(input) ? input : null;
     case "clean":
       return input.columns.length > 0 && (input.spaces || input.accents || input.case !== null)
         ? input

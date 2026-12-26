@@ -5,6 +5,7 @@ use crate::session::{Listed, State, Subject};
 use crate::table::table_of;
 use crate::view::{Case, Count, ProjectView, Reading, Separator, Side, StepAction, columns_of};
 use crate::{App, Problem, overview};
+use ds_engine::lookup::Alone;
 use ds_engine::rows::Rows;
 use ds_recipe::cells::value_of;
 use ds_recipe::check::{Checked, Column, Fault, Place, Reason, check, check_with, made_by};
@@ -12,7 +13,9 @@ use ds_recipe::ids::{ColumnId, StepId, TableId, ValueId};
 use ds_recipe::names::Names;
 use ds_recipe::private::{Pair, Private, Value};
 use ds_recipe::reading::Stored;
-use ds_recipe::recipe::{self, Action, Clean, Condition, NewColumn, Recipe, Step, Table};
+use ds_recipe::recipe::{
+    self, Action, Clean, Condition, Match, NewColumn, Recipe, Step, Table, Taken,
+};
 use ds_run::made::{self, new_columns, place_of};
 use ds_run::prepare::Snapshot;
 use ds_run::propose::{ColumnStudy, Keep};
@@ -111,6 +114,41 @@ pub enum StepInput {
         /// The row that stays.
         keep: Kept,
     },
+    /// Columns that come from the row of another table that says the same.
+    Lookup {
+        /// The other table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The columns that must say the same.
+        pairs: Vec<MatchInput>,
+        /// The columns that come.
+        take: Vec<TakenInput>,
+    },
+}
+
+/// A column of the table and the one of the other table that says the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct MatchInput {
+    /// The column of the table.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub own: ColumnId,
+    /// The column of the other table.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub other: ColumnId,
+}
+
+/// A column that comes from another table.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct TakenInput {
+    /// The column there.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub column: ColumnId,
+    /// Its name here.
+    pub name: String,
 }
 
 /// The row that stays when more than one says the same.
@@ -400,6 +438,8 @@ pub struct TrialView {
     pub changed: Option<Vec<ChangedColumn>>,
     /// The rows that the step takes, when they are counted.
     pub gone: Option<GoneRows>,
+    /// The rows that get nothing from the other table, when they are counted.
+    pub alone: Option<AloneRows>,
     /// Where the rows of the table would end, when they are counted.
     pub count: Option<Count>,
     /// Other steps that would not work any more.
@@ -448,6 +488,26 @@ pub struct GoneRows {
     pub set_aside: u64,
 }
 
+/// Rows that get nothing from the other table of a step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AloneRows {
+    /// Rows without a value to look for.
+    pub without_value: u64,
+    /// Rows with a value that the other table does not have.
+    pub without_partner: u64,
+}
+
+impl From<&Alone> for AloneRows {
+    fn from(alone: &Alone) -> Self {
+        Self {
+            without_value: alone.without_value,
+            without_partner: alone.without_partner,
+        }
+    }
+}
+
 impl GoneRows {
     pub(crate) fn of(rows: &Rows, step: StepId) -> Self {
         let mut gone = Self::default();
@@ -490,7 +550,9 @@ pub(crate) struct Trial {
     pub(crate) changed: Option<Vec<(ColumnId, u64)>>,
     /// What takes each row, for a step that takes some.
     pub(crate) fates: Option<Arc<Rows>>,
-    /// The rows that the step changes or takes.
+    /// The rows that get nothing from the other table.
+    pub(crate) alone: Option<AloneRows>,
+    /// The rows that the step changes, takes or leaves without a partner.
     pub(crate) touched: Option<Listed>,
     pub(crate) problem: Option<Problem>,
 }
@@ -519,8 +581,12 @@ impl Trial {
 
     /// True when nothing is missing that the decision needs.
     fn is_ready(&self) -> bool {
-        let action = self.tried().map(|(_, step)| &step.action);
-        self.studies.is_some() || action.is_some_and(|action| new_columns(action).is_empty())
+        match self.tried().map(|(_, step)| &step.action) {
+            None => false,
+            // The other table can have two rows for one value, and then the step cannot work.
+            Some(Action::Lookup { .. }) => self.alone.is_some(),
+            Some(action) => self.studies.is_some() || new_columns(action).is_empty(),
+        }
     }
 }
 
@@ -541,7 +607,9 @@ pub(crate) fn trial(state: &State) -> Option<TrialView> {
     breaks.retain(|step| !already.contains(step));
     let studied = trial.studies.iter().flat_map(|studies| &studies.now);
     let made = studied.filter_map(|(id, _)| {
-        let new = made_by(&step.action).iter().find(|new| new.id == *id)?;
+        let new = made_by(&step.action)
+            .into_iter()
+            .find(|new| new.id == *id)?;
         let mut types = table.steps.iter().filter_map(|step| match &step.action {
             Action::SetType { column, to, .. } if column == id => Some((to, step.open)),
             _ => None,
@@ -562,7 +630,7 @@ pub(crate) fn trial(state: &State) -> Option<TrialView> {
         number: trial.number,
         table: trial.input.table,
         step: trial.input.step,
-        action: StepAction::of(&step.action, &trial.snapshot.private),
+        action: StepAction::of(&step.action, &trial.snapshot),
         made: made.collect(),
         changed: trial.changed.as_ref().map(|columns| {
             let columns = columns.iter();
@@ -574,6 +642,7 @@ pub(crate) fn trial(state: &State) -> Option<TrialView> {
             .fates
             .as_ref()
             .map(|rows| GoneRows::of(rows, trial.step)),
+        alone: trial.alone,
         count: trial.count.map(Into::into),
         breaks,
         ready: trial.is_ready(),
@@ -788,6 +857,26 @@ fn action(
             columns: if *all { Vec::new() } else { columns.clone() },
             keep: (*keep).into(),
         },
+        StepInput::Lookup { pairs, take, .. } if pairs.is_empty() || take.is_empty() => {
+            return Err(Problem::BadValue);
+        }
+        StepInput::Lookup { table, pairs, take } => Action::Lookup {
+            table: *table,
+            pairs: pairs
+                .iter()
+                .map(|pair| Match {
+                    own: pair.own,
+                    other: pair.other,
+                })
+                .collect(),
+            take: take
+                .iter()
+                .map(|taken| Taken {
+                    from: taken.column,
+                    to: new(&taken.name),
+                })
+                .collect(),
+        },
         // Its values need the types of the columns, so `write` makes it.
         StepInput::Filter { .. } => return Err(Problem::Request),
     })
@@ -890,6 +979,23 @@ fn opened(action: &Action, private: &Private) -> Result<StepInput, Problem> {
             columns: columns.clone(),
             keep: (*keep).into(),
         },
+        Action::Lookup { table, pairs, take } => StepInput::Lookup {
+            table: *table,
+            pairs: pairs
+                .iter()
+                .map(|pair| MatchInput {
+                    own: pair.own,
+                    other: pair.other,
+                })
+                .collect(),
+            take: take
+                .iter()
+                .map(|taken| TakenInput {
+                    column: taken.from,
+                    name: taken.to.name.clone(),
+                })
+                .collect(),
+        },
         Action::Rename { .. }
         | Action::Missing { .. }
         | Action::SetType { .. }
@@ -902,7 +1008,7 @@ impl State {
     pub(crate) fn has_files(&self, table: TableId) -> bool {
         table_of(self, table).is_ok_and(|table| match &table.input {
             ds_recipe::recipe::Input::Areas { areas, .. } => {
-                areas.iter().all(|area| self.areas.contains_key(area))
+                areas.iter().all(|area| self.areas.files.contains_key(area))
             }
             ds_recipe::recipe::Input::Split { .. } => false,
         })
@@ -924,6 +1030,7 @@ impl State {
             count: None,
             changed: None,
             fates: None,
+            alone: None,
             touched: None,
             problem: None,
             input: Arc::new(input),

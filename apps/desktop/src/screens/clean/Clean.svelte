@@ -17,7 +17,8 @@
     View,
   } from "../../lib/api/generated/commands.ts";
   import { conditionOf } from "../../lib/project/condition.ts";
-  import { type Addition, columnsOf, startInput, withPicked } from "../../lib/project/input.ts";
+  import { type Addition, additionsOf, columnsOf, startInput, withPicked } from "../../lib/project/input.ts";
+  import { type LookupInput, onlyOne, readable } from "../../lib/project/lookup.ts";
   import type { Place as Where } from "../../lib/project/place.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
@@ -36,6 +37,7 @@
   import ColumnPanel from "./ColumnPanel.svelte";
   import StepList from "./StepList.svelte";
   import StepPanel from "./StepPanel.svelte";
+  import TableTrouble from "./TableTrouble.svelte";
   import Unite from "./Unite.svelte";
 
   const { project, table, place }: { project: ProjectView; table: TableView; place: Where } = $props();
@@ -59,7 +61,9 @@
     JSON.stringify([table.id, view.type === "trial" ? { ...view, number: null } : view]),
   );
   /** The rows of an earlier step can have other columns than the end of the table. */
-  const isEarlier = $derived(view.type === "after" || view.type === "taken");
+  const isEarlier = $derived(view.type === "after" || view.type === "taken" || view.type === "alone");
+  /** The tables where a step of this one can look. */
+  const others = $derived(readable(table, project.tables));
   const isEnd = $derived(!isEarlier && view.type !== "trial");
   const revision = $derived(project.status.revision);
   const changes = $derived(project.status.changes);
@@ -150,6 +154,7 @@
       return t.clean.of(name, view.kind);
     }
     if (view.type === "after") return t.clean.until(stepOf(view.step));
+    if (view.type === "alone") return t.lookup.aloneIn(stepOf(view.step));
     const by = view.by;
     if (by.type === "reading") return t.steps.byReading[by.choice];
     if (by.type === "step") return stepOf(by.step);
@@ -206,7 +211,7 @@
       return;
     }
     const known = columns.filter((column) => table.columns.some((one) => one.id === column));
-    place.write(table.id, null, startInput(t, kind, known, table.columns));
+    place.write(table.id, null, startInput(t, kind, known, table.columns, others));
   }
 
   /** A condition that only the rows with the same value fit, or `null` for a cell that has no clear one. */
@@ -229,7 +234,7 @@
   function open(column: string): void {
     if (form === null) place.column = column;
     else if (form.columns?.some((head) => head.id === column) !== false) {
-      form.change(withPicked(t, form.input, column, form.columns ?? table.columns));
+      form.change(withPicked(t, form.input, column, form.columns ?? table.columns, others));
     }
   }
 
@@ -298,7 +303,7 @@
   {/if}
   {#if table.problem !== null}
     <div class="shrink-0 border-b border-rule px-4">
-      <Trouble problem={table.problem} onretry={() => void workbench.act("prepare", {})} />
+      <TableTrouble problem={table.problem} {project} {place} />
     </div>
   {/if}
 
@@ -334,7 +339,13 @@
     </div>
     {#if form !== null}
       {#key form}
-        <StepPanel {form} {table} onclose={() => place.closeForm()} />
+        <StepPanel
+          {form}
+          {table}
+          {others}
+          onclose={() => place.closeForm()}
+          onrepeated={(input: LookupInput) => place.write(input.table, null, onlyOne(input))}
+        />
       {/key}
     {:else if place.unites}
       {#key table.id}
@@ -410,7 +421,7 @@
   {const { columns, anchor } = $derived(adds)}
   <StepList
     {anchor}
-    canUnite={project.tables.length > 1}
+    kinds={additionsOf(table, project.tables)}
     onchoose={(kind: Addition) => add(kind, columns)}
     onclose={() => (adds = null)}
   />

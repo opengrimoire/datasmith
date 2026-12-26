@@ -8,6 +8,7 @@ use crate::{App, Folders, Problem, view};
 use ds_output::names::names;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
 use ds_recipe::recipe::{Destination, Key, Recipe, Way};
+use ds_run::RunError;
 use ds_run::evidence::KeyFacts;
 use ds_run::save::Decision;
 use serde::{Deserialize, Serialize};
@@ -186,6 +187,17 @@ pub enum DecisionView {
         /// How many.
         rows: u64,
     },
+    /// A step looks in another table that has rows with the same key.
+    NotUnique {
+        /// The table of the step.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The step.
+        #[cfg_attr(test, ts(as = "String"))]
+        step: StepId,
+        /// Rows of the other table with the key of another one.
+        rows: u64,
+    },
     /// The place has another database. A person can accept to replace it.
     Destination {
         /// True when this project wrote it, and somebody changed it after that.
@@ -298,12 +310,17 @@ fn decision_view(recipe: &Recipe, decision: &Decision) -> DecisionView {
             table: *table,
             rows: *rows,
         },
+        Decision::NotUnique { table, step, rows } => DecisionView::NotUnique {
+            table: *table,
+            step: *step,
+            rows: *rows,
+        },
         Decision::Destination { changed, .. } => DecisionView::Destination { changed: *changed },
     }
 }
 
 /// What the rows say about the key of a table, when they are counted.
-fn facts(state: &State, table: TableId) -> Option<&Result<Option<KeyFacts>, ds_run::RunError>> {
+fn facts(state: &State, table: TableId) -> Option<&Result<Option<KeyFacts>, RunError>> {
     match &state.keys {
         KeyLook::Done(keys) => keys.get(&table),
         _ => None,
@@ -378,7 +395,12 @@ fn place(state: &State, folders: &Folders) -> PathBuf {
 fn is_ready(state: &State) -> bool {
     let tables = &state.snapshot.recipe.tables;
     let is_known = |table: &ds_recipe::recipe::Table| {
-        table.key.is_some() || matches!(facts(state, table.id), Some(Ok(_)))
+        // A step that finds two rows for one is a question of the run, so the person can get to it.
+        table.key.is_some()
+            || matches!(
+                facts(state, table.id),
+                Some(Ok(_) | Err(RunError::NotUnique(..)))
+            )
     };
     !tables.is_empty() && tables.iter().all(is_known)
 }
@@ -437,7 +459,8 @@ fn usable(state: &State) -> &Recipe {
     state.snapshot.checked.usable(&state.snapshot.recipe)
 }
 
-/// The keys that a run needs and that nobody decided. The first one that does not name each row is a question.
+/// The keys that a run needs and that nobody decided. The first one that does not name each row is a question, and
+/// also a step that finds two rows of another table for one of this one.
 fn missing_keys(state: &State, number: &str) -> Result<Vec<(TableId, KeyChoice)>, Decision> {
     let mut keys = Vec::new();
     let tables = usable(state).tables.iter();
@@ -447,6 +470,13 @@ fn missing_keys(state: &State, number: &str) -> Result<Vec<(TableId, KeyChoice)>
                 return Err(Decision::Key {
                     table: table.id,
                     rows: found.repeated,
+                });
+            }
+            Some(Err(RunError::NotUnique(step, rows))) => {
+                return Err(Decision::NotUnique {
+                    table: table.id,
+                    step: *step,
+                    rows: *rows,
                 });
             }
             Some(Ok(Some(found))) => KeyChoice::Columns {

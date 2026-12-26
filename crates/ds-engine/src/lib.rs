@@ -11,6 +11,7 @@ pub mod facts;
 mod filter;
 pub mod fit;
 pub mod inputs;
+pub mod lookup;
 pub mod pages;
 pub mod preview;
 pub mod quote;

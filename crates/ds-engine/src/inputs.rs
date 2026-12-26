@@ -3,15 +3,20 @@
 //! Most programs read cells of the file. A program after a step that fills empty cells reads a table that was made
 //! before it, because the value of a row comes from the rows above.
 
+use crate::lookup::{self, Partners, Taken};
 use crate::rows::Problem;
 use crate::source::Shape;
-use crate::table::{Part, Plan};
+use crate::table::{Maker, Part, Plan};
+use crate::work::Work;
 use crate::{EngineError, cache};
 use ds_recipe::cells::{Outcome, State};
+use ds_recipe::ids::ColumnId;
 use ds_recipe::program::{Cell, Input, Program};
 use ds_recipe::reading::Stored;
-use ds_recipe::recipe::{RowChoice, RowChoices};
+use ds_recipe::recipe::{Action, RowChoice, RowChoices};
 use ds_recipe::rows::RowKind;
+use std::collections::BTreeMap;
+use std::mem::swap;
 
 /// Where an input is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -157,20 +162,47 @@ impl Made {
     }
 }
 
+/// A table that a query needs.
+#[derive(Clone, Debug)]
+pub(crate) enum Need {
+    /// A column after a program.
+    Made(Made),
+    /// The partner of each row in another table.
+    Partners(Partners),
+    /// A column of another table.
+    Taken(Taken),
+}
+
+impl Need {
+    /// Its name, which says its content.
+    pub(crate) fn table(&self) -> &str {
+        match self {
+            Self::Made(made) => &made.table,
+            Self::Partners(partners) => &partners.table,
+            Self::Taken(taken) => &taken.table,
+        }
+    }
+}
+
 /// Finds the inputs of the programs of a part, and collects the tables that must be there first.
 pub(crate) struct Inputs<'a, 'p> {
+    pub(crate) work: &'a Work,
     pub(crate) plan: &'a Plan<'p>,
     pub(crate) part: &'a Part<'p>,
     /// The tables, in an order in which they can be made.
-    pub(crate) needs: Vec<Made>,
+    pub(crate) needs: Vec<Need>,
+    /// The partners of each step that was asked for. A step can need an earlier one many times.
+    partners: BTreeMap<usize, Partners>,
 }
 
 impl<'a, 'p> Inputs<'a, 'p> {
-    pub(crate) const fn new(plan: &'a Plan<'p>, part: &'a Part<'p>) -> Self {
+    pub(crate) const fn new(work: &'a Work, plan: &'a Plan<'p>, part: &'a Part<'p>) -> Self {
         Self {
+            work,
             plan,
             part,
             needs: Vec::new(),
+            partners: BTreeMap::new(),
         }
     }
 
@@ -185,8 +217,54 @@ impl<'a, 'p> Inputs<'a, 'p> {
                 let roles = roles(self.part.area.rows);
                 self.place(program, Some(roles))
             }
+            Input::Found(column) => self.found(*column),
         };
         program.inputs().iter().map(one).collect()
+    }
+
+    fn need(&mut self, need: Need) {
+        if !self.needs.iter().any(|known| known.table() == need.table()) {
+            self.needs.push(need);
+        }
+    }
+
+    /// The partners of the rows for the step at a place, which looks in another table.
+    pub(crate) fn partners(&mut self, place: usize) -> Result<Partners, Problem> {
+        if let Some(known) = self.partners.get(&place) {
+            return Ok(known.clone());
+        }
+        let step = self.plan.table.steps.get(place).ok_or(EngineError::Query)?;
+        let Action::Lookup { table, pairs, .. } = &step.action else {
+            return Err(EngineError::Query.into());
+        };
+        let other = self.plan.others.get(table).ok_or(Problem::Waits)?;
+        let mut before = Self::new(self.work, self.plan, self.part);
+        swap(&mut before.needs, &mut self.needs);
+        swap(&mut before.partners, &mut self.partners);
+        let mut maker = Maker::of(before, place);
+        let partners = lookup::partners(&mut maker, step.id, pairs, other);
+        let before = maker.inputs();
+        self.needs = before.needs;
+        self.partners = before.partners;
+        let partners = partners?;
+        self.need(Need::Partners(partners.clone()));
+        self.partners.insert(place, partners.clone());
+        Ok(partners)
+    }
+
+    /// The place of a column that a step brings from another table.
+    fn found(&mut self, column: ColumnId) -> Result<Place, Problem> {
+        let (place, from) = lookup::step_of(self.plan, column).ok_or(EngineError::Query)?;
+        let partners = self.partners(place)?;
+        let step = self.plan.table.steps.get(place).ok_or(EngineError::Query)?;
+        let Action::Lookup { table, .. } = &step.action else {
+            return Err(EngineError::Query.into());
+        };
+        let other = self.plan.others.get(table).ok_or(Problem::Waits)?;
+        let taken = lookup::taken(&partners, other, from)?;
+        let table = taken.table.clone();
+        self.need(Need::Taken(taken));
+        Ok(Place::Table(table))
     }
 
     /// The place of the result of a program.
@@ -204,9 +282,7 @@ impl<'a, 'p> Inputs<'a, 'p> {
         }
         let made = Made::new(self.part, places, program, fill)?;
         let table = made.table.clone();
-        if !self.needs.iter().any(|known| known.table == table) {
-            self.needs.push(made);
-        }
+        self.need(Need::Made(made));
         Ok(Place::Table(table))
     }
 }

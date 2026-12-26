@@ -14,6 +14,19 @@ draft: number,
 tables: Array<ChosenTable>, };
 
 /**
+ * Rows that get nothing from the other table of a step.
+ */
+export type AloneRows = { 
+/**
+ * Rows without a value to look for.
+ */
+withoutValue: number, 
+/**
+ * Rows with a value that the other table does not have.
+ */
+withoutPartner: number, };
+
+/**
  * What the reading of a table was not sure about.
  */
 export type AreaDoubt = "letters" | "header" | "hiddenRows" | "doubtfulTotals" | "singleCells";
@@ -654,6 +667,18 @@ table: string,
 /**
  * How many.
  */
+rows: number, } | { "type": "notUnique", 
+/**
+ * The table of the step.
+ */
+table: string, 
+/**
+ * The step.
+ */
+step: string, 
+/**
+ * Rows of the other table with the key of another one.
+ */
 rows: number, } | { "type": "destination", 
 /**
  * True when this project wrote it, and somebody changed it after that.
@@ -1060,6 +1085,19 @@ open: boolean, };
 export type Mark = "point" | "comma";
 
 /**
+ * A column of the table and the one of the other table that says the same.
+ */
+export type MatchInput = { 
+/**
+ * The column of the table.
+ */
+own: string, 
+/**
+ * The column of the other table.
+ */
+other: string, };
+
+/**
  * What happens with values that do not fit a type.
  */
 export type Misfits = "setAside" | "empty" | "stop";
@@ -1182,7 +1220,15 @@ why: FileProblem, } | { "code": "destination",
 /**
  * Why.
  */
-why: DestinationProblem, } | { "code": "too_many" } | { "code": "too_large" } | { "code": "storage" } | { "code": "resources" } | { "code": "stopped" } | { "code": "internal" };
+why: DestinationProblem, } | { "code": "too_many" } | { "code": "too_large" } | { "code": "storage" } | { "code": "not_unique", 
+/**
+ * The step.
+ */
+step: string, 
+/**
+ * Rows with the key of another one.
+ */
+rows: number, } | { "code": "resources" } | { "code": "stopped" } | { "code": "internal" };
 
 /**
  * A project in the list.
@@ -1764,7 +1810,19 @@ all: boolean,
 /**
  * The row that stays. Its column is the last one of the step.
  */
-keep: Kept, } | { "type": "split", 
+keep: Kept, } | { "type": "lookup", 
+/**
+ * The other table.
+ */
+table: string, 
+/**
+ * Its name.
+ */
+from: string, 
+/**
+ * The names of the new columns.
+ */
+to: Array<string>, } | { "type": "split", 
 /**
  * The table.
  */
@@ -1870,7 +1928,19 @@ columns: Array<string>,
 /**
  * The row that stays.
  */
-keep: Kept, };
+keep: Kept, } | { "type": "lookup", 
+/**
+ * The other table.
+ */
+table: string, 
+/**
+ * The columns that must say the same.
+ */
+pairs: Array<MatchInput>, 
+/**
+ * The columns that come.
+ */
+take: Array<TakenInput>, };
 
 /**
  * A step of a table.
@@ -1920,7 +1990,11 @@ names: Array<string>,
 /**
  * The rows that it took, when they are counted.
  */
-took: number, };
+took: number, 
+/**
+ * The rows that got nothing from the other table, when they are counted.
+ */
+alone: AloneRows | null, };
 
 /**
  * The cells of a column by their kind.
@@ -2053,6 +2127,10 @@ name: string,
  */
 areas: Array<string>, 
 /**
+ * The tables where a step of this one can look.
+ */
+reads: Array<string>, 
+/**
  * Its columns at the end.
  */
 columns: Array<ColumnView>, 
@@ -2089,6 +2167,19 @@ waits: boolean,
  * How many.
  */
 rows: number, };
+
+/**
+ * A column that comes from another table.
+ */
+export type TakenInput = { 
+/**
+ * The column there.
+ */
+column: string, 
+/**
+ * Its name here.
+ */
+name: string, };
 
 /**
  * Who took a row out of the result.
@@ -2152,6 +2243,10 @@ changed: Array<ChangedColumn> | null,
  * The rows that the step takes, when they are counted.
  */
 gone: GoneRows | null, 
+/**
+ * The rows that get nothing from the other table, when they are counted.
+ */
+alone: AloneRows | null, 
 /**
  * Where the rows of the table would end, when they are counted.
  */
@@ -2275,6 +2370,10 @@ into: string, };
  * Which rows a person looks at.
  */
 export type View = { "type": "all", } | { "type": "after", 
+/**
+ * The step.
+ */
+step: string, } | { "type": "alone", 
 /**
  * The step.
  */

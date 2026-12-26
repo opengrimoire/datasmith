@@ -421,6 +421,16 @@ pub enum Action {
         /// The row that stays.
         keep: Kept,
     },
+    /// Brings columns from another table. A row finds its partner there by the columns that say the same. Without a
+    /// partner, the new columns have no value.
+    Lookup {
+        /// The other table, as it is at its end.
+        table: TableId,
+        /// The columns that must say the same. In the other table they name a row, so no two rows say the same.
+        pairs: Vec<Match>,
+        /// The columns that come from there.
+        take: Vec<Taken>,
+    },
     /// Moves columns that repeat with a key to their own table, where each key is there one time.
     Split {
         /// The other table.
@@ -432,6 +442,26 @@ pub enum Action {
         /// What happens when one key has different values.
         conflicts: Conflicts,
     },
+}
+
+/// A column here and a column of another table that must say the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Match {
+    /// The column here.
+    pub own: ColumnId,
+    /// The column of the other table.
+    pub other: ColumnId,
+}
+
+/// A column that comes from another table.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Taken {
+    /// The column of the other table.
+    pub from: ColumnId,
+    /// The new column here.
+    pub to: NewColumn,
 }
 
 /// What stands between two parts of a text. The list is closed, so a recipe never has a text of a person here.

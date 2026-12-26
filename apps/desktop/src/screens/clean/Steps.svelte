@@ -8,7 +8,8 @@
   import { tick } from "svelte";
   import { call } from "../../lib/api/client.ts";
   import type { StepView, TableView, Taken, Taker } from "../../lib/api/generated/commands.ts";
-  import { type Addition, isStepKind, startInput } from "../../lib/project/input.ts";
+  import { type Addition, additionsOf, isStepKind, startInput } from "../../lib/project/input.ts";
+  import { readable } from "../../lib/project/lookup.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
@@ -21,12 +22,12 @@
 
   interface Props {
     table: TableView;
-    /** True when the project has another table. */
-    canUnite: boolean;
+    /** All tables of the project. */
+    tables: readonly TableView[];
     place: Place;
   }
 
-  const { table, canUnite, place }: Props = $props();
+  const { table, tables, place }: Props = $props();
 
   /** Steps without an effect on the rows that are visible before the list becomes shorter. */
   const MOST_QUIET = 6;
@@ -34,7 +35,13 @@
   const t = $derived(preferences.t);
   const quiet = $derived(
     table.steps.filter(
-      (step) => step.took === 0 && tiesOf(step) === 0 && !step.open && !step.off && step.broken === null,
+      (step) =>
+        step.took === 0 &&
+        tiesOf(step) === 0 &&
+        aloneOf(step) === 0 &&
+        !step.open &&
+        !step.off &&
+        step.broken === null,
     ),
   );
   let showsQuiet = $state(false);
@@ -61,6 +68,11 @@
   function tiesOf(step: StepView): number {
     const ties = table.taken.find((taken) => taken.by.type === "tie" && taken.by.step === step.id);
     return ties?.rows ?? 0;
+  }
+
+  /** The rows that found nothing in the other table. */
+  function aloneOf({ alone }: StepView): number {
+    return alone === null ? 0 : alone.withoutValue + alone.withoutPartner;
   }
 
   /** What a person sees in the panel of a column. */
@@ -96,7 +108,7 @@
       return;
     }
     const columns = place.column === null ? [] : [place.column];
-    place.write(table.id, null, startInput(t, kind, columns, table.columns));
+    place.write(table.id, null, startInput(t, kind, columns, table.columns, readable(table, tables)));
   }
 
   /** The place of a step among all steps of the table, also the ones that the short list leaves out. */
@@ -209,6 +221,22 @@
         {#if tiesOf(step) > 0}
           {@render taken({ type: "tie", step: step.id }, tiesOf(step), true)}
         {/if}
+        {#if aloneOf(step) > 0}
+          {const isShown = $derived(place.view.type === "alone" && place.view.step === step.id)}
+          <p class="mb-1.5 basis-full text-[0.78125rem]">
+            <button
+              type="button"
+              aria-pressed={isShown}
+              onclick={() => (place.view = { type: "alone", step: step.id })}
+              class={[
+                "rounded text-left text-text-2 underline decoration-dotted underline-offset-4 hover:decoration-solid",
+                isShown && "font-semibold",
+              ]}
+            >
+              {t.lookup.alone(aloneOf(step))}
+            </button>
+          </p>
+        {/if}
         {#if step.broken !== null}
           <p class="mb-1.5 basis-full text-[0.78125rem] text-problem">{t.steps.broken[step.broken]}</p>
         {/if}
@@ -262,7 +290,12 @@
 </div>
 
 {#if adds && addButton !== undefined}
-  <StepList anchor={addButton} {canUnite} onchoose={add} onclose={() => (adds = false)} />
+  <StepList
+    anchor={addButton}
+    kinds={additionsOf(table, tables)}
+    onchoose={add}
+    onclose={() => (adds = false)}
+  />
 {/if}
 
 {#if menu !== null}

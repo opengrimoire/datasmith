@@ -136,7 +136,7 @@
       {:else if place.tab === "run"}
         <Sums {project} {place} />
       {:else if place.table !== null}
-        <Steps table={place.table} canUnite={project.tables.length > 1} {place} />
+        <Steps table={place.table} tables={project.tables} {place} />
       {/if}
     </div>
   </nav>

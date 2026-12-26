@@ -151,21 +151,28 @@ impl Test {
                 }
                 Ready::Fits(table, fits) => format!("{table} fits {}", fits.len()),
                 Ready::Made(table, columns) => format!("{table} made {}", columns.len()),
+                Ready::Finished(table, _) => format!("{table} finished"),
+                Ready::Alone(table, steps) => {
+                    let steps = steps.iter().map(|(step, alone)| {
+                        format!("{step} {}+{}", alone.without_value, alone.without_partner)
+                    });
+                    format!("{table} alone {}", steps.collect::<Vec<_>>().join(", "))
+                }
                 Ready::NoTable(table, error) => format!("{table}: {error}"),
             });
         };
-        let areas = Areas::new();
+        let areas = Areas::default();
         let result = run.work(|run| prepare(run, work, &snapshot, areas, context(), &mut see));
         (run, result, ready)
     }
 
     /// Finds the areas of the recipe in a file.
     fn areas(&self, file: &mut Opened) -> Areas {
-        let mut areas = Areas::new();
+        let mut areas = Areas::default();
         for area in self.recipe.sources.iter().flat_map(|source| &source.areas) {
             let placed = file.areas(&self.work, &[(area, None)]).unwrap().pop();
             if let Some(Placed::Found(found)) = placed {
-                areas.insert(area.id, *found);
+                areas.files.insert(area.id, *found);
             }
         }
         areas
@@ -395,8 +402,16 @@ fn work_has_one_end_also_when_the_program_makes_a_mistake() {
     let run = Run::new(&work);
     run.stop();
     let snapshot = test.snapshot();
-    let result =
-        run.work(|run| prepare(run, &work, &snapshot, Areas::new(), context(), &mut |_| {}));
+    let result = run.work(|run| {
+        prepare(
+            run,
+            &work,
+            &snapshot,
+            Areas::default(),
+            context(),
+            &mut |_| {},
+        )
+    });
     assert!(result.is_err_and(RunError::is_stopped));
     assert_eq!(run.state(), State::Cancelled);
 
@@ -629,7 +644,7 @@ fn two_tables_of_the_project_become_one() {
         };
         let (work, snapshot) = (&test.work, test.snapshot());
         let run = Run::new(work);
-        run.work(|run| prepare(run, work, &snapshot, Areas::new(), context(), &mut see))
+        run.work(|run| prepare(run, work, &snapshot, Areas::default(), context(), &mut see))
             .unwrap();
         (studies, last.unwrap())
     };

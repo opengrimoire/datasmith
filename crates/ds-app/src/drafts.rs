@@ -565,7 +565,7 @@ impl App {
                 .tables
                 .into_iter()
                 .map(|(_, area, found)| (area, found));
-            Arc::make_mut(&mut state.areas).extend(areas);
+            Arc::make_mut(&mut state.areas).files.extend(areas);
             state.drop_draft(input.draft);
             session.shared.wake.notify_all();
             Ok(overview::project(&state))

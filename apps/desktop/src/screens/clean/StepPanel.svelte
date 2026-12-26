@@ -14,6 +14,7 @@
     withPair,
     withPicked,
   } from "../../lib/project/input.ts";
+  import type { LookupInput } from "../../lib/project/lookup.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import { readingText, stepText } from "../../lib/text/step.ts";
   import Button from "../../lib/ui/Button.svelte";
@@ -26,8 +27,20 @@
   import ColumnPicker from "./ColumnPicker.svelte";
   import Conditions from "./Conditions.svelte";
   import Duplicates from "./Duplicates.svelte";
+  import Lookup from "./Lookup.svelte";
+  import Repeated from "./Repeated.svelte";
 
-  const { form, table, onclose }: { form: StepForm; table: TableView; onclose: () => void } = $props();
+  interface Props {
+    form: StepForm;
+    table: TableView;
+    /** The tables where the step can look. */
+    others: readonly TableView[];
+    onclose: () => void;
+    /** Says which rows stay in the other table, when it has more than one for the same thing. */
+    onrepeated: (input: LookupInput) => void;
+  }
+
+  const { form, table, others, onclose, onrepeated }: Props = $props();
 
   type Case = Extract<StepInput, { type: "clean" }>["case"];
   type Typed = Event & { currentTarget: HTMLInputElement };
@@ -64,6 +77,14 @@
   });
   /** True for the steps that change cells and make no columns. The app counts these cells at the end. */
   const isInPlace = $derived(input.type === "clean" || input.type === "replace" || input.type === "fill");
+  /** The name of the table where the step looks. */
+  const from = $derived(
+    input.type === "lookup" ? (others.find((one) => one.id === input.table)?.name ?? "") : "",
+  );
+  /** The rows there that the step cannot tell apart. They need a decision before the step can work. */
+  const repeated = $derived(last?.problem?.code === "not_unique" ? last.problem.rows : null);
+  /** The rows that find nothing there. */
+  const alone = $derived(last?.alone ?? null);
   /** The rows that the step takes. */
   const gone = $derived(last?.gone ?? null);
   const cells = $derived(last?.changed?.filter((column) => column.cells > 0) ?? null);
@@ -86,6 +107,7 @@
 
   function isFinished(trial: TrialView): boolean {
     if (input.type === "filter" || input.type === "duplicates") return trial.gone !== null;
+    if (input.type === "lookup") return trial.alone !== null;
     return isInPlace ? trial.changed !== null : trial.count !== null;
   }
 
@@ -98,7 +120,7 @@
   }
 
   function pick(column: string): void {
-    form.change(withPicked(t, input, column, heads));
+    form.change(withPicked(t, input, column, heads, others));
   }
 
   function choose(column: string): void {
@@ -154,6 +176,8 @@
       <Conditions {input} {heads} onchange={(next: StepInput) => form.change(next)} />
     {:else if input.type === "duplicates"}
       <Duplicates {input} {heads} onpick={pick} onchange={(next: StepInput) => form.change(next)} />
+    {:else if input.type === "lookup"}
+      <Lookup {input} {heads} {others} onchange={(next: StepInput) => form.change(next)} />
     {:else if input.type === "clean"}
       <div class="-mx-1">
         <Check checked={input.spaces} onchange={(spaces: boolean) => form.change({ ...input, spaces })}>
@@ -280,6 +304,8 @@
     <div class="flex flex-col gap-3" aria-live="polite">
       {#if form.problem !== null}
         <Trouble problem={form.problem} onretry={() => form.renew()} />
+      {:else if repeated !== null && input.type === "lookup"}
+        <Repeated table={from} rows={repeated} onchoose={() => onrepeated(input)} />
       {:else if last?.problem != null}
         <Trouble problem={last.problem} onretry={() => form.renew()} />
       {/if}
@@ -327,6 +353,12 @@
         {#if gone.setAside > 0}<p class="text-problem">{t.forms.ties(gone.setAside)}</p>{/if}
         {@render onlyTouched(gone.removed + gone.setAside > 0, t.forms.onlyGoing)}
       {/if}
+      {#if alone !== null}
+        {#if alone.withoutPartner > 0}<p>{t.lookup.withoutPartner(alone.withoutPartner, from)}</p>{/if}
+        {#if alone.withoutValue > 0}<p>{t.lookup.withoutValue(alone.withoutValue)}</p>{/if}
+        {#if alone.withoutPartner + alone.withoutValue === 0}<p>{t.lookup.allFound(from)}</p>{/if}
+        {@render onlyTouched(alone.withoutPartner + alone.withoutValue > 0, t.lookup.onlyAlone)}
+      {/if}
       {#if saved !== null}<p>{t.forms.saved(saved.before, saved.after)}</p>{/if}
       {#if breaks.length > 0}
         <div class="text-problem">
@@ -341,7 +373,7 @@
     </div>
 
     <div class="flex gap-2">
-      <Button kind="main" type="submit" disabled={!form.canAccept || form.accepts}>
+      <Button kind="main" type="submit" disabled={!form.canAccept || form.accepts || repeated !== null}>
         {form.step === null ? t.forms.accept : t.forms.change}
       </Button>
       <Button kind="quiet" onclick={onclose}>{t.common.cancel}</Button>

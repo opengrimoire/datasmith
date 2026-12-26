@@ -21,6 +21,9 @@ pub enum RunError {
     /// A limit or a list of a step has a value that is not of the type of the column.
     #[error("a value of a step does not fit the type of its column")]
     Value(StepId),
+    /// The table where a step looks has these rows with the same key as another one.
+    #[error("the other table of a step has {1} rows with a repeated key")]
+    NotUnique(StepId, u64),
     /// Nobody said yet which rows are the header, so values could enter the recipe as names of columns.
     #[error("a table needs an answer about its header")]
     NeedsHeader,
@@ -68,6 +71,7 @@ impl From<Problem> for RunError {
             Problem::NeedsValues(step) => Self::NeedsValues(step),
             Problem::Value(step) => Self::Value(step),
             Problem::Waits => Self::Waits,
+            Problem::NotUnique(step, rows) => Self::NotUnique(step, rows),
         }
     }
 }

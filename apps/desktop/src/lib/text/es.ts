@@ -344,6 +344,7 @@ export const es: Catalog = {
       latest: (columns, by) => `Una fila por cada ${columns}, con lo más reciente de ${by}`,
       earliest: (columns, by) => `Una fila por cada ${columns}, con lo más antiguo de ${by}`,
     },
+    lookup: (columns, from) => `${columns} de ${from}`,
     ties: "No está claro cuál se queda",
     split: "Una tabla propia",
   },
@@ -359,12 +360,34 @@ export const es: Catalog = {
     none: "Ninguna otra tabla tiene suficientes de estas columnas.",
     waits: "Los archivos todavía se están leyendo.",
   },
+  lookup: {
+    table: "Tabla donde buscar",
+    pairs: "Cómo encuentra una fila su pareja",
+    own: "Buscar el valor de",
+    ownAt: (place) => `Buscar el valor de la columna ${n(place)}`,
+    there: (table) => `En esta columna de ${table}`,
+    thereAt: (table, place) => `En la columna ${n(place)} de ${table}`,
+    addPair: "Otra columna también debe coincidir",
+    dropPair: (place) => `Quitar la columna ${n(place)}`,
+    take: "Columnas que se traen",
+    allFound: (table) => `Cada fila encuentra su pareja en ${table}.`,
+    withoutPartner: (count, table) =>
+      `${rows(count)} no ${count === 1 ? "encuentra" : "encuentran"} pareja en ${table}. Ahí las columnas nuevas quedan vacías.`,
+    withoutValue: (count) => `${rows(count)} no ${count === 1 ? "tiene" : "tienen"} un valor para buscar.`,
+    onlyAlone: "Mostrar solo las filas sin pareja",
+    alone: (count) => `${rows(count)} sin pareja`,
+    aloneIn: (step) => `${step}, filas sin pareja`,
+    repeated: (table, count) =>
+      `${table} tiene ${rows(count)} con un valor que debe estar solo una vez, así que no está claro qué fila cuenta.`,
+    chooseOne: "Elegir la fila que se queda",
+  },
   forms: {
     add: "Agregar un paso",
     searchSteps: "Buscar en los pasos",
     names: {
       filter: "Conservar o quitar filas",
       duplicates: "Quitar filas duplicadas",
+      lookup: "Traer columnas de otra tabla",
       remove: "Quitar columnas",
       clean: "Limpiar texto",
       replace: "Reemplazar valores",
@@ -377,6 +400,7 @@ export const es: Catalog = {
     notes: {
       filter: "Solo las filas que cumplen una condición, un filtro",
       duplicates: "Filas que están dos veces, o solo la más reciente de cada cliente",
+      lookup: "Cada pedido encuentra su cliente, como con BUSCARV",
       remove: "Deja fuera las columnas que nadie necesita",
       clean: "Espacios de más, acentos, mayúsculas",
       replace: "Cambia un valor en toda la columna",
@@ -600,6 +624,7 @@ export const es: Catalog = {
     name_taken: "Ya hay otra columna con este nombre.",
     needs_header: "Primero indica qué fila tiene los nombres de las columnas.",
     unclear_table: "Más de una tabla del archivo puede ser esta. Lee el archivo de nuevo para elegir una.",
+    not_unique: "Otra tabla tiene varias filas donde un paso necesita solo una.",
     needs_values:
       "Algunos valores de este proyecto no están en esta computadora. Alguien tiene que escribirlos de nuevo.",
     bad_value: "Un valor no tiene la forma correcta.",

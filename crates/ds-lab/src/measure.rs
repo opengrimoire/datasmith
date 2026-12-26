@@ -194,7 +194,7 @@ impl<'a> Run<'a> {
             work: Work::open(folder, "work.duckdb", resources)?,
             recipe: Recipe::new(ProjectId(1), truth.id.clone()),
             private: Private::default(),
-            areas: Areas::new(),
+            areas: Areas::default(),
             named: Vec::new(),
             warnings: Vec::new(),
             questions: 0,
@@ -249,7 +249,7 @@ impl<'a> Run<'a> {
         for ((table, area, found), chosen) in added.tables.into_iter().zip(chosen) {
             self.named
                 .push((table, chosen.name, found.loaded.columns.clone()));
-            self.areas.insert(area, found);
+            self.areas.files.insert(area, found);
         }
         Ok(())
     }

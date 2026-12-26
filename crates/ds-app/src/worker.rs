@@ -7,22 +7,23 @@ use crate::Problem;
 use crate::session::{
     Current, DraftJob, KeyLook, Listed, SaveRequest, Shared, SheetChoice, State, Subject, lock,
 };
-use crate::steps::{MadeStudies, TryStepInput, attempt, changes_in_place, takes_rows};
+use crate::steps::{AloneRows, MadeStudies, TryStepInput, attempt, changes_in_place, takes_rows};
 use crate::view::{Taker, View};
 use ds_engine::Work;
 use ds_engine::fit::{changed, with_state};
+use ds_engine::lookup::alone;
 use ds_engine::rows::{Rows, order, taken, taken_by};
 use ds_import::Limits;
 use ds_recipe::ids::{AreaId, ColumnId, StepId, TableId};
 use ds_recipe::reading::text::TextFormat;
-use ds_recipe::recipe::Step;
+use ds_recipe::recipe::{Action, Step};
 use ds_run::evidence::{Keys, keys};
 use ds_run::files::{FoundArea, Opened, RawRow};
 use ds_run::prepare::{Context, Ready, Snapshot, prepare};
 use ds_run::propose::{Draft, DraftTable};
 use ds_run::run::Run;
 use ds_run::save::{End, Target, save};
-use ds_run::tables::{Areas, Count, count, plan};
+use ds_run::tables::{Areas, Count, count, finish_read, plan, reads};
 use ds_run::{RunError, made};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -267,7 +268,11 @@ fn pick_trial(state: &mut State) -> Option<Task> {
         .filter(|trial| trial.waits)?
         .input
         .table;
-    let has_files = state.has_files(table);
+    let trial = state.trial.as_ref()?;
+    let (recipe, checked) = (&trial.snapshot.recipe, &trial.snapshot.checked);
+    let mut needed = reads(recipe, checked, table);
+    needed.push(table);
+    let has_files = needed.iter().all(|table| state.has_files(*table));
     if !has_files && state.prepare {
         return None;
     }
@@ -439,7 +444,7 @@ fn see(shared: &Shared, revision: u64, snapshot: &Snapshot, ready: Ready) {
                 state.problem = Some(error);
             }
             state.area_problems.remove(&id);
-            Arc::make_mut(&mut state.areas).insert(id, *found);
+            Arc::make_mut(&mut state.areas).files.insert(id, *found);
         }
         Ready::NoArea(id, error) => {
             state.area_problems.insert(id, error.into());
@@ -472,6 +477,13 @@ fn see(shared: &Shared, revision: u64, snapshot: &Snapshot, ready: Ready) {
                 table.rows = Some(Listed::new(order, &plan));
                 table.counted = Some((Arc::new(rows), count));
             }
+        }
+        Ready::Finished(id, name) => {
+            Arc::make_mut(&mut state.areas).finished.insert(id, name);
+        }
+        Ready::Alone(id, steps) => {
+            let steps = steps.iter().map(|(step, alone)| (*step, alone.into()));
+            state.tables.entry(id).or_default().alone = steps.collect();
         }
         Ready::Fits(id, fits) => state.tables.entry(id).or_default().fits = Some(fits),
         Ready::Studied(id, columns) => {
@@ -506,6 +518,8 @@ fn finish_tables(shared: &Shared, revision: u64, result: Result<(), RunError>) {
 
 /// Something that a trial found out.
 enum Tried {
+    Finished(Vec<(TableId, String)>),
+    Alone(Box<(AloneRows, Listed)>),
     Rows(Listed),
     Made(MadeStudies, Snapshot),
     Count(Count),
@@ -527,11 +541,23 @@ fn try_step(shared: &Shared, work: &Work, task: &TrialTask) -> Result<(), RunErr
     };
     let place = steps.iter().position(|step| step.id == task.step);
     let place = place.ok_or(RunError::Unknown)?;
+    let mut areas = Areas::clone(&task.areas);
+    for snapshot in [&task.base, &task.with] {
+        let decisions = (
+            snapshot.recipe.as_ref(),
+            snapshot.checked.as_ref(),
+            snapshot.private.as_ref(),
+        );
+        show(Tried::Finished(finish_read(
+            work, decisions, &mut areas, table,
+        )?));
+    }
+    let areas = &areas;
     let base = plan(
         &task.base.recipe,
         &task.base.checked,
         &task.base.private,
-        &task.areas,
+        areas,
         table,
     )?;
     // The steps before this one are the same in both, besides types of text, which take no row.
@@ -547,13 +573,7 @@ fn try_step(shared: &Shared, work: &Work, task: &TrialTask) -> Result<(), RunErr
     let year = context().this_year;
     let mut with = task.with.clone();
     let made = {
-        let plan = plan(
-            &with.recipe,
-            &with.checked,
-            &with.private,
-            &task.areas,
-            table,
-        )?;
+        let plan = plan(&with.recipe, &with.checked, &with.private, areas, table)?;
         made::study(work, &plan, place, year)?
     };
     if !made.is_empty() {
@@ -569,13 +589,7 @@ fn try_step(shared: &Shared, work: &Work, task: &TrialTask) -> Result<(), RunErr
         with = snapshot;
         show(Tried::Made(studies, with.clone()));
     }
-    let plan = plan(
-        &with.recipe,
-        &with.checked,
-        &with.private,
-        &task.areas,
-        table,
-    )?;
+    let plan = plan(&with.recipe, &with.checked, &with.private, areas, table)?;
     let (rows, count) = count(work, &plan)?;
     if task.rows.is_none() {
         let order = order(work, &plan, &rows, place)?;
@@ -586,6 +600,13 @@ fn try_step(shared: &Shared, work: &Work, task: &TrialTask) -> Result<(), RunErr
     if action.is_some_and(takes_rows) {
         let order = taken_by(work, &rows, task.step)?;
         show(Tried::Taken(Arc::new(rows), Listed::new(order, &plan)));
+        return Ok(());
+    }
+    if matches!(action, Some(Action::Lookup { .. })) {
+        let found = alone(work, &plan, &rows, task.step)?;
+        let counts = AloneRows::from(&found);
+        let listed = Listed::new(found.order, &plan);
+        show(Tried::Alone(Box::new((counts, listed))));
         return Ok(());
     }
     let columns = action.map(changes_in_place).unwrap_or_default();
@@ -599,11 +620,21 @@ fn try_step(shared: &Shared, work: &Work, task: &TrialTask) -> Result<(), RunErr
 /// Keeps something that a trial found out, when a person still tries this step.
 fn show(shared: &Shared, number: u64, tried: Tried) {
     let mut state = lock(&shared.state);
+    let state = &mut *state;
     let trial = state.trial.as_mut();
     let Some(trial) = trial.filter(|trial| trial.number == number) else {
         return;
     };
     match tried {
+        // A decision drops the trial, so these tables are the ones of the present decisions.
+        Tried::Finished(tables) => {
+            let known = Arc::make_mut(&mut state.areas);
+            known.finished.extend(tables);
+        }
+        Tried::Alone(found) => {
+            trial.alone = Some(found.0);
+            trial.touched = Some(found.1);
+        }
         Tried::Rows(rows) => trial.rows = Some(rows),
         Tried::Made(studies, snapshot) => {
             trial.studies = Some(studies);
@@ -710,6 +741,7 @@ fn look(
                 None => return Ok(None),
             }
         }
+        View::Alone { step } => alone(work, &plan, rows, step)?.order,
         View::Cells { column, kind } => with_state(work, &plan, rows, column, kind.states())?,
         // The rows of a trial are in the trial.
         View::Trial { .. } => return Ok(None),

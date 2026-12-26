@@ -9,7 +9,7 @@ use crate::evidence::repeated;
 use crate::files::{FoundArea, Placed};
 use crate::prepare::{Context, Snapshot, open, wanted};
 use crate::run::{Run, State};
-use crate::tables::{Areas, Count, count, plan, stop};
+use crate::tables::{Areas, Count, count, finish_read, plan, stop};
 use ds_engine::Work;
 use ds_engine::export::texts;
 use ds_engine::facts::digits;
@@ -147,6 +147,15 @@ pub enum Decision {
         /// How many.
         rows: u64,
     },
+    /// A step looks in another table that has several rows with the same key.
+    NotUnique {
+        /// The table of the step.
+        table: TableId,
+        /// The step.
+        step: StepId,
+        /// Rows of the other table with the key of another one.
+        rows: u64,
+    },
     /// The destination has a database that this project did not write, or that somebody changed after the last run.
     Destination {
         /// What to accept.
@@ -178,6 +187,7 @@ impl Decision {
             | Self::NoColumns { .. }
             | Self::Misfits { .. }
             | Self::Key { .. }
+            | Self::NotUnique { .. }
             | Self::Destination { .. } => None,
         }
     }
@@ -195,7 +205,7 @@ impl Decision {
             | Self::MoreTables { .. }
             | Self::OtherWay { .. } => Cause::Shape,
             Self::Misfits { .. } => Cause::Misfits,
-            Self::Key { .. } => Cause::Key,
+            Self::Key { .. } | Self::NotUnique { .. } => Cause::Key,
             Self::Destination { .. } => Cause::Destination,
         }
     }
@@ -204,7 +214,7 @@ impl Decision {
 const fn cause(error: RunError) -> Cause {
     match error {
         RunError::Read(_) => Cause::File,
-        RunError::NeedsValues(_) | RunError::Value(_) => Cause::Step,
+        RunError::NeedsValues(_) | RunError::Value(_) | RunError::NotUnique(..) => Cause::Step,
         RunError::NeedsHeader => Cause::Questions,
         RunError::IsSource | RunError::Output(OutputError::NotADatabase | OutputError::Changed) => {
             Cause::Destination
@@ -307,12 +317,15 @@ fn job(
         Err(decision) => return Ok(End::Waits(decision)),
     };
     let areas = files.iter().map(|(id, found, _)| (*id, found.clone()));
-    let areas: Areas = areas.collect();
+    let areas = Areas {
+        files: areas.collect(),
+        ..Areas::default()
+    };
     let finished = match prepare(
         run,
         work,
         snapshot,
-        (&areas, &files),
+        (areas, &files),
         (target.accepted, book),
     )? {
         Ok(finished) => finished,
@@ -453,7 +466,7 @@ fn prepare(
     run: &Run,
     work: &Work,
     snapshot: &Snapshot,
-    (areas, files): (&Areas, &Files),
+    (mut areas, files): (Areas, &Files),
     (accepted, book): (&Accepted, &mut Book<'_>),
 ) -> Result<Result<BTreeMap<TableId, Finished>, Decision>, RunError> {
     run.go(State::Preparing);
@@ -464,8 +477,16 @@ fn prepare(
     } = snapshot;
     let mut counted = Vec::with_capacity(checked.order.len());
     for id in &checked.order {
-        let plan = plan(recipe, checked, private, areas, *id)?;
-        let (rows, count) = count(work, &plan)?;
+        finish_read(work, (recipe, checked, private), &mut areas, *id)?;
+        let plan = plan(recipe, checked, private, &areas, *id)?;
+        let (rows, count) = match count(work, &plan) {
+            Ok(counted) => counted,
+            Err(RunError::NotUnique(step, rows)) => {
+                let table = *id;
+                return Ok(Err(Decision::NotUnique { table, step, rows }));
+            }
+            Err(error) => return Err(error),
+        };
         book.record.tables.push(TableCount {
             table: *id,
             name: plan.table.name.clone(),

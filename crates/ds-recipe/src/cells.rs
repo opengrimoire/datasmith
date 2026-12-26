@@ -143,6 +143,7 @@ impl Change {
             | Action::Fill { .. }
             | Action::Filter { .. }
             | Action::Duplicates { .. }
+            | Action::Lookup { .. }
             | Action::Split { .. } => return Ok(None),
         }))
     }

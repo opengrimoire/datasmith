@@ -22,6 +22,7 @@
   import { Latest } from "../../lib/ui/latest.svelte.ts";
   import Menu from "../../lib/ui/Menu.svelte";
   import Trouble from "../../lib/ui/Trouble.svelte";
+  import TableTrouble from "../clean/TableTrouble.svelte";
   import Decision from "./Decision.svelte";
   import { fileName, keyColumns, keyText } from "./words.ts";
 
@@ -164,7 +165,7 @@
             {/if}
           </p>
           {#if key.problem !== null}
-            <Trouble problem={key.problem} onretry={() => void workbench.act("prepare", {})} />
+            <TableTrouble problem={key.problem} {project} {place} />
           {/if}
           {#if key.repeated !== null && key.repeated > 0}
             <div class="flex flex-col items-start gap-2 border-l-2 border-problem pl-3">

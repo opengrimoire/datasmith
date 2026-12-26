@@ -380,3 +380,77 @@ for (const [language, theme] of [
     expect(problems).toEqual([]);
   });
 }
+
+/** The customers of the orders. One is there twice, and one has no row. */
+const CUSTOMERS = file("customers.csv", [
+  ["Customer", "City", "Since"],
+  ["Ana Mora", "Lima", "2019"],
+  ["Luis Gil", "Cusco", "2021"],
+  ["Ana Mora", "Quito", "2024"],
+  ["Olga Paz", "Lima", "2022"],
+]);
+
+for (const [language, theme] of [
+  ["en", "light"],
+  ["es", "dark"],
+] as const) {
+  test(`a person brings columns of another table (${language}, ${theme})`, async ({ page }) => {
+    const t = texts[language];
+    const problems = problemsOf(page);
+    const see = async (screen: string): Promise<void> => {
+      await look(page, `lookup-${screen}-${language}-${theme}`);
+      await page.setViewportSize({ width: 1440, height: 860 });
+    };
+    await prefer(page, language, theme);
+    await open(page, t.files.choose, ORDERS, CUSTOMERS);
+    const grid = page.getByRole("grid");
+    const panel = page.getByRole("complementary");
+    const steps = page.getByRole("navigation");
+    const tab = (name: string): Locator => page.getByRole("button", { name, exact: true });
+    const accept = page.getByRole("button", { name: t.forms.accept, exact: true });
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+    await expect(grid).toHaveAttribute("aria-rowcount", "5");
+    await tab("orders").click();
+    await expect(grid).toHaveAttribute("aria-rowcount", "8");
+
+    // The column with the same name is already chosen. A row that is there twice stops the step.
+    await addStep(page, t, t.forms.names.lookup);
+    await expect(panel.getByRole("combobox", { name: t.lookup.there("customers") })).toContainText(
+      "Customer",
+    );
+    await expect(accept).toBeDisabled();
+    await panel.getByRole("checkbox", { name: "City" }).click();
+    await expect(panel.getByText(t.lookup.repeated("customers", 2))).toBeVisible();
+    await expect(accept).toBeDisabled();
+    await see("repeated");
+    await panel.getByRole("button", { name: t.lookup.chooseOne }).click();
+    await expect(grid).toHaveAttribute("aria-rowcount", "5");
+    await expect(panel.getByText(t.forms.goes(1))).toBeVisible();
+    await accept.click();
+    await expect(grid).toHaveAttribute("aria-rowcount", "4");
+
+    await tab("orders").click();
+    await addStep(page, t, t.forms.names.lookup);
+    await panel.getByRole("checkbox", { name: "City" }).click();
+    await panel.getByRole("checkbox", { name: "Since" }).click();
+    await expect(panel.getByRole("checkbox", { name: t.lookup.onlyAlone })).toBeVisible();
+    await expect(grid.getByRole("gridcell", { name: "Cusco" }).first()).toBeVisible();
+    await see("form");
+    await panel.getByRole("checkbox", { name: t.lookup.onlyAlone }).click();
+    await expect(grid.getByRole("gridcell", { name: "Cusco" })).toHaveCount(0);
+    await accept.click();
+    await expect(panel).toHaveCount(0);
+    await expect(grid.getByRole("columnheader").filter({ hasText: "City" })).toBeVisible();
+
+    // The step says how many rows found nothing, and shows them.
+    const step = steps
+      .getByRole("listitem")
+      .filter({ hasText: t.steps.lookup(t.common.list(["City", "Since"]), "customers") });
+    await expect(step).toBeVisible();
+    await step.getByRole("button", { name: t.lookup.alone(2) }).click();
+    await expect(grid.getByRole("gridcell", { name: "Lima" })).toHaveCount(0);
+    await see("alone");
+    expect(problems).toEqual([]);
+  });
+}

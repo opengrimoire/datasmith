@@ -2,7 +2,8 @@
 
 use crate::column::convert;
 use crate::filter::Sql;
-use crate::inputs::{Inputs, Made, Place, always};
+use crate::inputs::{Inputs, Need, Place, always};
+use crate::lookup::Finished;
 use crate::pages::{column as data_column, count};
 use crate::rows::Problem;
 use crate::source::Shape;
@@ -10,7 +11,7 @@ use crate::work::Work;
 use crate::{EngineError, quote};
 use ds_recipe::cells::State;
 use ds_recipe::check::{Column, ColumnType, States};
-use ds_recipe::ids::{ColumnId, StepId};
+use ds_recipe::ids::{ColumnId, StepId, TableId};
 use ds_recipe::private::Private;
 use ds_recipe::program::Program;
 use ds_recipe::recipe::{Area, Input, Table};
@@ -41,6 +42,8 @@ pub struct Plan<'a> {
     pub private: &'a Private,
     /// The source tables, in order.
     pub parts: Vec<Part<'a>>,
+    /// The other tables that its steps read. A cell that needs one that is not here waits.
+    pub others: BTreeMap<TableId, Finished>,
 }
 
 impl Plan<'_> {
@@ -103,10 +106,15 @@ pub(crate) struct Maker<'a, 'p> {
 
 impl<'a, 'p> Maker<'a, 'p> {
     pub(crate) const fn new(work: &'a Work, plan: &'a Plan<'p>, part: &'a Part<'p>) -> Self {
+        Self::of(Inputs::new(work, plan, part), 0)
+    }
+
+    /// Collects more columns, after some that are known.
+    pub(crate) const fn of(inputs: Inputs<'a, 'p>, steps: usize) -> Self {
         Self {
-            work,
-            inputs: Inputs::new(plan, part),
-            steps: 0,
+            work: inputs.work,
+            inputs,
+            steps,
             wanted: Vec::new(),
             others: Vec::new(),
         }
@@ -120,6 +128,20 @@ impl<'a, 'p> Maker<'a, 'p> {
 
     pub(crate) const fn work(&self) -> &'a Work {
         self.work
+    }
+
+    /// The name of the source table.
+    pub(crate) fn source(&self) -> &'a str {
+        &self.inputs.part.source
+    }
+
+    pub(crate) fn inputs(self) -> Inputs<'a, 'p> {
+        self.inputs
+    }
+
+    /// The name of the table with the partners for the step at a place, which looks in another table.
+    pub(crate) fn partners(&mut self, place: usize) -> Result<String, Problem> {
+        Ok(self.inputs.partners(place)?.table)
     }
 
     pub(crate) const fn area(&self) -> &'a Area {
@@ -136,7 +158,7 @@ impl<'a, 'p> Maker<'a, 'p> {
         self.run(column, &program)
     }
 
-    /// Makes sure that a column which a step filled is there, also when no query needs it. Pages read it.
+    /// Makes sure that a column which is a table of its own is there, also when no query needs it. Pages read it.
     pub(crate) fn fill(&mut self, column: ColumnId) -> Result<(), Problem> {
         let program = self.inputs.plan.program(column, self.steps)?;
         self.inputs.places(&program).map(|_| ())
@@ -211,18 +233,24 @@ impl<'a, 'p> Maker<'a, 'p> {
 
 /// Writes the columns that some queries need and that are not there.
 pub(crate) fn prepare(work: &Work, makers: &[Maker<'_, '_>]) -> Result<(), Problem> {
-    let mut missing: Vec<&Made> = Vec::new();
+    let mut missing: Vec<&Need> = Vec::new();
     let mut cells = 0;
-    for made in makers.iter().flat_map(|maker| &maker.inputs.needs) {
-        let known = missing.iter().any(|known| known.table == made.table);
-        if !known && !work.has(&made.table)? {
-            cells += count(work.connection(), &made.source)?;
-            missing.push(made);
+    for need in makers.iter().flat_map(|maker| &maker.inputs.needs) {
+        let known = missing.iter().any(|known| known.table() == need.table());
+        if !known && !work.has(need.table())? {
+            if let Need::Made(made) = need {
+                cells += count(work.connection(), &made.source)?;
+            }
+            missing.push(need);
         }
     }
     work.expect(cells);
-    for made in missing {
-        convert(work, made)?;
+    for need in missing {
+        match need {
+            Need::Made(made) => convert(work, made)?,
+            Need::Partners(partners) => partners.make(work)?,
+            Need::Taken(taken) => taken.make(work)?,
+        }
     }
     Ok(())
 }

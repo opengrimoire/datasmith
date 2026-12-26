@@ -3,7 +3,7 @@
 //! One thread does all long work, see [`crate::worker`]. Commands change the state in short steps and never wait for
 //! it. Every decision raises the revision, and a result of an older revision is dropped.
 
-use crate::steps::Trial;
+use crate::steps::{AloneRows, Trial};
 use crate::view::View;
 use crate::{Problem, worker};
 use ds_engine::fit::Fit;
@@ -12,10 +12,12 @@ use ds_engine::table::Plan;
 use ds_engine::{EngineError, Resources, Work};
 use ds_import::layout::Start;
 use ds_project::project::Project;
-use ds_recipe::ids::{AreaId, ColumnId, SourceId, TableId, ValueId};
+use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
 use ds_recipe::private::Value;
 use ds_recipe::reading::text::TextFormat;
-use ds_recipe::recipe::{Area, AreaColumn, AreaDoubt, FileFormat, Recipe, RowChoice, RowChoices};
+use ds_recipe::recipe::{
+    Area, AreaColumn, AreaDoubt, FileFormat, Input, Recipe, RowChoice, RowChoices,
+};
 use ds_run::RunError;
 use ds_run::compare::Accepted;
 use ds_run::evidence::Keys;
@@ -24,7 +26,7 @@ use ds_run::prepare::Snapshot;
 use ds_run::propose::{ColumnStudy, Draft, Keep};
 use ds_run::run::Run;
 use ds_run::save::{Decision, Saved};
-use ds_run::tables::{Areas, Count};
+use ds_run::tables::{Areas, Count, reads};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -252,6 +254,8 @@ pub(crate) struct Prepared {
     pub(crate) counted: Option<(Arc<Rows>, Count)>,
     /// The cells of each column, with the present decisions.
     pub(crate) fits: Option<Vec<Fit>>,
+    /// The rows that got nothing from the other table of a step, with the present decisions.
+    pub(crate) alone: Vec<(StepId, AloneRows)>,
     pub(crate) problem: Option<Problem>,
 }
 
@@ -395,6 +399,7 @@ impl State {
         for table in self.tables.values_mut() {
             table.counted = None;
             table.fits = None;
+            table.alone.clear();
             table.problem = None;
         }
         // What was read in another way before is not the table of the present decisions.
@@ -403,7 +408,15 @@ impl State {
             (None, now) => now.is_some(),
             (Some(_), None) => false,
         };
-        Arc::make_mut(&mut self.areas).retain(|id, _| here(id));
+        let areas = Arc::make_mut(&mut self.areas);
+        areas.files.retain(|id, _| here(id));
+        let checked = &self.snapshot.checked;
+        let same = |id: &TableId| {
+            let needed = reads(recipe, checked, *id);
+            let mut needed = needed.iter().chain([id]);
+            needed.all(|id| is_same(&before, recipe, *id))
+        };
+        areas.finished.retain(|id, _| same(id));
         self.studies.retain(|id, _| here(id));
         self.area_problems.clear();
         self.stop(Subject::Tables);
@@ -447,12 +460,13 @@ impl State {
             }
         })?;
         self.refresh_private();
-        files.retain(|(id, found, _)| self.areas.get(id) != Some(found));
+        files.retain(|(id, found, _)| self.areas.files.get(id) != Some(found));
         if !files.is_empty() {
             for (id, found, _) in files {
                 self.studies.remove(&id);
-                Arc::make_mut(&mut self.areas).insert(id, found);
+                Arc::make_mut(&mut self.areas).files.insert(id, found);
             }
+            Arc::make_mut(&mut self.areas).finished.clear();
             self.decided();
         }
         Ok(())
@@ -494,7 +508,11 @@ impl State {
                 .areas
                 .iter()
                 .filter(|other| other.sheet == area.sheet);
-            let found = self.areas.get(&area.id).filter(|_| same.count() == 1)?;
+            let found = self
+                .areas
+                .files
+                .get(&area.id)
+                .filter(|_| same.count() == 1)?;
             let header = found.loaded.header;
             let start = Start {
                 row: header.map_or(found.loaded.rows.0, |(first, _)| first),
@@ -558,6 +576,27 @@ fn reading(
     let mut areas = areas.filter(|(_, area)| area.id == id);
     let (format, area) = areas.next()?;
     Some((format, &area.sheet, area.header_rows, &area.columns))
+}
+
+/// True when a table has the same rows of the same files, and the same steps.
+fn is_same(before: &Recipe, now: &Recipe, id: TableId) -> bool {
+    let of = |recipe: &Recipe| recipe.tables.iter().find(|table| table.id == id).cloned();
+    let (Some(old), Some(new)) = (of(before), of(now)) else {
+        return false;
+    };
+    let area = |recipe: &Recipe, id: &AreaId| {
+        let mut areas = recipe.sources.iter().flat_map(|source| &source.areas);
+        let area = areas.find(|area| area.id == *id);
+        area.map(|area| (area.rows, area.columns.clone()))
+    };
+    old == new
+        && match &new.input {
+            Input::Areas { areas, .. } => {
+                let mut areas = areas.iter();
+                areas.all(|id| area(before, id) == area(now, id))
+            }
+            Input::Split { .. } => false,
+        }
 }
 
 fn snapshot(project: &Project) -> Snapshot {

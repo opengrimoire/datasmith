@@ -7,7 +7,7 @@
 use crate::RunError;
 use crate::propose::{ColumnStudy, Keep, steps_of};
 use ds_model::{ColumnQuestion, ColumnSummary};
-use ds_recipe::check::{columns_of, made_by};
+use ds_recipe::check::{columns_of, made_by, read_by};
 use ds_recipe::ids::{AreaId, ColumnId, StepId, TableId, ValueId};
 use ds_recipe::names::Names;
 use ds_recipe::private::Value;
@@ -168,8 +168,10 @@ pub fn unite(
 
 /// True when another part of the project needs a table.
 fn is_needed(recipe: &Recipe, table: &Table) -> bool {
-    let reads =
-        |other: &Table| matches!(other.input, Input::Split { table: from, .. } if from == table.id);
+    let reads = |other: &Table| {
+        matches!(other.input, Input::Split { table: from, .. } if from == table.id)
+            || read_by(other).contains(&table.id)
+    };
     let mut relations = recipe.relations.iter();
     recipe.tables.iter().any(reads)
         || relations.any(|relation| relation.from == table.id || relation.to == table.id)
@@ -497,7 +499,7 @@ fn names_of(table: &Table) -> Names {
         if let Action::Rename { name, .. } = &step.action {
             names.take(name);
         }
-        let made = made_by(&step.action).iter();
+        let made = made_by(&step.action).into_iter();
         made.for_each(|column| names.take(&column.name));
     }
     if let Some(Key::Generated { column }) = &table.key {
@@ -564,6 +566,7 @@ fn ask_again(
             Action::Copy { .. }
             | Action::Join { .. }
             | Action::Cut { .. }
+            | Action::Lookup { .. }
             | Action::Fill { .. } => columns_of(&step.action).contains(&column),
             action => own_column(action) == Some(column),
         };
@@ -588,6 +591,7 @@ const fn own_column(action: &Action) -> Option<ColumnId> {
         | Action::Fill { .. }
         | Action::Filter { .. }
         | Action::Duplicates { .. }
+        | Action::Lookup { .. }
         | Action::Split { .. } => None,
     }
 }

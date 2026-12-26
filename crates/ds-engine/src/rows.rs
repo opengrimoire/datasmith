@@ -39,6 +39,9 @@ pub enum Problem {
     /// A cell needs the values above it, and nobody calculated them yet.
     #[error("the values of a step were not calculated yet")]
     Waits,
+    /// A step looks in another table that has these rows with the same key as another one, so nobody knows which is right.
+    #[error("the other table of a step has {1} rows with a repeated key")]
+    NotUnique(StepId, u64),
 }
 
 /// Who took a row.
@@ -217,6 +220,12 @@ fn fates<'t>(
                     maker.fill(*column)?;
                 }
             }
+            Action::Lookup { take, .. } => {
+                maker.steps = place + 1;
+                for taken in take {
+                    maker.fill(taken.to.id)?;
+                }
+            }
             Action::SetType {
                 column, misfits, ..
             } if *misfits != Misfits::Empty => {
@@ -337,9 +346,7 @@ pub(crate) fn create(
     sql: &Sql,
     rows: Option<u64>,
 ) -> Result<String, EngineError> {
-    let mut parts = vec![sql.text.as_bytes()];
-    parts.extend(sql.values.iter().map(String::as_bytes));
-    let name = cache::name(prefix, &parts);
+    let name = cache::name(prefix, &sql.parts());
     if work.has(&name)? {
         return Ok(name);
     }

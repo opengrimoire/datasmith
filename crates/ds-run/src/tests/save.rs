@@ -17,6 +17,7 @@ use std::fs;
 use std::path::PathBuf;
 
 mod later;
+mod lookup;
 
 const PLAIN: &str =
     "Folio;Cliente;Importe\nA-1;Ana;1,50\nA-2;Luis;2,00\nA-3;Eva;3,25\nA-4;Ana;4,00\n";

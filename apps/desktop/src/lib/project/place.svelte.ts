@@ -174,6 +174,7 @@ function exists(table: TableView, view: View): boolean {
     case "trial":
       return false;
     case "after":
+    case "alone":
       return hasStep(view.step);
     case "cells":
       return hasColumn(view.column);

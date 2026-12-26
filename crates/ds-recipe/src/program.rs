@@ -51,6 +51,9 @@ pub enum Input {
     /// The result of a program, where each empty cell got the value of the last row above it that has one. It needs the
     /// rows in their order, so somebody makes it before this program runs.
     Filled(Box<Program>),
+    /// The cell of the partner in another table, for a column that a step brings from there. Somebody finds the partners
+    /// before this program runs.
+    Found(ColumnId),
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize)]
@@ -207,6 +210,12 @@ fn needed(steps: &[Step], column: ColumnId) -> Vec<(usize, Vec<ColumnId>)> {
                 }
                 needs
             }
+            // The other table gives it, so no step before counts.
+            Action::Lookup { take, .. } => {
+                let new = take.iter().map(|taken| taken.to.id);
+                counts.extend(new.filter(|new| columns.remove(new)));
+                !counts.is_empty()
+            }
             // The steps before it belong to its own program.
             Action::Fill { columns: used } => {
                 counts.extend(used.iter().filter(|used| columns.remove(used)));
@@ -287,6 +296,12 @@ impl Program {
                             of: to.len(),
                         };
                         builder.start(new.id, origin);
+                    }
+                }
+                Action::Lookup { .. } => {
+                    for column in counts {
+                        let origin = input(&mut builder.inputs, Input::Found(column));
+                        builder.start(column, origin);
                     }
                 }
                 Action::Fill { .. } => {
@@ -413,12 +428,13 @@ impl Program {
             match input {
                 Input::File(column) => files.push(*column),
                 Input::Filled(program) => files.extend(program.files()),
+                Input::Found(_) => {}
             }
         }
         files
     }
 
-    /// Runs the steps over the cells of one row, as if the rows above had no values to give.
+    /// Runs the steps over the cells of one row, as if the rows above and other tables had no values to give.
     #[must_use]
     pub fn run_alone<'a>(&self, cell: &impl Fn(ColumnId) -> Cell<'a>) -> Outcome<'a> {
         let input = |input: &Input| match input {
@@ -431,6 +447,7 @@ impl Program {
                 }
             }
             Input::Filled(program) => program.run_alone(cell),
+            Input::Found(_) => absent(State::Emptied),
         };
         let inputs: Vec<Outcome<'a>> = self.inputs.iter().map(input).collect();
         self.run_over(|place| {

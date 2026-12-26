@@ -16,12 +16,12 @@ function column(id: string): ColumnView {
 }
 
 function step(id: string): StepView {
-  const view = { id, off: false, open: false, broken: null, columns: [], names: [], took: 0 };
+  const view = { id, off: false, open: false, broken: null, columns: [], names: [], took: 0, alone: null };
   return { ...view, action: { type: "fill" } };
 }
 
 function table(id: string, columns: string[], steps: string[]): TableView {
-  const view = { id, name: id, areas: [], count: null, taken: [], problem: null };
+  const view = { id, name: id, areas: [], reads: [], count: null, taken: [], problem: null };
   return { ...view, columns: columns.map(column), steps: steps.map(step) };
 }
 

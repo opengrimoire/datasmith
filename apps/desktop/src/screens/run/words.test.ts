@@ -15,7 +15,17 @@ function table(names: readonly string[]): TableView {
     asks: [],
     notices: [],
   }));
-  return { id: "t1", name: "Sales", areas: [], columns, steps: [], count: null, taken: [], problem: null };
+  return {
+    id: "t1",
+    name: "Sales",
+    areas: [],
+    reads: [],
+    columns,
+    steps: [],
+    count: null,
+    taken: [],
+    problem: null,
+  };
 }
 
 test("a place of each system gives the name of its file", () => {

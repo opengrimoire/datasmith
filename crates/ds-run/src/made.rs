@@ -12,12 +12,12 @@ use ds_recipe::program::Program;
 use ds_recipe::reading::Reading;
 use ds_recipe::recipe::{Action, Misfits, NewColumn, Recipe, Table, TypeChoice};
 
-/// The new columns of a step whose values nobody read before. A copy has the values of its column, so there is nothing
-/// new to see.
+/// The new columns of a step whose values nobody read before. A copy has the values of its column, and a column of
+/// another table was studied there, so there is nothing new to see.
 #[must_use]
-pub fn new_columns(action: &Action) -> &[NewColumn] {
+pub fn new_columns(action: &Action) -> Vec<&NewColumn> {
     match action {
-        Action::Copy { .. } => &[],
+        Action::Copy { .. } | Action::Lookup { .. } => Vec::new(),
         action => made_by(action),
     }
 }
@@ -46,11 +46,11 @@ pub fn study(
         .map(|column| Program::of(steps, column.id, plan.private))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| RunError::NeedsValues(error.0))?;
-    let note = note(plan, columns, &programs, this_year)?;
+    let note = note(plan, &columns, &programs, this_year)?;
     let studied: Vec<ColumnStudy> = match read_note(work, &note)? {
         Some(known) => known,
         None => {
-            let studied = look(work, plan, columns, &programs, this_year)?;
+            let studied = look(work, plan, &columns, &programs, this_year)?;
             write_note(work, &note, &studied)?;
             studied
         }
@@ -62,7 +62,7 @@ pub fn study(
 /// The name of the result in the working data. It has everything that the result depends on.
 fn note(
     plan: &Plan<'_>,
-    columns: &[NewColumn],
+    columns: &[&NewColumn],
     programs: &[Program],
     this_year: u16,
 ) -> Result<String, RunError> {
@@ -89,7 +89,7 @@ fn json(value: &impl serde::Serialize) -> Result<Vec<u8>, RunError> {
 fn look(
     work: &Work,
     plan: &Plan<'_>,
-    columns: &[NewColumn],
+    columns: &[&NewColumn],
     programs: &[Program],
     this_year: u16,
 ) -> Result<Vec<ColumnStudy>, RunError> {
@@ -173,7 +173,7 @@ pub fn propose(
     if steps.iter().any(|step| is_missing(&step.action)) {
         proposed.retain(|step| !is_missing(&step.action));
     }
-    let makes = |new: &NewColumn| new.id == column;
+    let makes = |new: &&NewColumn| new.id == column;
     let maker = steps
         .iter()
         .position(|step| made_by(&step.action).iter().any(makes));
