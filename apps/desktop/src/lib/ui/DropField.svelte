@@ -41,6 +41,11 @@
     return (await system).chooseFiles();
   }
 
+  async function chooseFolder(): Promise<string[]> {
+    const folder = await (await system).chooseFolder();
+    return folder === null ? [] : [folder];
+  }
+
   $effect(() => {
     let stop: (() => void) | undefined;
     let gone = false;
@@ -59,24 +64,30 @@
   });
 </script>
 
-<div
-  class={[
-    "flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 rounded border border-dashed px-4 transition-colors duration-120",
-    small ? "min-h-16 py-3" : "min-h-52 py-8",
-    over ? "border-accent bg-hover" : "border-rule-strong",
-  ]}
->
-  <p class={small ? "" : "text-[0.9375rem]"}>{t.files.drop}</p>
+{#snippet action(label: string, ask: () => Promise<string[]>)}
   <button
     type="button"
     disabled={busy}
-    onclick={() => void take(choose())}
+    onclick={() => void take(ask())}
     class={[
       "rounded font-semibold text-accent underline decoration-dotted underline-offset-4 hover:decoration-solid disabled:text-text-3",
       !small && "text-[0.9375rem]",
     ]}
   >
-    {t.files.choose}
+    {label}
   </button>
+{/snippet}
+
+<div
+  class={[
+    "flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 rounded border border-dashed px-4 transition-colors duration-120",
+    small ? "min-h-16 py-3" : "min-h-52 content-center py-8",
+    over ? "border-accent bg-hover" : "border-rule-strong",
+  ]}
+>
+  <p class={small ? "" : "text-[0.9375rem]"}>{t.files.drop}</p>
+  {@render action(t.files.choose, choose)}
+  <span class="basis-full"></span>
+  {@render action(t.files.chooseFolder, chooseFolder)}
 </div>
 {#if problem !== null}<Trouble {problem} onclose={() => (problem = null)} />{/if}

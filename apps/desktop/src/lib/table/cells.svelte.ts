@@ -72,7 +72,7 @@ export class Cells {
   }
 
   /** The file and the line of a row, or `undefined` if it is not here yet. */
-  place(row: number, column: number): Pick<PageRow, "part" | "line" | "goes"> | undefined {
+  place(row: number, column: number): Pick<PageRow, "part" | "line" | "file" | "goes"> | undefined {
     return this.#row(row, column);
   }
 

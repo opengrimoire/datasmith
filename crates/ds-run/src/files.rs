@@ -83,6 +83,13 @@ impl Loaded {
         (row, self.places.iter().copied().min().unwrap_or(0))
     }
 
+    /// The rows of its header.
+    pub(crate) fn header_rows(&self) -> u8 {
+        self.header.map_or(0, |(first, last)| {
+            u8::try_from(last.saturating_sub(first) + 1).unwrap_or(1)
+        })
+    }
+
     /// All rows of the table, also the ones that are not data.
     #[must_use]
     pub fn all_rows(&self) -> u64 {
@@ -187,6 +194,8 @@ pub struct Opened {
     letters: Letters,
     /// True when nobody said how to read the file, and its letters can mean something else.
     is_doubtful: bool,
+    /// True when it is one of the files of a folder, where the same sheet can have another name in each one.
+    in_folder: bool,
     limits: Limits,
 }
 
@@ -233,8 +242,15 @@ impl Opened {
             is_doubtful: is_guess && source.letters().is_some_and(|letters| !letters.is_sure),
             source,
             format,
+            in_folder: false,
             limits,
         })
+    }
+
+    /// Looks for a table in the other sheets too, when the file has no sheet with the name of the recipe.
+    pub(crate) const fn in_folder(mut self) -> Self {
+        self.in_folder = true;
+        self
     }
 
     /// The SHA-256 of the content.
@@ -363,10 +379,21 @@ impl Opened {
             sheets.entry(sheet).or_default().push(at);
         }
         for (sheet, places) in sheets {
-            let is_left = places.iter().any(|&at| all[at].is_none());
-            let mut names = self.source.sheets().into_iter();
-            if is_left && names.any(|known| known.name == sheet) {
+            if places.iter().all(|&at| all[at].is_some()) {
+                continue;
+            }
+            let known = self.source.sheets();
+            if known.iter().any(|known| known.name == sheet) {
                 self.search(work, sheet, wanted, &places, &mut all)?;
+            } else if self.in_folder {
+                let is_other = |name: &str| {
+                    let mut areas = wanted.iter();
+                    areas.any(|(area, _)| area.sheet.as_deref() == Some(name))
+                };
+                let left = known.into_iter();
+                let left = left.filter(|known| !known.hidden && !is_other(&known.name));
+                let left: Vec<String> = left.map(|known| known.name).collect();
+                self.search_others(work, &left, wanted, &places, &mut all)?;
             }
         }
         let all: Vec<Placed> = all
@@ -374,6 +401,37 @@ impl Opened {
             .map(|placed| placed.unwrap_or(Placed::Missing))
             .collect();
         Ok(without_doubles(all))
+    }
+
+    /// Finds the areas of a sheet that has another name in this file. When several sheets can be it, only a person can
+    /// say which one.
+    fn search_others(
+        &mut self,
+        work: &Work,
+        sheets: &[String],
+        wanted: &[(&Area, Option<Twin>)],
+        places: &[usize],
+        all: &mut [Option<Placed>],
+    ) -> Result<(), RunError> {
+        let areas: Vec<(&Area, Option<Twin>)> = places.iter().map(|&at| wanted[at]).collect();
+        let mut having = Vec::new();
+        for sheet in sheets {
+            let found = area::find(&mut self.source, sheet, &areas, &self.limits)?;
+            let mut found = found.found.iter();
+            if found.any(|search| !matches!(search, Search::Missing)) {
+                having.push(sheet);
+            }
+        }
+        match having[..] {
+            [] => {}
+            [sheet] => self.search(work, sheet, wanted, places, all)?,
+            _ => {
+                for &at in places {
+                    all[at].get_or_insert(Placed::Unclear);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Finds the areas of one sheet that are not known yet, and writes a note for each one.
@@ -585,20 +643,36 @@ pub(crate) fn remember(
     area: &Area,
     loaded: &Loaded,
 ) -> Result<FoundArea, RunError> {
+    let found = found_in(draft, area, loaded)?;
+    note_area(work, &draft.hash, &draft.format, area, &found)?;
+    Ok(found)
+}
+
+/// Remembers a table of the recipe for a content, so that the next time nobody has to look for it.
+pub(crate) fn note_area(
+    work: &Work,
+    hash: &str,
+    format: &FileFormat,
+    area: &Area,
+    found: &FoundArea,
+) -> Result<(), RunError> {
+    write_note(work, &area_note(hash, format, area)?, found)
+}
+
+/// Describes a table of a draft as the table of the recipe that comes from it.
+pub(crate) fn found_in(draft: &Draft, area: &Area, loaded: &Loaded) -> Result<FoundArea, RunError> {
     let mut sheets = draft.sheets.iter();
     let sheet = sheets.find(|sheet| sheet.name == loaded.sheet);
     let sheet = sheet.ok_or(RunError::Unknown)?;
     let (row, place) = loaded.start();
-    let found = FoundArea {
+    Ok(FoundArea {
         loaded: loaded.clone(),
         places: (0..loaded.columns.len()).map(Some).collect(),
         letters: draft.letters,
         outside: sheet.outside.rows,
         tables: sheet.guessed.len(),
         twin: area::twin(area, &sheet.guessed, row, place),
-    };
-    write_note(work, &area_note(&draft.hash, &draft.format, area)?, &found)?;
-    Ok(found)
+    })
 }
 
 /// A table of the recipe in a file.
@@ -627,6 +701,15 @@ pub enum Placed {
     Missing,
     /// Several tables can be it, and only a person can say which one.
     Unclear,
+}
+
+impl Placed {
+    pub(crate) fn found(self) -> Option<FoundArea> {
+        match self {
+            Self::Found(found) => Some(*found),
+            Self::Missing | Self::Unclear => None,
+        }
+    }
 }
 
 /// Two tables of the recipe never read the same table of a file, because its rows would then be there two times.
@@ -658,6 +741,7 @@ impl FoundArea {
             outside: Some(self.outside),
             tables: Some(self.tables),
             twin: self.twin,
+            doubts: Some(self.loaded.doubts.clone()),
         }
     }
 

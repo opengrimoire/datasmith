@@ -1,4 +1,5 @@
 import type {
+  AreaDoubt,
   ColumnAsk,
   ColumnKind,
   ColumnNotice,
@@ -164,6 +165,34 @@ export const en = {
   files: {
     drop: "Drop files here, or",
     choose: "choose them",
+    chooseFolder: "Use a whole folder as one table",
+    folder: "folder",
+    /** The files of a folder, and what happens with each one. */
+    inFolder: (used: number, all: number) => `${n(used)} of ${some(all, "file", "files")} of the folder`,
+    states: {
+      repeats: (name: string) => `Has the same content as ${name}`,
+      already: (name: string) => `Is already in the project, in ${name}`,
+      otherKind: "Is another kind of file than most of them",
+      letters: "Its letters are written in another way than in the other files",
+      noTable: "Does not have the columns of the other files",
+      unclear: "Has more than one table with the columns of the other files",
+      otherWay: (columns: string) => `Its values are written in another way: ${columns}`,
+    },
+    lacks: (columns: string) => `Does not have ${columns}`,
+    more: (columns: string) => `Only this file has ${columns}, so that is not read`,
+    moreTables: (count: number) => `${some(count, "other table that is", "other tables that are")} not read`,
+    moreRows: (count: number) => `${rows(count)} outside its tables`,
+    leftOut: "Left out",
+    rowsOfFile: (count: number) => rows(count),
+    otherFiles: (count: number) =>
+      `${some(count, "file is", "files are")} of a kind that the app does not read.`,
+    unnamed: (count: number) =>
+      `${some(count, "file has a name", "files have names")} that the app cannot read. Change ${count === 1 ? "it" : "them"} to add ${count === 1 ? "that file" : "those files"}.`,
+    withName: "Add a column with the name of the file",
+    nameOfFile: "File",
+    dataOfFiles: (count: number, files: number) =>
+      `${some(count, "data row", "data rows")} in ${some(files, "file", "files")}`,
+    shownFile: (name: string) => `This is ${name}. The other files are read in the same way.`,
     list: "Files",
     waiting: "New",
     none: "Choose a file at the left.",
@@ -229,6 +258,8 @@ export const en = {
     moreColumns: (count: number) => some(count, "more column", "more columns"),
     lost: "This computer does not know where the file is.",
     choosePlace: "Choose the file",
+    lostFolder: "This computer does not know where the folder is.",
+    chooseFolderPlace: "Choose the folder",
     readAgain: "Change how it is read",
     startsIn: (place: number) => `The data starts in row ${n(place)}`,
   },
@@ -803,6 +834,38 @@ export const en = {
     changedDatabase: (name: string) =>
       `Somebody changed ${name} after the last time. Saving replaces those changes.`,
     seeFile: "See the file",
+    seeFolder: "See the folder",
+    rows: (name: string, kinds: string) =>
+      `${name} has rows of a kind that it did not have the last time: ${kinds}.`,
+    rowKinds: {
+      hiddenRows: "hidden rows",
+      doubtfulTotals: "rows that look like totals",
+      singleCells: "rows with only one value",
+      letters: "rows with damaged letters",
+      header: "names of columns that are not clear",
+    } satisfies Record<AreaDoubt, string>,
+    treatAsBefore: "Save anyway",
+    filesGone: (folder: string, names: string, count: number) =>
+      count === 1
+        ? `${names} is not in ${folder} anymore, so its rows would go from the database.`
+        : `These files are not in ${folder} anymore, so their rows would go from the database: ${names}.`,
+    withoutGone: "Save without those rows",
+    unclearInFolder: (name: string) => `${name} has more than one table with the columns of the other files.`,
+    newFile: {
+      noTable: (name: string) =>
+        `${name} is new in the folder and does not have the columns of the other files.`,
+      letters: (name: string) =>
+        `${name} is new in the folder and uses other letters than the other files, so names with accents can be wrong.`,
+      rowsOutside: (name: string, now: number) =>
+        `${name} is new in the folder and has ${rows(now)} outside its tables. They are not saved.`,
+      moreTables: (name: string, now: number) =>
+        `${name} is new in the folder and has ${some(now, "table", "tables")}, more than the other files. The others are not saved.`,
+      noColumns: (name: string, columns: string) =>
+        `${name} is new in the folder and does not have these columns: ${columns}.`,
+      rows: (name: string, kinds: string) =>
+        `${name} is new in the folder and has rows of a kind that the other files do not have: ${kinds}.`,
+    },
+    withoutFile: "Continue without this file",
     seeRows: "See the rows",
     saveFewer: "Save with fewer rows",
     readAsBefore: "Read it as before",
@@ -895,6 +958,7 @@ export const en = {
     no_table: "There is no table in this file.",
     broken: "The file is damaged. Try to export it again.",
     too_large: "The file is larger than the app can read.",
+    too_many: "The folder has more files than the app can read as one table.",
     password: "The file has a password. Save it without one and try again.",
     unsupported: "The app cannot read this kind of file. Save it as CSV or XLSX.",
   },

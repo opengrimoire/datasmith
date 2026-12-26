@@ -4,6 +4,8 @@ export interface System {
   call: (name: string, input: unknown) => Promise<unknown>;
   /** Asks the person for files, and gives their places. */
   chooseFiles: () => Promise<string[]>;
+  /** Asks the person for one folder with files. */
+  chooseFolder: () => Promise<string | null>;
   /** Asks the person for one file with a recipe. */
   chooseRecipe: () => Promise<string | null>;
   /** Asks the person where a file goes. It starts at a place, and gives the chosen one. */

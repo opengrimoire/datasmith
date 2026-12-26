@@ -64,6 +64,8 @@ pub struct PageRow {
     pub part: usize,
     /// Its number in the file.
     pub line: u64,
+    /// The name of its file, when the source is a folder.
+    pub file: Option<String>,
     /// What the step that a person tries does with it.
     pub goes: Option<RowEnd>,
     /// Its cells.
@@ -649,6 +651,7 @@ fn as_read(row: preview::PageRow) -> PageRow {
     PageRow {
         part: row.part,
         line: row.line,
+        file: row.file,
         goes: None,
         cells: row.cells.into_iter().map(PageCell::read).collect(),
     }
@@ -685,6 +688,7 @@ fn compare(
         PageRow {
             part: row.part,
             line: row.line,
+            file: row.file,
             goes: None,
             cells: cells.collect(),
         }

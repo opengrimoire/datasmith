@@ -4,13 +4,14 @@ use crate::session::{Prepared, State, Subject};
 use crate::steps;
 use crate::suggestions;
 use crate::view::{
-    AreaView, ColumnView, DraftCard, ProjectView, SourceView, Status, StepAction, StepView, Strip,
-    TableView, Taken, Taker, WorkView, columns_of,
+    AreaView, ColumnView, DraftCard, FileView, ProjectView, SourceView, Status, StepAction,
+    StepView, Strip, TableView, Taken, Taker, WorkView, columns_of,
 };
 use ds_engine::fit::Fit;
 use ds_recipe::cells::State as Cell;
 use ds_recipe::check::{Column, Place, made_by, readable};
-use ds_recipe::ids::{AreaId, ColumnId, StepId};
+use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId};
+use ds_recipe::private::FolderFile;
 use ds_recipe::recipe::{Action, Input, Table};
 use ds_run::propose::ColumnStudy;
 use std::collections::HashMap;
@@ -44,6 +45,17 @@ pub(crate) fn is_reading(state: &State, draft: u32) -> bool {
         || state.jobs.iter().any(|(id, _)| *id == draft)
 }
 
+/// The files of a folder that a person accepted.
+fn files(state: &State, folder: SourceId) -> Vec<FileView> {
+    let files = state.snapshot.private.folders.get(&folder);
+    let view = |file: &FolderFile| FileView {
+        name: file.name.clone(),
+        rows: file.shapes.values().map(|shape| shape.rows).sum(),
+        out: file.out,
+    };
+    files.into_iter().flatten().map(view).collect()
+}
+
 pub(crate) fn project(state: &State) -> ProjectView {
     let recipe = &state.snapshot.recipe;
     let history = state.project.history();
@@ -66,6 +78,7 @@ pub(crate) fn project(state: &State) -> ProjectView {
                     .get(&source.id)
                     .map(|path| path.to_string_lossy().into_owned()),
                 format: source.format.into(),
+                files: source.folder.then(|| files(state, source.id)),
                 areas: source
                     .areas
                     .iter()
@@ -109,8 +122,8 @@ pub(crate) fn studies(state: &State, table: &Table) -> HashMap<ColumnId, ColumnS
     let areas = sources.iter().flat_map(|source| &source.areas);
     let places: HashMap<ColumnId, (AreaId, usize)> = areas
         .flat_map(|area| {
-            let columns = area.columns.iter().enumerate();
-            columns.map(|(place, column)| (column.id, (area.id, place)))
+            let columns = area.ids().enumerate();
+            columns.map(|(place, column)| (column, (area.id, place)))
         })
         .collect();
     let study = |from: &ColumnId| {

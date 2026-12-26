@@ -315,6 +315,7 @@ impl Store {
             private.keep_only(&ds_recipe::check::used_values(&recipe));
             let sources: Vec<SourceId> = recipe.sources.iter().map(|source| source.id).collect();
             private.places.retain(|id, _| sources.contains(id));
+            private.folders.retain(|id, _| sources.contains(id));
             // Two projects that write to the same place would remove the tables of each other.
             private.destination = None;
         }

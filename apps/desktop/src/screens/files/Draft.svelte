@@ -20,12 +20,14 @@
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import Button from "../../lib/ui/Button.svelte";
+  import Check from "../../lib/ui/Check.svelte";
   import { dependOn } from "../../lib/ui/depend.ts";
   import Field from "../../lib/ui/Field.svelte";
   import Select from "../../lib/ui/Select.svelte";
   import Trouble from "../../lib/ui/Trouble.svelte";
   import { Latest } from "../../lib/ui/latest.svelte.ts";
   import Doubts from "./Doubts.svelte";
+  import FolderFiles from "./FolderFiles.svelte";
   import RawRows from "./RawRows.svelte";
 
   const { id, project, place }: { id: number; project: ProjectView; place: Place } = $props();
@@ -46,6 +48,14 @@
   const draft = $derived(answer.value);
   const changes = $derived(project.status.changes);
   const busy = $derived(draft?.busy ?? true);
+  const folder = $derived(draft?.folder ?? null);
+  /** If each row gets the name of its file. It is `null` until the person says so. */
+  let choosesName = $state<boolean | null>(null);
+  /** A folder that is in the project keeps what it has. A new one gets the names when they say something. */
+  const withName = $derived(
+    folder !== null && (choosesName ?? (draft?.again === null ? folder.telling : folder.column !== null)),
+  );
+  const filesUsed = $derived(folder?.files.filter((file) => file.state.type === "used").length ?? 0);
 
   /** What the person chose for each table, by its place in the file. */
   const chosen = new SvelteMap<number, ChosenTable | null>();
@@ -132,7 +142,7 @@
   }
 
   function include(index: number, isIncluded: boolean): void {
-    const name = parts[index]?.sheet ?? draft?.name.replace(/(.)\.[^.]*$/, "$1") ?? "";
+    const name = parts[index]?.sheet ?? draft?.name ?? "";
     const proposal = draft?.proposed.find((one) => one.table === index);
     chosen.set(index, isIncluded ? (proposal ?? { table: index, name, into: null }) : null);
   }
@@ -156,7 +166,8 @@
     const before = project.tables.map((table) => table.id);
     const into = entering.find((one) => one.into !== null)?.into ?? null;
     adds = true;
-    const isDone = await workbench.act("add_draft", { draft: id, tables: entering });
+    const column = withName ? (folder?.column ?? t.files.nameOfFile) : null;
+    const isDone = await workbench.act("add_draft", { draft: id, tables: entering, column });
     adds = false;
     if (!isDone) return;
     const now = workbench.project;
@@ -240,6 +251,23 @@
     {#if draft.problem !== null}
       <div class="px-6">
         <Trouble problem={draft.problem} onretry={() => void send({ type: "again" })} />
+      </div>
+    {/if}
+
+    {#if folder !== null}
+      <div class="flex flex-col items-start gap-2 px-6 pb-3">
+        <div class="w-full max-w-3xl">
+          <FolderFiles
+            {folder}
+            disabled={busy}
+            onuse={(name: string, uses: boolean) => void send({ type: "file", name, uses })}
+          />
+        </div>
+        <div class="-ml-1">
+          <Check checked={withName} disabled={adds} onchange={(isOn: boolean) => (choosesName = isOn)}>
+            {t.files.withName}
+          </Check>
+        </div>
       </div>
     {/if}
 
@@ -331,7 +359,9 @@
         {/if}
         {#if table !== null}
           <span class="text-text-2">
-            {t.files.data(table.count, table.rows[0], table.rows[1])}.
+            {folder === null
+              ? t.files.data(table.count, table.rows[0], table.rows[1])
+              : t.files.dataOfFiles(table.count, filesUsed)}.
             {#if table.totals > 0}{t.files.totals(table.totals)}.{/if}
           </span>
         {/if}
@@ -415,6 +445,9 @@
     {#if raw.problem !== null && draft.problem === null}
       <div class="px-6"><Trouble problem={raw.problem} onretry={askRows} /></div>
     {:else if lines !== null}
+      {#if folder?.model != null && filesUsed > 1}
+        <p class="px-6 pb-2 text-text-2">{t.files.shownFile(folder.model)}</p>
+      {/if}
       <RawRows label={t.files.rawRows} rows={lines} {table} disabled={busy} onstart={start} />
       {#if first > 1 || lines.length === PAGE}
         <div class="flex gap-2 px-3 py-2">

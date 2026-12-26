@@ -29,7 +29,8 @@
   function choose(): void {
     const { id } = source;
     void workbench.choose(
-      async (system: System) => (await system.chooseFiles())[0],
+      async (system: System) =>
+        source.files === null ? (await system.chooseFiles())[0] : system.chooseFolder(),
       (path: string) => workbench.act("place_source", { source: id, path }),
     );
   }
@@ -70,8 +71,10 @@
 
   {#if isLost}
     <div class="flex flex-wrap items-center gap-3">
-      <p class="text-problem">{t.files.lost}</p>
-      <Button onclick={choose}>{t.files.choosePlace}</Button>
+      <p class="text-problem">{source.files === null ? t.files.lost : t.files.lostFolder}</p>
+      <Button onclick={choose}>
+        {source.files === null ? t.files.choosePlace : t.files.chooseFolderPlace}
+      </Button>
     </div>
   {/if}
 
@@ -89,7 +92,9 @@
               {table.name}
             </button>
           {/each}
-          {#if area.start !== null}<span class="text-text-2">{t.files.startsIn(area.start)}</span>{/if}
+          {#if area.start !== null && source.files === null}<span class="text-text-2">
+              {t.files.startsIn(area.start)}
+            </span>{/if}
         </div>
         {#if area.problem !== null && !isLost}
           <Trouble problem={area.problem} onretry={() => void workbench.act("prepare", {})} />
@@ -105,4 +110,21 @@
       </li>
     {/each}
   </ul>
+
+  {#if source.files !== null}
+    {const used = $derived(source.files.filter((file) => !file.out).length)}
+    <section class="flex max-w-3xl flex-col gap-1">
+      <h2 class="font-semibold">{t.files.inFolder(used, source.files.length)}</h2>
+      <ul class="border-t border-rule">
+        {#each source.files as file (file.name)}
+          <li class="flex items-baseline gap-3 border-b border-rule py-1">
+            <span class={["min-w-0 flex-1 break-words", file.out && "text-text-2"]}>{file.name}</span>
+            <span class="shrink-0 text-text-2">
+              {file.out ? t.files.leftOut : t.files.rowsOfFile(file.rows)}
+            </span>
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {/if}
 </div>

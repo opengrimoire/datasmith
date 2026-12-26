@@ -4,15 +4,17 @@
 
 use crate::RunError;
 use crate::files::{
-    FileTables, FoundArea, Letters, Loaded, SheetInfo, SheetTables, read_note, remember, write_note,
+    FileTables, FoundArea, Letters, Loaded, SheetInfo, SheetTables, found_in, note_area, read_note,
+    remember, write_note,
 };
+use crate::folder::DraftFolder;
 use crate::join::{self, Target};
 use ds_engine::column::{SourceColumn, different};
 use ds_engine::{Work, cache};
 use ds_model::{ColumnGuess, ColumnProfile, ColumnQuestion, ColumnSummary, guess_columns};
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
 use ds_recipe::names::Names;
-use ds_recipe::private::Value;
+use ds_recipe::private::{FolderFile, Value};
 use ds_recipe::reading::Reading;
 use ds_recipe::recipe::{
     Action, Area, AreaColumn, AreaDoubt, FileFormat, Input, InputColumn, Misfits, Recipe,
@@ -235,8 +237,10 @@ pub struct Draft {
     pub letters: Letters,
     /// The sheets, with the rows that no table took.
     pub sheets: Vec<SheetInfo>,
-    /// The tables.
+    /// The tables. In a folder, each one has the rows of all files, and its last column is the name of the file.
     pub tables: Vec<DraftTable>,
+    /// The files, when it is a folder.
+    pub folder: Option<DraftFolder>,
 }
 
 /// A table of a draft that a person wants, with its name.
@@ -257,6 +261,8 @@ pub struct Added {
     pub source: SourceId,
     /// The tables that took rows, each with the table of the file.
     pub tables: Vec<(TableId, AreaId, FoundArea)>,
+    /// The files, when it is a folder.
+    pub folder: Option<Vec<FolderFile>>,
 }
 
 impl Draft {
@@ -275,7 +281,15 @@ impl Draft {
             format: file.format,
             letters: file.letters,
             sheets: file.sheets,
+            folder: None,
         })
+    }
+
+    /// The headers that the files have for a table. The name of the file is not one of them.
+    #[must_use]
+    pub fn headers<'a>(&self, table: &'a DraftTable) -> &'a [String] {
+        let columns = &table.loaded.columns;
+        &columns[..columns.len() - usize::from(self.folder.is_some())]
     }
 
     /// Takes other tables for a sheet, after a person said where they start.
@@ -362,6 +376,11 @@ impl Draft {
             None => add_source(target.recipe, file_name, self.format),
         };
         target.recipe.sources[place].format = self.format;
+        target.recipe.sources[place].folder = self.folder.is_some();
+        let file_column = self
+            .folder
+            .as_ref()
+            .and_then(|folder| folder.column.as_deref());
         let mut earlier = self
             .earlier(&target.recipe.sources[place].areas, chosen)?
             .into_iter();
@@ -371,29 +390,94 @@ impl Draft {
             if draft.open.contains(&AreaDoubt::Header) {
                 return Err(RunError::NeedsHeader);
             }
-            let mut area = area(target.recipe, draft);
+            let mut area = self.area(target.recipe, draft);
             let mut users: Vec<TableId> = into.iter().copied().collect();
             if let Some(old) = earlier.next().flatten() {
-                join::replace(target.recipe, &old, &mut area);
+                join::replace(target.recipe, &old, &mut area, file_column.is_some());
                 users = join::users(target.recipe, area.id);
             } else {
                 target.recipe.sources[place].areas.push(area.clone());
             }
+            let mut columns = area.columns.clone();
+            if let (Some(id), Some(name)) = (area.file, file_column) {
+                let header = name.to_owned();
+                columns.push(AreaColumn { id, header });
+            }
             for user in &users {
-                join::join(target, *user, &area, &draft.columns)?;
+                join::join(target, *user, (area.id, &columns), &draft.columns)?;
             }
             let id = match users.first() {
                 Some(user) => *user,
                 None => {
                     let guesses = draft.columns.iter().map(|column| &column.guess);
-                    add_table(target.recipe, target.keep, name, &area, guesses)?
+                    let from = (area.id, &columns[..]);
+                    add_table(target.recipe, target.keep, name, from, guesses)?
                 }
             };
-            let found = remember(work, self, &area, &draft.loaded)?;
+            let found = if self.folder.is_some() {
+                found_in(self, &area, &draft.loaded)?
+            } else {
+                remember(work, self, &area, &draft.loaded)?
+            };
             tables.push((id, area.id, found));
         }
-        let source = target.recipe.sources[place].id;
-        Ok(Added { source, tables })
+        let mut folder = None;
+        if let Some(draft) = &self.folder {
+            let areas = tables.iter().zip(chosen);
+            let areas: Vec<(AreaId, usize)> = areas
+                .map(|((_, area, _), chosen)| (*area, chosen.table))
+                .collect();
+            let source = &target.recipe.sources[place];
+            self.note_folder(work, draft, source, &areas)?;
+            let files = draft.files.iter();
+            folder = Some(files.filter_map(|file| file.remembered(&areas)).collect());
+        }
+        Ok(Added {
+            source: target.recipe.sources[place].id,
+            tables,
+            folder,
+        })
+    }
+
+    /// Remembers the tables of each file and of all of them together, so that nobody opens the files again.
+    fn note_folder(
+        &self,
+        work: &Work,
+        folder: &DraftFolder,
+        source: &Source,
+        areas: &[(AreaId, usize)],
+    ) -> Result<(), RunError> {
+        for (id, table) in areas {
+            let mut known = source.areas.iter();
+            let area = known.find(|area| area.id == *id).ok_or(RunError::Unknown)?;
+            let draft = self.tables.get(*table).ok_or(RunError::Unknown)?;
+            let all = found_in(self, area, &draft.loaded)?;
+            note_area(work, &self.hash, &self.format, area, &all)?;
+            for (file, found) in folder.used(*table) {
+                note_area(work, &file.hash, &self.format, area, found)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The table of the recipe for a table of the draft.
+    fn area(&self, recipe: &mut Recipe, draft: &DraftTable) -> Area {
+        let loaded = &draft.loaded;
+        let headers = self.headers(draft).iter();
+        Area {
+            id: AreaId(recipe.take_id()),
+            sheet: loaded.sheet.clone(),
+            header_rows: loaded.header_rows(),
+            columns: headers
+                .map(|header| AreaColumn {
+                    id: ColumnId(recipe.take_id()),
+                    header: header.clone(),
+                })
+                .collect(),
+            rows: draft.rows,
+            file: self.folder.as_ref().map(|_| ColumnId(recipe.take_id())),
+            open: draft.open.clone(),
+        }
     }
 
     /// For each chosen table, the table of the project that it replaces.
@@ -405,40 +489,18 @@ impl Draft {
         let tables: Vec<join::Reread> = chosen
             .iter()
             .map(|chosen| {
-                let loaded = &self.tables.get(chosen.table)?.loaded;
+                let table = self.tables.get(chosen.table)?;
+                let loaded = &table.loaded;
                 let sheets = self.tables.iter().map(|table| &table.loaded.sheet);
                 Some(join::Reread {
                     sheet: &loaded.sheet,
-                    headers: &loaded.columns,
+                    headers: self.headers(table),
                     is_only: sheets.filter(|sheet| **sheet == loaded.sheet).count() == 1,
                 })
             })
             .collect::<Option<_>>()
             .ok_or(RunError::Unknown)?;
         Ok(join::pairs(areas, &tables))
-    }
-}
-
-/// Describes a table of a file for the recipe, with new ids.
-fn area(recipe: &mut Recipe, draft: &DraftTable) -> Area {
-    let loaded = &draft.loaded;
-    let header_rows = loaded.header.map_or(0, |(first, last)| {
-        u8::try_from(last.saturating_sub(first) + 1).unwrap_or(1)
-    });
-    Area {
-        id: AreaId(recipe.take_id()),
-        sheet: loaded.sheet.clone(),
-        header_rows,
-        columns: loaded
-            .columns
-            .iter()
-            .map(|header| AreaColumn {
-                id: ColumnId(recipe.take_id()),
-                header: header.clone(),
-            })
-            .collect(),
-        rows: draft.rows,
-        open: draft.open.clone(),
     }
 }
 
@@ -453,6 +515,7 @@ fn add_source(recipe: &mut Recipe, name: &str, format: FileFormat) -> usize {
         id: SourceId(recipe.take_id()),
         name: names.make(name),
         format,
+        folder: false,
         areas: Vec::new(),
     };
     recipe.sources.push(source);
@@ -468,7 +531,7 @@ fn add_table<'g>(
     recipe: &mut Recipe,
     keep: &mut Keep<'_>,
     name: &str,
-    area: &Area,
+    (area, columns): (AreaId, &[AreaColumn]),
     guesses: impl Iterator<Item = &'g ColumnGuess>,
 ) -> Result<TableId, RunError> {
     let mut names = Names::default();
@@ -479,8 +542,7 @@ fn add_table<'g>(
     let name = names.make(name);
     let mut names = Names::default();
     let id = TableId(recipe.take_id());
-    let columns: Vec<InputColumn> = area
-        .columns
+    let columns: Vec<InputColumn> = columns
         .iter()
         .map(|column| InputColumn {
             id: ColumnId(recipe.take_id()),
@@ -496,7 +558,7 @@ fn add_table<'g>(
         id,
         name,
         input: Input::Areas {
-            areas: vec![area.id],
+            areas: vec![area],
             columns,
         },
         steps,

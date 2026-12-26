@@ -43,7 +43,14 @@ function project(change: Partial<ProjectView>): ProjectView {
 }
 
 const DRAFT = { id: 7, name: "new.csv", busy: false, problem: null };
-const SOURCE = { id: "d1", name: "old.csv", place: "/old.csv", areas: [], format: { type: "book" } } as const;
+const SOURCE = {
+  id: "d1",
+  name: "old.csv",
+  place: "/old.csv",
+  areas: [],
+  files: null,
+  format: { type: "book" },
+} as const;
 
 test("a project without tables shows its files", () => {
   const place = new Place(() => project({}));

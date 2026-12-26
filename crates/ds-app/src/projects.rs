@@ -171,7 +171,7 @@ impl App {
         self.with(|session| {
             let mut state = session.state();
             for path in paths {
-                state.add_draft(path);
+                state.add_draft(path, false)?;
             }
             session.shared.wake(&state);
             Ok(())

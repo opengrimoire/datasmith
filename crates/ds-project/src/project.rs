@@ -330,6 +330,7 @@ mod tests {
                     id: SourceId(ids[0]),
                     name: "ventas".to_owned(),
                     format: FileFormat::Book {},
+                    folder: false,
                     areas: vec![Area {
                         id: AreaId(ids[1]),
                         sheet: None,
@@ -343,6 +344,7 @@ mod tests {
                             doubtful_totals: RowChoice::Keep,
                             single_cells: RowChoice::Keep,
                         },
+                        file: None,
                         open: Vec::new(),
                     }],
                 });

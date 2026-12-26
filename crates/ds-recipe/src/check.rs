@@ -915,6 +915,11 @@ impl<'a> Checker<'a> {
                     let short = column.header.chars().count() <= limits::TEXT;
                     self.need(short, place, Reason::Name);
                 }
+                if let Some(file) = area.file {
+                    self.new_column(file, place);
+                    self.homes.insert(file, area.id);
+                }
+                self.need(area.file.is_some() == source.folder, place, Reason::List);
             }
         }
     }
@@ -1708,6 +1713,7 @@ pub(crate) mod tests {
                 id: SourceId(1),
                 name: "orders".to_owned(),
                 format: FileFormat::Book {},
+                folder: false,
                 areas: vec![Area {
                     id: AreaId(2),
                     sheet: Some("Sheet".to_owned()),
@@ -1723,6 +1729,7 @@ pub(crate) mod tests {
                         doubtful_totals: RowChoice::Keep,
                         single_cells: RowChoice::SetAside,
                     },
+                    file: None,
                     open: Vec::new(),
                 }],
             }],
@@ -1943,6 +1950,34 @@ pub(crate) mod tests {
         let to = new(41, "result");
         let found = faults(|recipe| add(recipe, Action::Formula { formula, to }));
         assert!(found.contains(&fault(Place::Step(StepId(40)), Reason::TooDeep)));
+    }
+
+    #[test]
+    fn only_the_tables_of_a_folder_have_the_name_of_the_file() {
+        let list = [fault(Place::Area(AreaId(2)), Reason::List)];
+        assert_eq!(faults(|recipe| recipe.sources[0].folder = true), list);
+        let file = Some(ColumnId(50));
+        assert_eq!(
+            faults(|recipe| recipe.sources[0].areas[0].file = file),
+            list
+        );
+        let as_column = |recipe: &mut Recipe| {
+            recipe.sources[0].folder = true;
+            recipe.sources[0].areas[0].file = file;
+            if let Input::Areas { columns, .. } = &mut recipe.tables[0].input {
+                columns.push(InputColumn {
+                    id: ColumnId(51),
+                    name: "File".to_owned(),
+                    from: vec![ColumnId(50)],
+                });
+            }
+        };
+        assert_eq!(faults(as_column), []);
+        let twice = |recipe: &mut Recipe| {
+            recipe.sources[0].folder = true;
+            recipe.sources[0].areas[0].file = Some(ColumnId(3));
+        };
+        assert!(faults(twice).contains(&fault(Place::Area(AreaId(2)), Reason::Id)));
     }
 
     #[test]

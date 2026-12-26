@@ -21,13 +21,28 @@ async function keep(files: Iterable<File>): Promise<string[]> {
   return paths;
 }
 
-function choose(multiple: boolean): Promise<string[]> {
+/** Keeps a copy of the files directly in a folder, and gives the place of the copy. */
+async function keepFolder(files: Iterable<File>): Promise<string[]> {
+  const key = crypto.randomUUID();
+  let place: string | null = null;
+  for (const file of files) {
+    const [folder, name, deeper] = file.webkitRelativePath.split("/");
+    if (folder === undefined || name === undefined || deeper !== undefined) continue;
+    const path = ["folders", key, encodeURIComponent(folder), encodeURIComponent(name)].join("/");
+    const answer = await send(path, file);
+    if (typeof answer === "string") place = answer;
+  }
+  return place === null ? [] : [place];
+}
+
+function choose(what: "file" | "files" | "folder"): Promise<string[]> {
   return new Promise((resolve, reject) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.multiple = multiple;
+    input.multiple = what === "files";
+    input.webkitdirectory = what === "folder";
     input.addEventListener("change", () => {
-      keep(input.files ?? []).then(resolve, reject);
+      (what === "folder" ? keepFolder : keep)(input.files ?? []).then(resolve, reject);
     });
     input.addEventListener("cancel", () => {
       resolve([]);
@@ -62,8 +77,9 @@ function write(place: string): Promise<string | null> {
 /** The commands of the app in a browser. */
 export const bridge: System = {
   call: (name, input) => send(`call/${name}`, JSON.stringify(input)),
-  chooseFiles: () => choose(true),
-  chooseRecipe: async () => (await choose(false))[0] ?? null,
+  chooseFiles: () => choose("files"),
+  chooseFolder: async () => (await choose("folder"))[0] ?? null,
+  chooseRecipe: async () => (await choose("file"))[0] ?? null,
   chooseDestination: write,
   onDrop: (listener) => {
     const stop = new AbortController();

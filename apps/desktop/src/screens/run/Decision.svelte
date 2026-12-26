@@ -3,7 +3,7 @@
   What the last run needs from the person, with its answers. The database did not change.
 -->
 <script lang="ts">
-  import type { DecisionView, ProjectView } from "../../lib/api/generated/commands.ts";
+  import type { AreaDoubt, DecisionView, ProjectView } from "../../lib/api/generated/commands.ts";
   import type { System } from "../../lib/api/system.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
@@ -22,8 +22,8 @@
     database: string;
     /** The number that accepts this decision, when a person can. */
     asked: number | null;
-    /** Starts another run. With a number it accepts that decision. */
-    onsave: (accept: number | null) => void;
+    /** Starts another run. With a number it accepts that decision, or goes on without the file that it is about. */
+    onsave: (number: number | null, answer?: "accept" | "without") => void;
     /** Chooses another file for the database. */
     onplace: () => void;
     /** Gives each row of a table a number. */
@@ -34,9 +34,12 @@
 
   const t = $derived(preferences.t);
   const source = $derived(sourceOf(decision));
+  /** What is wrong, also when it is about one file of a folder. */
+  const cause = $derived(decision.type === "inFolder" ? decision.why : decision);
   const table = $derived(
-    "table" in decision ? project.tables.find((table) => table.id === decision.table) : undefined,
+    "table" in cause ? project.tables.find((table) => table.id === cause.table) : undefined,
   );
+  const seeSource = $derived((source?.files ?? null) === null ? t.run.seeFile : t.run.seeFolder);
 
   /** The file that a decision is about. */
   function sourceOf(decision: DecisionView): ProjectView["sources"][number] | undefined {
@@ -47,8 +50,9 @@
 
   /** What the button says that accepts a decision about a file. */
   const accept = $derived.by(() => {
-    switch (decision.type) {
+    switch (cause.type) {
       case "letters":
+      case "otherWay":
         return t.run.readAsBefore;
       case "fewRows":
         return t.run.saveFewer;
@@ -56,6 +60,10 @@
         return t.run.withoutRows;
       case "moreTables":
         return t.run.withoutTables;
+      case "rows":
+        return t.run.treatAsBefore;
+      case "filesGone":
+        return t.run.withoutGone;
       default:
         return null;
     }
@@ -70,44 +78,73 @@
     return isDate ? t.run.otherOrder(file, column) : t.run.otherMark(file, column);
   }
 
+  const rowKinds = (doubts: AreaDoubt[]): string =>
+    t.common.list(doubts.map((doubt) => t.run.rowKinds[doubt]));
+
   const text = $derived.by(() => {
-    const file = source?.name ?? "";
+    const file = decision.type === "inFolder" ? decision.name : (source?.name ?? "");
     const name = table?.name ?? "";
-    switch (decision.type) {
+    // A new file has no last time.
+    if (decision.type === "inFolder" && decision.isNew) {
+      switch (cause.type) {
+        case "noTable":
+          return t.run.newFile.noTable(file);
+        case "letters":
+          if (cause.damaged) break;
+          return t.run.newFile.letters(file);
+        case "rowsOutside":
+          return t.run.newFile.rowsOutside(file, cause.now);
+        case "moreTables":
+          return t.run.newFile.moreTables(file, cause.now);
+        case "noColumns":
+          return t.run.newFile.noColumns(file, t.common.list(cause.columns));
+        case "rows":
+          return t.run.newFile.rows(file, rowKinds(cause.doubts));
+        default:
+      }
+    }
+    switch (cause.type) {
       case "questions":
-        return t.run.questions(decision.count);
+        return t.run.questions(cause.count);
       case "file":
-        return `${t.run.file(file)} ${problemText(t, decision.problem)}`;
+        return `${t.run.file(file)} ${problemText(t, cause.problem)}`;
       case "letters":
-        return t.run.letters(file, decision.damaged);
+        return t.run.letters(file, cause.damaged);
       case "unclear":
-        return t.run.unclear(file);
+        return decision.type === "inFolder" ? t.run.unclearInFolder(file) : t.run.unclear(file);
       case "rowsOutside":
-        return t.run.rowsOutside(file, decision.now, decision.before);
+        return t.run.rowsOutside(file, cause.now, cause.before);
       case "moreTables":
-        return t.run.moreTables(file, decision.now, decision.before);
+        return t.run.moreTables(file, cause.now, cause.before);
       case "otherWay":
-        return otherWay(file, decision.step);
+        return otherWay(file, cause.step);
       case "noTable":
         return t.run.noTable(file);
       case "noColumns":
-        return t.run.noColumns(file, t.common.list(decision.columns));
+        return t.run.noColumns(file, t.common.list(cause.columns));
       case "fewRows":
-        return t.run.fewRows(file, decision.now, decision.before);
+        return t.run.fewRows(file, cause.now, cause.before);
+      case "rows":
+        return t.run.rows(file, rowKinds(cause.doubts));
+      case "filesGone":
+        return t.run.filesGone(file, t.common.list(cause.names), cause.names.length);
       case "misfits":
-        return t.run.misfits(name, decision.rows);
+        return t.run.misfits(name, cause.rows);
       case "rule":
-        return t.rules.stopped(name, decision.rows, ruleOf(decision.step));
+        return t.rules.stopped(name, cause.rows, ruleOf(cause.step));
       case "key":
-        return t.run.repeatedRows(decision.rows, name);
+        return t.run.repeatedRows(cause.rows, name);
       case "notUnique":
-        return t.lookup.repeated(lookedIn(project, decision.step), decision.rows);
+        return t.lookup.repeated(lookedIn(project, cause.step), cause.rows);
       case "several":
-        return t.run.several(name, decision.rows);
+        return t.run.several(name, cause.rows);
       case "resultTooLarge":
         return t.run.tooLarge(name);
       case "destination":
-        return decision.changed ? t.run.changedDatabase(database) : t.run.otherDatabase(database);
+        return cause.changed ? t.run.changedDatabase(database) : t.run.otherDatabase(database);
+      // Rust never puts a file of a folder into another one.
+      case "inFolder":
+        return file;
     }
   });
 
@@ -142,10 +179,10 @@
   }
 
   function chooseFile(): void {
-    const id = source?.id;
-    if (id === undefined) return;
+    if (source === undefined) return;
+    const { id, files } = source;
     void workbench.choose(
-      async (system: System) => (await system.chooseFiles())[0],
+      async (system: System) => (files === null ? (await system.chooseFiles())[0] : system.chooseFolder()),
       (path: string) => workbench.act("place_source", { source: id, path }),
     );
   }
@@ -154,18 +191,31 @@
 <section class="flex max-w-[68ch] flex-col items-start gap-2 border-l-2 border-problem pl-3">
   <p role="status">{text}</p>
   <div class="flex flex-wrap gap-1">
-    {#if decision.type === "file"}
+    {#if decision.type === "inFolder"}
+      {#if decision.canAccept && accept !== null}
+        <Button onclick={() => onsave(asked)}>{accept}</Button>
+      {/if}
+      {#if decision.canLeaveOut}
+        <Button onclick={() => onsave(asked, "without")}>{t.run.withoutFile}</Button>
+      {/if}
+      {#if !decision.canAccept}
+        <Button onclick={() => onsave(null)}>{t.common.retry}</Button>
+      {/if}
+      <Button onclick={seeFile}>{t.run.seeFolder}</Button>
+    {:else if decision.type === "file"}
       <Button onclick={() => onsave(null)}>{t.common.retry}</Button>
-      <Button onclick={chooseFile}>{t.files.choosePlace}</Button>
+      <Button onclick={chooseFile}>
+        {(source?.files ?? null) === null ? t.files.choosePlace : t.files.chooseFolderPlace}
+      </Button>
     {:else if decision.type === "noTable" || decision.type === "noColumns" || decision.type === "unclear"}
-      <Button onclick={seeFile}>{t.run.seeFile}</Button>
-    {:else if accept !== null}
-      <Button onclick={() => onsave(asked)}>{accept}</Button>
-      <Button onclick={seeFile}>{t.run.seeFile}</Button>
+      <Button onclick={seeFile}>{seeSource}</Button>
     {:else if decision.type === "otherWay"}
       {const step = $derived(decision.step)}
       <Button onclick={() => seeRows(step)}>{t.run.seeRows}</Button>
       <Button onclick={() => onsave(asked)}>{t.run.readAsBefore}</Button>
+    {:else if accept !== null}
+      <Button onclick={() => onsave(asked)}>{accept}</Button>
+      <Button onclick={seeFile}>{seeSource}</Button>
     {:else if decision.type === "misfits"}
       {const step = $derived(decision.step)}
       <Button onclick={() => seeRows(step)}>{t.run.seeRows}</Button>

@@ -159,6 +159,33 @@ export const es: Catalog = {
   files: {
     drop: "Suelta archivos aquí, o",
     choose: "elígelos",
+    chooseFolder: "Usar una carpeta completa como una tabla",
+    folder: "carpeta",
+    inFolder: (used, all) => `${n(used)} de ${some(all, "archivo", "archivos")} de la carpeta`,
+    states: {
+      repeats: (name) => `Tiene el mismo contenido que ${name}`,
+      already: (name) => `Ya está en el proyecto, en ${name}`,
+      otherKind: "Es de otro tipo que la mayoría",
+      letters: "Sus letras están escritas de otra forma que en los demás archivos",
+      noTable: "No tiene las columnas de los demás archivos",
+      unclear: "Tiene más de una tabla con las columnas de los demás archivos",
+      otherWay: (columns) => `Sus valores están escritos de otra forma: ${columns}`,
+    },
+    lacks: (columns) => `No tiene ${columns}`,
+    more: (columns) => `Solo este archivo tiene ${columns}, así que eso no se lee`,
+    moreTables: (count) => some(count, "tabla más que no se lee", "tablas más que no se leen"),
+    moreRows: (count) => `${rows(count)} fuera de sus tablas`,
+    leftOut: "No entra",
+    rowsOfFile: (count) => rows(count),
+    otherFiles: (count) =>
+      `${some(count, "archivo es", "archivos son")} de un tipo que la aplicación no lee.`,
+    unnamed: (count) =>
+      `${some(count, "archivo tiene un nombre", "archivos tienen nombres")} que la aplicación no puede leer. Cámbia${count === 1 ? "lo para agregar ese archivo" : "los para agregar esos archivos"}.`,
+    withName: "Agregar una columna con el nombre del archivo",
+    nameOfFile: "Archivo",
+    dataOfFiles: (count, files) =>
+      `${some(count, "fila", "filas")} de datos en ${some(files, "archivo", "archivos")}`,
+    shownFile: (name) => `Este es ${name}. Los demás archivos se leen de la misma forma.`,
     list: "Archivos",
     waiting: "Nuevos",
     none: "Elige un archivo a la izquierda.",
@@ -225,6 +252,8 @@ export const es: Catalog = {
     moreColumns: (count) => some(count, "columna más", "columnas más"),
     lost: "Esta computadora no sabe dónde está el archivo.",
     choosePlace: "Elegir el archivo",
+    lostFolder: "Esta computadora no sabe dónde está la carpeta.",
+    chooseFolderPlace: "Elegir la carpeta",
     readAgain: "Cambiar cómo se lee",
     startsIn: (place) => `Los datos empiezan en la fila ${n(place)}`,
   },
@@ -790,6 +819,35 @@ export const es: Catalog = {
     changedDatabase: (name) =>
       `Alguien cambió ${name} después de la última vez. Al guardar se reemplazan esos cambios.`,
     seeFile: "Ver el archivo",
+    seeFolder: "Ver la carpeta",
+    rows: (name, kinds) => `${name} tiene filas de un tipo que no tenía la última vez: ${kinds}.`,
+    rowKinds: {
+      hiddenRows: "filas ocultas",
+      doubtfulTotals: "filas que parecen totales",
+      singleCells: "filas con un solo valor",
+      letters: "filas con letras dañadas",
+      header: "nombres de columnas que no están claros",
+    },
+    treatAsBefore: "Guardar de todos modos",
+    filesGone: (folder, names, count) =>
+      count === 1
+        ? `${names} ya no está en ${folder}, así que sus filas saldrían de la base de datos.`
+        : `Estos archivos ya no están en ${folder}, así que sus filas saldrían de la base de datos: ${names}.`,
+    withoutGone: "Guardar sin esas filas",
+    unclearInFolder: (name) => `${name} tiene más de una tabla con las columnas de los demás archivos.`,
+    newFile: {
+      noTable: (name) => `${name} es nuevo en la carpeta y no tiene las columnas de los demás archivos.`,
+      letters: (name) =>
+        `${name} es nuevo en la carpeta y usa otras letras que los demás archivos, así que los nombres con acentos pueden quedar mal.`,
+      rowsOutside: (name, now) =>
+        `${name} es nuevo en la carpeta y tiene ${rows(now)} fuera de sus tablas. No se guardan.`,
+      moreTables: (name, now) =>
+        `${name} es nuevo en la carpeta y tiene ${some(now, "tabla", "tablas")}, más que los demás archivos. Las otras no se guardan.`,
+      noColumns: (name, columns) => `${name} es nuevo en la carpeta y no tiene estas columnas: ${columns}.`,
+      rows: (name, kinds) =>
+        `${name} es nuevo en la carpeta y tiene filas de un tipo que los demás archivos no tienen: ${kinds}.`,
+    },
+    withoutFile: "Continuar sin este archivo",
     seeRows: "Ver las filas",
     saveFewer: "Guardar con menos filas",
     readAsBefore: "Leerlo como antes",
@@ -885,6 +943,7 @@ export const es: Catalog = {
     no_table: "No hay una tabla en este archivo.",
     broken: "El archivo está dañado. Intenta exportarlo de nuevo.",
     too_large: "El archivo es más grande de lo que la aplicación puede leer.",
+    too_many: "La carpeta tiene más archivos de los que la aplicación puede leer como una tabla.",
     password: "El archivo tiene contraseña. Guárdalo sin ella e inténtalo de nuevo.",
     unsupported: "La aplicación no puede leer este tipo de archivo. Guárdalo como CSV o XLSX.",
   },

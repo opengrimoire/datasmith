@@ -107,6 +107,7 @@ fn made(columns: &[Column]) -> (Input, Area) {
         header_rows: 0,
         columns: headers.collect(),
         rows: RowChoices::default(),
+        file: None,
         open: Vec::new(),
     };
     (input, area)

@@ -5,16 +5,16 @@
 
 use crate::RunError;
 use crate::files::{FoundArea, Letters};
-use crate::save::Decision;
+use crate::save::{Decision, ReadArea};
 use ds_engine::Work;
 use ds_engine::column::results;
-use ds_engine::table::Plan;
+use ds_engine::table::{Part, Plan};
 use ds_recipe::cells::{Outcome, State};
 use ds_recipe::ids::{AreaId, SourceId, StepId};
 use ds_recipe::private::{Private, Shape};
 use ds_recipe::program::Program;
 use ds_recipe::reading::text::Encoding;
-use ds_recipe::recipe::Action;
+use ds_recipe::recipe::{Action, AreaDoubt};
 use std::collections::BTreeSet;
 
 /// What a person can accept about a file that changed.
@@ -30,6 +30,10 @@ pub enum Asked {
     MoreTables(AreaId),
     /// Values of a step that only fit the other order of a date or the other decimal mark.
     OtherWay(StepId),
+    /// Rows of a kind that nobody saw in the file before.
+    Rows(AreaId),
+    /// Files that are not in the folder anymore.
+    FilesGone(SourceId),
 }
 
 /// Answers of a person that are only good for what they saw.
@@ -37,6 +41,8 @@ pub enum Asked {
 pub struct Accepted {
     /// What can be different, with the hash of the content of the file.
     pub files: BTreeSet<(Asked, String)>,
+    /// The files of a folder that the run leaves out, by the hash of their content.
+    pub out: BTreeSet<(SourceId, String)>,
     /// The mark of the database that can be replaced.
     pub database: Option<String>,
 }
@@ -55,8 +61,19 @@ impl Accepted {
         true
     }
 
+    /// Goes on without the file of a folder that a decision is about. It says no when it is about something else.
+    pub fn leave_out(&mut self, decision: &Decision) -> bool {
+        match decision {
+            Decision::InFolder { source, hash, .. } if decision.can_be_left_out() => {
+                self.out.insert((*source, hash.clone()));
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Gives the decision when nobody accepted it yet.
-    fn open(&self, decision: Decision) -> Option<Decision> {
+    pub(crate) fn open(&self, decision: Decision) -> Option<Decision> {
         let is_accepted = decision
             .asked()
             .is_some_and(|(asked, hash)| self.files.contains(&(asked, hash.to_owned())));
@@ -85,7 +102,8 @@ pub(crate) fn letters(
     })
 }
 
-/// Asks when a table of a file lost most of its rows, or when its sheet has more than the tables that a person saw.
+/// Asks when a table of a file lost most of its rows, or when it has something that no person saw before: more tables,
+/// more rows outside of them, or a new kind of row that can be a total or a note.
 pub(crate) fn size(
     area: AreaId,
     shape: Option<&Shape>,
@@ -115,7 +133,20 @@ pub(crate) fn size(
         now: found.outside,
         hash: hash(),
     });
-    [few, tables, outside]
+    let is_new = |doubt: &AreaDoubt| {
+        // The letters have their own question, and a run finds the header of the recipe or no table.
+        let is_about_rows = !matches!(doubt, AreaDoubt::Letters | AreaDoubt::Header);
+        let known = shape.doubts.as_ref();
+        is_about_rows && known.is_some_and(|known| !known.contains(doubt))
+    };
+    let doubts = found.loaded.doubts.iter().copied().filter(is_new);
+    let doubts: Vec<AreaDoubt> = doubts.collect();
+    let rows = (!doubts.is_empty()).then(|| Decision::Rows {
+        area,
+        doubts,
+        hash: hash(),
+    });
+    [few, tables, outside, rows]
         .into_iter()
         .flatten()
         .find_map(|decision| accepted.open(decision))
@@ -130,21 +161,31 @@ pub(crate) fn other_way(
     work: &Work,
     stages: &[Plan<'_>],
     private: &Private,
-    files: &[(AreaId, FoundArea, String)],
+    files: &[ReadArea],
     accepted: &Accepted,
 ) -> Result<Option<Decision>, RunError> {
-    for (id, _, hash) in files {
-        let shape = private.shapes.get(id);
-        if shape.is_none_or(|shape| shape.hash == *hash) {
-            continue;
-        }
+    let changed = files.iter().flat_map(|file| {
+        let changed = file.changed.iter();
+        changed.map(|changed| (file.area, changed))
+    });
+    for (id, changed) in changed {
         let mut parts = stages.iter().take(1).flat_map(|plan| &plan.parts);
-        let Some(own) = parts.find(|part| part.area.id == *id) else {
+        let Some(all) = parts.find(|part| part.area.id == id) else {
             continue;
+        };
+        // The part of a folder has all its files together, and only the new one is in question.
+        let places = all.area.ids().zip(&changed.found.places);
+        let own = Part {
+            source: changed.found.loaded.source.clone(),
+            shape: changed.found.loaded.shape(),
+            area: all.area,
+            places: places
+                .filter_map(|(column, place)| Some((column, (*place)?)))
+                .collect(),
         };
         let steps = stages.iter().enumerate().flat_map(|(stage, plan)| {
             let part = if stage == 0 {
-                Some(own)
+                Some(&own)
             } else {
                 plan.parts.first()
             };
@@ -160,10 +201,10 @@ pub(crate) fn other_way(
                 continue;
             };
             let decision = Decision::OtherWay {
-                area: *id,
+                area: id,
                 table: table.id,
                 step: step.id,
-                hash: hash.clone(),
+                hash: changed.hash.clone(),
             };
             let Some(decision) = accepted.open(decision) else {
                 continue;
@@ -196,7 +237,10 @@ pub(crate) fn other_way(
                 see,
             )?;
             if is_other {
-                return Ok(Some(decision));
+                return Ok(Some(match &changed.file {
+                    Some((source, name)) => decision.in_folder(*source, name, &changed.hash),
+                    None => decision,
+                }));
             }
         }
     }

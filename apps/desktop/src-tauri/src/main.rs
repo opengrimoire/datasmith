@@ -43,6 +43,16 @@ async fn choose_files(window: WebviewWindow) -> Result<Vec<String>, Problem> {
     files.into_iter().flatten().map(place).collect()
 }
 
+/// Asks the person for one folder with files.
+#[tauri::command]
+async fn choose_folder(window: WebviewWindow) -> Result<Option<String>, Problem> {
+    let choose = move || dialog(&window).blocking_pick_folder();
+    let folder = tauri::async_runtime::spawn_blocking(choose)
+        .await
+        .map_err(|_| Problem::Internal)?;
+    folder.map(place).transpose()
+}
+
 /// Asks the person for one file with a recipe.
 #[tauri::command]
 async fn choose_recipe(window: WebviewWindow) -> Result<Option<String>, Problem> {
@@ -115,6 +125,7 @@ fn main() -> ExitCode {
         .invoke_handler(tauri::generate_handler![
             call,
             choose_files,
+            choose_folder,
             choose_recipe,
             choose_destination,
             leave

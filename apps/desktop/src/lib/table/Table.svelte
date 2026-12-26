@@ -440,7 +440,9 @@
             {/each}
             <div
               role="rowheader"
-              title={line === undefined ? undefined : t.table.place(files[line.part] ?? "", line.line)}
+              title={line === undefined
+                ? undefined
+                : t.table.place(line.file ?? files[line.part] ?? "", line.line)}
               class="absolute h-(--row) truncate border-r border-b border-rule bg-surface px-2 text-right text-[0.78125rem] leading-[calc(var(--row)-2px)] text-text-3"
               style:left="{left - GUTTER}px"
               style:width="{GUTTER}px"

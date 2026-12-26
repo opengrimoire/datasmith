@@ -18,7 +18,7 @@ use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
 use ds_recipe::private::Value;
 use ds_recipe::reading::text::TextFormat;
 use ds_recipe::recipe::{
-    Area, AreaColumn, AreaDoubt, FileFormat, Input, Recipe, RowChoice, RowChoices,
+    Area, AreaColumn, AreaDoubt, FileFormat, Input, Recipe, RowChoice, RowChoices, Source,
 };
 use ds_run::RunError;
 use ds_run::compare::Accepted;
@@ -27,7 +27,7 @@ use ds_run::files::RawRow;
 use ds_run::prepare::Snapshot;
 use ds_run::propose::{ColumnStudy, Draft, Keep};
 use ds_run::run::Run;
-use ds_run::save::{Decision, Saved};
+use ds_run::save::{Decision, ReadArea, Saved};
 use ds_run::tables::{Areas, Count, reads};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -284,6 +284,8 @@ pub(crate) struct Prepared {
 pub(crate) struct DraftSlot {
     pub(crate) path: PathBuf,
     pub(crate) name: String,
+    /// For a folder, the contents that a person uses or leaves out.
+    pub(crate) folder: Option<BTreeMap<String, bool>>,
     /// The source of the project that it reads again.
     pub(crate) source: Option<SourceId>,
     /// How a person said that a text file is read.
@@ -475,32 +477,43 @@ impl State {
         };
         // A person can change how a file is read while the run saves it.
         let mut files = saved.files;
-        files.retain(|(id, ..)| {
-            let now = reading(&self.snapshot.recipe, *id);
+        let is_current = |id: AreaId| {
+            let now = reading(&self.snapshot.recipe, id);
             now.is_some()
-                && now == reading(&before.recipe, *id)
-                && place(&self.snapshot, *id) == place(before, *id)
-        });
+                && now == reading(&before.recipe, id)
+                && place(&self.snapshot, id) == place(before, id)
+        };
+        files.retain(|file| is_current(file.area));
         let sources = &self.snapshot.recipe.sources;
         let source_of = |id: AreaId| {
             let mut sources = sources.iter();
-            let source = sources.find(|source| source.areas.iter().any(|area| area.id == id));
-            source.map(|source| source.id)
+            sources.find(|source| source.areas.iter().any(|area| area.id == id))
         };
+        let mut folders = saved.folders;
+        folders.retain(|(id, _)| {
+            let source = sources.iter().find(|source| source.id == *id);
+            source.is_some_and(|source| source.areas.iter().all(|area| is_current(area.id)))
+        });
         self.project.change_private(|private| {
-            for (id, found, hash) in &files {
-                private.shapes.insert(*id, found.remembered(hash));
-                if let Some(source) = source_of(*id) {
-                    private.contents.insert(source, hash.clone());
+            for file in &files {
+                let Some(source) = source_of(file.area) else {
+                    continue;
+                };
+                private.contents.insert(source.id, file.hash.clone());
+                // Each file of a folder has its own shape.
+                if !source.folder {
+                    let shape = file.found.remembered(&file.hash);
+                    private.shapes.insert(file.area, shape);
                 }
             }
+            private.folders.extend(folders);
         })?;
         self.refresh_private();
-        files.retain(|(id, found, _)| self.areas.files.get(id) != Some(found));
+        files.retain(|file| self.areas.files.get(&file.area) != Some(&file.found));
         if !files.is_empty() {
-            for (id, found, _) in files {
-                self.studies.remove(&id);
-                Arc::make_mut(&mut self.areas).files.insert(id, found);
+            for ReadArea { area, found, .. } in files {
+                self.studies.remove(&area);
+                Arc::make_mut(&mut self.areas).files.insert(area, found);
             }
             let known = Arc::make_mut(&mut self.areas);
             known.finished.clear();
@@ -516,19 +529,52 @@ impl State {
         self.snapshot.private = Arc::new(self.project.private().clone());
     }
 
-    pub(crate) fn add_draft(&mut self, path: PathBuf) -> u32 {
-        let name = path.file_stem().unwrap_or(path.as_os_str());
+    /// Starts a draft for a file or a folder. A folder that the project has already is read again.
+    pub(crate) fn add_draft(&mut self, path: PathBuf, is_folder: bool) -> Result<u32, Problem> {
+        if is_folder {
+            let places = &self.snapshot.private.places;
+            let mut sources = self.snapshot.recipe.sources.iter();
+            let is_same = |source: &&Source| source.folder && places.get(&source.id) == Some(&path);
+            if let Some(source) = sources.find(is_same) {
+                return self.read_again(source.id);
+            }
+        }
+        // A point in the name of a folder does not start an ending.
+        let name = if is_folder {
+            path.file_name()
+        } else {
+            path.file_stem()
+        };
+        let name = name.unwrap_or(path.as_os_str());
         let name = name.to_string_lossy().into_owned();
-        self.start_draft(DraftSlot {
+        Ok(self.start_draft(DraftSlot {
             name,
             path,
+            folder: is_folder.then(BTreeMap::new),
             source: None,
             format: None,
             sheets: BTreeMap::new(),
             draft: None,
             raw: BTreeMap::new(),
             problem: None,
-        })
+        }))
+    }
+
+    /// The contents of the files that the project uses, without those of one source.
+    pub(crate) fn contents(&self, without: Option<SourceId>) -> BTreeMap<String, SourceId> {
+        let private = &self.snapshot.private;
+        let mut contents = BTreeMap::new();
+        let sources = self.snapshot.recipe.sources.iter();
+        for source in sources.filter(|source| Some(source.id) != without) {
+            if source.folder {
+                let files = private.folders.get(&source.id).into_iter().flatten();
+                let used = files.filter(|file| !file.out);
+                contents.extend(used.map(|file| (file.hash.clone(), source.id)));
+            } else if let Some(hash) = private.contents.get(&source.id) {
+                contents.insert(hash.clone(), source.id);
+            }
+        }
+        contents
     }
 
     /// Starts a draft for a file of the project, read as the project reads it now. There is only one for each file.
@@ -560,9 +606,15 @@ impl State {
             let rows = Some((area.rows, area.open.clone()));
             Some((area.sheet.clone(), SheetChoice { start, rows }))
         });
+        let folder = source.folder.then(|| {
+            let files = self.snapshot.private.folders.get(&id);
+            let files = files.into_iter().flatten();
+            files.map(|file| (file.hash.clone(), !file.out)).collect()
+        });
         let slot = DraftSlot {
             path: path.ok_or(Problem::NotThere)?.clone(),
             name: source.name.clone(),
+            folder,
             source: Some(id),
             format: match source.format {
                 FileFormat::Text { read } => Some(read),
@@ -604,17 +656,29 @@ impl State {
 }
 
 /// What decides which cells of a file a table has.
-fn reading(
-    recipe: &Recipe,
-    id: AreaId,
-) -> Option<(FileFormat, &Option<String>, u8, &[AreaColumn])> {
+#[derive(PartialEq, Eq)]
+struct Reading<'a> {
+    format: FileFormat,
+    is_folder: bool,
+    sheet: Option<&'a str>,
+    header_rows: u8,
+    columns: &'a [AreaColumn],
+}
+
+fn reading(recipe: &Recipe, id: AreaId) -> Option<Reading<'_>> {
     let areas = recipe.sources.iter().flat_map(|source| {
         let areas = source.areas.iter();
-        areas.map(|area: &Area| (source.format, area))
+        areas.map(move |area: &Area| (source, area))
     });
     let mut areas = areas.filter(|(_, area)| area.id == id);
-    let (format, area) = areas.next()?;
-    Some((format, &area.sheet, area.header_rows, &area.columns))
+    let (source, area) = areas.next()?;
+    Some(Reading {
+        format: source.format,
+        is_folder: source.folder,
+        sheet: area.sheet.as_deref(),
+        header_rows: area.header_rows,
+        columns: &area.columns,
+    })
 }
 
 /// True when a table has the same rows of the same files, and the same steps. A refused suggestion changes no row.
@@ -631,7 +695,7 @@ fn is_same(before: &Recipe, now: &Recipe, id: TableId) -> bool {
     let area = |recipe: &Recipe, id: &AreaId| {
         let mut areas = recipe.sources.iter().flat_map(|source| &source.areas);
         let area = areas.find(|area| area.id == *id);
-        area.map(|area| (area.rows, area.columns.clone()))
+        area.map(|area| (area.rows, area.ids().collect::<Vec<_>>()))
     };
     old == new
         && match &new.input {

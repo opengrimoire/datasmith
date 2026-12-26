@@ -6,6 +6,7 @@
 )]
 
 mod cases;
+mod folder;
 mod formulas;
 mod lookup;
 mod path;

@@ -7,6 +7,7 @@ import type { System } from "./system.ts";
 export const appWindow: System = {
   call: (name, input) => invoke("call", { name, input }),
   chooseFiles: () => invoke<string[]>("choose_files"),
+  chooseFolder: () => invoke<string | null>("choose_folder"),
   chooseRecipe: () => invoke<string | null>("choose_recipe"),
   chooseDestination: (place) => invoke<string | null>("choose_destination", { place }),
   onDrop: (listener) =>

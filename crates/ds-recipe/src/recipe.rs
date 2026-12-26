@@ -74,8 +74,19 @@ pub struct Source {
     pub name: String,
     /// How to read it.
     pub format: FileFormat,
+    /// True for a folder. Its files are read as one, one below the other, and a new file does not change the recipe.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub folder: bool,
     /// The tables inside.
     pub areas: Vec<Area>,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "Serde gives a reference to every field."
+)]
+const fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// How to read a file.
@@ -109,12 +120,23 @@ pub struct Area {
     pub header_rows: u8,
     /// The columns.
     pub columns: Vec<AreaColumn>,
+    /// The name of the file of each row, as a column that no file has. Each table of a folder has it, and no other one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<ColumnId>,
     /// What happens with the rows that need a decision.
     #[serde(default)]
     pub rows: RowChoices,
     /// What the app guessed about this table and nobody confirmed. A run needs an answer first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open: Vec<AreaDoubt>,
+}
+
+impl Area {
+    /// The ids of the columns, and at the end the name of the file in a folder. The places of a table that was found in
+    /// a file have the same order.
+    pub fn ids(&self) -> impl Iterator<Item = ColumnId> {
+        self.columns.iter().map(|column| column.id).chain(self.file)
+    }
 }
 
 /// A guess about a table of a file that can be wrong.

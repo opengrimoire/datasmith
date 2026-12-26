@@ -30,6 +30,9 @@ pub enum ReadError {
     /// The file is over a limit.
     #[error("the file is larger than the limit")]
     TooLarge,
+    /// The folder has more files than the limit.
+    #[error("the folder has more files than the limit")]
+    TooMany,
     /// The file needs a password.
     #[error("the file needs a password")]
     Password,

@@ -4,6 +4,7 @@
 use crate::ids::{AreaId, SourceId, ValueId};
 use crate::reading::Stored;
 use crate::reading::text::Encoding;
+use crate::recipe::AreaDoubt;
 use crate::words::plain;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,6 +23,9 @@ pub struct Private {
     pub contents: BTreeMap<SourceId, String>,
     /// What each table of a file looked like when a person accepted it or a run saved it.
     pub shapes: BTreeMap<AreaId, Shape>,
+    /// The files of each folder when a person accepted them or a run saved them, in the order of their rows.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub folders: BTreeMap<SourceId, Vec<FolderFile>>,
     /// Where the tables go.
     pub destination: Option<PathBuf>,
 }
@@ -34,6 +38,7 @@ impl Debug for Private {
             .field("values", &self.values.len())
             .field("places", &self.places.len())
             .field("shapes", &self.shapes.len())
+            .field("folders", &self.folders.len())
             .field("destination", &self.destination.is_some())
             .finish()
     }
@@ -138,6 +143,37 @@ pub struct Shape {
     /// Which of the tables with these columns it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub twin: Option<Twin>,
+    /// What the reading was not sure about. `None` when nobody wrote it down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doubts: Option<Vec<AreaDoubt>>,
+}
+
+/// A file of a folder.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FolderFile {
+    /// Its name. It can be personal, so it is only here.
+    pub name: String,
+    /// SHA-256 of its content, in hexadecimal.
+    pub hash: String,
+    /// What each of its tables looked like.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shapes: BTreeMap<AreaId, Shape>,
+    /// True when a person continues without this content.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub out: bool,
+}
+
+/// It says the size, and never the name.
+impl Debug for FolderFile {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "FolderFile({} tables, out: {})",
+            self.shapes.len(),
+            self.out
+        )
+    }
 }
 
 /// One of the tables of a sheet that have the same columns.

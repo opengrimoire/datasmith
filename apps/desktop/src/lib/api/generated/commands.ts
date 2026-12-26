@@ -11,7 +11,12 @@ draft: number,
 /**
  * The tables that enter.
  */
-tables: Array<ChosenTable>, };
+tables: Array<ChosenTable>, 
+/**
+ * For a folder, the name of a column with the name of the file, or nothing for no such column. A column that the
+ * project has already keeps its own name.
+ */
+column: string | null, };
 
 /**
  * Why two values look like the same thing.
@@ -677,7 +682,47 @@ table: string,
 /**
  * The step.
  */
-step: string, } | { "type": "misfits", 
+step: string, } | { "type": "rows", 
+/**
+ * The table of the file.
+ */
+area: string, 
+/**
+ * What the rows can be.
+ */
+doubts: Array<AreaDoubt>, } | { "type": "inFolder", 
+/**
+ * The folder.
+ */
+source: string, 
+/**
+ * The name of the file.
+ */
+name: string, 
+/**
+ * True when no run used a file with this name before.
+ */
+isNew: boolean, 
+/**
+ * True when the run can go on without the file.
+ */
+canLeaveOut: boolean, 
+/**
+ * True when the run can go on with the file as it is.
+ */
+canAccept: boolean, 
+/**
+ * The question.
+ */
+why: DecisionView, } | { "type": "filesGone", 
+/**
+ * The folder.
+ */
+source: string, 
+/**
+ * Their names.
+ */
+names: Array<string>, } | { "type": "misfits", 
 /**
  * The table.
  */
@@ -809,7 +854,15 @@ doubt: AreaDoubt,
 /**
  * What happens with the rows. Questions about something else do not use it.
  */
-choice: RowChoice, };
+choice: RowChoice, } | { "type": "file", 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * True to use it.
+ */
+uses: boolean, };
 
 /**
  * A change of how a file is read.
@@ -852,6 +905,89 @@ asks: Array<ColumnAsk>,
  * What a person should know about it.
  */
 notices: Array<ColumnNotice>, };
+
+/**
+ * What happens with a file of a folder.
+ */
+export type DraftFileState = { "type": "used" } | { "type": "repeats", 
+/**
+ * The name of the other file.
+ */
+name: string, } | { "type": "already", 
+/**
+ * The name of the source.
+ */
+name: string, } | { "type": "out" } | { "type": "unreadable", 
+/**
+ * The reason.
+ */
+why: FileProblem, } | { "type": "otherKind" } | { "type": "letters" } | { "type": "noTable" } | { "type": "unclear" } | { "type": "otherWay", 
+/**
+ * The columns.
+ */
+columns: Array<string>, };
+
+/**
+ * A file of a folder.
+ */
+export type DraftFileView = { 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * What happens with it.
+ */
+state: DraftFileState, 
+/**
+ * The rows of its tables.
+ */
+rows: number, 
+/**
+ * Rows with text that belong to no table.
+ */
+outside: number, 
+/**
+ * Tables that nobody takes.
+ */
+others: number, 
+/**
+ * Columns that it does not have.
+ */
+lacks: Array<string>, 
+/**
+ * Columns that only this file has. Nobody takes them.
+ */
+more: Array<string>, };
+
+/**
+ * The files of a folder that is not in the project yet.
+ */
+export type DraftFolderView = { 
+/**
+ * The files that the app can read.
+ */
+files: Array<DraftFileView>, 
+/**
+ * How many files have another ending.
+ */
+others: number, 
+/**
+ * How many files have a name that the app cannot write.
+ */
+unnamed: number, 
+/**
+ * The name of the file that the columns come from.
+ */
+model: string | null, 
+/**
+ * The name of the column with the name of the file, when the project has one.
+ */
+column: string | null, 
+/**
+ * True when the names of the files say something about the rows, such as a month.
+ */
+telling: boolean, };
 
 /**
  * A draft.
@@ -958,7 +1094,11 @@ tables: Array<DraftTableView>,
 /**
  * The tables that the app would add, with their names.
  */
-proposed: Array<ChosenTable>, };
+proposed: Array<ChosenTable>, 
+/**
+ * The files, when it is a folder.
+ */
+folder: DraftFolderView | null, };
 
 /**
  * The letters of a text file.
@@ -1065,7 +1205,24 @@ paths: Array<string>, };
 /**
  * What is wrong with a source file.
  */
-export type FileProblem = "unreadable" | "gone" | "locked" | "changed" | "no_table" | "broken" | "too_large" | "password" | "unsupported";
+export type FileProblem = "unreadable" | "gone" | "locked" | "changed" | "no_table" | "broken" | "too_large" | "too_many" | "password" | "unsupported";
+
+/**
+ * A file of a folder of the project.
+ */
+export type FileView = { 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * The rows of its tables.
+ */
+rows: number, 
+/**
+ * True when the project leaves it out.
+ */
+out: boolean, };
 
 /**
  * How a file is read.
@@ -1326,6 +1483,10 @@ part: number,
  * Its number in the file.
  */
 line: number, 
+/**
+ * The name of its file, when the source is a folder.
+ */
+file: string | null, 
 /**
  * What the step that a person tries does with it.
  */
@@ -1772,6 +1933,10 @@ revision: number,
  */
 accept: number | null, 
 /**
+ * The number of the decision about a file of a folder that the run leaves out, or nothing.
+ */
+without: number | null, 
+/**
  * The name of the column that numbers the rows of a table without a key.
  */
 number: string, };
@@ -1801,7 +1966,7 @@ tables: Array<TableKeyView>,
  */
 decision: DecisionView | null, 
 /**
- * The number of that decision, when a person can accept it and save anyway.
+ * The number of that decision, when a person can accept it, or go on without the file that it is about.
  */
 asked: number | null, 
 /**
@@ -1977,6 +2142,10 @@ place: string | null,
  * How it is read.
  */
 format: Format, 
+/**
+ * Its files, when it is a folder.
+ */
+files: Array<FileView> | null, 
 /**
  * Its tables.
  */

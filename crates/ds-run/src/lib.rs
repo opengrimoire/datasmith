@@ -4,6 +4,7 @@ pub mod compare;
 pub mod error;
 pub mod evidence;
 pub mod files;
+pub mod folder;
 pub mod join;
 pub mod made;
 pub mod prepare;

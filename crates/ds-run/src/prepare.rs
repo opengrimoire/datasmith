@@ -6,7 +6,7 @@ use crate::files::{FoundArea, Opened, Placed, known};
 use crate::propose::{ColumnStudy, study};
 use crate::run::{Run, State};
 use crate::tables::{Areas, Chain, Count, Decisions, chain, finish_read, plan};
-use crate::{RunError, made};
+use crate::{RunError, folder, made};
 use ds_engine::Work;
 use ds_engine::borders::Border;
 use ds_engine::fit::{Fit, fit};
@@ -17,6 +17,7 @@ use ds_recipe::check::Checked;
 use ds_recipe::ids::{AreaId, ColumnId, StepId, TableId};
 use ds_recipe::private::{Private, Twin};
 use ds_recipe::recipe::{Action, Area, FileFormat, Recipe, Source};
+use std::path::Path;
 use std::sync::Arc;
 
 /// The decisions of a project at one moment. Long work uses them while a person already changes the next ones.
@@ -251,6 +252,24 @@ fn load(
     if missing.is_empty() {
         return Ok(());
     }
+    if source.folder {
+        let (hash, found) = match folder::load(run, work, snapshot, source, limits) {
+            Ok(found) => found,
+            Err(error) => return not_there(error, missing.iter().map(|area| area.id), see),
+        };
+        for (area, found) in source.areas.iter().zip(found) {
+            if areas.files.contains_key(&area.id) {
+                continue;
+            }
+            let Some(found) = found else {
+                see(Ready::NoArea(area.id, ReadError::NoTable.into()));
+                continue;
+            };
+            areas.files.insert(area.id, found.clone());
+            see(Ready::Area(area.id, Box::new(found), hash.clone()));
+        }
+        return Ok(());
+    }
     let mut opened = match open(run, snapshot, source, limits) {
         Ok(opened) => opened,
         Err(error) => {
@@ -295,12 +314,22 @@ pub(crate) fn open(
 ) -> Result<Opened, RunError> {
     let path = snapshot.private.places.get(&source.id);
     let path = path.ok_or(RunError::Read(ReadError::Gone))?;
-    let format = match source.format {
+    opened_as(run, path, source.format, limits)
+}
+
+/// Opens a file that has to be of this format.
+pub(crate) fn opened_as(
+    run: &Run,
+    path: &Path,
+    format: FileFormat,
+    limits: Limits,
+) -> Result<Opened, RunError> {
+    let text = match format {
         FileFormat::Text { read } => Some(read),
         FileFormat::Book {} => None,
     };
-    let opened = Opened::new(path, format, limits, run.watch())?;
-    if *opened.format() == source.format {
+    let opened = Opened::new(path, text, limits, run.watch())?;
+    if *opened.format() == format {
         Ok(opened)
     } else {
         Err(ReadError::Unsupported.into())

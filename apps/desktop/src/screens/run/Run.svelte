@@ -75,10 +75,12 @@
     }
   }
 
-  function save(accept: number | null): void {
+  function save(asked: number | null, answer: "accept" | "without" = "accept"): void {
     const number = t.run.numberName;
+    const accept = answer === "accept" ? asked : null;
+    const without = answer === "without" ? asked : null;
     void starting.run(() =>
-      workbench.tell(() => call("save", { revision: workbench.revision, accept, number })),
+      workbench.tell(() => call("save", { revision: workbench.revision, accept, without, number })),
     );
   }
 

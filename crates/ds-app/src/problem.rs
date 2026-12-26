@@ -148,6 +148,8 @@ pub enum FileProblem {
     Broken,
     /// It is larger than the app allows.
     TooLarge,
+    /// The folder has more files than the app allows.
+    TooMany,
     /// It has a password.
     Password,
     /// The app cannot read this kind of file.
@@ -202,6 +204,7 @@ impl From<ReadError> for Problem {
             ReadError::NoTable => FileProblem::NoTable,
             ReadError::Broken => FileProblem::Broken,
             ReadError::TooLarge => FileProblem::TooLarge,
+            ReadError::TooMany => FileProblem::TooMany,
             ReadError::Password => FileProblem::Password,
             ReadError::Unsupported => FileProblem::Unsupported,
         };

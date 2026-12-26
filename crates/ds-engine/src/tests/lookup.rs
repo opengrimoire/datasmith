@@ -72,6 +72,7 @@ pub(super) fn with_other(
         id: SourceId(90),
         name: "Other".to_owned(),
         format: FileFormat::Book {},
+        folder: false,
         areas: vec![Area {
             id: AreaId(190),
             sheet: None,
@@ -83,6 +84,7 @@ pub(super) fn with_other(
                 })
                 .collect(),
             rows: test.recipe.sources[0].areas[0].rows,
+            file: None,
             open: Vec::new(),
         }],
     });

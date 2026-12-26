@@ -200,8 +200,7 @@ fn incoming<'a>(
     let mut known: HashMap<ColumnId, &ColumnStudy> = HashMap::new();
     let all = recipe.sources.iter().flat_map(|source| &source.areas);
     for area in all.filter(|area| areas.contains(&area.id)) {
-        let ids = area.columns.iter().map(|column| column.id);
-        known.extend(ids.zip(studies.get(&area.id)?));
+        known.extend(area.ids().zip(studies.get(&area.id)?));
     }
     let mut found = Vec::with_capacity(columns.len());
     for column in columns {
@@ -392,10 +391,10 @@ pub struct Target<'a, 'k> {
 pub(crate) fn join(
     target: &mut Target<'_, '_>,
     id: TableId,
-    area: &Area,
+    (area, columns): (AreaId, &[AreaColumn]),
     studies: &[ColumnStudy],
 ) -> Result<(), RunError> {
-    let columns = area.columns.iter().zip(studies);
+    let columns = columns.iter().zip(studies);
     let columns: Vec<Incoming<'_>> = columns
         .map(|(column, study)| Incoming {
             header: column.header.clone(),
@@ -403,7 +402,7 @@ pub(crate) fn join(
             study: Cow::Borrowed(study),
         })
         .collect();
-    take(target, id, &[area.id], &columns)
+    take(target, id, &[area], &columns)
 }
 
 /// Puts columns of some tables of files into a table of the project.
@@ -673,9 +672,12 @@ pub(crate) fn pairs(earlier: &[Area], tables: &[Reread<'_>]) -> Vec<Option<Earli
 
 /// Puts a new reading of a table of a file in the place of an earlier one. A column with the same header keeps its id,
 /// so its steps stay.
-pub(crate) fn replace(recipe: &mut Recipe, earlier: &Earlier, new: &mut Area) {
+pub(crate) fn replace(recipe: &mut Recipe, earlier: &Earlier, new: &mut Area, keeps_file: bool) {
     let old = &earlier.area;
     new.id = old.id;
+    if new.file.is_some() {
+        new.file = old.file.or(new.file);
+    }
     let headers: Vec<String> = new.columns.iter().map(|one| one.header.clone()).collect();
     let mut same = same_headers(&old.columns, &headers);
     if earlier.by_place {
@@ -687,6 +689,7 @@ pub(crate) fn replace(recipe: &mut Recipe, earlier: &Earlier, new: &mut Area) {
     }
     let mut renamed = Vec::new();
     let mut gone = Vec::new();
+    gone.extend(old.file.filter(|_| !keeps_file));
     for (column, place) in old.columns.iter().zip(same) {
         let Some(place) = place else {
             gone.push(column.id);

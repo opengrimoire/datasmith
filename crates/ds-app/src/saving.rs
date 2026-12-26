@@ -3,12 +3,14 @@
 use crate::changes::set_key;
 use crate::projects::{FilePath, Nothing};
 use crate::session::{KeyLook, SaveRequest, State, Subject};
-use crate::view::{KeyChoice, RunCause, RunOutcome};
+use crate::view::{AreaDoubt, KeyChoice, RunCause, RunOutcome};
 use crate::{App, Folders, Problem, view};
 use ds_output::names::names;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
+use ds_recipe::private::Private;
 use ds_recipe::recipe::{Destination, Key, Recipe, Way};
 use ds_run::RunError;
+use ds_run::compare::Accepted;
 use ds_run::evidence::KeyFacts;
 use ds_run::save::Decision;
 use serde::{Deserialize, Serialize};
@@ -37,7 +39,7 @@ pub struct SavingView {
     pub tables: Vec<TableKeyView>,
     /// What the last run needs. The database did not change.
     pub decision: Option<DecisionView>,
-    /// The number of that decision, when a person can accept it and save anyway.
+    /// The number of that decision, when a person can accept it, or go on without the file that it is about.
     pub asked: Option<u64>,
     /// Why the last run failed. The database did not change.
     pub problem: Option<Problem>,
@@ -168,6 +170,40 @@ pub enum DecisionView {
         #[cfg_attr(test, ts(as = "String"))]
         step: StepId,
     },
+    /// A file has rows of a kind that it did not have before. A person can accept it.
+    Rows {
+        /// The table of the file.
+        #[cfg_attr(test, ts(as = "String"))]
+        area: AreaId,
+        /// What the rows can be.
+        doubts: Vec<AreaDoubt>,
+    },
+    /// A question about one file of a folder.
+    #[serde(rename_all = "camelCase")]
+    InFolder {
+        /// The folder.
+        #[cfg_attr(test, ts(as = "String"))]
+        source: SourceId,
+        /// The name of the file.
+        name: String,
+        /// True when no run used a file with this name before.
+        is_new: bool,
+        /// True when the run can go on without the file.
+        can_leave_out: bool,
+        /// True when the run can go on with the file as it is.
+        can_accept: bool,
+        /// The question.
+        #[cfg_attr(test, ts(type = "DecisionView"))]
+        why: Box<Self>,
+    },
+    /// Files of a folder are not there anymore. A person can accept it.
+    FilesGone {
+        /// The folder.
+        #[cfg_attr(test, ts(as = "String"))]
+        source: SourceId,
+        /// Their names.
+        names: Vec<String>,
+    },
     /// Values do not fit, and a step says that the run must stop then.
     Misfits {
         /// The table.
@@ -273,11 +309,13 @@ pub struct SaveInput {
     pub revision: u64,
     /// The number of the decision that the person accepts, or nothing.
     pub accept: Option<u64>,
+    /// The number of the decision about a file of a folder that the run leaves out, or nothing.
+    pub without: Option<u64>,
     /// The name of the column that numbers the rows of a table without a key.
     pub number: String,
 }
 
-fn decision_view(recipe: &Recipe, decision: &Decision) -> DecisionView {
+fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> DecisionView {
     match decision {
         Decision::Questions(count) => DecisionView::Questions { count: *count },
         Decision::File { source, error } => DecisionView::File {
@@ -331,6 +369,29 @@ fn decision_view(recipe: &Recipe, decision: &Decision) -> DecisionView {
             area: *area,
             table: *table,
             step: *step,
+        },
+        Decision::Rows { area, doubts, .. } => DecisionView::Rows {
+            area: *area,
+            doubts: doubts.iter().map(|&doubt| doubt.into()).collect(),
+        },
+        Decision::InFolder {
+            source, name, why, ..
+        } => DecisionView::InFolder {
+            source: *source,
+            name: name.clone(),
+            is_new: !private
+                .folders
+                .get(source)
+                .into_iter()
+                .flatten()
+                .any(|file| !file.out && file.name == *name),
+            can_leave_out: decision.can_be_left_out(),
+            can_accept: why.can_be_accepted(),
+            why: Box::new(decision_view(recipe, private, why)),
+        },
+        Decision::FilesGone { source, names, .. } => DecisionView::FilesGone {
+            source: *source,
+            names: names.clone(),
         },
         Decision::Misfits { table, step, rows } => DecisionView::Misfits {
             table: *table,
@@ -470,11 +531,11 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
         decision: state
             .decision
             .as_ref()
-            .map(|asked| decision_view(recipe, &asked.decision)),
+            .map(|asked| decision_view(recipe, &state.snapshot.private, &asked.decision)),
         asked: state
             .decision
             .as_ref()
-            .filter(|asked| asked.decision.can_be_accepted())
+            .filter(|asked| asked.decision.can_be_accepted() || asked.decision.can_be_left_out())
             .map(|asked| asked.number),
         problem: state.save_problem,
         runs: runs
@@ -554,11 +615,15 @@ fn missing_keys(state: &State, number: &str) -> Result<Vec<(TableId, KeyChoice)>
     Ok(keys)
 }
 
-/// Remembers that a person accepts what the last run asked. An answer about another question is not one about this.
-fn accept(state: &mut State, number: u64) -> Result<(), Problem> {
+/// Remembers what a person answers to the last run. An answer about another question is not one about this.
+fn answer(
+    state: &mut State,
+    number: u64,
+    write: impl FnOnce(&mut Accepted, &Decision) -> bool,
+) -> Result<(), Problem> {
     let asked = state.decision.take_if(|asked| asked.number == number);
     let asked = asked.ok_or(Problem::Stale)?;
-    if !state.accepted.accept(&asked.decision) {
+    if !write(&mut state.accepted, &asked.decision) {
         state.decision = Some(asked);
         return Err(Problem::Stale);
     }
@@ -572,7 +637,10 @@ fn start(state: &mut State, folders: &Folders, input: &SaveInput) -> Result<(), 
         return Ok(());
     }
     if let Some(number) = input.accept {
-        accept(state, number)?;
+        answer(state, number, Accepted::accept)?;
+    }
+    if let Some(number) = input.without {
+        answer(state, number, Accepted::leave_out)?;
     }
     if !is_ready(state) {
         return Err(Problem::Stale);

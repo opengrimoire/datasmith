@@ -6,11 +6,14 @@ use crate::view::{
     AreaDoubt, ColumnAsk, ColumnNotice, Encoding, Format, ProjectView, Reading, RowChoice,
     RowChoices, TableStart,
 };
-use crate::{App, Problem, overview};
-use ds_recipe::ids::{SourceId, TableId};
+
+use crate::{App, FileProblem, Problem, overview};
+use ds_recipe::ids::{ColumnId, SourceId, TableId};
+use ds_recipe::reading::date::month_number;
 use ds_recipe::reading::text::TextFormat;
-use ds_recipe::recipe::{Source, Table};
+use ds_recipe::recipe::{Input, Recipe, Table};
 use ds_run::files::{KindCount, Outside, RawRow};
+use ds_run::folder::{DraftFile, DraftFolder, FileState, Unfit};
 use ds_run::join::{Fitting, Target, fittings};
 use ds_run::propose::{Chosen, ColumnStudy, Draft, DraftTable};
 use serde::{Deserialize, Serialize};
@@ -73,6 +76,85 @@ pub struct DraftView {
     pub tables: Vec<DraftTableView>,
     /// The tables that the app would add, with their names.
     pub proposed: Vec<ChosenTable>,
+    /// The files, when it is a folder.
+    pub folder: Option<DraftFolderView>,
+}
+
+/// The files of a folder that is not in the project yet.
+#[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DraftFolderView {
+    /// The files that the app can read.
+    pub files: Vec<DraftFileView>,
+    /// How many files have another ending.
+    pub others: usize,
+    /// How many files have a name that the app cannot write.
+    pub unnamed: usize,
+    /// The name of the file that the columns come from.
+    pub model: Option<String>,
+    /// The name of the column with the name of the file, when the project has one.
+    pub column: Option<String>,
+    /// True when the names of the files say something about the rows, such as a month.
+    pub telling: bool,
+}
+
+/// A file of a folder.
+#[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DraftFileView {
+    /// Its name.
+    pub name: String,
+    /// What happens with it.
+    pub state: DraftFileState,
+    /// The rows of its tables.
+    pub rows: u64,
+    /// Rows with text that belong to no table.
+    pub outside: u64,
+    /// Tables that nobody takes.
+    pub others: usize,
+    /// Columns that it does not have.
+    pub lacks: Vec<String>,
+    /// Columns that only this file has. Nobody takes them.
+    pub more: Vec<String>,
+}
+
+/// What happens with a file of a folder.
+#[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum DraftFileState {
+    /// Its rows are in the tables.
+    Used,
+    /// Another file has the same content.
+    Repeats {
+        /// The name of the other file.
+        name: String,
+    },
+    /// Another source of the project has the same content.
+    Already {
+        /// The name of the source.
+        name: String,
+    },
+    /// A person left it out.
+    Out,
+    /// It cannot be read.
+    Unreadable {
+        /// The reason.
+        why: FileProblem,
+    },
+    /// It is a spreadsheet and the others are text files, or the other way around.
+    OtherKind,
+    /// Its letters show another encoding.
+    Letters,
+    /// It does not have the tables of the others.
+    NoTable,
+    /// Several of its tables can be the same one.
+    Unclear,
+    /// Its dates or numbers are written in another way.
+    OtherWay {
+        /// The columns.
+        columns: Vec<String>,
+    },
 }
 
 /// A sheet of a file.
@@ -263,6 +345,13 @@ pub enum DraftChange {
         /// What happens with the rows. Questions about something else do not use it.
         choice: RowChoice,
     },
+    /// Uses a file of a folder, or leaves it out.
+    File {
+        /// Its name.
+        name: String,
+        /// True to use it.
+        uses: bool,
+    },
 }
 
 /// A draft that enters the project.
@@ -274,6 +363,10 @@ pub struct AddDraftInput {
     pub draft: u32,
     /// The tables that enter.
     pub tables: Vec<ChosenTable>,
+    /// For a folder, the name of a column with the name of the file, or nothing for no such column. A column that the
+    /// project has already keeps its own name.
+    #[serde(default)]
+    pub column: Option<String>,
 }
 
 fn kept(kinds: &[KindCount], is_kind: impl Fn(&KindCount) -> bool) -> u64 {
@@ -294,9 +387,11 @@ fn column((name, place): (&String, usize), study: &ColumnStudy) -> DraftColumnVi
 }
 
 /// The tables of the project that can take the rows of a table of a file.
-fn similar(state: &State, table: &DraftTable) -> Vec<SimilarTable> {
+fn similar(state: &State, draft: &Draft, table: &DraftTable) -> Vec<SimilarTable> {
     let recipe = &state.snapshot.recipe;
-    let found = fittings(recipe, &table.loaded.columns, &table.columns);
+    let headers = draft.headers(table);
+    let studies = table.columns.get(..headers.len());
+    let found = fittings(recipe, headers, studies.unwrap_or(&table.columns));
     let named = found.into_iter().filter_map(|fitting| {
         let mut tables = recipe.tables.iter();
         let table = tables.find(|table| table.id == fitting.table)?;
@@ -305,10 +400,11 @@ fn similar(state: &State, table: &DraftTable) -> Vec<SimilarTable> {
     named.collect()
 }
 
-fn table(table: &DraftTable, similar: Vec<SimilarTable>) -> DraftTableView {
+fn table(draft: &Draft, table: &DraftTable, similar: Vec<SimilarTable>) -> DraftTableView {
     use ds_recipe::rows::RowKind;
     let loaded = &table.loaded;
-    let names = loaded.columns.iter().zip(loaded.places.iter().copied());
+    let headers = draft.headers(table).iter();
+    let names = headers.zip(loaded.places.iter().copied());
     DraftTableView {
         sheet: loaded.sheet.clone(),
         header: loaded.header,
@@ -372,30 +468,108 @@ fn proposed(
     proposed
 }
 
+fn source_name(recipe: &Recipe, id: SourceId) -> Option<String> {
+    let mut sources = recipe.sources.iter();
+    let source = sources.find(|source| source.id == id);
+    source.map(|source| source.name.clone())
+}
+
+/// The name of the column that a table fills with the names of the files of a folder, as the person sees it.
+fn file_column(state: &State, folder: SourceId) -> Option<String> {
+    let recipe = &state.snapshot.recipe;
+    let mut sources = recipe.sources.iter();
+    let source = sources.find(|source| source.id == folder)?;
+    let files: Vec<ColumnId> = source.areas.iter().filter_map(|area| area.file).collect();
+    let columns = recipe.tables.iter().filter_map(|table| match &table.input {
+        Input::Areas { columns, .. } => Some(columns),
+        Input::Split { .. } => None,
+    });
+    let mut columns = columns.flatten();
+    let column = columns.find(|column| column.from.iter().any(|from| files.contains(from)))?;
+    let tables = state.snapshot.checked.tables.values();
+    let mut last = tables.flat_map(|states| &states.last);
+    let shown = last.find(|shown| shown.id == column.id);
+    Some(shown.map_or(&column.name, |shown| &shown.name).clone())
+}
+
+/// True when a name has a number or the name of a month, so that it can say something about the rows of the file.
+fn is_telling(name: &str) -> bool {
+    let name = name.rsplit_once('.').map_or(name, |(name, _)| name);
+    let mut words = name.split(|letter: char| !letter.is_alphanumeric());
+    name.chars().any(|letter| letter.is_ascii_digit())
+        || words.any(|word| month_number(word).is_some())
+}
+
+fn file(recipe: &Recipe, file: &DraftFile) -> DraftFileView {
+    let state = match &file.state {
+        FileState::Used => DraftFileState::Used,
+        FileState::Repeats(name) => DraftFileState::Repeats { name: name.clone() },
+        FileState::Already(source) => DraftFileState::Already {
+            name: source_name(recipe, *source).unwrap_or_default(),
+        },
+        FileState::Out => DraftFileState::Out,
+        FileState::Unfit(why) => match why {
+            Unfit::Read(error) => DraftFileState::Unreadable {
+                why: match Problem::from(*error) {
+                    Problem::File { why } => why,
+                    _ => FileProblem::Unreadable,
+                },
+            },
+            Unfit::OtherKind => DraftFileState::OtherKind,
+            Unfit::Letters => DraftFileState::Letters,
+            Unfit::NoTable => DraftFileState::NoTable,
+            Unfit::Unclear => DraftFileState::Unclear,
+            Unfit::OtherWay(columns) => DraftFileState::OtherWay {
+                columns: columns.clone(),
+            },
+        },
+    };
+    DraftFileView {
+        name: file.name.clone(),
+        state,
+        rows: file.rows,
+        outside: file.outside,
+        others: file.others,
+        lacks: file.lacks.clone(),
+        more: file.more.clone(),
+    }
+}
+
+fn folder(state: &State, source: Option<SourceId>, folder: &DraftFolder) -> DraftFolderView {
+    let recipe = &state.snapshot.recipe;
+    let mut used = folder.files.iter();
+    DraftFolderView {
+        files: folder.files.iter().map(|one| file(recipe, one)).collect(),
+        others: folder.others,
+        unnamed: folder.unnamed,
+        model: folder.files.get(folder.model).map(|file| file.name.clone()),
+        column: source.and_then(|source| file_column(state, source)),
+        telling: used.any(|file| file.state == FileState::Used && is_telling(&file.name)),
+    }
+}
+
 fn view(state: &State, id: u32, slot: &DraftSlot) -> DraftView {
     let draft = slot.draft.as_deref();
     let recipe = &state.snapshot.recipe;
-    let contents = &state.snapshot.private.contents;
-    let already = draft.and_then(|draft| {
-        let is_same = |source: &&Source| contents.get(&source.id) == Some(&draft.hash);
-        let mut others = recipe
-            .sources
-            .iter()
-            .filter(|one| Some(one.id) != slot.source);
-        others.find(is_same)
+    // Each file of a folder says for itself where its content is already.
+    let already = draft.filter(|draft| draft.folder.is_none());
+    let already = already.and_then(|draft| {
+        let contents = state.contents(slot.source);
+        source_name(recipe, *contents.get(&draft.hash)?)
     });
     let sheets = draft.map_or(&[][..], |draft| &draft.sheets);
-    let tables = draft.map_or(&[][..], |draft| &draft.tables);
-    let tables: Vec<DraftTableView> = tables
-        .iter()
-        .map(|one| {
+    let tables = draft.into_iter().flat_map(|draft| {
+        let tables = draft.tables.iter();
+        tables.map(move |one| {
             let similar = match slot.source {
                 Some(_) => Vec::new(),
-                None => similar(state, one),
+                None => similar(state, draft, one),
             };
-            table(one, similar)
+            table(draft, one, similar)
         })
-        .collect();
+    });
+    let tables: Vec<DraftTableView> = tables.collect();
+    let files = draft.and_then(|draft| draft.folder.as_ref());
     let proposed = draft.map(|draft| proposed(state, slot, draft, &tables));
     DraftView {
         id,
@@ -403,7 +577,7 @@ fn view(state: &State, id: u32, slot: &DraftSlot) -> DraftView {
         busy: overview::is_reading(state, id),
         problem: slot.problem,
         again: slot.source,
-        already: already.map(|source| source.name.clone()),
+        already,
         format: draft.map(|draft| draft.format.into()),
         sheets: sheets
             .iter()
@@ -423,17 +597,25 @@ fn view(state: &State, id: u32, slot: &DraftSlot) -> DraftView {
             .into_iter()
             .map(|Chosen { table, name, into }| ChosenTable { table, name, into })
             .collect(),
+        folder: files.map(|files| folder(state, slot.source, files)),
     }
 }
 
 impl App {
     pub(crate) fn read_files(&self, input: FilePaths) -> Result<Vec<u32>, Problem> {
+        // A slow disk answers before the project is locked.
+        let paths = input.paths.into_iter().map(|path| {
+            let is_folder = path.is_dir();
+            (path, is_folder)
+        });
+        let paths: Vec<(PathBuf, bool)> = paths.collect();
         self.with(|session| {
             let mut state = session.state();
-            let paths = input.paths.into_iter();
-            let ids = paths.map(|path| state.add_draft(path)).collect();
+            let paths = paths.into_iter();
+            let ids = paths.map(|(path, is_folder)| state.add_draft(path, is_folder));
+            let ids = ids.collect::<Result<_, _>>();
             session.shared.wake(&state);
-            Ok(ids)
+            ids
         })
     }
 
@@ -506,6 +688,16 @@ impl App {
                     doubt,
                     choice,
                 } => DraftJob::Answer(table, doubt.into(), choice.into()),
+                DraftChange::File { name, uses } => {
+                    let draft = slot.draft.as_deref();
+                    let files = draft.and_then(|draft| draft.folder.as_ref());
+                    let mut files = files.ok_or(Problem::NotThere)?.files.iter();
+                    let file = files.find(|file| file.name == name);
+                    let hash = &file.ok_or(Problem::NotThere)?.hash;
+                    let choices = slot.folder.as_mut().filter(|_| !hash.is_empty());
+                    choices.ok_or(Problem::Request)?.insert(hash.clone(), uses);
+                    DraftJob::Read
+                }
             };
             state.push(input.draft, job);
             session.shared.wake(&state);
@@ -529,7 +721,7 @@ impl App {
                 return Err(Problem::Stale);
             }
             let slot = state.drafts.get(&input.draft).ok_or(Problem::NotThere)?;
-            let draft: Arc<Draft> = slot.draft.clone().ok_or(Problem::NotThere)?;
+            let mut draft: Arc<Draft> = slot.draft.clone().ok_or(Problem::NotThere)?;
             let (name, path, source) = (slot.name.clone(), slot.path.clone(), slot.source);
             let chosen: Vec<Chosen> = input
                 .tables
@@ -537,6 +729,14 @@ impl App {
                 .map(|ChosenTable { table, name, into }| Chosen { table, name, into })
                 .collect();
             if chosen.is_empty() {
+                return Err(Problem::Request);
+            }
+            if draft.folder.is_some() {
+                let folder = &mut Arc::make_mut(&mut draft).folder;
+                if let Some(folder) = folder {
+                    folder.column = input.column;
+                }
+            } else if input.column.is_some() {
                 return Err(Problem::Request);
             }
             let private = Arc::clone(&state.snapshot.private);
@@ -551,15 +751,19 @@ impl App {
                 Ok(())
             })?;
             let added = added.ok_or(Problem::Internal)?;
-            let shapes: Vec<_> = added
-                .tables
-                .iter()
+            // Each file of a folder has its own shape.
+            let whole = added.tables.iter().filter(|_| added.folder.is_none());
+            let shapes: Vec<_> = whole
                 .map(|(_, area, found)| (*area, found.remembered(&draft.hash)))
                 .collect();
+            let folder = added.folder;
             state.project.change_private(|private| {
                 private.places.insert(added.source, path);
                 private.contents.insert(added.source, draft.hash.clone());
                 private.shapes.extend(shapes);
+                private
+                    .folders
+                    .extend(folder.map(|files| (added.source, files)));
             })?;
             state.refresh_private();
             let areas = added

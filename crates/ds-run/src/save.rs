@@ -3,13 +3,14 @@
 //! The destination gets everything or stays as it was. A run ends with the new database, with a decision that a person
 //! must take, or with an error. Its record says which.
 
-use crate::RunError;
 use crate::compare::{Accepted, Asked, letters, other_way, size};
 use crate::evidence::repeated;
 use crate::files::{FoundArea, Placed};
+use crate::folder::Needs;
 use crate::prepare::{Context, Snapshot, open, wanted};
 use crate::run::{Run, State};
 use crate::tables::{self, Areas, Count, Stop, chain, finish_read, plan, stop};
+use crate::{RunError, folder};
 use ds_engine::Work;
 use ds_engine::export::texts;
 use ds_engine::facts::digits;
@@ -21,7 +22,8 @@ use ds_output::table::tables;
 use ds_project::runs::{Cause, Outcome, Record, RunId, Runs, TableCount};
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
-use ds_recipe::recipe::{Area, Input, Key};
+use ds_recipe::private::FolderFile;
+use ds_recipe::recipe::{Area, AreaDoubt, Input, Key};
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -51,8 +53,32 @@ pub enum End {
 pub struct Saved {
     /// Where the rows of each table ended.
     pub tables: Vec<(TableId, Count)>,
-    /// The tables of the files, with the hash of each file.
-    pub files: Vec<(AreaId, FoundArea, String)>,
+    /// The tables of the files.
+    pub files: Vec<ReadArea>,
+    /// The files of each folder.
+    pub folders: Vec<(SourceId, Vec<FolderFile>)>,
+}
+
+/// A table of a file or of a folder, as a run read it.
+#[derive(Clone, Debug)]
+pub struct ReadArea {
+    /// The table of the recipe.
+    pub area: AreaId,
+    /// The table that was found.
+    pub found: FoundArea,
+    /// The hash of the file, or of all files of the folder.
+    pub hash: String,
+    /// What is not the same as the last time.
+    pub(crate) changed: Vec<Changed>,
+}
+
+/// A table of a file that no run saved yet.
+#[derive(Clone, Debug)]
+pub(crate) struct Changed {
+    /// The folder and the name of the file. A file that is a source on its own has none.
+    pub file: Option<(SourceId, String)>,
+    pub hash: String,
+    pub found: FoundArea,
 }
 
 /// Something that only a person can decide.
@@ -131,6 +157,35 @@ pub enum Decision {
         /// The hash of the file, to accept it.
         hash: String,
     },
+    /// A file has rows of a kind that nobody saw in it before.
+    Rows {
+        /// The table of the file.
+        area: AreaId,
+        /// What the rows can be.
+        doubts: Vec<AreaDoubt>,
+        /// The hash of the file, to accept it.
+        hash: String,
+    },
+    /// A question about one file of a folder. The run can go on without that file.
+    InFolder {
+        /// The folder.
+        source: SourceId,
+        /// The name of the file.
+        name: String,
+        /// The hash of the file, to leave it out. It is empty when the file cannot be opened.
+        hash: String,
+        /// The question.
+        why: Box<Self>,
+    },
+    /// Files of a folder are not there anymore, so their rows would disappear.
+    FilesGone {
+        /// The folder.
+        source: SourceId,
+        /// Their names.
+        names: Vec<String>,
+        /// The hash of the files that are there, to accept it.
+        hash: String,
+    },
     /// Values do not fit, and the step says that the run must stop then.
     Misfits {
         /// The table.
@@ -197,6 +252,22 @@ impl Decision {
         matches!(self, Self::Destination { .. }) || self.asked().is_some()
     }
 
+    /// True when the run can go on without the file that it asks about.
+    #[must_use]
+    pub fn can_be_left_out(&self) -> bool {
+        matches!(self, Self::InFolder { hash, .. } if !hash.is_empty())
+    }
+
+    /// Says that the question is about a file of a folder.
+    pub(crate) fn in_folder(self, source: SourceId, name: &str, hash: &str) -> Self {
+        Self::InFolder {
+            source,
+            name: name.to_owned(),
+            hash: hash.to_owned(),
+            why: Box::new(self),
+        }
+    }
+
     /// What a person can accept about a file, with the hash of its content.
     pub(crate) fn asked(&self) -> Option<(Asked, &str)> {
         match self {
@@ -205,6 +276,9 @@ impl Decision {
             Self::RowsOutside { area, hash, .. } => Some((Asked::RowsOutside(*area), hash)),
             Self::MoreTables { area, hash, .. } => Some((Asked::MoreTables(*area), hash)),
             Self::OtherWay { step, hash, .. } => Some((Asked::OtherWay(*step), hash)),
+            Self::Rows { area, hash, .. } => Some((Asked::Rows(*area), hash)),
+            Self::FilesGone { source, hash, .. } => Some((Asked::FilesGone(*source), hash)),
+            Self::InFolder { why, .. } => why.asked(),
             Self::Questions(_)
             | Self::File { .. }
             | Self::NoTable(_)
@@ -220,7 +294,7 @@ impl Decision {
         }
     }
 
-    const fn cause(&self) -> Cause {
+    fn cause(&self) -> Cause {
         match self {
             Self::Questions(_) => Cause::Questions,
             Self::File { .. } => Cause::File,
@@ -231,7 +305,10 @@ impl Decision {
             | Self::FewRows { .. }
             | Self::RowsOutside { .. }
             | Self::MoreTables { .. }
-            | Self::OtherWay { .. } => Cause::Shape,
+            | Self::OtherWay { .. }
+            | Self::Rows { .. }
+            | Self::FilesGone { .. } => Cause::Shape,
+            Self::InFolder { why, .. } => why.cause(),
             Self::Misfits { .. } => Cause::Misfits,
             Self::Rule { .. } => Cause::Rule,
             Self::Key { .. } | Self::NotUnique { .. } => Cause::Key,
@@ -340,17 +417,25 @@ fn job(
         return Ok(End::Waits(Decision::Questions(questions)));
     }
     let same = |source: &std::path::PathBuf| resolve(source).is_ok_and(|source| source == place);
-    if snapshot.private.places.values().any(same) {
+    // The next run would read a database or a table that is in a folder of the project as one more file.
+    let name = place.file_name().and_then(|name| name.to_str());
+    let is_read = name.is_some_and(folder::is_read);
+    let around = |folder: &std::path::PathBuf| {
+        let folder = folder.canonicalize().ok();
+        is_read && folder.is_some() && folder.as_deref() == place.parent()
+    };
+    let mut places = snapshot.private.places.values();
+    if places.any(|source| same(source) || around(source)) {
         return Err(RunError::IsSource);
     }
     if let Some(decision) = destination(&look(place)?, place, target)? {
         return Ok(End::Waits(decision));
     }
-    let files = match read(run, work, snapshot, context, target.accepted)? {
+    let Files { files, folders } = match read(run, work, snapshot, context, target.accepted)? {
         Ok(files) => files,
         Err(decision) => return Ok(End::Waits(decision)),
     };
-    let areas = files.iter().map(|(id, found, _)| (*id, found.clone()));
+    let areas = files.iter().map(|file| (file.area, file.found.clone()));
     let mut areas = Areas {
         files: areas.collect(),
         ..Areas::default()
@@ -384,6 +469,7 @@ fn job(
             .map(|(id, table)| (*id, table.count))
             .collect(),
         files,
+        folders,
     }))
 }
 
@@ -411,7 +497,11 @@ fn destination(
     }))
 }
 
-type Files = Vec<(AreaId, FoundArea, String)>;
+/// What a run read.
+struct Files {
+    files: Vec<ReadArea>,
+    folders: Vec<(SourceId, Vec<FolderFile>)>,
+}
 
 /// Opens every file that a table needs, and compares it with the last time.
 fn read(
@@ -430,10 +520,26 @@ fn read(
         }
     }
     let mut files = Vec::with_capacity(used.len());
+    let mut folders = Vec::new();
     for source in &snapshot.recipe.sources {
         let Some(first) = source.areas.iter().find(|area| used.contains(&area.id)) else {
             continue;
         };
+        if source.folder {
+            let needs = Needs {
+                areas: &used,
+                columns: &needed,
+                accepted,
+            };
+            match folder::read(run, work, (snapshot, source), context, needs)? {
+                Ok(read) => {
+                    files.extend(read.areas);
+                    folders.push((source.id, read.files));
+                }
+                Err(decision) => return Ok(Err(decision)),
+            }
+            continue;
+        }
         let failed = |error: RunError| match error {
             RunError::Read(problem) if !error.is_stopped() => Ok(Err(Decision::File {
                 source: source.id,
@@ -477,10 +583,21 @@ fn read(
             if let Some(decision) = size(area.id, shape(area), (&found, &hash), accepted) {
                 return Ok(Err(decision));
             }
-            files.push((area.id, found, hash.clone()));
+            let is_changed = shape(area).is_some_and(|shape| shape.hash != hash);
+            let changed = is_changed.then(|| Changed {
+                file: None,
+                hash: hash.clone(),
+                found: found.clone(),
+            });
+            files.push(ReadArea {
+                area: area.id,
+                found,
+                hash: hash.clone(),
+                changed: changed.into_iter().collect(),
+            });
         }
     }
-    Ok(Ok(files))
+    Ok(Ok(Files { files, folders }))
 }
 
 /// A table with its final types in the working data.
@@ -497,7 +614,7 @@ fn prepare(
     run: &Run,
     work: &Work,
     snapshot: &Snapshot,
-    (areas, files): (&mut Areas, &Files),
+    (areas, files): (&mut Areas, &[ReadArea]),
     (accepted, book): (&Accepted, &mut Book<'_>),
 ) -> Result<Result<BTreeMap<TableId, Finished>, Decision>, RunError> {
     run.go(State::Preparing);

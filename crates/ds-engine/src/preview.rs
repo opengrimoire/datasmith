@@ -42,6 +42,8 @@ pub struct PageRow {
     pub part: usize,
     /// The number of the row in the file.
     pub line: u64,
+    /// The name of its file, when the table is a folder.
+    pub file: Option<String>,
     /// The cells, in the order of the columns that were asked.
     pub cells: Vec<PageCell>,
 }
@@ -64,18 +66,26 @@ pub fn page(
     let found = read(work, plan, order, steps, rows.start..end, columns, show)?;
     Ok(found
         .into_iter()
-        .map(|(part, line, cells)| {
-            let waits = PageCell {
-                text: None,
-                state: None,
-            };
-            let cells = cells.into_iter().map(|cell| cell.unwrap_or(waits.clone()));
-            PageRow {
-                part,
-                line,
-                cells: cells.collect(),
-            }
-        })
+        .map(
+            |FoundRow {
+                 part,
+                 line,
+                 file,
+                 cells,
+             }| {
+                let waits = PageCell {
+                    text: None,
+                    state: None,
+                };
+                let cells = cells.into_iter().map(|cell| cell.unwrap_or(waits.clone()));
+                PageRow {
+                    part,
+                    line,
+                    file,
+                    cells: cells.collect(),
+                }
+            },
+        )
         .collect())
 }
 
@@ -95,7 +105,7 @@ pub fn cell(
     let whole = |outcome: Outcome<'_>| (outcome.text.map(Cow::into_owned), outcome.stored);
     let rows = row..row.saturating_add(1);
     let found = read(work, plan, order, steps, rows, &[column], whole)?;
-    let first = found.into_iter().flat_map(|(_, _, cells)| cells).next();
+    let first = found.into_iter().flat_map(|row| row.cells).next();
     first.ok_or(EngineError::Query)?.ok_or(Problem::Waits)
 }
 
@@ -117,16 +127,24 @@ pub fn whole(
     let columns = columns.get(..LIMITS.columns).unwrap_or(columns);
     let text = |outcome: Outcome<'_>| outcome.text.map(Cow::into_owned);
     let found = read(work, plan, order, steps, rows.start..end, columns, text)?;
-    let cells = |(_, _, cells): (_, _, Vec<Option<_>>)| {
-        let cells = cells.into_iter().map(|cell| cell.ok_or(Problem::Waits));
+    let cells = |row: FoundRow<_>| {
+        let cells = row.cells.into_iter();
+        let cells = cells.map(|cell: Option<_>| cell.ok_or(Problem::Waits));
         cells.collect()
     };
     found.into_iter().map(cells).collect()
 }
 
-/// The rows of a range with the place of their source table, their number in the file and their cells. A cell that needs
-/// a table which is not there has nothing.
-type Found<T> = Vec<(usize, u64, Vec<Option<T>>)>;
+/// A row of a range. A cell that needs a table which is not there has nothing.
+struct FoundRow<T> {
+    /// The place of its source table.
+    part: usize,
+    /// Its number in the file.
+    line: u64,
+    /// The name of its file, when the source table is a folder.
+    file: Option<String>,
+    cells: Vec<Option<T>>,
+}
 
 /// An input of the programs of a page, with its first column in the query.
 struct Read {
@@ -223,7 +241,7 @@ fn read<T>(
     rows: Range<u64>,
     columns: &[ColumnId],
     show: impl Fn(Outcome<'_>) -> T,
-) -> Result<Found<T>, Problem> {
+) -> Result<Vec<FoundRow<T>>, Problem> {
     let programs = columns
         .iter()
         .map(|column| plan.program(*column, steps))
@@ -233,7 +251,7 @@ fn read<T>(
         let with_stored = part.shape.with_stored;
         let mut inputs = Inputs::new(work, plan, part);
         let mut reads = Reads {
-            width: 1,
+            width: 2,
             ..Reads::default()
         };
         // For each column, its inputs in the list, or nothing when one of them is not there.
@@ -260,8 +278,12 @@ fn read<T>(
                     .collect::<Vec<_>>()
             }));
         }
+        let file = part.area.file.and_then(|file| part.places.get(&file));
+        let file = file.map_or("NULL::VARCHAR".to_owned(), |&place| {
+            format!("s.{}", quote::name(&column(place)))
+        });
         let sql = format!(
-            "SELECT s.{LINE}{} FROM {} AS i JOIN {} AS s ON s.{POSITION} = i.{ORIGIN}{}
+            "SELECT s.{LINE}, {file}{} FROM {} AS i JOIN {} AS s ON s.{POSITION} = i.{ORIGIN}{}
              WHERE i.{POSITION} >= ? AND i.{POSITION} < ? AND i.{PART} = ? ORDER BY i.{POSITION}",
             reads.wanted,
             quote::name(&order.table),
@@ -283,7 +305,12 @@ fn read<T>(
                 Some(show(program.run(&cells)))
             };
             let cells = programs.iter().zip(&wanted).map(one).collect();
-            page.push((place, row.get(0).map_err(EngineError::from)?, cells));
+            page.push(FoundRow {
+                part: place,
+                line: row.get(0).map_err(EngineError::from)?,
+                file: row.get(1).map_err(EngineError::from)?,
+                cells,
+            });
         }
     }
     Ok(page)

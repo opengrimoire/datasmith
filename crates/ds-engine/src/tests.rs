@@ -63,6 +63,7 @@ impl Test {
                 doubtful_totals: RowChoice::Remove,
                 single_cells: RowChoice::Keep,
             },
+            file: None,
             open: Vec::new(),
         };
         let count = u32::try_from(files.len()).unwrap();
@@ -73,6 +74,7 @@ impl Test {
                 id: SourceId(50 + file),
                 name: format!("File {file}"),
                 format: FileFormat::Book {},
+                folder: false,
                 areas: vec![area(file)],
             });
         }

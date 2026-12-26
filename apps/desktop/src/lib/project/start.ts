@@ -1,10 +1,13 @@
 import type { Language } from "../api/generated/commands.ts";
 import { workbench } from "./workbench.svelte.ts";
 
-/** The name of a file without its folder and its ending. */
+/** The endings of the files that the app reads. */
+const ENDING = /(.)\.(csv|tsv|tab|txt|xlsx|xlsm|xls|ods)$/i;
+
+/** The name of a file or a folder without its place. In "Sales 1.2" the point starts no ending. */
 export function nameOfFile(path: string): string {
   const file = path.split(/[\\/]/).at(-1) ?? path;
-  return file.replace(/(.)\.[^.]*$/, "$1").trim();
+  return file.replace(ENDING, "$1").trim();
 }
 
 /**

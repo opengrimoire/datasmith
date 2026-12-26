@@ -19,9 +19,10 @@ use ds_engine::fit::{changed, with_state};
 use ds_engine::lookup::alone;
 use ds_engine::rows::{Rows, order, taken, taken_by};
 use ds_import::Limits;
-use ds_recipe::ids::{AreaId, ColumnId, StepId, TableId};
+use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
+use ds_recipe::private::FolderFile;
 use ds_recipe::reading::text::TextFormat;
-use ds_recipe::recipe::{Action, Step};
+use ds_recipe::recipe::{Action, AreaDoubt, Step};
 use ds_run::evidence::{Keys, keys};
 use ds_run::files::{FoundArea, Opened, RawRow};
 use ds_run::prepare::{Context, Ready, Snapshot, prepare};
@@ -29,9 +30,10 @@ use ds_run::propose::{Draft, DraftTable};
 use ds_run::run::Run;
 use ds_run::save::{End, Target, save};
 use ds_run::tables::{Areas, Chain, Count, chain, finish_read, plan, plan_after, reach, reads};
-use ds_run::{RunError, made};
+use ds_run::{RunError, folder, made};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, PoisonError};
 
 /// Parts of a file as it is that a draft remembers.
@@ -40,14 +42,30 @@ const MOST_RAW: usize = 20;
 /// The decisions about how the sheets of a file are read.
 type Sheets = BTreeMap<Option<String>, SheetChoice>;
 
+/// The file or the folder of a draft, and how it is read.
+struct DraftFile {
+    path: PathBuf,
+    format: Option<TextFormat>,
+    sheets: Sheets,
+    folder: Option<KnownFiles>,
+}
+
+/// What the project knows about the files of a folder.
+struct KnownFiles {
+    /// The contents that a person uses or leaves out.
+    choices: BTreeMap<String, bool>,
+    /// The contents of the other sources.
+    already: BTreeMap<String, SourceId>,
+    /// The files that the project uses now.
+    accepted: Vec<FolderFile>,
+}
+
 /// Something to do, with everything that it needs.
 enum Task {
     Draft {
         id: u32,
         job: DraftJob,
-        path: PathBuf,
-        format: Option<TextFormat>,
-        sheets: Sheets,
+        file: DraftFile,
         draft: Option<Arc<Draft>>,
     },
     Prepare {
@@ -103,13 +121,10 @@ pub(crate) fn run(shared: &Shared, base: &Work) {
             Task::Draft {
                 id,
                 job,
-                path,
-                format,
-                sheets,
+                file,
                 draft,
             } => {
-                let file = (path.as_path(), format);
-                let result = run.work(|run| study(run, &work, &job, file, &sheets, draft));
+                let result = run.work(|run| study(run, &work, &job, &file, draft));
                 finish_draft(shared, id, job, result);
             }
             Task::Prepare {
@@ -252,12 +267,24 @@ fn pick(state: &mut State) -> Option<Task> {
     while let Some((id, job)) = state.jobs.pop_front() {
         if let Some(slot) = state.drafts.get_mut(&id) {
             slot.problem = None;
+        }
+        if let Some(slot) = state.drafts.get(&id) {
+            let folders = &state.snapshot.private.folders;
+            let accepted = slot.source.and_then(|source| folders.get(&source));
+            let folder = slot.folder.as_ref().map(|choices| KnownFiles {
+                choices: choices.clone(),
+                already: state.contents(slot.source),
+                accepted: accepted.cloned().unwrap_or_default(),
+            });
             return Some(Task::Draft {
                 id,
                 job,
-                path: slot.path.clone(),
-                format: slot.format,
-                sheets: slot.sheets.clone(),
+                file: DraftFile {
+                    path: slot.path.clone(),
+                    format: slot.format,
+                    sheets: slot.sheets.clone(),
+                    folder,
+                },
                 draft: slot.draft.clone(),
             });
         }
@@ -363,39 +390,99 @@ fn study(
     run: &Run,
     work: &Work,
     job: &DraftJob,
-    (path, format): (&Path, Option<TextFormat>),
-    sheets: &Sheets,
+    file: &DraftFile,
     draft: Option<Arc<Draft>>,
 ) -> Result<Studied, RunError> {
     let context = context();
     let year = context.this_year;
-    let open = || Opened::new(path, format, context.limits, run.watch());
-    let known = draft.map(|draft| Draft::clone(&draft));
-    let known = || known.ok_or(RunError::Unknown);
-    Ok(match job {
-        DraftJob::Read => {
-            let mut file = open()?;
-            let mut draft = Draft::new(work, file.tables(work)?, year)?;
-            for (sheet, choice) in sheets {
-                follow(work, &mut file, &mut draft, sheet.as_deref(), choice, year)?;
+    let model = draft.as_deref().and_then(|draft| {
+        let folder = draft.folder.as_ref()?;
+        Some(folder.files.get(folder.model)?.name.as_str())
+    });
+    let open = || {
+        // The rows of a folder as they are, are the ones of the file that gives the columns.
+        let path = match (&file.folder, model) {
+            (Some(_), Some(name)) => Cow::Owned(file.path.join(name)),
+            (Some(_), None) => return Err(RunError::Unknown),
+            (None, _) => Cow::Borrowed(file.path.as_path()),
+        };
+        Opened::new(&path, file.format, context.limits, run.watch())
+    };
+    let follow_all = |opened: &mut Opened, draft: &mut Draft| {
+        let mut sheets = file.sheets.iter();
+        sheets.try_for_each(|(sheet, choice)| {
+            follow(work, opened, draft, sheet.as_deref(), choice, year)
+        })
+    };
+    let known = || {
+        let known = draft.as_deref().cloned();
+        known.ok_or(RunError::Unknown)
+    };
+    Ok(match (job, &file.folder) {
+        // Another start of a table is another table in each file of a folder.
+        (DraftJob::Read | DraftJob::Start(..), Some(folder)) => {
+            let wanted = folder::Wanted {
+                folder: &file.path,
+                format: file.format,
+                choices: &folder.choices,
+                already: &folder.already,
+                accepted: &folder.accepted,
+            };
+            let mut now = folder::draft(run, work, wanted, context, &mut |opened, draft| {
+                follow_all(opened, draft)
+            })?;
+            if let Some(before) = draft.as_deref() {
+                keep_answers(work, before, &mut now, year)?;
             }
+            Studied::Draft(now)
+        }
+        (DraftJob::Read, None) => {
+            let mut opened = open()?;
+            let mut draft = Draft::new(work, opened.tables(work)?, year)?;
+            follow_all(&mut opened, &mut draft)?;
             Studied::Draft(draft)
         }
-        DraftJob::Look(sheet, from) => Studied::Raw(open()?.look(work, sheet.as_deref(), *from)?),
-        DraftJob::Start(sheet, start) => {
+        (DraftJob::Look(sheet, from), _) => {
+            Studied::Raw(open()?.look(work, sheet.as_deref(), *from)?)
+        }
+        (DraftJob::Start(sheet, start), None) => {
             let mut draft = known()?;
             let sheet = sheet.as_deref();
             let tables = open()?.tables_at(work, sheet, *start)?;
             draft.replace(work, sheet, tables, year)?;
             Studied::Draft(draft)
         }
-        DraftJob::Answer(table, doubt, choice) => {
+        (DraftJob::Answer(table, doubt, choice), _) => {
             let mut draft = known()?;
             let table = draft.tables.get_mut(*table).ok_or(RunError::Unknown)?;
             table.answer(work, *doubt, *choice, year)?;
             Studied::Draft(draft)
         }
     })
+}
+
+/// Takes the answers of a person about the tables that did not change their place, after a folder was read again.
+fn keep_answers(work: &Work, before: &Draft, now: &mut Draft, year: u16) -> Result<(), RunError> {
+    for table in &mut now.tables {
+        let is_same = |old: &&DraftTable| {
+            (&old.loaded.sheet, old.loaded.header) == (&table.loaded.sheet, table.loaded.header)
+        };
+        let Some(old) = before.tables.iter().find(is_same) else {
+            continue;
+        };
+        let is_answered =
+            |doubt: &AreaDoubt| old.loaded.doubts.contains(doubt) && !old.open.contains(doubt);
+        let open: Vec<AreaDoubt> = table
+            .open
+            .iter()
+            .filter(|doubt| !is_answered(doubt))
+            .copied()
+            .collect();
+        if old.rows != table.rows || open != table.open {
+            table.follow(work, old.rows, &open, year)?;
+        }
+    }
+    Ok(())
 }
 
 /// Reads a sheet as somebody decided before.
@@ -461,10 +548,12 @@ fn finish_draft(shared: &Shared, id: u32, job: DraftJob, result: Result<Studied,
 fn remember(state: &mut State, id: AreaId, found: &FoundArea, hash: String) -> Result<(), Problem> {
     let mut sources = state.snapshot.recipe.sources.iter();
     let source = sources.find(|source| source.areas.iter().any(|area| area.id == id));
-    let source = source.ok_or(Problem::Internal)?.id;
+    let source = source.ok_or(Problem::Internal)?;
     let private = &state.snapshot.private;
     let shape = found.remembered(&hash);
-    let known = private.shapes.get(&id);
+    // Each file of a folder has its own shape.
+    let known = private.shapes.get(&id).filter(|_| !source.folder);
+    let source = source.id;
     let is_other = known.is_some_and(|known| known.hash == hash && *known != shape);
     if !is_other && private.contents.get(&source) == Some(&hash) {
         return Ok(());

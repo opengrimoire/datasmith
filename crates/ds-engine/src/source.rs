@@ -6,7 +6,7 @@
 use crate::batch::{Batch, Builder};
 use crate::pages::{POSITION, column};
 use crate::work::{Work, unfinished};
-use crate::{EngineError, quote};
+use crate::{EngineError, cache, quote};
 use ds_recipe::reading::Stored;
 use ds_recipe::rows::RowKind;
 use ds_recipe::words::is_blank;
@@ -115,15 +115,8 @@ impl<'a> SourceWriter<'a> {
                 ));
             }
         }
-        let definition: Vec<String> = columns
-            .iter()
-            .map(|(name, kind, _)| format!("{} {kind}", quote::name(name)))
-            .collect();
-        let name = quote::name(&unfinished);
-        connection.execute_batch(&format!(
-            "DROP TABLE IF EXISTS {name}; CREATE TABLE {name} ({})",
-            definition.join(", ")
-        ))?;
+        let definition = columns.iter().map(|(name, kind, _)| (name.as_str(), *kind));
+        define(work, &unfinished, definition)?;
         let columns = columns
             .into_iter()
             .map(|(name, _, builder)| (name, builder))
@@ -199,9 +192,113 @@ impl<'a> SourceWriter<'a> {
     }
 }
 
+/// Creates an empty table.
+fn define<'c>(
+    work: &Work,
+    table: &str,
+    columns: impl Iterator<Item = (&'c str, &'c str)>,
+) -> Result<(), EngineError> {
+    let definition: Vec<String> = columns
+        .map(|(name, kind)| format!("{} {kind}", quote::name(name)))
+        .collect();
+    let name = quote::name(table);
+    Ok(work.connection().execute_batch(&format!(
+        "DROP TABLE IF EXISTS {name}; CREATE TABLE {name} ({})",
+        definition.join(", ")
+    ))?)
+}
+
+/// The source table of one file on its way into the table of its folder.
+#[derive(Clone, Copy, Debug)]
+pub struct FileRows<'a> {
+    /// The name of the source table.
+    pub source: &'a str,
+    /// The name of the file, which becomes the last column.
+    pub name: &'a str,
+    /// For each column before the last one, its place in the source table.
+    pub places: &'a [Option<usize>],
+    /// The rows of the source table.
+    pub rows: u64,
+}
+
+/// Puts the source tables of files below each other in one source table, and gives its name.
+///
+/// The name comes from the files, their names and their places, so the same files are not joined again. Each row keeps
+/// the number that it has in its own file. `shape` has the column with the name of the file.
+///
+/// # Errors
+///
+/// When a file has another number of places than the table has columns, or the engine fails or was stopped.
+pub fn join(work: &Work, files: &[FileRows<'_>], shape: Shape) -> Result<String, EngineError> {
+    let data = shape.columns.checked_sub(1).ok_or(EngineError::Query)?;
+    let mut parts = vec![vec![u8::from(shape.with_stored)]];
+    for file in files {
+        if file.places.len() != data {
+            return Err(EngineError::Query);
+        }
+        parts.push(file.source.as_bytes().to_vec());
+        parts.push(file.name.as_bytes().to_vec());
+        parts.push(file.places.iter().fold(Vec::new(), |mut all, place| {
+            // Zero is for a column that the file does not have.
+            let place = place.map_or(0, |place| place + 1);
+            all.extend(place.to_le_bytes());
+            all
+        }));
+    }
+    let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    let table = cache::name("s", &parts);
+    if work.has(&table)? {
+        return Ok(table);
+    }
+    let texts: Vec<String> = (0..shape.columns).map(column).collect();
+    let kinds: Vec<String> = (0..shape.columns).map(stored).collect();
+    let fixed = [
+        (POSITION, "UBIGINT"),
+        (LINE, "UBIGINT"),
+        (KIND, "UTINYINT"),
+        (HIDDEN, "BOOLEAN"),
+        (EXTRA, "VARCHAR"),
+    ];
+    let kinds = kinds.iter().filter(|_| shape.with_stored);
+    let columns = fixed
+        .into_iter()
+        .chain(texts.iter().map(|name| (name.as_str(), "VARCHAR")))
+        .chain(kinds.map(|name| (name.as_str(), "UTINYINT")));
+    let new = unfinished(&table);
+    define(work, &new, columns)?;
+    let mut before = 0_u64;
+    for file in files {
+        work.check()?;
+        let texts = file.places.iter().map(|place| {
+            place.map_or_else(|| "NULL".to_owned(), |place| quote::name(&column(place)))
+        });
+        let mut cells: Vec<String> = texts.collect();
+        cells.push("?".to_owned());
+        if shape.with_stored {
+            let none = Stored::Text.number().to_string();
+            let kinds = file.places.iter().map(|place| {
+                place.map_or_else(|| none.clone(), |place| quote::name(&stored(place)))
+            });
+            cells.extend(kinds);
+            cells.push(none.clone());
+        }
+        let sql = format!(
+            "INSERT INTO {} SELECT CAST({POSITION} + {before} AS UBIGINT), {LINE}, {KIND}, {HIDDEN}, {EXTRA}, {}
+             FROM {} ORDER BY rowid",
+            quote::name(&new),
+            cells.join(", "),
+            quote::name(file.source),
+        );
+        work.connection().execute(&sql, [file.name])?;
+        before += file.rows;
+    }
+    work.keep(&table, before)?;
+    Ok(table)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Shape, SourceRow, SourceWriter};
+    use super::{FileRows, Shape, SourceRow, SourceWriter, join};
     use crate::pages::{count, page};
     use crate::work::tests::Temporary;
     use ds_recipe::reading::Stored;
@@ -251,6 +348,62 @@ mod tests {
             )
             .unwrap();
         assert_eq!(last, (9001, 2, 1, 0));
+    }
+
+    #[test]
+    fn the_files_of_a_folder_become_one_table_with_their_names() {
+        let data = Temporary::new();
+        let work = data.get();
+        let shape = |columns| Shape {
+            columns,
+            with_stored: true,
+        };
+        let file = |name: &str, columns, rows: &[&[&str]]| {
+            let mut writer = SourceWriter::new(work, name, shape(columns)).unwrap();
+            for (line, cells) in (2..).zip(rows) {
+                let cells = cells.iter().map(|text| (*text, Stored::Number));
+                writer.add(row(line, RowKind::Data), cells).unwrap();
+            }
+            writer.finish().unwrap()
+        };
+        file("s_1", 2, &[&["a", "1"], &["b", "2"]]);
+        file("s_2", 3, &[&["3", "", "c"]]);
+        let one = FileRows {
+            source: "s_1",
+            name: "it's \"one\".csv",
+            places: &[Some(0), Some(1)],
+            rows: 2,
+        };
+        let two = FileRows {
+            source: "s_2",
+            name: "two.csv",
+            places: &[Some(2), None],
+            rows: 1,
+        };
+        let joined = join(work, &[one, two], shape(3)).unwrap();
+        let cells = page(work.connection(), &joined, 0..3, 0..3).unwrap();
+        let text = |cell: Option<String>| cell.unwrap_or_else(|| "-".to_owned());
+        let cells: Vec<String> = cells
+            .into_iter()
+            .map(|column| column.into_iter().map(text).collect::<Vec<_>>().join("|"))
+            .collect();
+        let names = "it's \"one\".csv|it's \"one\".csv|two.csv";
+        assert_eq!(cells, ["a|b|c", "1|2|-", names]);
+        let lines: Vec<(u64, u8, u8)> = work
+            .connection()
+            .prepare(&format!("SELECT line, k0, k2 FROM {joined} ORDER BY rowid"))
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(lines, [(2, 1, 0), (3, 1, 0), (2, 1, 0)]);
+        assert_eq!(join(work, &[one, two], shape(3)).unwrap(), joined);
+        assert_ne!(join(work, &[two, one], shape(3)).unwrap(), joined);
+        let wrong = FileRows { rows: 3, ..one };
+        let alone = join(work, &[wrong], shape(3));
+        assert!(alone.is_err(), "a row that is missing is an error");
+        assert!(join(work, &[one], shape(4)).is_err());
     }
 
     #[test]

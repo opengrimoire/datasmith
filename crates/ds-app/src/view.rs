@@ -1323,8 +1323,22 @@ pub struct SourceView {
     pub place: Option<String>,
     /// How it is read.
     pub format: Format,
+    /// Its files, when it is a folder.
+    pub files: Option<Vec<FileView>>,
     /// Its tables.
     pub areas: Vec<AreaView>,
+}
+
+/// A file of a folder of the project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct FileView {
+    /// Its name.
+    pub name: String,
+    /// The rows of its tables.
+    pub rows: u64,
+    /// True when the project leaves it out.
+    pub out: bool,
 }
 
 /// Long work.

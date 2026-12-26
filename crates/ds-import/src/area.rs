@@ -442,6 +442,7 @@ mod tests {
             header_rows,
             columns: (10..).zip(headers).map(column).collect(),
             rows: RowChoices::PROPOSED,
+            file: None,
             open: Vec::new(),
         }
     }

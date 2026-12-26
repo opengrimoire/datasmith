@@ -195,29 +195,9 @@ impl Source {
     ///
     /// As [`Source::read_rows`].
     pub fn hash(&self) -> Result<String, ReadError> {
-        self.watch.begin(self.stamp.bytes);
-        let file = File::open(&self.path).map_err(|error| ReadError::from(&error))?;
-        let mut input = Watched::new(file, Arc::clone(&self.watch));
-        let mut hash = Sha256::new();
-        let mut piece = vec![0; 256 * 1024];
-        loop {
-            match input.read(&mut piece) {
-                Ok(0) => break,
-                Ok(count) => hash.update(piece.get(..count).unwrap_or_default()),
-                Err(_) if self.watch.is_stopped() => return Err(ReadError::Stopped),
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(error) => return Err(ReadError::from(&error)),
-            }
-        }
+        let hash = hash_file(&self.path, self.stamp.bytes, &self.watch)?;
         self.check_unchanged()?;
-        Ok(hash
-            .finalize()
-            .iter()
-            .fold(String::new(), |mut text, byte| {
-                // Writing to a text cannot fail.
-                let _ = write!(text, "{byte:02x}");
-                text
-            }))
+        Ok(hash)
     }
 
     /// Several passes over a file are only right when they read the same content.
@@ -228,6 +208,47 @@ impl Source {
             Err(ReadError::Changed)
         }
     }
+}
+
+/// The SHA-256 of the content of a file, in hexadecimal. The file can be of any kind.
+///
+/// # Errors
+///
+/// When the file cannot be read, is over the limit, changed at the same time, or a person stopped it.
+pub fn hash_of(path: &Path, limits: &Limits, watch: &Arc<Watch>) -> Result<String, ReadError> {
+    let stamp = Stamp::of(path)?;
+    if stamp.bytes > limits.file_bytes {
+        return Err(ReadError::TooLarge);
+    }
+    let hash = hash_file(path, stamp.bytes, watch)?;
+    if Stamp::of(path)? == stamp {
+        Ok(hash)
+    } else {
+        Err(ReadError::Changed)
+    }
+}
+
+fn hash_file(path: &Path, bytes: u64, watch: &Arc<Watch>) -> Result<String, ReadError> {
+    watch.begin(bytes);
+    let file = File::open(path).map_err(|error| ReadError::from(&error))?;
+    let mut input = Watched::new(file, Arc::clone(watch));
+    let mut hash = Sha256::new();
+    let mut piece = vec![0; 256 * 1024];
+    loop {
+        match input.read(&mut piece) {
+            Ok(0) => break,
+            Ok(count) => hash.update(piece.get(..count).unwrap_or_default()),
+            Err(_) if watch.is_stopped() => return Err(ReadError::Stopped),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(ReadError::from(&error)),
+        }
+    }
+    let bytes = hash.finalize();
+    Ok(bytes.iter().fold(String::new(), |mut text, byte| {
+        // Writing to a text cannot fail.
+        let _ = write!(text, "{byte:02x}");
+        text
+    }))
 }
 
 fn find_content(

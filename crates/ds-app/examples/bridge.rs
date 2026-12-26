@@ -18,6 +18,7 @@ use axum::{Json, Router};
 use ds_app::{App, Folders, Problem};
 use serde_json::Value;
 use std::error::Error;
+use std::ffi::OsStr;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path as FilePath, PathBuf};
 use std::sync::Arc;
@@ -87,15 +88,40 @@ async fn keep(
     body: Bytes,
 ) -> Response {
     let run = move || {
-        let name = FilePath::new(&name).file_name().ok_or(Problem::Request)?;
         let number = bridge.count.fetch_add(1, Ordering::Relaxed);
         let folder = bridge.files.join(number.to_string());
-        let path = folder.join(name);
-        std::fs::create_dir_all(&folder).map_err(|_| Problem::Folder)?;
-        std::fs::write(&path, &body).map_err(|_| Problem::Folder)?;
+        let path = write(&folder, &name, &body)?;
         Ok(path.to_string_lossy().into())
     };
     answer(away(run).await)
+}
+
+/// Keeps a file of a folder, and gives the place of the folder. The files of one folder have the same key.
+async fn keep_in_folder(
+    State(bridge): State<Arc<Bridge>>,
+    Path((key, folder, name)): Path<(String, String, String)>,
+    body: Bytes,
+) -> Response {
+    let run = move || {
+        let folder = bridge.files.join(plain(&key)?).join(plain(&folder)?);
+        write(&folder, &name, &body)?;
+        Ok(folder.to_string_lossy().into())
+    };
+    answer(away(run).await)
+}
+
+/// A name without a way to another folder.
+fn plain(name: &str) -> Result<&OsStr, Problem> {
+    let is_plain = |plain: &&OsStr| *plain == name;
+    let plain = FilePath::new(name).file_name().filter(is_plain);
+    plain.ok_or(Problem::Request)
+}
+
+fn write(folder: &FilePath, name: &str, body: &[u8]) -> Result<PathBuf, Problem> {
+    let path = folder.join(plain(name)?);
+    std::fs::create_dir_all(folder).map_err(|_| Problem::Folder)?;
+    std::fs::write(&path, body).map_err(|_| Problem::Folder)?;
+    Ok(path)
 }
 
 fn variable(name: &str) -> Result<String, Box<dyn Error>> {
@@ -128,6 +154,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let routes = Router::new()
         .route("/call/{name}", post(call))
         .route("/files/{name}", post(keep))
+        .route("/folders/{key}/{folder}/{name}", post(keep_in_folder))
         .layer(DefaultBodyLimit::max(LARGEST))
         .layer(middleware::from_fn_with_state(Arc::clone(&bridge), check))
         .with_state(bridge);

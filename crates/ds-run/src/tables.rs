@@ -177,13 +177,13 @@ fn parts<'a>(recipe: &'a Recipe, ready: &Areas, input: &Input) -> Result<Vec<Par
             .find(|area| area.id == *id)
             .ok_or(RunError::Unknown)?;
         let found = ready.files.get(id).ok_or(RunError::Unknown)?;
-        let columns = area.columns.iter().zip(&found.places);
+        let columns = area.ids().zip(&found.places);
         parts.push(Part {
             source: found.loaded.source.clone(),
             shape: found.loaded.shape(),
             area,
             places: columns
-                .filter_map(|(column, place)| Some((column.id, (*place)?)))
+                .filter_map(|(column, place)| Some((column, (*place)?)))
                 .collect(),
         });
     }
