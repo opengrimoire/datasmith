@@ -8,7 +8,7 @@ use crate::view::{
 };
 
 use crate::{App, FileProblem, Problem, overview};
-use ds_recipe::ids::{ColumnId, SourceId, TableId};
+use ds_recipe::ids::{AreaId, ColumnId, SourceId, TableId};
 use ds_recipe::reading::date::month_number;
 use ds_recipe::reading::text::TextFormat;
 use ds_recipe::recipe::{Input, Recipe, Table};
@@ -32,14 +32,28 @@ pub struct FilePaths {
     pub paths: Vec<PathBuf>,
 }
 
-/// A file of the project.
-#[derive(Clone, Copy, Debug, Deserialize)]
+/// A file of the project that is read again.
+#[derive(Clone, Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
-pub struct SourceInput {
+pub struct ReadAgainInput {
     /// Its id.
     #[cfg_attr(test, ts(as = "String"))]
     pub source: SourceId,
+    /// Columns of the file that a person wants now.
+    pub wanted: Option<WantedColumns>,
+}
+
+/// Columns of a file that no table has yet.
+#[derive(Clone, Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct WantedColumns {
+    /// The table of the file.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub area: AreaId,
+    /// Their headers.
+    pub headers: Vec<String>,
 }
 
 /// A draft.
@@ -374,10 +388,10 @@ fn kept(kinds: &[KindCount], is_kind: impl Fn(&KindCount) -> bool) -> u64 {
     kinds.map(|count| count.rows).sum()
 }
 
-fn column((name, place): (&String, usize), study: &ColumnStudy) -> DraftColumnView {
+fn column((name, place): (&str, usize), study: &ColumnStudy) -> DraftColumnView {
     let examples = study.summary.common.iter().take(EXAMPLES);
     DraftColumnView {
-        name: name.clone(),
+        name: name.to_owned(),
         place,
         reading: Reading::proposed(&study.guess.reading),
         examples: examples.map(|(text, _)| text.clone()).collect(),
@@ -391,7 +405,7 @@ fn similar(state: &State, draft: &Draft, table: &DraftTable) -> Vec<SimilarTable
     let recipe = &state.snapshot.recipe;
     let headers = draft.headers(table);
     let studies = table.columns.get(..headers.len());
-    let found = fittings(recipe, headers, studies.unwrap_or(&table.columns));
+    let found = fittings(recipe, &headers, studies.unwrap_or(&table.columns));
     let named = found.into_iter().filter_map(|fitting| {
         let mut tables = recipe.tables.iter();
         let table = tables.find(|table| table.id == fitting.table)?;
@@ -403,16 +417,17 @@ fn similar(state: &State, draft: &Draft, table: &DraftTable) -> Vec<SimilarTable
 fn table(draft: &Draft, table: &DraftTable, similar: Vec<SimilarTable>) -> DraftTableView {
     use ds_recipe::rows::RowKind;
     let loaded = &table.loaded;
-    let headers = draft.headers(table).iter();
-    let names = headers.zip(loaded.places.iter().copied());
+    let columns = draft.columns(table).into_iter();
     DraftTableView {
         sheet: loaded.sheet.clone(),
         header: loaded.header,
         rows: loaded.rows,
         count: loaded.all_rows(),
-        columns: names
-            .zip(&table.columns)
-            .map(|(name, study)| column(name, study))
+        columns: columns
+            .filter_map(|(at, name)| {
+                let place = *loaded.places.get(at)?;
+                Some(column((name, place), table.columns.get(at)?))
+            })
             .collect(),
         open: table.open.iter().map(|&doubt| doubt.into()).collect(),
         choices: table.rows.into(),
@@ -627,10 +642,16 @@ impl App {
         })
     }
 
-    pub(crate) fn read_again(&self, input: SourceInput) -> Result<u32, Problem> {
+    pub(crate) fn read_again(&self, input: ReadAgainInput) -> Result<u32, Problem> {
+        let ReadAgainInput { source, wanted } = input;
+        let wanted = wanted
+            .into_iter()
+            .flat_map(|WantedColumns { area, headers }| {
+                headers.into_iter().map(move |header| (area, header))
+            });
         self.with(|session| {
             let mut state = session.state();
-            let draft = state.read_again(input.source)?;
+            let draft = state.read_again(source, wanted.collect())?;
             session.shared.wake(&state);
             Ok(draft)
         })

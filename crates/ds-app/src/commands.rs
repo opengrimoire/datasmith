@@ -4,7 +4,7 @@ use crate::changes::{CellInput, ChangeInput, OpenedCell, PlaceInput, RepairInput
 use crate::column::{ColumnDetail, ColumnInput};
 use crate::drafts::{
     AddDraftInput, DraftChangeInput, DraftId, DraftView, FilePaths, RawRowView, RawRowsInput,
-    SourceInput,
+    ReadAgainInput,
 };
 use crate::projects::{
     CopyInput, Done, ExampleInput, FilePath, Nothing, ProjectCard, ProjectKey, ProjectName,
@@ -80,7 +80,7 @@ commands! {
     /// Adds tables of a draft to the project.
     add_draft(AddDraftInput) -> ProjectView;
     /// Reads a file of the project another time, as a draft that can take its place.
-    read_again(SourceInput) -> u32;
+    read_again(ReadAgainInput) -> u32;
     /// Forgets a draft.
     drop_draft(DraftId) -> ProjectView;
     /// Says where a file of the project is now.

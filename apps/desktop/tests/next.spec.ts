@@ -88,6 +88,53 @@ for (const [language, theme] of [
   });
 }
 
+for (const [language, theme] of [
+  ["en", "light"],
+  ["es", "dark"],
+] as const) {
+  test(`a new column waits until a person decides (${language}, ${theme})`, async ({ page }) => {
+    const t = texts[language];
+    const problems = problemsOf(page);
+    const see = async (screen: string): Promise<void> => {
+      await look(page, `next-${screen}-${language}-${theme}`);
+      await page.setViewportSize({ width: 1440, height: 860 });
+    };
+    await prefer(page, language, theme);
+    const buffer = Buffer.from(month(HEADER, inDays));
+    await open(page, t.files.choose, { name: "sales.csv", mimeType: "text/csv", buffer });
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+    const grid = page.getByRole("grid");
+    await expect(grid).toHaveAttribute("aria-colcount", "3");
+
+    await page.getByRole("tab", { name: t.project.files }).click();
+    const place = await page.getByText(/^\/.*sales\.csv$/).textContent();
+    if (place === null) throw new Error("the file has no place");
+    const lines = month(HEADER, inDays).trimEnd().split("\n");
+    const wider = lines.map((line, row) => `${line};${row === 0 ? "Seller" : `Ana ${String(row)}`}`);
+    writeFileSync(place, `${wider.join("\n")}\n`);
+    await page.getByRole("tab", { name: t.project.run }).click();
+    await page.getByRole("button", { name: t.run.save, exact: true }).click();
+    await expect(page.getByText(t.run.outcomes.saved, { exact: true })).toHaveCount(1);
+    const never = page.getByRole("button", { name: t.files.neverRead(1) });
+    await expect(never).toBeVisible();
+    await see("column");
+    await never.click();
+    await expect(never).toHaveCount(0);
+
+    // The way back is with the file.
+    await page.getByRole("tab", { name: t.project.files }).click();
+    await expect(page.getByRole("list", { name: t.files.notRead })).toBeVisible();
+    await see("ignored");
+    await page.getByRole("button", { name: t.files.read, exact: true }).click();
+    await expect(page.getByRole("button", { name: t.files.replace })).toBeVisible();
+    await see("wanted");
+    await page.getByRole("button", { name: t.files.replace }).click();
+    await expect(grid).toHaveAttribute("aria-colcount", "4");
+    await expect(page.getByRole("columnheader").filter({ hasText: "Seller" })).toBeVisible();
+    expect(problems).toEqual([]);
+  });
+}
+
 /** The sales of four products, with a column for each month. */
 function wide(months: readonly string[]): string {
   const lines = ["Salt", "Bread", "Honey", "Soap"].map((name, row) => {

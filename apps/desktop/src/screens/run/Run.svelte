@@ -24,6 +24,7 @@
   import Menu from "../../lib/ui/Menu.svelte";
   import Trouble from "../../lib/ui/Trouble.svelte";
   import TableTrouble from "../clean/TableTrouble.svelte";
+  import NewColumns from "../files/NewColumns.svelte";
   import Decision from "./Decision.svelte";
   import { fileName, keyColumns, keyText } from "./words.ts";
 
@@ -210,6 +211,14 @@
         </p>
       {/if}
     </div>
+
+    {#if decision === null}
+      {#each project.sources as source (source.id)}
+        {#each source.areas as area (area.id)}
+          <NewColumns {source} {area} {place} />
+        {/each}
+      {/each}
+    {/if}
 
     {#if saving.runs.length > 0}
       <section class="max-w-3xl">

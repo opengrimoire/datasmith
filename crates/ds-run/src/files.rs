@@ -667,7 +667,7 @@ pub(crate) fn found_in(draft: &Draft, area: &Area, loaded: &Loaded) -> Result<Fo
     let (row, place) = loaded.start();
     Ok(FoundArea {
         loaded: loaded.clone(),
-        places: (0..loaded.columns.len()).map(Some).collect(),
+        places: draft.places(loaded).into_iter().map(Some).collect(),
         letters: draft.letters,
         outside: sheet.outside.rows,
         tables: sheet.guessed.len(),

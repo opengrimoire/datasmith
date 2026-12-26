@@ -255,6 +255,22 @@ impl Recipe {
         Ok(())
     }
 
+    /// Never reads these columns of a file. A header that is there already changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// When the recipe does not have the table of the file.
+    pub fn ignore(&mut self, area: AreaId, headers: Vec<String>) -> Result<(), NotThere> {
+        let mut areas = self.sources.iter_mut().flat_map(|source| &mut source.areas);
+        let area = areas.find(|known| known.id == area).ok_or(NotThere)?;
+        for header in headers {
+            if !area.ignores(&header) {
+                area.ignored.push(header);
+            }
+        }
+        Ok(())
+    }
+
     /// Chooses the columns that name each row, or a number that the app gives. A row without its name cannot be saved,
     /// so the columns of the key must have a value.
     ///

@@ -175,6 +175,15 @@ export const es: Catalog = {
     more: (columns) => `Solo este archivo tiene ${columns}, así que eso no se lee`,
     moreTables: (count) => some(count, "tabla más que no se lee", "tablas más que no se leen"),
     moreRows: (count) => `${rows(count)} fuera de sus tablas`,
+    columnsWaiting: (name, columns, count) =>
+      count === 1
+        ? `${name} tiene una columna nueva que no está en ninguna tabla: ${columns}.`
+        : `${name} tiene columnas nuevas que no están en ninguna tabla: ${columns}.`,
+    addColumns: (count) => (count === 1 ? "Agregarla" : "Agregarlas"),
+    neverRead: (count) => (count === 1 ? "Nunca leerla" : "Nunca leerlas"),
+    notRead: "No se leen",
+    read: "Leer",
+    readColumn: (column) => `Leer ${column}`,
     leftOut: "No entra",
     rowsOfFile: (count) => rows(count),
     otherFiles: (count) =>

@@ -79,6 +79,14 @@ rows: RowChoices,
  */
 start: number | null, 
 /**
+ * The headers of columns that the files have now and that no table has.
+ */
+newColumns: Array<string>, 
+/**
+ * The headers of columns that nobody wants.
+ */
+ignored: Array<string>, 
+/**
  * Why it cannot be read.
  */
 problem: Problem | null, };
@@ -215,7 +223,15 @@ doubt: AreaDoubt,
 /**
  * What happens with the rows.
  */
-choice: RowChoice, } | { "type": "refuse", 
+choice: RowChoice, } | { "type": "ignoreColumns", 
+/**
+ * The table of the file.
+ */
+area: string, 
+/**
+ * Their headers.
+ */
+headers: Array<string>, } | { "type": "refuse", 
 /**
  * The table.
  */
@@ -1788,6 +1804,19 @@ sheet: string | null,
 from: number, };
 
 /**
+ * A file of the project that is read again.
+ */
+export type ReadAgainInput = { 
+/**
+ * Its id.
+ */
+source: string, 
+/**
+ * Columns of the file that a person wants now.
+ */
+wanted: WantedColumns | null, };
+
+/**
  * The type that a step gives, with the way to read it.
  */
 export type Reading = { "type": "text", } | { "type": "integer", 
@@ -2228,15 +2257,6 @@ gone: Array<string>,
  * Columns whose dates or numbers are perhaps written in another way.
  */
 otherWays: Array<string>, };
-
-/**
- * A file of the project.
- */
-export type SourceInput = { 
-/**
- * Its id.
- */
-source: string, };
 
 /**
  * A file of the project.
@@ -3201,6 +3221,19 @@ table: string,
 view: View, };
 
 /**
+ * Columns of a file that no table has yet.
+ */
+export type WantedColumns = { 
+/**
+ * The table of the file.
+ */
+area: string, 
+/**
+ * Their headers.
+ */
+headers: Array<string>, };
+
+/**
  * Where long work is.
  */
 export type WorkState = "reading" | "preparing" | "checking" | "saving" | "finished" | "needsDecision" | "failed" | "cancelled";
@@ -3297,7 +3330,7 @@ export interface Commands {
   /** Adds tables of a draft to the project. */
   add_draft: { input: AddDraftInput; output: ProjectView };
   /** Reads a file of the project another time, as a draft that can take its place. */
-  read_again: { input: SourceInput; output: number };
+  read_again: { input: ReadAgainInput; output: number };
   /** Forgets a draft. */
   drop_draft: { input: DraftId; output: ProjectView };
   /** Says where a file of the project is now. */

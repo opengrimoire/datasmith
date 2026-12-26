@@ -652,3 +652,76 @@ fn a_column_that_other_files_miss_too_can_stay_missing() {
     let after = save(&app);
     assert!(is_saved(&after), "{after}");
 }
+
+/// A month with one more column.
+const APRIL: &str = "Order;Day;Amount;Notes\nD-1;13/04/2026;7,50;late\nD-2;14/04/2026;8,50;paid\nD-3;15/04/2026;9,50;late\n";
+
+#[test]
+fn a_new_column_of_one_file_enters_the_table_and_stays_there() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = folder(home.path(), &[("1.csv", JANUARY), ("2.csv", FEBRUARY)]);
+    let app = app(home.path());
+    add(&app, &read(&app, &folder));
+    assert!(is_saved(&save(&app)));
+    write(&folder, "4.csv", APRIL);
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+    let project = settled(&app);
+    let area = &project["sources"][0]["areas"][0];
+    assert_eq!(area["newColumns"], json!(["Notes"]));
+
+    let wanted = json!({ "area": area["id"], "headers": ["Notes"] });
+    let source = project["sources"][0]["id"].clone();
+    call(
+        &app,
+        "read_again",
+        json!({ "source": source, "wanted": wanted }),
+    );
+    settled(&app);
+    let draft = self::draft(&app);
+    let names = |draft: &Value| -> Vec<String> {
+        let columns = draft["tables"][0]["columns"].as_array().unwrap().iter();
+        columns
+            .map(|column| column["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(names(&draft), ["Order", "Day", "Amount", "Notes"]);
+    let project = add(&app, &draft);
+    let count = |project: &Value| project["tables"][0]["columns"].as_array().unwrap().len();
+    assert_eq!(count(&project), 5);
+    assert_eq!(project["sources"][0]["areas"][0]["newColumns"], json!([]));
+
+    // The first files do not have the column, and reading the folder again keeps it.
+    let draft = read_again(&app, &project);
+    assert_eq!(names(&draft), ["Order", "Day", "Amount", "Notes"]);
+    let project = add(&app, &draft);
+    assert_eq!(count(&project), 5);
+    assert_eq!(project["tables"][0]["count"]["read"], 9);
+    let after = save(&app);
+    assert!(
+        is_saved(&after) || crate::has_nothing_new(&after),
+        "{after}"
+    );
+}
+
+#[test]
+fn a_column_with_two_names_keeps_its_values_when_the_folder_is_read_again() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = folder(home.path(), &[("1.csv", JANUARY), ("2.csv", FEBRUARY)]);
+    let app = app(home.path());
+    add(&app, &read(&app, &folder));
+    assert!(is_saved(&save(&app)));
+    let renamed = APRIL.replace("Amount;Notes", "Total;Notes");
+    write(&folder, "4.csv", &renamed);
+    let asked = save(&app);
+    assert_eq!(asked["decision"]["type"], "inFolder", "{asked}");
+    let after = crate::say(&app, &asked, "yes");
+    assert!(is_saved(&after), "{after}");
+
+    let draft = read_again(&app, &settled(&app));
+    assert_eq!(file(&draft, "4.csv")["state"]["type"], "used", "{draft}");
+    let project = add(&app, &draft);
+    let columns = project["tables"][0]["columns"].as_array().unwrap();
+    let amount = columns.iter().find(|column| column["name"] == "Amount");
+    assert_eq!(amount.unwrap()["strip"]["fits"], 9, "{project}");
+}

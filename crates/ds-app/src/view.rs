@@ -1285,6 +1285,10 @@ pub struct AreaView {
     pub rows: RowChoices,
     /// First row of the header, or of the data without a header.
     pub start: Option<u64>,
+    /// The headers of columns that the files have now and that no table has.
+    pub new_columns: Vec<String>,
+    /// The headers of columns that nobody wants.
+    pub ignored: Vec<String>,
     /// Why it cannot be read.
     pub problem: Option<crate::Problem>,
 }

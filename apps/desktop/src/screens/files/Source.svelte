@@ -4,14 +4,16 @@
 -->
 <script lang="ts">
   import type { AreaDoubt, ProjectView, RowChoice, SourceView } from "../../lib/api/generated/commands.ts";
-  import { call } from "../../lib/api/client.ts";
+
   import type { System } from "../../lib/api/system.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
+  import { readAgain } from "../../lib/project/read-again.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import Button from "../../lib/ui/Button.svelte";
   import Trouble from "../../lib/ui/Trouble.svelte";
   import Doubts from "./Doubts.svelte";
+  import NewColumns from "./NewColumns.svelte";
 
   const { source, project, place }: { source: SourceView; project: ProjectView; place: Place } = $props();
 
@@ -33,15 +35,6 @@
         source.files === null ? (await system.chooseFiles())[0] : system.chooseFolder(),
       (path: string) => workbench.act("place_source", { source: id, path }),
     );
-  }
-
-  async function readAgain(): Promise<void> {
-    const { id } = source;
-    let draft = null as number | null;
-    await workbench.tell(async () => {
-      draft = await call("read_again", { source: id });
-    });
-    if (draft !== null) place.file = { type: "draft", id: draft };
   }
 
   const reading = $derived(
@@ -66,7 +59,9 @@
         <p class="text-[0.78125rem] leading-4 break-all text-text-3">{source.place}</p>
       {/if}
     </div>
-    <Button disabled={source.place === null} onclick={() => void readAgain()}>{t.files.readAgain}</Button>
+    <Button disabled={source.place === null} onclick={() => void readAgain(place, source.id)}>
+      {t.files.readAgain}
+    </Button>
   </header>
 
   {#if isLost}
@@ -107,6 +102,25 @@
           onanswer={(doubt: AreaDoubt, choice: RowChoice) =>
             void workbench.change({ type: "answerArea", area: area.id, doubt, choice })}
         />
+        <NewColumns {source} {area} {place} />
+        {#if area.ignored.length > 0}
+          <ul class="flex flex-wrap items-center gap-x-3 text-text-2" aria-label={t.files.notRead}>
+            <li>{t.files.notRead}:</li>
+            {#each area.ignored as header (header)}
+              <li class="flex min-w-0 items-center">
+                <span class="min-w-0 break-words">{header}</span>
+                <Button
+                  kind="quiet"
+                  disabled={source.place === null}
+                  title={t.files.readColumn(header)}
+                  onclick={() => void readAgain(place, source.id, { area: area.id, headers: [header] })}
+                >
+                  {t.files.read}
+                </Button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
       </li>
     {/each}
   </ul>

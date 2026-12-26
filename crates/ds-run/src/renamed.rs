@@ -12,10 +12,11 @@ use crate::{RunError, prepare::Context};
 use ds_engine::Work;
 use ds_recipe::check::{columns_of, limits};
 use ds_recipe::ids::ColumnId;
+use ds_recipe::private::Shape;
 use ds_recipe::reading::Reading;
 use ds_recipe::recipe::{Action, Area, AreaColumn, Input, Recipe, Table, TypeChoice};
 use ds_recipe::words::{is_blank, plain};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Formatter};
 
 /// Values that a question shows, so that a person recognizes the column.
@@ -124,21 +125,46 @@ pub(crate) fn no_columns(
 
 /// The columns of a file that the recipe does not know, with a header that names only one of them.
 pub(crate) fn new_places(area: &Area, found: &FoundArea) -> Vec<usize> {
-    let headers = &found.loaded.columns;
+    let mut new = named_once(area, &found.loaded.columns);
+    new.retain(|place| !found.places.contains(&Some(*place)));
+    new
+}
+
+/// The places of the headers that name one column of a file, without the ones that nobody wants.
+fn named_once(area: &Area, headers: &[String]) -> Vec<usize> {
     if area.header_rows == 0 {
         return Vec::new();
     }
-    let is_good = |place: usize| {
-        let header = &headers[place];
-        let written = plain(header);
-        let mut others = headers.iter().enumerate();
+    let mut times: BTreeMap<String, usize> = BTreeMap::new();
+    for header in headers {
+        *times.entry(plain(header)).or_default() += 1;
+    }
+    let is_good = |header: &String| {
         !is_blank(header)
             && header.chars().count() <= limits::NAME
-            && !found.places.contains(&Some(place))
             && !area.ignores(header)
-            && !others.any(|(other, header)| other != place && plain(header) == written)
+            && times.get(&plain(header)) == Some(&1)
     };
-    (0..headers.len()).filter(|&place| is_good(place)).collect()
+    let places = headers.iter().enumerate();
+    let good = places.filter(|(_, header)| is_good(header));
+    good.map(|(place, _)| place).collect()
+}
+
+/// The headers that the files of a table have now and that the recipe does not know. `shapes` are the ones that the
+/// project remembers of its files.
+pub fn new_headers<'a>(area: &Area, shapes: impl Iterator<Item = &'a Shape>) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut new = Vec::new();
+    for shape in shapes {
+        for place in named_once(area, &shape.headers) {
+            let header = &shape.headers[place];
+            let is_known = area.columns.iter().any(|column| column.is(header));
+            if !is_known && seen.insert(plain(header)) {
+                new.push(header.clone());
+            }
+        }
+    }
+    new
 }
 
 /// A few values that show what a column is.

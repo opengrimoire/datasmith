@@ -244,6 +244,35 @@ pub struct Draft {
     pub tables: Vec<DraftTable>,
     /// The files, when it is a folder.
     pub folder: Option<DraftFolder>,
+    /// What the project has of it, when it is read again.
+    pub known: KnownSource,
+}
+
+/// What a project has of a file that is read again.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KnownSource {
+    /// The tables of the file.
+    pub areas: Vec<Area>,
+    /// Headers that a person wants now as columns of these tables.
+    pub wanted: Vec<(AreaId, String)>,
+}
+
+impl KnownSource {
+    /// True when nobody wants this column of a sheet.
+    pub(crate) fn ignores(&self, sheet: Option<&str>, header: &str) -> bool {
+        let areas = self.areas.iter();
+        let mut areas = areas.filter(|area| area.sheet.as_deref() == sheet);
+        areas.clone().any(|area| area.ignores(header))
+            && !areas.any(|area| self.columns(area).any(|column| column.is(header)))
+    }
+
+    /// The columns of a table, with the ones that a person wants now.
+    pub(crate) fn columns(&self, area: &Area) -> impl Iterator<Item = AreaColumn> {
+        let wanted = self.wanted.iter().filter(|(id, _)| *id == area.id);
+        // Only the headers of the new ones matter here. They get their ids in the recipe.
+        let wanted = wanted.map(|(_, header)| AreaColumn::new(ColumnId(0), header.clone()));
+        area.columns.iter().cloned().chain(wanted)
+    }
 }
 
 /// A table of a draft that a person wants, with its name.
@@ -285,14 +314,41 @@ impl Draft {
             letters: file.letters,
             sheets: file.sheets,
             folder: None,
+            known: KnownSource::default(),
         })
     }
 
-    /// The headers that the files have for a table. The name of the file is not one of them.
+    /// The places of the columns of a table that the project reads: all, without the ones that a person never wants. In
+    /// a folder, the last one is the name of the file.
+    pub(crate) fn places(&self, loaded: &Loaded) -> Vec<usize> {
+        let sheet = loaded.sheet.as_deref();
+        let headers = loaded.columns.iter().enumerate();
+        headers
+            .filter(|(_, header)| !self.known.ignores(sheet, header))
+            .map(|(place, _)| place)
+            .collect()
+    }
+
+    /// The columns that the files have for a table, each with its place. The name of the file is not one of them, and
+    /// also not a column that a person never wants.
     #[must_use]
-    pub fn headers<'a>(&self, table: &'a DraftTable) -> &'a [String] {
+    pub fn columns<'a>(&self, table: &'a DraftTable) -> Vec<(usize, &'a str)> {
+        let mut places = self.places(&table.loaded);
+        if self.folder.is_some() {
+            places.pop();
+        }
         let columns = &table.loaded.columns;
-        &columns[..columns.len() - usize::from(self.folder.is_some())]
+        let places = places.into_iter();
+        places
+            .map(|place| (place, columns[place].as_str()))
+            .collect()
+    }
+
+    /// The headers of [`Draft::columns`].
+    #[must_use]
+    pub fn headers(&self, table: &DraftTable) -> Vec<String> {
+        let columns = self.columns(table).into_iter();
+        columns.map(|(_, header)| header.to_owned()).collect()
     }
 
     /// Takes other tables for a sheet, after a person said where they start.
@@ -384,8 +440,9 @@ impl Draft {
             .folder
             .as_ref()
             .and_then(|folder| folder.column.as_deref());
+        let places: Vec<usize> = chosen.iter().map(|chosen| chosen.table).collect();
         let mut earlier = self
-            .earlier(&target.recipe.sources[place].areas, chosen)?
+            .earlier(&target.recipe.sources[place].areas, &places)?
             .into_iter();
         let mut tables = Vec::with_capacity(chosen.len());
         for Chosen { table, name, into } in chosen {
@@ -407,13 +464,17 @@ impl Draft {
                 let header = name.to_owned();
                 columns.push(AreaColumn::new(id, header));
             }
+            let places = self.places(&draft.loaded).into_iter();
+            let studies: Vec<ColumnStudy> = places
+                .filter_map(|place| draft.columns.get(place).cloned())
+                .collect();
             for user in &users {
-                join::join(target, *user, (area.id, &columns), &draft.columns)?;
+                join::join(target, *user, (area.id, &columns), &studies)?;
             }
             let id = match users.first() {
                 Some(user) => *user,
                 None => {
-                    let guesses = draft.columns.iter().map(|column| &column.guess);
+                    let guesses = studies.iter().map(|column| &column.guess);
                     let from = (area.id, &columns[..]);
                     add_table(target.recipe, target.keep, name, from, guesses)?
                 }
@@ -464,20 +525,24 @@ impl Draft {
         Ok(())
     }
 
-    /// The headers that only some files of a folder have. The person saw them before the files were added, so they are
-    /// no news later.
+    /// The headers that the project does not read: the ones that a person never wants, and the ones that only some
+    /// files of a folder have. The person saw them before the files were added, so they are no news later.
     fn left_out(&self, table: usize, area: &Area) -> Vec<String> {
-        let Some(folder) = &self.folder else {
-            return Vec::new();
-        };
         let known = area.columns.iter().map(|column| plain(&column.header));
         let mut seen: BTreeSet<String> = known.collect();
-        let headers = folder.used(table).flat_map(|(_, found)| {
-            let headers = found.loaded.columns.iter().enumerate();
-            headers.filter(|(place, _)| !found.places.contains(&Some(*place)))
-        });
+        let headers: Vec<&String> = if let Some(folder) = &self.folder {
+            let files = folder.used(table);
+            let headers = files.flat_map(|(_, found)| {
+                let headers = found.loaded.columns.iter().enumerate();
+                headers.filter(|(place, _)| !found.places.contains(&Some(*place)))
+            });
+            headers.map(|(_, header)| header).collect()
+        } else {
+            let tables = self.tables.get(table).into_iter();
+            tables.flat_map(|table| &table.loaded.columns).collect()
+        };
         headers
-            .map(|(_, header)| header)
+            .into_iter()
             .filter(|header| !is_blank(header) && header.chars().count() <= limits::NAME)
             .filter(|header| seen.insert(plain(header)))
             .take(limits::COLUMNS)
@@ -488,13 +553,13 @@ impl Draft {
     /// The table of the recipe for a table of the draft.
     fn area(&self, recipe: &mut Recipe, draft: &DraftTable) -> Area {
         let loaded = &draft.loaded;
-        let headers = self.headers(draft).iter();
+        let headers = self.headers(draft).into_iter();
         Area {
             id: AreaId(recipe.take_id()),
             sheet: loaded.sheet.clone(),
             header_rows: loaded.header_rows(),
             columns: headers
-                .map(|header| AreaColumn::new(ColumnId(recipe.take_id()), header.clone()))
+                .map(|header| AreaColumn::new(ColumnId(recipe.take_id()), header))
                 .collect(),
             rows: draft.rows,
             file: self.folder.as_ref().map(|_| ColumnId(recipe.take_id())),
@@ -503,26 +568,29 @@ impl Draft {
         }
     }
 
-    /// For each chosen table, the table of the project that it replaces.
-    fn earlier(
+    /// For some tables of the draft, the table of the project that each one replaces.
+    pub(crate) fn earlier(
         &self,
         areas: &[Area],
-        chosen: &[Chosen],
+        tables: &[usize],
     ) -> Result<Vec<Option<join::Earlier>>, RunError> {
-        let tables: Vec<join::Reread> = chosen
-            .iter()
-            .map(|chosen| {
-                let table = self.tables.get(chosen.table)?;
+        let tables = tables.iter().map(|place| self.tables.get(*place));
+        let tables: Option<Vec<&DraftTable>> = tables.collect();
+        let tables: Vec<join::Reread> = tables
+            .ok_or(RunError::Unknown)?
+            .into_iter()
+            .map(|table| {
                 let loaded = &table.loaded;
                 let sheets = self.tables.iter().map(|table| &table.loaded.sheet);
-                Some(join::Reread {
+                join::Reread {
                     sheet: &loaded.sheet,
                     headers: self.headers(table),
-                    is_only: sheets.filter(|sheet| **sheet == loaded.sheet).count() == 1,
-                })
+                    // A column that a person wants as a new one is never another name of an earlier one.
+                    is_only: self.known.wanted.is_empty()
+                        && sheets.filter(|sheet| **sheet == loaded.sheet).count() == 1,
+                }
             })
-            .collect::<Option<_>>()
-            .ok_or(RunError::Unknown)?;
+            .collect();
         Ok(join::pairs(areas, &tables))
     }
 }

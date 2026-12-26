@@ -235,3 +235,105 @@ fn the_same_files_again_change_nothing() {
     assert!(is_saved(&save(&app)));
     assert_eq!(number(&database, "select count(*) from sales"), 6);
 }
+
+/// The sales with one more column.
+fn with_email(region: &str) -> String {
+    let text = sales(region, plain);
+    let mut lines = text.lines();
+    let header = lines.next().unwrap();
+    let rows = lines.zip(1..);
+    let rows: String = rows
+        .map(|(line, row)| format!("{line};{region}{row}@example.org\n"))
+        .collect();
+    format!("{header};Email\n{rows}")
+}
+
+fn area(project: &Value) -> &Value {
+    &project["sources"][0]["areas"][0]
+}
+
+/// Reads the file again with columns that a person wants, and adds what the draft proposes.
+fn read_with(app: &App, project: &Value, headers: &[&str]) -> Value {
+    let wanted = json!({ "area": area(project)["id"], "headers": headers });
+    let input = json!({ "source": project["sources"][0]["id"], "wanted": wanted });
+    add_again(app, input)
+}
+
+fn add_again(app: &App, input: Value) -> Value {
+    let id = call(app, "read_again", input);
+    settled(app);
+    let draft = call(app, "draft", json!({ "draft": id }));
+    let input = json!({ "draft": id, "tables": draft["proposed"], "column": null });
+    call(app, "add_draft", input);
+    settled(app)
+}
+
+fn columns(project: &Value) -> Vec<(Value, String)> {
+    let columns = project["tables"][0]["columns"].as_array().unwrap().iter();
+    columns
+        .map(|column| {
+            let name = column["name"].as_str().unwrap().to_owned();
+            (column["id"].clone(), name)
+        })
+        .collect()
+}
+
+#[test]
+fn a_new_column_does_not_stop_a_save_and_enters_when_a_person_wants_it() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, before, database) = project(home.path(), &sales("North", plain));
+    assert_eq!(area(&before)["newColumns"], json!([]));
+    let region = &before["tables"][0]["columns"][1]["id"];
+    let rename = json!({
+        "type": "renameColumn", "table": before["tables"][0]["id"], "column": region, "name": "Zone",
+    });
+    crate::change(&app, &rename);
+    assert!(is_saved(&save(&app)));
+
+    write(home.path(), "sales.csv", &with_email("South"));
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+    let project = settled(&app);
+    assert_eq!(area(&project)["newColumns"], json!(["Email"]));
+    assert_eq!(columns(&project).len(), 4);
+
+    let old = columns(&project);
+    let project = read_with(&app, &project, &["Email"]);
+    let new = columns(&project);
+    assert_eq!(new[..4], old);
+    assert_eq!(new[4].1, "Email");
+    assert_eq!(area(&project)["newColumns"], json!([]));
+    assert!(is_saved(&save(&app)));
+    let sql = "select count(*) from sales where email like '%@example.org' and zone = 'South'";
+    assert_eq!(number(&database, sql), 10);
+}
+
+#[test]
+fn a_column_that_nobody_wants_stays_outside_until_a_person_asks_for_it() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project, _) = project(home.path(), &sales("North", plain));
+    assert!(is_saved(&save(&app)));
+    write(home.path(), "sales.csv", &with_email("South"));
+    assert!(is_saved(&save(&app)));
+
+    let never = json!({
+        "type": "ignoreColumns", "area": area(&project)["id"], "headers": ["Email"],
+    });
+    let project = crate::change(&app, &never);
+    assert_eq!(area(&project)["newColumns"], json!([]));
+    assert_eq!(area(&project)["ignored"], json!(["Email"]));
+    let project = call(&app, "undo", json!({}));
+    assert_eq!(area(&project)["newColumns"], json!(["Email"]));
+    settled(&app);
+    crate::change(&app, &never);
+
+    // The same file read again does not bring it back.
+    let source = json!({ "source": project["sources"][0]["id"] });
+    let project = add_again(&app, source);
+    assert_eq!(columns(&project).len(), 4);
+    assert_eq!(area(&project)["ignored"], json!(["Email"]));
+
+    let project = read_with(&app, &project, &["Email"]);
+    assert_eq!(columns(&project)[4].1, "Email");
+    assert_eq!(area(&project)["ignored"], json!([]));
+}

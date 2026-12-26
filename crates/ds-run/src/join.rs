@@ -609,7 +609,7 @@ pub(crate) struct Earlier {
 /// A table of a new reading.
 pub(crate) struct Reread<'a> {
     pub sheet: &'a Option<String>,
-    pub headers: &'a [String],
+    pub headers: Vec<String>,
     /// True when the sheet has no other table.
     pub is_only: bool,
 }
@@ -682,7 +682,7 @@ pub(crate) fn pairs(earlier: &[Area], tables: &[Reread<'_>]) -> Vec<Option<Earli
             if area.sheet != *table.sheet {
                 continue;
             }
-            let same = same_headers(&area.columns, table.headers);
+            let same = same_headers(&area.columns, &table.headers);
             let same = same.iter().flatten().count();
             let by_place = is_only && area.columns.len() == table.headers.len();
             if by_place || (same > 0 && same * 2 >= area.columns.len()) {

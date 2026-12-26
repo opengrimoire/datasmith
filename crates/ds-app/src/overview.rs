@@ -12,7 +12,8 @@ use ds_recipe::cells::State as Cell;
 use ds_recipe::check::{Column, Place, made_by, readable};
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId};
 use ds_recipe::private::FolderFile;
-use ds_recipe::recipe::{Action, Input, Table};
+use ds_recipe::recipe::{Action, Area, Input, Table};
+use ds_run::new_headers;
 use ds_run::propose::ColumnStudy;
 use std::collections::HashMap;
 
@@ -91,6 +92,8 @@ pub(crate) fn project(state: &State) -> ProjectView {
                             let header = found.loaded.header;
                             header.map_or(found.loaded.rows.0, |(first, _)| first)
                         }),
+                        new_columns: new_columns(state, source.id, area),
+                        ignored: area.ignored.clone(),
                         problem: state.area_problems.get(&area.id).copied(),
                     })
                     .collect(),
@@ -111,6 +114,15 @@ pub(crate) fn project(state: &State) -> ProjectView {
         questions: state.snapshot.checked.waiting(recipe),
         problem: state.problem,
     }
+}
+
+/// The headers that the files had the last time that the project accepted them, and that it does not read.
+fn new_columns(state: &State, source: SourceId, area: &Area) -> Vec<String> {
+    let private = &state.snapshot.private;
+    let files = private.folders.get(&source).into_iter().flatten();
+    let files = files.filter(|file| !file.out);
+    let shapes = files.filter_map(|file| file.shapes.get(&area.id));
+    new_headers(area, private.shapes.get(&area.id).into_iter().chain(shapes))
 }
 
 /// What the studies of all files together say about the columns of a table.

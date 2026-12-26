@@ -292,6 +292,8 @@ pub(crate) struct DraftSlot {
     pub(crate) format: Option<TextFormat>,
     /// How sheets are read, when somebody decided it already.
     pub(crate) sheets: BTreeMap<Option<String>, SheetChoice>,
+    /// Columns of a source that a person wants now.
+    pub(crate) wanted: Vec<(AreaId, String)>,
     pub(crate) draft: Option<Arc<Draft>>,
     /// Rows of the file as they are, by sheet and first row.
     pub(crate) raw: BTreeMap<(Option<String>, u64), Arc<Vec<RawRow>>>,
@@ -528,7 +530,7 @@ impl State {
             let mut sources = self.snapshot.recipe.sources.iter();
             let is_same = |source: &&Source| source.folder && places.get(&source.id) == Some(&path);
             if let Some(source) = sources.find(is_same) {
-                return self.read_again(source.id);
+                return self.read_again(source.id, Vec::new());
             }
         }
         // A point in the name of a folder does not start an ending.
@@ -546,6 +548,7 @@ impl State {
             source: None,
             format: None,
             sheets: BTreeMap::new(),
+            wanted: Vec::new(),
             draft: None,
             raw: BTreeMap::new(),
             problem: None,
@@ -569,15 +572,28 @@ impl State {
         contents
     }
 
-    /// Starts a draft for a file of the project, read as the project reads it now. There is only one for each file.
-    pub(crate) fn read_again(&mut self, id: SourceId) -> Result<u32, Problem> {
-        let mut drafts = self.drafts.iter();
-        if let Some((draft, _)) = drafts.find(|(_, slot)| slot.source == Some(id)) {
-            return Ok(*draft);
-        }
+    /// Starts a draft for a file of the project, read as the project reads it now. There is only one for each file, and
+    /// one with other wanted columns takes its place.
+    pub(crate) fn read_again(
+        &mut self,
+        id: SourceId,
+        wanted: Vec<(AreaId, String)>,
+    ) -> Result<u32, Problem> {
         let mut sources = self.snapshot.recipe.sources.iter();
         let source = sources.find(|source| source.id == id);
         let source = source.ok_or(Problem::NotThere)?;
+        let is_here = |(area, _): &(AreaId, _)| source.areas.iter().any(|one| one.id == *area);
+        if !wanted.iter().all(is_here) {
+            return Err(Problem::NotThere);
+        }
+        let mut drafts = self.drafts.iter();
+        let open = drafts.find(|(_, slot)| slot.source == Some(id));
+        let old = match open {
+            Some((draft, slot)) if wanted.is_empty() || slot.wanted == wanted => {
+                return Ok(*draft);
+            }
+            open => open.map(|(draft, _)| *draft),
+        };
         let path = self.snapshot.private.places.get(&id);
         let sheets = source.areas.iter().filter_map(|area| {
             // The place of one table does not say where the others of the same sheet start.
@@ -613,10 +629,14 @@ impl State {
                 FileFormat::Book {} => None,
             },
             sheets: sheets.collect(),
+            wanted,
             draft: None,
             raw: BTreeMap::new(),
             problem: None,
         };
+        if let Some(old) = old {
+            self.drop_draft(old);
+        }
         Ok(self.start_draft(slot))
     }
 

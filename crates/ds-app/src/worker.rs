@@ -26,7 +26,7 @@ use ds_recipe::recipe::{Action, AreaDoubt, Step};
 use ds_run::evidence::{Keys, keys};
 use ds_run::files::{FoundArea, Opened, RawRow};
 use ds_run::prepare::{Context, Ready, Snapshot, prepare};
-use ds_run::propose::{Draft, DraftTable};
+use ds_run::propose::{Draft, DraftTable, KnownSource};
 use ds_run::run::Run;
 use ds_run::save::{End, Saved, Target, save};
 use ds_run::tables::{Areas, Chain, Count, chain, finish_read, plan, plan_after, reach, reads};
@@ -48,6 +48,7 @@ struct DraftFile {
     format: Option<TextFormat>,
     sheets: Sheets,
     folder: Option<KnownFiles>,
+    known: KnownSource,
 }
 
 /// What the project knows about the files of a folder.
@@ -271,6 +272,12 @@ fn pick(state: &mut State) -> Option<Task> {
         if let Some(slot) = state.drafts.get(&id) {
             let folders = &state.snapshot.private.folders;
             let accepted = slot.source.and_then(|source| folders.get(&source));
+            let mut sources = state.snapshot.recipe.sources.iter();
+            let source = sources.find(|source| Some(source.id) == slot.source);
+            let known = KnownSource {
+                areas: source.map_or_else(Vec::new, |source| source.areas.clone()),
+                wanted: slot.wanted.clone(),
+            };
             let folder = slot.folder.as_ref().map(|choices| KnownFiles {
                 choices: choices.clone(),
                 already: state.contents(slot.source),
@@ -284,6 +291,7 @@ fn pick(state: &mut State) -> Option<Task> {
                     format: slot.format,
                     sheets: slot.sheets.clone(),
                     folder,
+                    known,
                 },
                 draft: slot.draft.clone(),
             });
@@ -427,6 +435,7 @@ fn study(
                 choices: &folder.choices,
                 already: &folder.already,
                 accepted: &folder.accepted,
+                known: &file.known,
             };
             let mut now = folder::draft(run, work, wanted, context, &mut |opened, draft| {
                 follow_all(opened, draft)
@@ -439,6 +448,7 @@ fn study(
         (DraftJob::Read, None) => {
             let mut opened = open()?;
             let mut draft = Draft::new(work, opened.tables(work)?, year)?;
+            draft.known = file.known.clone();
             follow_all(&mut opened, &mut draft)?;
             Studied::Draft(draft)
         }

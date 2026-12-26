@@ -20,7 +20,7 @@ pub mod tables;
 
 pub use added::NewColumn;
 pub use error::RunError;
-pub use renamed::Same;
+pub use renamed::{Same, new_headers};
 
 #[cfg(test)]
 mod tests;

@@ -113,6 +113,14 @@ pub enum Change {
         /// What happens with the rows.
         choice: RowChoice,
     },
+    /// Columns of a file that a person never wants.
+    IgnoreColumns {
+        /// The table of the file.
+        #[cfg_attr(test, ts(as = "String"))]
+        area: AreaId,
+        /// Their headers.
+        headers: Vec<String>,
+    },
     /// A suggestion that a person does not want. It never comes back.
     Refuse {
         /// The table.
@@ -312,6 +320,7 @@ fn apply(change: Change, recipe: &mut Recipe, keep: &mut Keep<'_>) -> Result<(),
             doubt,
             choice,
         } => recipe.answer_area(area, doubt.into(), choice.into())?,
+        Change::IgnoreColumns { area, headers } => recipe.ignore(area, headers)?,
         Change::Refuse {
             table,
             suggestion,

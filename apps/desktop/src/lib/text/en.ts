@@ -182,6 +182,15 @@ export const en = {
     more: (columns: string) => `Only this file has ${columns}, so that is not read`,
     moreTables: (count: number) => `${some(count, "other table that is", "other tables that are")} not read`,
     moreRows: (count: number) => `${rows(count)} outside its tables`,
+    columnsWaiting: (name: string, columns: string, count: number): string =>
+      count === 1
+        ? `${name} has a new column that no table has: ${columns}.`
+        : `${name} has new columns that no table has: ${columns}.`,
+    addColumns: (count: number): string => (count === 1 ? "Add it" : "Add them"),
+    neverRead: (count: number): string => (count === 1 ? "Never read it" : "Never read them"),
+    notRead: "Not read",
+    read: "Read",
+    readColumn: (column: string) => `Read ${column}`,
     leftOut: "Left out",
     rowsOfFile: (count: number) => rows(count),
     otherFiles: (count: number) =>
