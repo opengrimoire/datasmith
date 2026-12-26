@@ -9,7 +9,7 @@ use ds_project::runs;
 use ds_recipe::cells;
 use ds_recipe::check::{self, ColumnType};
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
-use ds_recipe::private::{Private, Value};
+use ds_recipe::private::{self, Private, Value};
 use ds_recipe::reading::date::{self, ShortYears};
 use ds_recipe::reading::number::{self, Unit};
 use ds_recipe::reading::text;
@@ -45,6 +45,17 @@ macro_rules! mirror {
 }
 
 mirror! {
+    /// Something that some values of a column have.
+    Feature = private::Feature {
+        /// A number below zero.
+        Negative,
+        /// A date with a time that is not midnight.
+        Timed,
+        /// A time from 13:00 on.
+        Afternoon,
+        /// A text with a letter that English does not have.
+        Accented,
+    }
     /// What happens with rows that are perhaps not data.
     RowChoice = recipe::RowChoice {
         /// They are data.

@@ -28,6 +28,8 @@ pub(super) const CASES: &[(&str, Make)] = &[
     ("next-month-quiet-formats", next_quiet_formats),
     ("next-month-other-headers", next_headers),
     ("mes-siguiente-normal", next_normal),
+    ("mes-siguiente-otra-exportacion", next_exports),
+    ("next-month-rare-values", next_rare),
 ];
 
 fn months_in_columns(random: &mut Random) -> Case {
@@ -911,5 +913,204 @@ fn next_normal(random: &mut Random) -> Case {
         vec![("contratos.csv", file(&turned, Day::month_first))],
         NextResult::Asks { same_column: None, tables: Some(vec![sales_table(HEADERS, &turned)]) },
     )
+    .canaries([mark])
+}
+
+/// A movement of an account, with its time.
+struct Movement {
+    folio: String,
+    day: Day,
+    /// The minutes since midnight.
+    minute: i64,
+    person: String,
+    amount: i64,
+}
+
+impl Movement {
+    fn time(&self) -> String {
+        format!("{:02}:{:02}", self.minute / 60, self.minute % 60)
+    }
+}
+
+const MOVEMENTS: [&str; 4] = ["Folio", "Momento", "Persona", "Importe"];
+
+fn movements(random: &mut Random, first: i64, count: i64, month: u32) -> Vec<Movement> {
+    let names = ["Óscar", "Lucía", "Iván", "Rocío", "Ana", "Pedro"];
+    let families = ["Núñez", "Ibáñez", "García", "Ruiz", "Flores", "Gómez"];
+    (0..count)
+        .map(|number| Movement {
+            folio: format!("M-{}", first + number),
+            day: Day::new(2026, month, 1).plus(number / 3),
+            minute: random.between(8 * 60, 19 * 60),
+            person: format!(
+                "{} {} {}",
+                random.pick(&names),
+                random.pick(&families),
+                random.pick(&families)
+            ),
+            // One of seven is a return.
+            amount: random.between(500, 95_000) * if number % 7 == 3 { -1 } else { 1 },
+        })
+        .collect()
+}
+
+fn movements_table(name: &str, headers: [&str; 4], made: &[Movement]) -> Table {
+    let kinds = [Kind::Text, Kind::DateTime, Kind::Text, Kind::Decimal];
+    let columns: Vec<(&str, Kind)> = headers.into_iter().zip(kinds).collect();
+    let rows = made.iter().map(|one| {
+        let moment = format!("{}T{}:00", one.day.iso(), one.time());
+        row![one.folio, moment, one.person, Cents(one.amount)]
+    });
+    table(name, &columns).rows(rows.collect())
+}
+
+/// The same rows, with the time, the name and the amount as another program writes them.
+fn movements_file(
+    headers: [&str; 4],
+    made: &[Movement],
+    time: fn(&Movement) -> String,
+    person: fn(&str) -> String,
+    amount: fn(i64) -> i64,
+) -> Vec<u8> {
+    let mut lines = vec![headers.map(str::to_owned).to_vec()];
+    lines.extend(made.iter().map(|one| {
+        let moment = format!("{} {}", one.day.iso(), time(one));
+        line![
+            one.folio,
+            moment,
+            person(&one.person),
+            money(amount(one.amount), '.', None)
+        ]
+    }));
+    encode(&csv(&lines, ',', "\n"), Encoding::Utf8)
+}
+
+/// Each value of the next months fits, and one column of each lost something that it always had.
+fn next_exports(random: &mut Random) -> Case {
+    let mark = planted(random);
+    let mut base = movements(random, 1, 80, 1);
+    base[4].person.clone_from(&mark);
+    let new = movements(random, 81, 84, 2);
+    let file =
+        |time: fn(&Movement) -> String, person: fn(&str) -> String, amount: fn(i64) -> i64| {
+            vec![(
+                "caja.csv",
+                movements_file(MOVEMENTS, &new, time, person, amount),
+            )]
+        };
+    let twelve = |one: &Movement| {
+        format!(
+            "{:02}:{:02}",
+            (one.minute / 60 + 11) % 12 + 1,
+            one.minute % 60
+        )
+    };
+    let misread = |name: &str| {
+        let letters = name.bytes().map(|byte| match byte {
+            // The only byte of these names that the old encoding of Windows has in another place.
+            0x93 => '“',
+            byte => char::from(byte),
+        });
+        letters.collect::<String>()
+    };
+    let plain = |name: &str| {
+        let letters = name.chars().map(|letter| match letter {
+            'á' => 'a',
+            'é' => 'e',
+            'í' => 'i',
+            'ó' => 'o',
+            'Ó' => 'O',
+            'ú' => 'u',
+            'ñ' => 'n',
+            letter => letter,
+        });
+        letters.collect::<String>()
+    };
+    let same = str::to_owned;
+    let asks = || NextResult::Asks {
+        same_column: None,
+        tables: None,
+    };
+    Case::new(
+        "mes-siguiente-otra-exportacion",
+        Gate::Cleaning,
+        "es",
+        "Otra exportación de la caja: las devoluciones sin signo, la hora de 12 horas sin marca o sin hora, y las letras dañadas o sin acentos.",
+    )
+    .file("caja.csv", movements_file(MOVEMENTS, &base, Movement::time, same, |amount| amount))
+    .table(movements_table("caja", MOVEMENTS, &base))
+    .counts(all_saved(80))
+    .next(Change::NewRows, file(Movement::time, same, |amount| amount), NextResult::Continues {
+        tables: vec![movements_table("caja", MOVEMENTS, &new)],
+        counts: all_saved(84),
+    })
+    .next(Change::OtherFormat, file(Movement::time, same, i64::abs), asks())
+    .next(Change::OtherFormat, file(twelve, same, |amount| amount), asks())
+    .next(Change::OtherFormat, file(|_| "00:00".to_owned(), same, |amount| amount), asks())
+    .next(Change::OtherFormat, file(Movement::time, misread, |amount| amount), asks())
+    .next(Change::OtherFormat, file(Movement::time, plain, |amount| amount), asks())
+    .canaries([mark])
+}
+
+/// Months without the few values that were special before. Nothing here is a reason to ask.
+fn next_rare(random: &mut Random) -> Case {
+    const HEADERS: [&str; 4] = ["Entry", "Moment", "Person", "Amount"];
+    let made = |random: &mut Random, first: i64, count: i64, month: u32| {
+        let mut made = movements(random, first, count, month);
+        for one in &mut made {
+            one.person = format!("{} {}", random.pick(FIRST_NAMES), random.pick(LAST_NAMES));
+            one.amount = one.amount.abs();
+        }
+        made
+    };
+    let mark = planted(random);
+    let mut base = made(random, 1, 60, 1);
+    base[4].person.clone_from(&mark);
+    for (number, one) in base.iter_mut().enumerate() {
+        // Two returns, three names with an accent, and only some afternoons.
+        if number % 30 == 7 {
+            one.amount = -one.amount;
+        }
+        if number % 20 == 9 {
+            one.person = "Zoë Brontë".to_owned();
+        }
+        one.minute = if number % 5 == 0 {
+            15 * 60 + 20
+        } else {
+            9 * 60 + number as i64
+        };
+    }
+    let mut few = made(random, 61, 57, 2);
+    for (number, one) in few.iter_mut().enumerate() {
+        one.minute = if number % 6 == 0 {
+            16 * 60 + 5
+        } else {
+            10 * 60 + number as i64
+        };
+    }
+    // A month that has only mornings.
+    let mut mornings = made(random, 118, 50, 3);
+    for (number, one) in mornings.iter_mut().enumerate() {
+        one.minute = 8 * 60 + 5 * number as i64;
+    }
+    let file = |made: &[Movement]| {
+        let same = str::to_owned;
+        movements_file(HEADERS, made, Movement::time, same, |amount| amount)
+    };
+    let continues = |made: &[Movement]| NextResult::Continues {
+        tables: vec![movements_table("cash", HEADERS, made)],
+        counts: all_saved(made.len()),
+    };
+    Case::new(
+        "next-month-rare-values",
+        Gate::Cleaning,
+        "en",
+        "The first month has two returns, three names with an accent and some afternoons. The next months have none of them.",
+    )
+    .file("cash.csv", file(&base))
+    .table(movements_table("cash", HEADERS, &base))
+    .counts(all_saved(60))
+    .next(Change::NewRows, vec![("cash.csv", file(&few))], continues(&few))
+    .next(Change::NewRows, vec![("cash.csv", file(&mornings))], continues(&mornings))
     .canaries([mark])
 }

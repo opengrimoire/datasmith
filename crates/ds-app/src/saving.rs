@@ -3,7 +3,7 @@
 use crate::changes::set_key;
 use crate::projects::{FilePath, Nothing};
 use crate::session::{KeyLook, SaveRequest, State, Subject};
-use crate::view::{AreaDoubt, KeyChoice, RunCause, RunOutcome};
+use crate::view::{AreaDoubt, Feature, KeyChoice, RunCause, RunOutcome};
 use crate::{App, Folders, Problem, view};
 use ds_output::names::names;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
@@ -457,6 +457,16 @@ pub enum LookView {
     },
     /// Most rows had a value, and most of them have none in the file.
     Empty,
+    /// Many values had something, and none has it in the file.
+    Lost {
+        /// What it is.
+        feature: Feature,
+    },
+    /// A program saved the letters of some texts wrong.
+    Broken {
+        /// A value of the file.
+        example: String,
+    },
 }
 
 impl From<&Unlike> for LookView {
@@ -493,6 +503,12 @@ impl From<&Unlike> for LookView {
                 example: example.clone(),
             },
             Unlike::Empty => Self::Empty,
+            Unlike::Lost(feature) => Self::Lost {
+                feature: (*feature).into(),
+            },
+            Unlike::Broken { example } => Self::Broken {
+                example: example.clone(),
+            },
         }
     }
 }

@@ -877,6 +877,18 @@ export const en = {
       `${column} always had one of a few values. In ${name} none of them comes again, and there are others, such as ${example}.`,
     emptied: (name: string, columns: string) =>
       `Until now, most rows had a value in ${columns}. In ${name}, most rows have none.`,
+    lost: {
+      negative: (name: string, columns: string) =>
+        `Until now, some numbers of ${columns} were below zero. In ${name}, none is.`,
+      timed: (name: string, columns: string) =>
+        `Until now, ${columns} had a time of day. In ${name}, each time is 00:00.`,
+      afternoon: (name: string, columns: string) =>
+        `Until now, some times of ${columns} were after 13:00. In ${name}, none is. The file may say 1:00 for 13:00.`,
+      accented: (name: string, columns: string) =>
+        `Until now, some texts of ${columns} had letters such as é or ñ. In ${name}, none has one.`,
+    },
+    broken: (name: string, columns: string, example: string) =>
+      `Some letters of ${columns} are damaged in ${name}, for example ${example}. The program that made the file saved them wrong.`,
     fewRows: (name: string, now: number, before: number) =>
       `${name} has only ${rows(now)}. The last time it had ${n(before)}.`,
     misfitValues: (name: string, column: string, now: number, of: number, examples: string) =>

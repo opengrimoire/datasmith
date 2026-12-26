@@ -125,24 +125,155 @@ fn a_quiet_change_is_a_question_only_one_time() {
         ),
     ];
     for (writing, column, why) in changes {
-        let home = tempfile::tempdir().unwrap();
-        let (app, database) = project(home.path());
-        write(home.path(), "sales.csv", &sales(41, writing));
-        let after = save(&app);
-        let decision = &after["decision"];
-        assert_eq!(decision["type"], "otherLook", "{why}: {after}");
+        let decision = asks_once(NORMAL, writing);
         assert_eq!(decision["columns"], json!([column]));
         assert_eq!(decision["why"]["type"], why);
         assert_eq!(decision["canTurn"], why == "dates");
-        let first = "select count(*) from sales where code = '00001'";
-        assert_eq!(number(&database, first), 1, "nothing changed yet");
-
-        let after = say(&app, &after, "accept");
-        assert!(is_saved(&after), "{why}: {after}");
-        write(home.path(), "sales.csv", &sales(81, writing));
-        let after = save(&app);
-        assert!(is_saved(&after), "{why} is known: {after}");
     }
+}
+
+/// Saves a file, and the next one that is written in another way. Gives the question, which comes only one time.
+fn asks_once(before: Writing, now: Writing) -> Value {
+    let home = tempfile::tempdir().unwrap();
+    let (app, database) = project_of(home.path(), before);
+    write(home.path(), "sales.csv", &sales(41, now));
+    let after = save(&app);
+    let decision = after["decision"].clone();
+    assert_eq!(decision["type"], "otherLook", "{after}");
+    let first = "select count(*) from sales where code = '00001'";
+    assert_eq!(number(&database, first), 1, "nothing changed yet");
+
+    let after = say(&app, &after, "accept");
+    assert!(is_saved(&after), "{decision}: {after}");
+    write(home.path(), "sales.csv", &sales(81, now));
+    let after = save(&app);
+    assert!(is_saved(&after), "{decision} is known: {after}");
+    decision
+}
+
+/// An hour of the day, spread over all of them.
+fn hour(row: u32) -> u32 {
+    row * 7 % 24
+}
+
+const NAMES: [&str; 3] = ["Raúl Gómez", "Sofía Núñez", "Ana Ruiz"];
+
+fn name(row: u32) -> String {
+    // Many different names, as in a list of customers.
+    format!(
+        "{} {}",
+        NAMES[row as usize % 3],
+        "de la O ".repeat(row as usize % 5)
+    )
+}
+
+#[test]
+fn what_many_values_had_and_none_has_now_is_a_question() {
+    let changes = [
+        (
+            Writing {
+                price: |row| format!("{}{}.50", if row % 4 == 0 { "-" } else { "" }, row % 90 + 1),
+                ..NORMAL
+            },
+            NORMAL,
+            "negative",
+        ),
+        (
+            Writing {
+                day: |row| format!("{:02}/01/2026 {:02}:15", row % 28 + 1, hour(row)),
+                ..NORMAL
+            },
+            Writing {
+                day: |row| format!("{:02}/01/2026 00:00", row % 28 + 1),
+                ..NORMAL
+            },
+            "timed",
+        ),
+        (
+            Writing {
+                day: |row| format!("{:02}:15", hour(row)),
+                ..NORMAL
+            },
+            Writing {
+                day: |row| format!("{:02}:15", (hour(row) + 11) % 12 + 1),
+                ..NORMAL
+            },
+            "afternoon",
+        ),
+        (
+            Writing {
+                city: name,
+                ..NORMAL
+            },
+            Writing {
+                city: |row| {
+                    name(row)
+                        .replace('ú', "u")
+                        .replace('ó', "o")
+                        .replace('í', "i")
+                        .replace('ñ', "n")
+                },
+                ..NORMAL
+            },
+            "accented",
+        ),
+    ];
+    for (before, now, feature) in changes {
+        let why = &asks_once(before, now)["why"];
+        assert_eq!(why["type"], "lost", "{feature}: {why}");
+        assert_eq!(why["feature"], feature);
+    }
+}
+
+#[test]
+fn letters_that_a_program_saved_wrong_are_a_question() {
+    let before = Writing {
+        city: |row| ["Álamos", "García", "Peña"][row as usize % 3].to_owned(),
+        ..NORMAL
+    };
+    let broken = Writing {
+        // The hidden half of the second name goes away when the spaces are cleaned.
+        city: |row| ["Ã\u{81}lamos", "GarcÃ\u{ad}a", "PeÃ±a"][row as usize % 3].to_owned(),
+        ..NORMAL
+    };
+    let decision = asks_once(before, broken);
+    assert_eq!(decision["why"]["type"], "broken", "{decision}");
+    let only_hidden = Writing {
+        city: |row| ["Lyon", "GarcÃ\u{ad}a", "Paris"][row as usize % 3].to_owned(),
+        ..NORMAL
+    };
+    let decision = asks_once(before, only_hidden);
+    assert_eq!(decision["why"]["type"], "broken", "{decision}");
+}
+
+#[test]
+fn what_was_rare_can_be_missing_without_a_question() {
+    let home = tempfile::tempdir().unwrap();
+    let before = Writing {
+        price: |row| {
+            format!(
+                "{}{}.50",
+                if row % 15 == 0 { "-" } else { "" },
+                row % 90 + 1
+            )
+        },
+        city: |row| if row % 10 == 0 { "Orléans" } else { "Lyon" }.to_owned(),
+        ..NORMAL
+    };
+    let (app, _) = project_of(home.path(), before);
+    write(
+        home.path(),
+        "sales.csv",
+        &sales(
+            41,
+            Writing {
+                city: |_| "Lyon".to_owned(),
+                ..NORMAL
+            },
+        ),
+    );
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
 }
 
 #[test]

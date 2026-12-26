@@ -24,6 +24,23 @@ const fn table(encoding: Encoding) -> &'static Table {
     }
 }
 
+/// True when a program read the letters of a text in the wrong encoding and saved them so: `Óscar` became `Ã“scar`, or
+/// has the sign for a letter that could not be read.
+#[must_use]
+pub fn is_misread(text: &str) -> bool {
+    if text.is_ascii() {
+        return false;
+    }
+    text.split(|letter: char| letter.is_ascii()).any(|run| {
+        // The bytes of one letter in UTF-8 are two or more letters in the other encoding.
+        run.contains(char::REPLACEMENT_CHARACTER)
+            || run.chars().nth(1).is_some() && {
+                let (bytes, _, has_others) = WINDOWS_1252.encode(run);
+                !has_others && std::str::from_utf8(&bytes).is_ok()
+            }
+    })
+}
+
 /// The upper half of the DOS page 850.
 const DOS_850: &str = concat!(
     "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒ",
@@ -652,7 +669,8 @@ pub fn read_rows(
 #[cfg(test)]
 mod tests {
     use super::{
-        Encoding, Evidence, TextFormat, find_encoding, find_separator, read_rows, reads_the_same,
+        Encoding, Evidence, TextFormat, WINDOWS_1252, find_encoding, find_separator, is_misread,
+        read_rows, reads_the_same,
     };
     use crate::limits::Limits;
     use std::ops::ControlFlow;
@@ -795,6 +813,19 @@ mod tests {
         assert_eq!(guess(b"Jos\x82,1\n"), (Encoding::Dos850, false));
         assert_eq!(guess(b"Pe\xa4a,1\nM\xa0s,2\n"), (Encoding::Dos850, true));
         assert_eq!(guess(b"Ju\x87rez,1\n"), (Encoding::Macintosh, false));
+    }
+
+    #[test]
+    fn letters_that_were_saved_in_the_wrong_encoding_are_noticed() {
+        for text in ["Óscar", "García", "Muñoz Ibáñez", "Łódź", "10 €", "“so”"] {
+            assert!(!is_misread(text), "{text}");
+            // A program reads UTF-8 as the encoding of old Windows computers.
+            let (broken, _) = WINDOWS_1252.decode_without_bom_handling(text.as_bytes());
+            assert!(is_misread(&broken), "{broken}");
+        }
+        assert!(is_misread("Garc\u{fffd}a"));
+        assert!(!is_misread("Peter"));
+        assert!(!is_misread("ÁÉÍÓÚ ñ ü"));
     }
 
     #[test]

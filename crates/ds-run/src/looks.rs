@@ -14,10 +14,11 @@ use ds_engine::Work;
 use ds_engine::cache;
 use ds_engine::column::results;
 use ds_engine::table::{Part, Plan};
+use ds_import::text::is_misread;
 use ds_recipe::cells::{Outcome, State};
 use ds_recipe::check::Found;
 use ds_recipe::ids::{AreaId, ColumnId, StepId};
-use ds_recipe::private::{Digits, Form, Look, Looks, Months, Portion, Private, Spread};
+use ds_recipe::private::{Digits, Feature, Form, Look, Looks, Months, Portion, Private, Spread};
 use ds_recipe::program::Program;
 use ds_recipe::reading::Stored;
 use ds_recipe::reading::date::month_number;
@@ -31,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Debug, Formatter};
 
 /// It changes when the same values give another look.
-const VERSION: u8 = 3;
+const VERSION: u8 = 4;
 /// Fewer values say nothing about the way to write them.
 const ENOUGH: u64 = 3;
 /// A few prices without cents can be a coincidence.
@@ -64,6 +65,9 @@ const LONGEST: usize = 60;
 const MOST_MARKS: usize = 32;
 /// How much the share of rows with a value must fall to ask, in hundredths of all rows.
 const LOST: u128 = 50;
+/// So many values must be expected with a feature before it says something that none has it. When the rows do not depend
+/// on each other, this happens by chance in fewer than one of a thousand files.
+const EXPECTED: u128 = 7;
 /// With more different values, the common ones say little.
 const MOST_DIFFERENT: usize = 5_000;
 
@@ -121,6 +125,13 @@ pub enum Unlike {
     },
     /// Most rows had a value, and most of them have none now.
     Empty,
+    /// Many values had this, and none has it now.
+    Lost(Feature),
+    /// A program saved the letters of some texts wrong.
+    Broken {
+        /// A value of now.
+        example: String,
+    },
 }
 
 impl Unlike {
@@ -129,7 +140,10 @@ impl Unlike {
     const fn says_the_same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Zeros { are_gone: one, .. }, Self::Zeros { are_gone: two, .. }) => *one == *two,
-            (Self::NoMark { .. }, Self::NoMark { .. }) | (Self::Empty, Self::Empty) => true,
+            (Self::NoMark { .. }, Self::NoMark { .. })
+            | (Self::Empty, Self::Empty)
+            | (Self::Broken { .. }, Self::Broken { .. }) => true,
+            (Self::Lost(one), Self::Lost(two)) => *one as u8 == *two as u8,
             _ => false,
         }
     }
@@ -147,6 +161,8 @@ impl Debug for Unlike {
             Self::Size { .. } => "Size",
             Self::Words { .. } => "Words",
             Self::Empty => "Empty",
+            Self::Lost(_) => "Lost",
+            Self::Broken { .. } => "Broken",
         })
     }
 }
@@ -158,6 +174,8 @@ pub(crate) struct Seen {
     example: String,
     /// A number, as it is saved.
     number: String,
+    /// A text with letters that are saved wrong.
+    broken: String,
 }
 
 /// How the steps read a column.
@@ -172,6 +190,7 @@ enum Kind {
     Number(Mark),
     /// The step, and the type with the other order when it has one.
     Date(StepId, Option<TypeChoice>),
+    Time,
     /// A type that is written in only one way.
     Other,
 }
@@ -195,7 +214,8 @@ impl Way {
                         TypeChoice::Date { .. } | TypeChoice::DateTime { .. } => {
                             Kind::Date(step.id, to.other_way())
                         }
-                        TypeChoice::Time {} | TypeChoice::Boolean { .. } => Kind::Other,
+                        TypeChoice::Time {} => Kind::Time,
+                        TypeChoice::Boolean { .. } => Kind::Other,
                     };
                     own.push(step.clone());
                     return Self { steps: own, kind };
@@ -210,7 +230,8 @@ impl Way {
         }
     }
 
-    /// The programs that show the values: before the type, with it, and with its other order.
+    /// The programs that show the values: before the type, with it, and with its other order. For a text, how it is in
+    /// the file, and after the steps.
     fn programs(
         &self,
         column: ColumnId,
@@ -222,7 +243,8 @@ impl Way {
                 .map_err(|error| RunError::NeedsValues(error.0))
         };
         let before = match &self.kind {
-            Kind::Text | Kind::Other => return Ok(vec![program(&self.steps)?]),
+            Kind::Time | Kind::Other => return Ok(vec![program(&self.steps)?]),
+            Kind::Text => return Ok(vec![program(&[])?, program(&self.steps)?]),
             Kind::Number(_) | Kind::Date(..) => &self.steps[..self.steps.len() - 1],
         };
         let mut all = vec![program(before)?, program(&self.steps)?];
@@ -251,6 +273,10 @@ struct Texts {
     is_different: bool,
     /// The rows of each word, exactly as it is written. `None` when the column has too many, or longer texts.
     words: Option<BTreeMap<String, u64>>,
+    accented: Portion,
+    broken: u64,
+    /// The first broken text in the alphabet.
+    broken_example: String,
 }
 
 impl Texts {
@@ -261,8 +287,20 @@ impl Texts {
         }
     }
 
+    /// A text as it is in the file. A step can take away the hidden half of a broken letter.
+    fn see_letters(&mut self, text: &str, rows: u64) {
+        if is_misread(text) {
+            self.broken += rows;
+            if self.broken_example.is_empty() || text < self.broken_example.as_str() {
+                text.clone_into(&mut self.broken_example);
+            }
+        }
+    }
+
     fn see(&mut self, text: &str, rows: u64) {
         self.values += rows;
+        let is_accented = |letter: char| !letter.is_ascii() && letter.is_alphabetic();
+        count(&mut self.accented, rows, text.contains(is_accented));
         if let Some(words) = &mut self.words {
             *words.entry(text.to_owned()).or_default() += rows;
             if words.len() > MOST_WORDS || text.chars().count() > LONGEST {
@@ -343,12 +381,46 @@ impl Texts {
                     .words
                     .map(|words| choices(&words, self.values))
                     .unwrap_or_default(),
+                features: BTreeMap::from([(Feature::Accented, self.accented)]),
+                broken: self.broken,
                 ..Look::default()
             },
             example,
             number: String::new(),
+            broken: self.broken_example,
         }
     }
+}
+
+/// Adds some rows, that have what is counted or not.
+const fn count(portion: &mut Portion, rows: u64, has_it: bool) {
+    portion.of += rows;
+    if has_it {
+        portion.rows += rows;
+    }
+}
+
+/// Counts what the time of a value says. A date alone has no time.
+fn see_time(look: &mut Look, value: &str, rows: u64) {
+    let (day, time) = value
+        .split_once('T')
+        .map_or((None, value), |(day, time)| (Some(day), time));
+    let Some(hour) = time.split_once(':').and_then(|(hour, _)| hour.parse().ok()) else {
+        return;
+    };
+    let hour: u32 = hour;
+    *look.hours.get_or_insert(0) |= 1_u32.checked_shl(hour).unwrap_or_default();
+    let features = &mut look.features;
+    if day.is_some() {
+        let is_timed = time.bytes().any(|digit| matches!(digit, b'1'..=b'9'));
+        count(features.entry(Feature::Timed).or_default(), rows, is_timed);
+    }
+    let is_late = hour > 12;
+    count(
+        features.entry(Feature::Afternoon).or_default(),
+        rows,
+        is_late,
+    );
 }
 
 /// A small number for each word of a list of choices. Empty when the words are not one.
@@ -495,10 +567,12 @@ fn look(
         Kind::Text => {
             let mut texts = Texts::new();
             read(&mut |outcomes, rows| {
-                if let [outcome] = outcomes
-                    && let Some(text) = value(outcome)
-                {
+                let [file, outcome] = outcomes else {
+                    return;
+                };
+                if let Some(text) = value(outcome) {
                     texts.see(text, rows);
+                    texts.see_letters(value(file).unwrap_or(text), rows);
                 }
             })?;
             texts.finish(String::new())
@@ -508,7 +582,11 @@ fn look(
             let mut with_mark = Portion::default();
             let mut sizes = BTreeMap::new();
             let mut largest = i32::MIN;
+            let mut negative = Portion::default();
             read(&mut |outcomes, rows| {
+                if let Some(text) = outcomes.get(1).and_then(value) {
+                    count(&mut negative, rows, text.starts_with('-'));
+                }
                 if let [_, typed] = outcomes
                     && let Some(text) = value(typed)
                     && let Some(size) = size(text)
@@ -540,6 +618,7 @@ fn look(
             seen.look.with_mark = Some(with_mark);
             seen.look.numbers = sizes.values().sum();
             seen.look.spread = spread(&sizes);
+            seen.look.features.insert(Feature::Negative, negative);
             seen
         }
         Kind::Date(..) => {
@@ -555,6 +634,9 @@ fn look(
                 };
                 if let Some(year) = month(now).and_then(|month| month.get(..4)?.parse().ok()) {
                     *years.entry(year).or_default() += rows;
+                }
+                if let Some(text) = value(now) {
+                    see_time(&mut seen.look, text, rows);
                 }
                 match (month(now), turned) {
                     (Some(now), Some(turned)) => {
@@ -572,6 +654,16 @@ fn look(
             });
             seen.look.numbers = years.values().sum();
             seen.look.spread = spread(&years);
+            seen
+        }
+        Kind::Time => {
+            let mut seen = Seen::default();
+            read(&mut |outcomes, rows| {
+                if let Some(text) = outcomes.first().and_then(value) {
+                    seen.look.values += rows;
+                    see_time(&mut seen.look, text, rows);
+                }
+            })?;
             seen
         }
         Kind::Other => {
@@ -687,22 +779,65 @@ fn unlike(before: &Look, now: &Seen, way: &Way) -> Option<Unlike> {
     if is_few(before) || is_few(look) {
         return None;
     }
-    match &way.kind {
+    if before.broken == 0 && look.broken >= ENOUGH {
+        return Some(Unlike::Broken {
+            example: now.broken.clone(),
+        });
+    }
+    let other = match &way.kind {
         Kind::Text => other_code(before, now).or_else(|| {
             has_other_words(before, look).then(|| Unlike::Words { example: example() })
         }),
         Kind::Number(_) => {
-            let (old, new) = (before.with_mark?, look.with_mark?);
-            let was_always = is_most(old.rows, old.of, ALWAYS);
-            let is_enough = old.of >= ENOUGH_NUMBERS && new.of >= ENOUGH_NUMBERS;
-            (is_enough && was_always && new.rows == 0)
+            let lost_mark = |old: Portion, new: Portion| {
+                let was_always = is_most(old.rows, old.of, ALWAYS);
+                let is_enough = old.of >= ENOUGH_NUMBERS && new.of >= ENOUGH_NUMBERS;
+                is_enough && was_always && new.rows == 0
+            };
+            let marks = before.with_mark.zip(look.with_mark);
+            marks
+                .is_some_and(|(old, new)| lost_mark(old, new))
                 .then(|| Unlike::NoMark { example: example() })
                 .or_else(|| other_size(before, now))
         }
         Kind::Date(step, turned) => other_order(before, look, (*step, turned.as_ref()))
             .or_else(|| other_years(before.spread?, look.spread?)),
-        Kind::Other => None,
-    }
+        Kind::Time | Kind::Other => None,
+    };
+    other.or_else(|| lost(before, look).map(Unlike::Lost))
+}
+
+/// What many values had and none has now. The first one says the most: without a time of day, there is no afternoon.
+fn lost(before: &Look, look: &Look) -> Option<Feature> {
+    let is_known = |word| before.words.contains(word);
+    // A list of words can come without one of them, and that word can be the one with an accent.
+    let is_same_list = !before.words.is_empty() && look.words.iter().all(is_known);
+    let mut features = before.features.iter();
+    let gone = features.find(|(feature, old)| {
+        look.features.get(feature).is_some_and(|new| {
+            // old.rows / old.of * new.of >= EXPECTED, without losing digits.
+            let expected = u128::from(old.rows) * u128::from(new.of);
+            let is_expected = old.of > 0 && expected >= EXPECTED * u128::from(old.of);
+            let is_normal = match feature {
+                Feature::Accented => is_same_list,
+                Feature::Afternoon => has_only_mornings(before.hours, look.hours),
+                Feature::Negative | Feature::Timed => false,
+            };
+            new.rows == 0 && is_expected && !is_normal
+        })
+    });
+    gone.map(|(feature, _)| *feature)
+}
+
+/// True when no morning can be an afternoon of a clock with 12 hours: 15:00 would be 3:00, and no time is at an hour
+/// that is new.
+fn has_only_mornings(before: Option<u32>, now: Option<u32>) -> bool {
+    let (Some(before), Some(now)) = (before, now) else {
+        return false;
+    };
+    let afternoons = (before >> 13) << 1;
+    let new = afternoons & !before;
+    new != 0 && now & new == 0
 }
 
 /// True when far fewer rows have a value. A column that is often empty can be empty in one file.
@@ -952,7 +1087,7 @@ mod tests {
         Seen {
             look,
             example: "1250".to_owned(),
-            number: String::new(),
+            ..Seen::default()
         }
     }
 
@@ -965,8 +1100,7 @@ mod tests {
         };
         Seen {
             look,
-            example: String::new(),
-            number: String::new(),
+            ..Seen::default()
         }
     }
 
@@ -1149,6 +1283,78 @@ mod tests {
         assert_eq!(change((40, 100), (0, 100)), None, "often empty");
         assert_eq!(change((0, 100), (100, 100)), None, "more values");
         assert_eq!(change((4, 4), (0, 100)), None, "a few rows say nothing");
+    }
+
+    #[test]
+    fn a_feature_of_many_values_that_none_has_now_is_lost() {
+        let with = |feature, rows, of| {
+            let mut seen = Seen::default();
+            seen.look.values = of;
+            seen.look.features.insert(feature, Portion { rows, of });
+            seen
+        };
+        let negative = |rows, of| with(Feature::Negative, rows, of);
+        let gone = Some(Unlike::Lost(Feature::Negative));
+        assert_eq!(change(&negative(8, 79), &negative(0, 85)), gone);
+        assert_eq!(change(&negative(8, 79), &negative(1, 85)), None);
+        assert_eq!(change(&negative(2, 79), &negative(0, 85)), None, "rare");
+        assert_eq!(change(&negative(40, 80), &negative(0, 9)), None, "short");
+        assert_eq!(change(&negative(0, 79), &negative(9, 85)), None, "new");
+        let timed = |rows| {
+            let mut seen = with(Feature::Afternoon, rows / 2, 80);
+            let all = Portion { rows, of: 80 };
+            seen.look.features.insert(Feature::Timed, all);
+            seen
+        };
+        let gone = Some(Unlike::Lost(Feature::Timed));
+        assert_eq!(change(&timed(80), &timed(0)), gone, "one reason is enough");
+    }
+
+    #[test]
+    fn a_time_says_if_it_is_in_the_afternoon() {
+        let seen = |value| {
+            let mut look = Look::default();
+            see_time(&mut look, value, 1);
+            let rows = |feature| look.features.get(&feature).map(|portion| portion.rows);
+            (rows(Feature::Timed), rows(Feature::Afternoon))
+        };
+        assert_eq!(seen("2026-02-03"), (None, None));
+        assert_eq!(seen("2026-02-03T00:00:00"), (Some(0), Some(0)));
+        assert_eq!(seen("2026-02-03T00:00:01"), (Some(1), Some(0)));
+        assert_eq!(seen("2026-02-03T13:00:00"), (Some(1), Some(1)));
+        assert_eq!(seen("12:59:00"), (None, Some(0)));
+    }
+
+    #[test]
+    fn a_month_with_only_mornings_is_normal_and_a_clock_with_12_hours_is_not() {
+        let at = |hours: std::ops::Range<u32>, turn: fn(u32) -> u32| {
+            let mut seen = Seen::default();
+            for hour in hours.cycle().take(60) {
+                see_time(&mut seen.look, &format!("{:02}:30:00", turn(hour)), 1);
+                seen.look.values += 1;
+            }
+            seen
+        };
+        let same = |hour| hour;
+        let twelve = |hour| (hour + 11) % 12 + 1;
+        let gone = Some(Unlike::Lost(Feature::Afternoon));
+        assert_eq!(change(&at(8..18, same), &at(8..12, same)), None);
+        assert_eq!(change(&at(8..18, same), &at(8..18, twelve)), gone);
+        let nights = "a clock of a whole day cannot show the difference";
+        assert_eq!(change(&at(0..24, same), &at(0..12, same)), gone, "{nights}");
+    }
+
+    #[test]
+    fn accents_that_are_gone_are_different_and_a_word_that_does_not_come_is_not() {
+        let names = |names: &[&str]| named(&names.repeat(12));
+        let before = names(&["Raúl Gómez", "Ana Ruiz", "Peter Parker"]);
+        let after = names(&["Raul Gomez", "Ana Ruiz", "Peter Parker", "Eva Sol"]);
+        let gone = Some(Unlike::Lost(Feature::Accented));
+        assert_eq!(change(&before, &after), gone);
+        let before = names(&["Venta", "Cambio", "Devolución"]);
+        assert_eq!(change(&before, &names(&["Venta", "Cambio"])), None);
+        assert_eq!(change(&before, &names(&["Venta", "Devolucion"])), gone);
+        assert_eq!(change(&before, &named(&["Venta"; 40])), None);
     }
 
     #[test]

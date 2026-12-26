@@ -236,6 +236,29 @@ pub struct Look {
     /// How many digits the numbers have before the decimal mark, or the years of the dates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spread: Option<Spread>,
+    /// The rows of the values with each feature, of all rows with a value.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub features: BTreeMap<Feature, Portion>,
+    /// The hours of the times, one bit for each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hours: Option<u32>,
+    /// The rows of texts with letters that a program saved wrong.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub broken: u64,
+}
+
+/// Something that some values of a column have. When many had it and none has it now, the values lost it on the way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Feature {
+    /// A number below zero.
+    Negative,
+    /// A date with a time that is not midnight.
+    Timed,
+    /// A time from 13:00 on.
+    Afternoon,
+    /// A text with a letter that English does not have.
+    Accented,
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde gives a reference")]

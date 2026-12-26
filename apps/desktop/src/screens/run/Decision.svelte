@@ -131,6 +131,10 @@
         return t.run.newWords(file, names, why.example);
       case "empty":
         return t.run.emptied(file, names);
+      case "lost":
+        return t.run.lost[why.feature](file, names);
+      case "broken":
+        return t.run.broken(file, names, why.example);
     }
   }
 

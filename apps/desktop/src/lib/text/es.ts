@@ -863,6 +863,18 @@ export const es: Catalog = {
       `${column} siempre tenía uno de unos pocos valores. En ${name} ninguno se repite y hay otros, como ${example}.`,
     emptied: (name, columns) =>
       `Hasta ahora, la mayoría de las filas tenía un valor en ${columns}. En ${name}, la mayoría no lo tiene.`,
+    lost: {
+      negative: (name, columns) =>
+        `Hasta ahora, algunos números de ${columns} eran menores que cero. En ${name}, ninguno lo es.`,
+      timed: (name, columns) =>
+        `Hasta ahora, ${columns} tenía la hora del día. En ${name}, todas las horas son 00:00.`,
+      afternoon: (name, columns) =>
+        `Hasta ahora, algunas horas de ${columns} eran después de las 13:00. En ${name}, ninguna lo es. Tal vez el archivo dice 1:00 en lugar de 13:00.`,
+      accented: (name, columns) =>
+        `Hasta ahora, algunos textos de ${columns} tenían letras como é o ñ. En ${name}, ninguno las tiene.`,
+    },
+    broken: (name, columns, example) =>
+      `Algunas letras de ${columns} están dañadas en ${name}, por ejemplo ${example}. El programa que hizo el archivo las guardó mal.`,
     fewRows: (name, now, before) => `${name} solo tiene ${rows(now)}. La última vez tenía ${n(before)}.`,
     misfitValues: (name, column, now, of, examples) =>
       `En ${name}, ${n(now)} de ${rows(of)} tienen un valor de ${column} que no coincide, como ${examples}.`,

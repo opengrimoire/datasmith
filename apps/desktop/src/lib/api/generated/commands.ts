@@ -1297,6 +1297,11 @@ name: string,
 language: Language, };
 
 /**
+ * Something that some values of a column have.
+ */
+export type Feature = "negative" | "timed" | "afternoon" | "accented";
+
+/**
  * What a new row says about the rows of its group.
  */
 export type FigureInput = { 
@@ -1517,7 +1522,15 @@ example: string, } | { "type": "words",
 /**
  * A value of the file.
  */
-example: string, } | { "type": "empty" };
+example: string, } | { "type": "empty" } | { "type": "lost", 
+/**
+ * What it is.
+ */
+feature: Feature, } | { "type": "broken", 
+/**
+ * A value of the file.
+ */
+example: string, };
 
 /**
  * A column that a tried step makes.
