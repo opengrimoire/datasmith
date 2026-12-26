@@ -856,7 +856,11 @@ export const en = {
     neverReadThem: "No, never read them",
     withoutColumns: (count: number): string => (count === 1 ? "Go on without it" : "Go on without them"),
     readOtherWay: "Read the column the other way from now on",
-    readThemToo: "Read these dates too from now on",
+    readThemToo: {
+      dates: "Read these dates too from now on",
+      numbers: "Read these numbers too from now on",
+    },
+    wouldBe: (example: string, value: string) => `Then ${example} would be ${value}.`,
     newForm: (name: string, column: string, before: string, example: string) =>
       `Until now, ${column} was written like ${before}. In ${name} it is written like ${example}.`,
     zerosGone: (name: string, columns: string, example: string) =>
@@ -887,6 +891,8 @@ export const en = {
       accented: (name: string, columns: string) =>
         `Until now, some texts of ${columns} had letters such as é or ñ. In ${name}, none has one.`,
     },
+    rewritten: (name: string, columns: string, example: string) =>
+      `In ${name}, the values of ${columns} are written in another way than until now, for example ${example}.`,
     broken: (name: string, columns: string, example: string) =>
       `Some letters of ${columns} are damaged in ${name}, for example ${example}. The program that made the file saved them wrong.`,
     fewRows: (name: string, now: number, before: number) =>

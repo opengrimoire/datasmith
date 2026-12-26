@@ -69,18 +69,18 @@ impl Test {
         }
     }
 
-    fn write(&self, name: &str, text: &str) -> PathBuf {
+    fn write(&self, name: &str, text: impl AsRef<[u8]>) -> PathBuf {
         let path = self.folder.path().join(name);
         std::fs::write(&path, text).unwrap();
         path
     }
 
-    fn open(&self, name: &str, text: &str) -> Opened {
+    fn open(&self, name: &str, text: impl AsRef<[u8]>) -> Opened {
         let path = self.write(name, text);
         Opened::new(&path, None, Limits::default(), Arc::default()).unwrap()
     }
 
-    fn read(&self, name: &str, text: &str) -> FileTables {
+    fn read(&self, name: &str, text: impl AsRef<[u8]>) -> FileTables {
         self.open(name, text).tables(&self.work).unwrap()
     }
 
@@ -117,7 +117,7 @@ impl Test {
     }
 
     /// Adds a file that stays in the folder, as the app does.
-    fn add_file(&mut self, name: &str, text: &str) -> Vec<TableId> {
+    fn add_file(&mut self, name: &str, text: impl AsRef<[u8]>) -> Vec<TableId> {
         let file = self.read(name, text);
         let draft = Draft::new(&self.work, file.clone(), 2026).unwrap();
         let added = self.add_draft(name, &draft).unwrap();
@@ -414,7 +414,7 @@ fn a_project_shows_rows_before_it_counted_them() {
 fn a_file_that_is_gone_is_not_needed_until_its_content_is() {
     let mut test = Test::new();
     test.add_file("ventas.csv", SALES);
-    test.add_file("otras.csv", &SALES.replace("Ana", "Juan"));
+    test.add_file("otras.csv", SALES.replace("Ana", "Juan"));
     std::fs::remove_file(test.folder.path().join("ventas.csv")).unwrap();
     let (.., ready) = test.prepare(&test.work);
     assert_eq!(ready.len(), 10, "{ready:?}");
@@ -630,7 +630,7 @@ fn another_reading_of_several_tables_keeps_each_one_in_its_place() {
         )
     };
     let mut test = Test::new();
-    test.add_file("dos.csv", &two("Zona;Meta"));
+    test.add_file("dos.csv", two("Zona;Meta"));
     let source = test.recipe.sources[0].id;
     let headers = |test: &Test| -> Vec<Vec<String>> {
         let areas = test.recipe.sources[0].areas.iter();
@@ -649,7 +649,7 @@ fn another_reading_of_several_tables_keeps_each_one_in_its_place() {
         .collect();
 
     // Only the second table is chosen again. It does not take the place of the first one.
-    let file = test.read("otro.csv", &two("Zona;Meta nueva"));
+    let file = test.read("otro.csv", two("Zona;Meta nueva"));
     let draft = Draft::new(&test.work, file, 2026).unwrap();
     let mut chosen = draft.proposed("otro");
     chosen.retain(|one| draft.tables[one.table].loaded.columns[0] == "Zona");

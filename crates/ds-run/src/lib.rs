@@ -23,6 +23,7 @@ pub use added::NewColumn;
 pub use error::RunError;
 pub use looks::Unlike;
 pub use renamed::{Same, new_headers};
+pub use shares::More;
 
 #[cfg(test)]
 mod tests;

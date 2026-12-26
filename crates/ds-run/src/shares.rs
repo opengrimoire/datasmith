@@ -13,11 +13,12 @@ use ds_engine::cache;
 use ds_engine::column::results;
 use ds_engine::rows::{Reason, Rows};
 use ds_engine::share::{self, shares};
-use ds_engine::table::Plan;
+use ds_engine::table::{Part, Plan};
+use ds_model::{Unread, wider};
 use ds_recipe::cells::Outcome;
 use ds_recipe::check::made_by;
 use ds_recipe::ids::{AreaId, ColumnId, StepId, TableId};
-use ds_recipe::private::{Portion, Shape, Share};
+use ds_recipe::private::{Portion, Private, Shape, Share};
 use ds_recipe::program::Program;
 use ds_recipe::recipe::{Action, Input, Misfits, Rule, Step, TypeChoice};
 use std::collections::{BTreeMap, BTreeSet};
@@ -223,6 +224,7 @@ pub(crate) struct Compared<'a> {
     pub id: TableId,
     pub plans: &'a [Plan<'a>],
     pub measured: &'a Measured,
+    pub this_year: u16,
 }
 
 /// Asks when the steps of a table can use far less of a file that changed.
@@ -243,7 +245,8 @@ pub(crate) fn less_fits(
         let Some(changed) = changed.find(|changed| Some(&changed.hash) == hash) else {
             continue;
         };
-        let asked = file(work, table, (*area, changed, one), accepted, &mut answered)?;
+        let one = (*area, changed, one);
+        let asked = file(work, (table, private), one, accepted, &mut answered)?;
         if let Some(decision) = asked {
             return Ok(Some(match &changed.file {
                 Some((source, name)) => decision.in_folder(*source, name, &changed.hash),
@@ -341,7 +344,7 @@ struct Answered {
 /// Compares one file that changed.
 fn file(
     work: &Work,
-    table: Compared<'_>,
+    (table, private): (Compared<'_>, &Private),
     (area, changed, one): (AreaId, &Changed, &One),
     accepted: &Accepted,
     answered: &mut Answered,
@@ -360,7 +363,7 @@ fn file(
             arrived += one.taken.get(step).unwrap_or(&0);
             continue;
         }
-        let Unfit { examples, more } = unfit(work, table.plans, (area, changed), *step)?;
+        let Unfit { examples, more } = unfit(work, (table, private), (area, changed), *step)?;
         return Ok(Some(Decision::NoFit {
             area: Some(area),
             table: table.id,
@@ -409,20 +412,40 @@ fn few(
 #[derive(Default)]
 struct Unfit {
     examples: Vec<String>,
-    /// The type that also reads all of them, when there is only one.
-    more: Option<TypeChoice>,
+    more: Option<More>,
+}
+
+/// A type that also reads the values that do not fit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct More {
+    /// The type.
+    pub to: TypeChoice,
+    /// One of the values.
+    pub example: String,
+    /// What it is with this type, in the canonical text.
+    pub value: String,
+}
+
+/// A type that can read more, while the values say if it does.
+struct Trial {
+    to: TypeChoice,
+    group: usize,
+    /// True while it reads all values that do not fit now, and each other one is what it was.
+    is_right: bool,
+    /// What the examples are.
+    values: BTreeMap<String, String>,
 }
 
 /// Looks at the values of the file that do not fit the type of a step. Other steps are not about one value.
 fn unfit(
     work: &Work,
-    plans: &[Plan<'_>],
+    (table, private): (Compared<'_>, &Private),
     (area, changed): (AreaId, &Changed),
     step: StepId,
 ) -> Result<Unfit, RunError> {
     // The engine gives the values in no fixed order, and the same file must ask the same question.
     let mut found: BTreeSet<String> = BTreeSet::new();
-    let Some(plan) = plans.first() else {
+    let Some(plan) = table.plans.first() else {
         return Ok(Unfit::default());
     };
     let steps = &plan.table.steps;
@@ -438,51 +461,119 @@ fn unfit(
         Program::of(steps, *column, &plan.states.found, plan.private)
             .map_err(|error| RunError::NeedsValues(error.0))
     };
-    let mut programs = vec![program(&steps[..=at])?];
-    let mut more = to.with_more();
-    for choice in &more {
+    let now = program(&steps[..=at])?;
+    let mut unread = Unread::default();
+    read(work, (plan, &part), &[&now], |outcomes, _| {
+        for outcome in outcomes.iter().filter(|now| is_misfit(now.state)) {
+            let text = outcome.text.as_deref().unwrap_or_default();
+            unread.see(text);
+            if !text.is_empty() {
+                found.insert(text.to_owned());
+                if found.len() > EXAMPLES {
+                    found.pop_last();
+                }
+            }
+        }
+    })?;
+    let examples: Vec<String> = found.iter().cloned().collect();
+
+    let columns = match &plan.table.input {
+        Input::Areas { columns, .. } => columns.as_slice(),
+        Input::Split { .. } => &[],
+    };
+    let header = columns.iter().find(|known| known.id == *column);
+    let header = header.map_or("", |column| column.name.as_str());
+    let groups = wider(
+        to,
+        &unread,
+        (header, table.this_year),
+        has_mark(private, area, *column),
+    );
+    let mut trials = Vec::new();
+    let mut programs = vec![now];
+    for (group, to) in groups
+        .into_iter()
+        .enumerate()
+        .flat_map(|(group, types)| types.into_iter().map(move |to| (group, to)))
+    {
         let mut steps = steps[..=at].to_vec();
-        if let Some(Action::SetType { to, .. }) = steps.last_mut().map(|step| &mut step.action) {
-            to.clone_from(choice);
+        if let Some(Action::SetType { to: old, .. }) = steps.last_mut().map(|step| &mut step.action)
+        {
+            old.clone_from(&to);
         }
         programs.push(program(&steps)?);
+        trials.push(Trial {
+            to,
+            group,
+            is_right: true,
+            values: BTreeMap::new(),
+        });
+    }
+    if trials.is_empty() {
+        return Ok(Unfit {
+            examples,
+            more: None,
+        });
     }
     let programs: Vec<&Program> = programs.iter().collect();
-    let mut reads_all = vec![true; more.len()];
-    let see = |outcomes: &[Outcome<'_>], _| {
+    read(work, (plan, &part), &programs, |outcomes, _| {
         let Some((now, others)) = outcomes.split_first() else {
             return;
         };
-        if !is_misfit(now.state) {
-            return;
-        }
-        for (reads, other) in reads_all.iter_mut().zip(others) {
-            *reads &= !is_misfit(other.state);
-        }
-        let text = now.text.as_deref().unwrap_or_default();
-        if !text.is_empty() {
-            found.insert(text.to_owned());
-            if found.len() > EXAMPLES {
-                found.pop_last();
+        for (trial, other) in trials.iter_mut().zip(others) {
+            if !is_misfit(now.state) {
+                trial.is_right &= other.state == now.state && other.text == now.text;
+                continue;
+            }
+            trial.is_right &= !is_misfit(other.state);
+            if let (Some(text), Some(value)) = (&now.text, &other.text)
+                && found.contains(text.as_ref())
+            {
+                trial.values.insert(text.to_string(), value.to_string());
             }
         }
-    };
-    results(
-        work,
-        &part.source,
-        part.shape,
-        part.area.rows,
-        &programs,
-        |column| plan.place(&part, column),
-        see,
-    )?;
-    let mut reads = reads_all.into_iter();
-    more.retain(|_| reads.next().unwrap_or_default());
-    Ok(Unfit {
-        examples: found.into_iter().collect(),
-        // Two of them would give a date two meanings.
-        more: more.pop().filter(|_| more.is_empty()),
-    })
+    })?;
+    trials.retain(|trial| trial.is_right);
+    let first = trials.first().map(|trial| trial.group);
+    trials.retain(|trial| Some(trial.group) == first);
+    // Two of them would give a value two meanings.
+    let only = trials.pop().filter(|_| trials.is_empty());
+    let more = only.and_then(|trial| {
+        let (example, value) = trial.values.into_iter().next()?;
+        Some(More {
+            to: trial.to,
+            example,
+            value,
+        })
+    });
+    Ok(Unfit { examples, more })
+}
+
+/// Runs programs over the values that a file gives to a column.
+fn read(
+    work: &Work,
+    (plan, part): (&Plan<'_>, &Part<'_>),
+    programs: &[&Program],
+    see: impl FnMut(&[Outcome<'_>], u64),
+) -> Result<(), RunError> {
+    let place = |column| plan.place(part, column);
+    let rows = part.area.rows;
+    results(work, &part.source, part.shape, rows, programs, place, see)?;
+    Ok(())
+}
+
+/// True when some value of a column was a number in a text, so its decimal mark is not a guess. Without a look at the
+/// last file nobody knows it, so the mark of the column stays.
+fn has_mark(private: &Private, area: AreaId, column: ColumnId) -> bool {
+    let is_known = private
+        .looks
+        .get(&area)
+        .is_some_and(|looks| looks.contains_key(&column));
+    let mut looks = private
+        .looks
+        .values()
+        .filter_map(|looks| looks.get(&column));
+    !is_known || looks.any(|look| look.with_mark.is_none_or(|with_mark| with_mark.of > 0))
 }
 
 #[cfg(test)]

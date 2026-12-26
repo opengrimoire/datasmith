@@ -757,9 +757,9 @@ now: PortionView,
  */
 examples: Array<string>, 
 /**
- * True when "yes" reads these values too from now on.
+ * What "yes" does with these values from now on. `null` when no type reads all of them in only one way.
  */
-canAdd: boolean, } | { "type": "fewSaved", 
+more: MoreView | null, } | { "type": "fewSaved", 
 /**
  * The table of the file. `null` when the rows of several files are in question.
  */
@@ -1530,6 +1530,10 @@ feature: Feature, } | { "type": "broken",
 /**
  * A value of the file.
  */
+example: string, } | { "type": "rewritten", 
+/**
+ * A value of the file.
+ */
 example: string, };
 
 /**
@@ -1592,6 +1596,23 @@ open: boolean,
  * The words, or nothing when they are not on this computer.
  */
 words: Array<string> | null, };
+
+/**
+ * A value that did not fit, and what it becomes when the column reads such values too.
+ */
+export type MoreView = { 
+/**
+ * The value in the file.
+ */
+example: string, 
+/**
+ * The value in the table, as the engine writes it.
+ */
+value: string, 
+/**
+ * The type of the column then.
+ */
+kind: ColumnKind, };
 
 /**
  * A command without an input.

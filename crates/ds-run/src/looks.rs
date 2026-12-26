@@ -18,7 +18,9 @@ use ds_import::text::is_misread;
 use ds_recipe::cells::{Outcome, State};
 use ds_recipe::check::Found;
 use ds_recipe::ids::{AreaId, ColumnId, StepId};
-use ds_recipe::private::{Digits, Feature, Form, Look, Looks, Months, Portion, Private, Spread};
+use ds_recipe::private::{
+    Digits, Feature, Form, Look, Looks, Months, Portion, Private, Spread, Style,
+};
 use ds_recipe::program::Program;
 use ds_recipe::reading::Stored;
 use ds_recipe::reading::date::month_number;
@@ -32,11 +34,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Debug, Formatter};
 
 /// It changes when the same values give another look.
-const VERSION: u8 = 4;
+const VERSION: u8 = 5;
 /// Fewer values say nothing about the way to write them.
 const ENOUGH: u64 = 3;
 /// A few prices without cents can be a coincidence.
 const ENOUGH_NUMBERS: u64 = 5;
+/// Different texts that say how a program writes a column.
+const DIFFERENT: usize = 5;
 /// Values that must agree, of each hundred, to say that a column is written in one way.
 const NEARLY_ALL: u128 = 80;
 /// Values that can still be written like that, of each hundred, when the way is gone.
@@ -127,6 +131,15 @@ pub enum Unlike {
     Empty,
     /// Many values had this, and none has it now.
     Lost(Feature),
+    /// Nearly all texts had this style and nearly none has it now, or the other way around.
+    Rewritten {
+        /// The first style that is different.
+        style: Style,
+        /// True when the texts have it now.
+        is_new: bool,
+        /// A value of now.
+        example: String,
+    },
     /// A program saved the letters of some texts wrong.
     Broken {
         /// A value of now.
@@ -144,6 +157,18 @@ impl Unlike {
             | (Self::Empty, Self::Empty)
             | (Self::Broken { .. }, Self::Broken { .. }) => true,
             (Self::Lost(one), Self::Lost(two)) => *one as u8 == *two as u8,
+            (
+                Self::Rewritten {
+                    style: one,
+                    is_new: is_one_new,
+                    ..
+                },
+                Self::Rewritten {
+                    style: two,
+                    is_new: is_two_new,
+                    ..
+                },
+            ) => *one as u8 == *two as u8 && *is_one_new == *is_two_new,
             _ => false,
         }
     }
@@ -162,6 +187,7 @@ impl Debug for Unlike {
             Self::Words { .. } => "Words",
             Self::Empty => "Empty",
             Self::Lost(_) => "Lost",
+            Self::Rewritten { .. } => "Rewritten",
             Self::Broken { .. } => "Broken",
         })
     }
@@ -176,6 +202,8 @@ pub(crate) struct Seen {
     number: String,
     /// A text with letters that are saved wrong.
     broken: String,
+    /// A text that has each style, and one that does not.
+    styled: BTreeMap<Style, [String; 2]>,
 }
 
 /// How the steps read a column.
@@ -258,6 +286,25 @@ impl Way {
         }
         Ok(all)
     }
+
+    /// Names the steps before a type of numbers or dates. Empty for other types.
+    fn base(
+        &self,
+        column: ColumnId,
+        plan: &Plan<'_>,
+        rows: RowChoices,
+    ) -> Result<String, RunError> {
+        let kind: &[u8] = match self.kind {
+            Kind::Number(_) => b"number",
+            Kind::Date(..) => b"date",
+            Kind::Text | Kind::Time | Kind::Other => return Ok(String::new()),
+        };
+        let before = &self.steps[..self.steps.len() - 1];
+        let program = Program::of(before, column, &plan.states.found, plan.private)
+            .map_err(|error| RunError::NeedsValues(error.0))?;
+        let steps = name_of(&[program], rows)?;
+        Ok(cache::name("", &[kind, steps.as_bytes()]))
+    }
 }
 
 /// Collects the forms of a text column.
@@ -277,6 +324,8 @@ struct Texts {
     broken: u64,
     /// The first broken text in the alphabet.
     broken_example: String,
+    styles: BTreeMap<Style, Portion>,
+    styled: BTreeMap<Style, [String; 2]>,
 }
 
 impl Texts {
@@ -301,6 +350,7 @@ impl Texts {
         self.values += rows;
         let is_accented = |letter: char| !letter.is_ascii() && letter.is_alphabetic();
         count(&mut self.accented, rows, text.contains(is_accented));
+        self.see_styles(text, rows);
         if let Some(words) = &mut self.words {
             *words.entry(text.to_owned()).or_default() += rows;
             if words.len() > MOST_WORDS || text.chars().count() > LONGEST {
@@ -342,7 +392,31 @@ impl Texts {
         }
     }
 
+    fn see_styles(&mut self, text: &str, rows: u64) {
+        let mut add = |style, has_it: bool| {
+            count(self.styles.entry(style).or_default(), rows, has_it);
+            let example = &mut self.styled.entry(style).or_default()[usize::from(!has_it)];
+            if example.is_empty() || (text.len(), text) < (example.len(), example.as_str()) {
+                text.clone_into(example);
+            }
+        };
+        let (has_small, has_capital) = (
+            text.contains(char::is_lowercase),
+            text.contains(char::is_uppercase),
+        );
+        // Digits and the letters of some languages have no case.
+        if has_small || has_capital {
+            add(Style::Small, has_small);
+            add(Style::Capital, has_capital);
+        }
+        add(Style::Comma, text.contains(','));
+        add(Style::Spaced, text.contains(' '));
+    }
+
     fn finish(self, steps: String) -> Seen {
+        // A few texts that come again and again say nothing about the program that wrote them.
+        let words = self.words.as_ref();
+        let is_varied = words.is_none_or(|words| words.len() >= DIFFERENT);
         let mut forms: Vec<Form> = if self.is_free {
             Vec::new()
         } else {
@@ -382,12 +456,18 @@ impl Texts {
                     .map(|words| choices(&words, self.values))
                     .unwrap_or_default(),
                 features: BTreeMap::from([(Feature::Accented, self.accented)]),
+                styles: if is_varied {
+                    self.styles
+                } else {
+                    BTreeMap::new()
+                },
                 broken: self.broken,
                 ..Look::default()
             },
             example,
             number: String::new(),
             broken: self.broken_example,
+            styled: self.styled,
         }
     }
 }
@@ -537,7 +617,9 @@ fn look(
             &place_of,
         ],
     );
-    if let Some(seen) = read_note(work, &note)? {
+    let base = way.base(column, plan, part.area.rows)?;
+    if let Some(mut seen) = read_note::<Seen>(work, &note)? {
+        seen.look.base = base;
         return Ok(seen);
     }
     let programs: Vec<&Program> = programs.iter().collect();
@@ -672,6 +754,7 @@ fn look(
         }
     };
     seen.look.steps = steps;
+    seen.look.base = base;
     seen.look.filled = Some(filled.get());
     write_note(work, &note, &seen)?;
     Ok(seen)
@@ -770,7 +853,8 @@ pub(crate) fn has_same_values(one: &Look, other: &Look) -> bool {
 fn unlike(before: &Look, now: &Seen, way: &Way) -> Option<Unlike> {
     let (look, example) = (&now.look, || now.example.clone());
     let is_few = |look: &Look| look.values.max(look.numbers) < ENOUGH;
-    if before.steps != look.steps {
+    let has_other_steps = before.steps != look.steps;
+    if has_other_steps && (before.base.is_empty() || before.base != look.base) {
         return None;
     }
     if is_emptied(before, look) {
@@ -779,15 +863,24 @@ fn unlike(before: &Look, now: &Seen, way: &Way) -> Option<Unlike> {
     if is_few(before) || is_few(look) {
         return None;
     }
+    if has_other_steps {
+        // The type reads more texts than before, or reads them in another order. The values can still be compared.
+        let other = match &way.kind {
+            Kind::Number(_) => other_size(before, now),
+            Kind::Date(..) => other_years(before.spread?, look.spread?),
+            Kind::Text | Kind::Time | Kind::Other => None,
+        };
+        return other.or_else(|| lost(before, look).map(Unlike::Lost));
+    }
     if before.broken == 0 && look.broken >= ENOUGH {
         return Some(Unlike::Broken {
             example: now.broken.clone(),
         });
     }
     let other = match &way.kind {
-        Kind::Text => other_code(before, now).or_else(|| {
-            has_other_words(before, look).then(|| Unlike::Words { example: example() })
-        }),
+        Kind::Text => other_code(before, now)
+            .or_else(|| has_other_words(before, look).then(|| Unlike::Words { example: example() }))
+            .or_else(|| other_style(before, now)),
         Kind::Number(_) => {
             let lost_mark = |old: Portion, new: Portion| {
                 let was_always = is_most(old.rows, old.of, ALWAYS);
@@ -805,6 +898,28 @@ fn unlike(before: &Look, now: &Seen, way: &Way) -> Option<Unlike> {
         Kind::Time | Kind::Other => None,
     };
     other.or_else(|| lost(before, look).map(Unlike::Lost))
+}
+
+/// A style that nearly all texts had and nearly none has now, or the other way around. One name in capitals is normal,
+/// and a complete column of them comes from another program.
+fn other_style(before: &Look, now: &Seen) -> Option<Unlike> {
+    before.styles.iter().find_map(|(style, old)| {
+        let new = now.look.styles.get(style)?;
+        let is_enough = old.of.min(new.of) >= ENOUGH_NUMBERS;
+        let is_nearly_none = |portion: &Portion| !is_most(portion.rows, portion.of, NEARLY_NONE);
+        let is_nearly_all = |portion: &Portion| is_most(portion.rows, portion.of, NEARLY_ALL);
+        let is_gone = is_nearly_all(old) && is_nearly_none(new);
+        let is_new = is_nearly_none(old) && is_nearly_all(new);
+        let example = now
+            .styled
+            .get(style)
+            .map(|both| &both[usize::from(!is_new)]);
+        (is_enough && (is_gone || is_new)).then(|| Unlike::Rewritten {
+            style: *style,
+            is_new,
+            example: example.cloned().unwrap_or_default(),
+        })
+    })
 }
 
 /// What many values had and none has now. The first one says the most: without a time of day, there is no afternoon.
@@ -971,11 +1086,11 @@ pub(crate) fn other_look(
                 let (Some(before), Some(own)) = (before, own_part(plan, read.area, changed)) else {
                     continue;
                 };
-                if is_answered(&way, changed, accepted) {
-                    continue;
-                }
                 let now = look(work, plan, &own, (column.id, &way))?;
-                if let Some(unlike) = unlike(before, &now, &way) {
+                if let Some(unlike) = unlike(before, &now, &way)
+                    && !(matches!(unlike, Unlike::Dates { .. })
+                        && is_answered(&way, changed, accepted))
+                {
                     asked.push((column.id, unlike, changed));
                 }
             }
@@ -985,7 +1100,10 @@ pub(crate) fn other_look(
                 read.changed.is_empty() && steps.is_ok_and(|steps| steps == before.steps)
             };
             let now = match before.filter(is_same) {
-                Some(before) => before.clone(),
+                Some(before) => Look {
+                    base: way.base(column.id, plan, part.area.rows)?,
+                    ..before.clone()
+                },
                 None => look(work, plan, part, (column.id, &way))?.look,
             };
             let area = learned.entry(read.area).or_default();
@@ -998,7 +1116,7 @@ pub(crate) fn other_look(
     Ok(None)
 }
 
-/// True when a person already said that the values of the step are read as before.
+/// True when a person already said that the dates of the step are read as before.
 fn is_answered(way: &Way, changed: &Changed, accepted: &Accepted) -> bool {
     let step = way.steps.iter().rev();
     let mut step = step.filter(|step| matches!(step.action, Action::SetType { .. }));
@@ -1308,6 +1426,54 @@ mod tests {
         };
         let gone = Some(Unlike::Lost(Feature::Timed));
         assert_eq!(change(&timed(80), &timed(0)), gone, "one reason is enough");
+    }
+
+    #[test]
+    fn names_in_another_style_are_different_and_a_few_of_them_are_not() {
+        const NAMES: [&str; 6] = [
+            "Ana Ruiz Mora",
+            "Luis Paz",
+            "Eva Sosa Gil",
+            "Raúl Peña",
+            "Noé Lara",
+            "Iris Vega Solís",
+        ];
+        let before = named(&NAMES);
+        let styled = |names: &[String]| texts(names.iter().cloned());
+        let capital: Vec<String> = NAMES.iter().map(|name| name.to_uppercase()).collect();
+        let rewritten = |style, is_new, example: &str| {
+            Some(Unlike::Rewritten {
+                style,
+                is_new,
+                example: example.to_owned(),
+            })
+        };
+        let gone = rewritten(Style::Small, false, "LUIS PAZ");
+        assert_eq!(change(&before, &styled(&capital)), gone);
+        let back = rewritten(Style::Small, true, "Luis Paz");
+        assert_eq!(change(&styled(&capital), &before), back);
+        let small: Vec<String> = NAMES.iter().map(|name| name.to_lowercase()).collect();
+        let gone = rewritten(Style::Capital, false, "luis paz");
+        assert_eq!(change(&before, &styled(&small)), gone);
+        let turned: Vec<String> = NAMES
+            .iter()
+            .filter_map(|name| name.split_once(' '))
+            .map(|(first, last)| format!("{last}, {first}"))
+            .collect();
+        let new = rewritten(Style::Comma, true, "Paz, Luis");
+        assert_eq!(change(&before, &styled(&turned)), new);
+        let joined: Vec<String> = NAMES.iter().map(|name| name.replace(' ', "_")).collect();
+        let gone = rewritten(Style::Spaced, false, "Luis_Paz");
+        assert_eq!(change(&before, &styled(&joined)), gone);
+
+        let mut mixed: Vec<String> = NAMES.iter().map(|&name| name.to_owned()).collect();
+        mixed.extend(["ACME, S.A.".to_owned(), "PAZ, LUIS".to_owned()]);
+        assert_eq!(change(&before, &styled(&mixed)), None, "a few");
+        assert_eq!(change(&styled(&mixed), &before), None, "a few less");
+        let same = ["ACME, S.A.", "ACME, S.A.", "PEÑA, LUIS"].map(str::to_owned);
+        let same: Vec<String> = same.iter().cycle().take(15).cloned().collect();
+        let same = styled(&same);
+        assert_eq!(change(&before, &same), None, "the same few names");
     }
 
     #[test]

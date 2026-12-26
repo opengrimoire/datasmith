@@ -11,8 +11,10 @@ pub mod spellings;
 pub mod structure;
 pub mod suggestions;
 pub mod summary;
+pub mod wider;
 
 pub use choices::readings;
 pub use guess::{ColumnGuess, ColumnQuestion, ColumnWarning, guess_columns};
 pub use profile::ColumnProfile;
 pub use summary::ColumnSummary;
+pub use wider::{Unread, wider};

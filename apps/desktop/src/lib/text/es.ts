@@ -842,7 +842,11 @@ export const es: Catalog = {
     neverReadThem: "No, nunca leerlas",
     withoutColumns: (count) => (count === 1 ? "Continuar sin ella" : "Continuar sin ellas"),
     readOtherWay: "Leer la columna al revés desde ahora",
-    readThemToo: "Leer también estas fechas desde ahora",
+    readThemToo: {
+      dates: "Leer también estas fechas desde ahora",
+      numbers: "Leer también estos números desde ahora",
+    },
+    wouldBe: (example, value) => `Entonces ${example} sería ${value}.`,
     newForm: (name, column, before, example) =>
       `Hasta ahora, ${column} se escribía como ${before}. En ${name} se escribe como ${example}.`,
     zerosGone: (name, columns, example) =>
@@ -873,6 +877,8 @@ export const es: Catalog = {
       accented: (name, columns) =>
         `Hasta ahora, algunos textos de ${columns} tenían letras como é o ñ. En ${name}, ninguno las tiene.`,
     },
+    rewritten: (name, columns, example) =>
+      `En ${name}, los valores de ${columns} se escriben de otra forma que hasta ahora, por ejemplo ${example}.`,
     broken: (name, columns, example) =>
       `Algunas letras de ${columns} están dañadas en ${name}, por ejemplo ${example}. El programa que hizo el archivo las guardó mal.`,
     fewRows: (name, now, before) => `${name} solo tiene ${rows(now)}. La última vez tenía ${n(before)}.`,

@@ -74,7 +74,7 @@ pub fn settle(recipe: &mut Recipe, decision: &Decision, yes: bool) -> Result<(),
             step,
             more: Some(more),
             ..
-        } => read_as(recipe, (*table, *step), more),
+        } => read_as(recipe, (*table, *step), &more.to),
         Decision::OtherWay {
             table,
             step,

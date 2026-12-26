@@ -76,7 +76,7 @@ for (const [language, theme] of [
     // Dates in another way to write them.
     writeFileSync(place, month(HEADER, withYearFirst));
     await save.click();
-    const readToo = page.getByRole("button", { name: t.run.readThemToo });
+    const readToo = page.getByRole("button", { name: t.run.readThemToo.dates });
     await expect(readToo).toBeVisible();
     await see("year-first");
     await readToo.click();

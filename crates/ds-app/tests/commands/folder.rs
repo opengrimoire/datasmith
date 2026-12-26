@@ -581,11 +581,11 @@ fn a_file_with_accents_says_the_letters_of_the_folder() {
     );
     assert_eq!(page["rows"][5]["cells"][0]["text"], "Muñoz");
 
-    // The next file has the letters of today, so its accents would be damaged.
-    write(&folder, "4.csv", &accents.replace("/02/", "/04/"));
-    let asked = save(&app);
-    assert_eq!(asked["decision"]["type"], "inFolder", "{asked}");
-    assert_eq!(asked["decision"]["why"]["type"], "letters");
+    // The next file comes from another program. Its accents prove that it has the letters of today.
+    let other = accents.replace("/02/", "/04/").replace("ñ", "nñ");
+    write(&folder, "4.csv", &other.replace(';', "\t"));
+    let after = save(&app);
+    assert_eq!(after["decision"], json!(null));
 }
 
 #[test]
@@ -806,7 +806,7 @@ fn a_new_file_with_the_year_first_enters_after_the_answer() {
     let decision = &asked["decision"];
     assert_eq!(decision["type"], "inFolder", "{asked}");
     assert_eq!(decision["why"]["type"], "noFit");
-    assert_eq!(decision["why"]["canAdd"], true);
+    assert_eq!(decision["why"]["more"]["value"], "2026-04-01");
     let after = say(&app, &asked, "yes");
     assert!(is_saved(&after), "{after}");
     let count = &after["runs"][0]["tables"][0]["count"];

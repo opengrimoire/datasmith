@@ -3,16 +3,17 @@
 use crate::changes::set_key;
 use crate::projects::{FilePath, Nothing};
 use crate::session::{KeyLook, SaveRequest, State, Subject};
-use crate::view::{AreaDoubt, Feature, KeyChoice, RunCause, RunOutcome};
+use crate::view::{AreaDoubt, ColumnKind, Feature, KeyChoice, RunCause, RunOutcome};
 use crate::{App, Folders, Problem, view};
 use ds_output::names::names;
+use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
 use ds_recipe::private::{Portion, Private};
 use ds_recipe::recipe::{Action, Destination, Input, Key, Recipe, Way};
 use ds_run::evidence::KeyFacts;
 use ds_run::save::Decision;
 use ds_run::settle::settle;
-use ds_run::{RunError, Same, Unlike};
+use ds_run::{More, RunError, Same, Unlike};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -200,9 +201,8 @@ pub enum DecisionView {
         now: PortionView,
         /// Some of the values, when the step is about one value.
         examples: Vec<String>,
-        /// True when "yes" reads these values too from now on.
-        #[serde(rename = "canAdd")]
-        can_add: bool,
+        /// What "yes" does with these values from now on. `null` when no type reads all of them in only one way.
+        more: Option<MoreView>,
     },
     /// A far smaller part of the rows arrives in a table than the last time. A person can accept it.
     FewSaved {
@@ -401,6 +401,29 @@ impl From<&Portion> for PortionView {
     }
 }
 
+/// A value that did not fit, and what it becomes when the column reads such values too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct MoreView {
+    /// The value in the file.
+    pub example: String,
+    /// The value in the table, as the engine writes it.
+    pub value: String,
+    /// The type of the column then.
+    pub kind: ColumnKind,
+}
+
+impl From<&More> for MoreView {
+    fn from(more: &More) -> Self {
+        Self {
+            example: more.example.clone(),
+            value: more.value.clone(),
+            kind: ColumnType::from(&more.to).into(),
+        }
+    }
+}
+
 /// How the values of a column are written now, and were not before.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -467,6 +490,11 @@ pub enum LookView {
         /// A value of the file.
         example: String,
     },
+    /// Nearly all texts are written in another way, such as in capital letters.
+    Rewritten {
+        /// A value of the file.
+        example: String,
+    },
 }
 
 impl From<&Unlike> for LookView {
@@ -507,6 +535,9 @@ impl From<&Unlike> for LookView {
                 feature: (*feature).into(),
             },
             Unlike::Broken { example } => Self::Broken {
+                example: example.clone(),
+            },
+            Unlike::Rewritten { example, .. } => Self::Rewritten {
                 example: example.clone(),
             },
         }
@@ -681,6 +712,7 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             before,
             now,
             examples,
+            more,
             ..
         } => DecisionView::NoFit {
             area: *area,
@@ -689,7 +721,7 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             before: before.into(),
             now: now.into(),
             examples: examples.clone(),
-            can_add: decision.can_be_settled(true),
+            more: more.as_deref().map(MoreView::from),
         },
         Decision::FewSaved {
             area,

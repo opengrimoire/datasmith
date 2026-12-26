@@ -126,6 +126,31 @@ impl Source {
         same
     }
 
+    /// Reads a text file in another way from now on. It does nothing with a spreadsheet.
+    pub fn read_as(&mut self, format: TextFormat) {
+        if let Content::Text(read) = &mut self.content {
+            *read = format;
+        }
+    }
+
+    /// The separator that the rows of a text file show, whatever a person chose.
+    ///
+    /// # Errors
+    ///
+    /// As [`Source::open`].
+    pub fn separator(&self) -> Result<Option<char>, ReadError> {
+        let Content::Text(format) = &self.content else {
+            return Ok(None);
+        };
+        self.watch.begin(self.stamp.bytes);
+        match guess_format(&self.path, &self.watch, format.encoding) {
+            Ok(format) => Ok(format.separator),
+            // An empty file has no rows that show one.
+            Err(ReadError::NoTable) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// The sheets. A text file has one without a name.
     #[must_use]
     pub fn sheets(&self) -> Vec<Sheet> {

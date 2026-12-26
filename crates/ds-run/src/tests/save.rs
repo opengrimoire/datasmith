@@ -33,7 +33,7 @@ struct Saving {
 
 impl Saving {
     /// A project with one file, and no open question.
-    fn new(name: &str, text: &str) -> Self {
+    fn new(name: &str, text: impl AsRef<[u8]>) -> Self {
         let mut test = Test::new();
         test.add_file(name, text);
         for area in test
@@ -136,7 +136,7 @@ impl Saving {
         self.with(async |connection| query.execute(connection).await.unwrap());
     }
 
-    fn write(&self, name: &str, text: &str) {
+    fn write(&self, name: &str, text: impl AsRef<[u8]>) {
         self.test.write(name, text);
     }
 }
@@ -173,7 +173,7 @@ fn a_messy_file_becomes_a_database_and_the_record_has_the_count() {
 fn the_next_run_replaces_its_own_database_without_a_question() {
     let saving = Saving::new("ventas.csv", PLAIN);
     saving.saves();
-    saving.write("ventas.csv", &format!("{PLAIN}A-5;Luz;9,00\n"));
+    saving.write("ventas.csv", format!("{PLAIN}A-5;Luz;9,00\n"));
     saving.saves();
     let found = saving.rows("SELECT CAST(count(*) AS TEXT) FROM ventas_csv");
     assert_eq!(found, [cells(["5"])]);

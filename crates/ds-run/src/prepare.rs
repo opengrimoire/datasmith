@@ -324,16 +324,7 @@ pub(crate) fn opened_as(
     format: FileFormat,
     limits: Limits,
 ) -> Result<Opened, RunError> {
-    let text = match format {
-        FileFormat::Text { read } => Some(read),
-        FileFormat::Book {} => None,
-    };
-    let opened = Opened::new(path, text, limits, run.watch())?;
-    if *opened.format() == format {
-        Ok(opened)
-    } else {
-        Err(ReadError::Unsupported.into())
-    }
+    Opened::of_recipe(path, format, limits, run.watch())
 }
 
 /// Reports tables whose file has a problem. Everything else that fails ends the work.

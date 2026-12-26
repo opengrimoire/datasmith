@@ -12,7 +12,7 @@ use crate::looks::{Unlike, other_look};
 use crate::prepare::{Context, Snapshot, open, wanted};
 use crate::renamed::{Missing, Same, becomes_rows, needed, no_columns};
 use crate::run::{Run, State};
-use crate::shares::{Compared, Measured, less_fits, measure};
+use crate::shares::{Compared, Measured, More, less_fits, measure};
 use crate::tables::{self, Areas, Count, Stop, chain, finish_read, plan, stop};
 use crate::{RunError, folder};
 use ds_engine::export::texts;
@@ -305,8 +305,8 @@ pub enum Decision {
         now: Portion,
         /// Some of the values.
         examples: Vec<String>,
-        /// The type that also reads all of these values, when they are dates in one more way to write them.
-        more: Option<Box<TypeChoice>>,
+        /// The type that also reads all of these values, when there is only one.
+        more: Option<Box<More>>,
         /// The hash of the file, or of all of them, to accept it.
         hash: String,
     },
@@ -625,7 +625,8 @@ fn job(
         ..Areas::default()
     };
     let accepted = (target.accepted, &mut *book);
-    let prepared = prepare(run, work, snapshot, (&mut areas, &read.files), accepted)?;
+    let of_files = (&mut areas, &*read.files);
+    let prepared = prepare(run, work, (snapshot, context), of_files, accepted)?;
     let (finished, looks) = match prepared {
         Ok(prepared) => prepared,
         Err(decision) => return Ok(End::Waits(decision)),
@@ -922,7 +923,7 @@ struct Finished {
 fn prepare(
     run: &Run,
     work: &Work,
-    snapshot: &Snapshot,
+    (snapshot, context): (&Snapshot, Context),
     (areas, files): (&mut Areas, &[ReadArea]),
     (accepted, book): (&Accepted, &mut Book<'_>),
 ) -> Result<Result<Prepared, Decision>, RunError> {
@@ -980,6 +981,7 @@ fn prepare(
             id: *id,
             plans: &plans,
             measured: &measured,
+            this_year: context.this_year,
         };
         if let Some(decision) = less_fits(work, decisions, table, files, accepted)? {
             return Ok(Err(decision));

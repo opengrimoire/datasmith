@@ -371,7 +371,7 @@ fn dates_with_the_year_first_are_read_too_after_the_answer() {
     write(home.path(), "sales.csv", &sales(41, iso));
     let after = save(&app);
     assert_eq!(after["decision"]["type"], "noFit", "{after}");
-    assert_eq!(after["decision"]["canAdd"], true);
+    assert_eq!(after["decision"]["more"]["value"], "2026-02-01");
     let after = say(&app, &after, "yes");
     assert!(is_saved(&after), "{after}");
     let february = "select count(*) from sales where day like '2026-02-%'";
@@ -404,10 +404,164 @@ fn values_that_are_not_all_dates_can_only_stay_outside() {
     write(home.path(), "sales.csv", &sales(41, mixed));
     let after = save(&app);
     assert_eq!(after["decision"]["type"], "noFit", "{after}");
-    assert_eq!(after["decision"]["canAdd"], false);
+    assert_eq!(after["decision"]["more"], Value::Null);
     assert_ne!(
         after["asked"],
         Value::Null,
         "a person can save without them"
     );
+}
+
+#[test]
+fn names_in_another_style_are_a_question() {
+    let before = Writing {
+        city: name,
+        ..NORMAL
+    };
+    let now = Writing {
+        city: |row| {
+            let name = name(row).to_uppercase();
+            let (first, rest) = name.split_once(' ').unwrap();
+            format!("{rest}, {first}")
+        },
+        ..NORMAL
+    };
+    let decision = asks_once(before, now);
+    assert_eq!(decision["why"]["type"], "rewritten", "{decision}");
+    assert_eq!(decision["columns"], json!(["City"]));
+}
+
+#[test]
+fn a_few_names_in_another_style_ask_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let before = Writing {
+        city: name,
+        ..NORMAL
+    };
+    let (app, _) = project_of(home.path(), before);
+    let mixed = Writing {
+        city: |row| match row % 5 {
+            0 => name(row).to_uppercase(),
+            1 => format!("{}, Jr.", name(row)),
+            _ => name(row),
+        },
+        ..NORMAL
+    };
+    write(home.path(), "sales.csv", &sales(41, mixed));
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+}
+
+/// Saves the next file, which has values that do not fit, and says yes to the offer. It gives the offer.
+fn reads_more(app: &App, home: &Path, now: Writing) -> Value {
+    write(home, "sales.csv", &sales(41, now));
+    let after = save(app);
+    assert_eq!(after["decision"]["type"], "noFit", "{after}");
+    let more = after["decision"]["more"].clone();
+    assert_ne!(more, Value::Null, "{after}");
+    let after = say(app, &after, "yes");
+    assert!(is_saved(&after), "{after}");
+    more
+}
+
+#[test]
+fn years_with_two_digits_are_read_after_the_answer() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, database) = project(home.path());
+    let short = Writing {
+        day: |row| format!("{:02}/02/26", row % 28 + 1),
+        ..NORMAL
+    };
+    let more = reads_more(&app, home.path(), short);
+    let expected =
+        json!({ "example": "01/02/26", "value": "2026-02-01", "kind": { "type": "date" } });
+    assert_eq!(more, expected);
+    let february = "select count(*) from sales where day like '2026-02-%'";
+    assert_eq!(number(&database, february), 30);
+}
+
+#[test]
+fn years_of_any_century_get_no_offer() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, _) = project(home.path());
+    let births = Writing {
+        day: |row| format!("{:02}/02/{:02}", row % 28 + 1, 50 + row % 20),
+        ..NORMAL
+    };
+    write(home.path(), "sales.csv", &sales(41, births));
+    let after = save(&app);
+    assert_eq!(after["decision"]["type"], "noFit", "{after}");
+    assert_eq!(after["decision"]["more"], Value::Null);
+}
+
+#[test]
+fn amounts_with_a_currency_are_read_after_the_answer() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, database) = project(home.path());
+    let dollars = Writing {
+        price: |row| format!("${}.50", row % 90 + 1),
+        ..NORMAL
+    };
+    let more = reads_more(&app, home.path(), dollars);
+    assert_eq!(
+        (&more["example"], &more["value"]),
+        (&json!("$42.50"), &json!("42.5"))
+    );
+    let sum = "select cast(sum(price * 10) as integer) from sales";
+    assert_eq!(
+        number(&database, sum),
+        (42..72).map(|price| price * 10 + 5).sum::<i64>()
+    );
+    // Amounts without it are read as before.
+    write(home.path(), "sales.csv", &sales(81, NORMAL));
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+}
+
+#[test]
+fn a_percent_sign_gets_no_offer() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, _) = project(home.path());
+    let percent = Writing {
+        price: |row| format!("{}.50%", row % 90 + 1),
+        ..NORMAL
+    };
+    write(home.path(), "sales.csv", &sales(41, percent));
+    let after = save(&app);
+    assert_eq!(after["decision"]["type"], "noFit", "{after}");
+    assert_eq!(after["decision"]["more"], Value::Null);
+}
+
+#[test]
+fn an_answer_about_the_type_does_not_hide_another_change() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, _) = project(home.path());
+    let large = Writing {
+        price: |row| format!("${}.50", (row % 90 + 1) * 1_000),
+        ..NORMAL
+    };
+    write(home.path(), "sales.csv", &sales(41, large));
+    let after = save(&app);
+    assert_eq!(after["decision"]["type"], "noFit", "{after}");
+    let after = say(&app, &after, "yes");
+    assert_eq!(after["decision"]["type"], "otherLook", "{after}");
+    assert_eq!(after["decision"]["why"]["type"], "size");
+}
+
+#[test]
+fn values_that_stay_outside_do_not_hide_another_change() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, _) = project(home.path());
+    let large = Writing {
+        price: |row| match row % 6 {
+            0 => "unknown".to_owned(),
+            _ => format!("{}.50", (row % 90 + 1) * 1_000),
+        },
+        ..NORMAL
+    };
+    write(home.path(), "sales.csv", &sales(41, large));
+    let after = save(&app);
+    assert_eq!(after["decision"]["type"], "noFit", "{after}");
+    let after = say(&app, &after, "accept");
+    assert_eq!(after["decision"]["why"]["type"], "size", "{after}");
 }

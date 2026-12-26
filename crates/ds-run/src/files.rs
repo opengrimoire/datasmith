@@ -11,6 +11,7 @@ use ds_import::area::{self, Found, Search, Sketch};
 use ds_import::cell::{Cell, Row};
 use ds_import::layout::{Doubt, Start, Table};
 use ds_import::source::Content;
+use ds_import::text::Evidence;
 use ds_import::{Limits, ReadError, Source, Watch};
 use ds_recipe::private::{self, Twin};
 use ds_recipe::reading::text::{Encoding, TextFormat};
@@ -198,6 +199,9 @@ pub struct Opened {
     source: Source,
     hash: String,
     format: FileFormat,
+    /// How the recipe or a person reads it. The notes about its tables have this format in their names, because they
+    /// are searched before anybody opens the file.
+    asked: FileFormat,
     letters: Letters,
     /// True when nobody said how to read the file, and its letters can mean something else.
     is_doubtful: bool,
@@ -227,6 +231,24 @@ fn letters_of(source: &Source) -> Result<Letters, RunError> {
     })
 }
 
+/// How a file is read.
+const fn format_of(source: &Source) -> FileFormat {
+    match source.content() {
+        Content::Text(read) => FileFormat::Text { read: *read },
+        Content::Book(_) => FileFormat::Book {},
+    }
+}
+
+/// True when the bytes cannot be in the encoding that the recipe reads. Many bytes are valid in each old encoding, so
+/// only Unicode can be sure.
+const fn is_proven(letters: Evidence, read: Encoding) -> bool {
+    const fn is_wide(encoding: Encoding) -> bool {
+        matches!(encoding, Encoding::Utf16Le | Encoding::Utf16Be)
+    }
+    let is_unicode = matches!(letters.encoding, Encoding::Utf8) || is_wide(letters.encoding);
+    letters.is_sure && is_unicode && (letters.has_special || is_wide(read))
+}
+
 impl Opened {
     /// Opens a file. `format` says how to read a text file. What the letters show is known in any case.
     ///
@@ -241,20 +263,55 @@ impl Opened {
     ) -> Result<Self, RunError> {
         let is_guess = format.is_none();
         let source = Source::open_watched(path, format, &limits, watch)?;
-        let format = match source.content() {
-            Content::Text(read) => FileFormat::Text { read: *read },
-            Content::Book(_) => FileFormat::Book {},
-        };
+        let is_doubtful = is_guess && source.letters().is_some_and(|letters| !letters.is_sure);
+        Self::of(source, is_doubtful, limits)
+    }
+
+    fn of(source: Source, is_doubtful: bool, limits: Limits) -> Result<Self, RunError> {
+        let format = format_of(&source);
         Ok(Self {
             hash: source.hash()?,
             letters: letters_of(&source)?,
-            is_doubtful: is_guess && source.letters().is_some_and(|letters| !letters.is_sure),
+            is_doubtful,
             source,
             format,
+            asked: format,
             in_folder: false,
             filled: None,
             limits,
         })
+    }
+
+    /// Opens a file as a recipe reads it. When another program wrote the file this time, its bytes can prove that they
+    /// are Unicode. Then they are read so, because in another encoding the letters would be wrong.
+    ///
+    /// # Errors
+    ///
+    /// As [`Opened::new`], and when the file is of another kind than the recipe reads.
+    pub(crate) fn of_recipe(
+        path: &Path,
+        asked: FileFormat,
+        limits: Limits,
+        watch: Arc<Watch>,
+    ) -> Result<Self, RunError> {
+        let read = match asked {
+            FileFormat::Text { read } => Some(read),
+            FileFormat::Book {} => None,
+        };
+        let mut source = Source::open_watched(path, read, &limits, watch)?;
+        if format_of(&source) != asked {
+            return Err(ReadError::Unsupported.into());
+        }
+        if let (Some(read), Some(letters)) = (read, source.letters())
+            && is_proven(letters, read.encoding)
+        {
+            source.read_as(TextFormat {
+                encoding: letters.encoding,
+                ..read
+            });
+        }
+        let opened = Self::of(source, false, limits)?;
+        Ok(Self { asked, ..opened })
     }
 
     /// Looks for a table in the other sheets too, when the file has no sheet with the name of the recipe.
@@ -370,6 +427,8 @@ impl Opened {
     /// Finds tables of the recipe, and copies them. Each area has the table that it was among equal ones the last time.
     /// The areas of one sheet are found together, so that two of them never take the same table.
     ///
+    /// A text file without any of them can have another separator than the recipe reads.
+    ///
     /// # Errors
     ///
     /// As [`Opened::tables`].
@@ -378,9 +437,88 @@ impl Opened {
         work: &Work,
         wanted: &[(&Area, Option<Twin>)],
     ) -> Result<Vec<Placed>, RunError> {
+        let all = self.placed(work, wanted)?;
+        if all.iter().all(|placed| matches!(placed, Placed::Missing))
+            && let Some(other) = self.other_separator(work, wanted)?
+        {
+            return Ok(other);
+        }
+        Ok(all)
+    }
+
+    /// Finds the tables with the separator that the rows show. It gives them only when nothing about them is strange,
+    /// because with a wrong separator the values go to other columns.
+    fn other_separator(
+        &mut self,
+        work: &Work,
+        wanted: &[(&Area, Option<Twin>)],
+    ) -> Result<Option<Vec<Placed>>, RunError> {
+        let FileFormat::Text { read } = self.format else {
+            return Ok(None);
+        };
+        let separator = self.source.separator()?;
+        if separator.is_none() || separator == read.separator {
+            return Ok(None);
+        }
+        let (format, asked) = (self.format, self.asked);
+        self.source.read_as(TextFormat { separator, ..read });
+        self.format = format_of(&self.source);
+        self.asked = self.format;
+        let all = self.placed(work, wanted)?;
+        let is_right = self.is_complete(&all)?;
+        self.asked = asked;
+        if !is_right {
+            self.source.read_as(read);
+            self.format = format;
+            return Ok(None);
+        }
+        for ((area, _), placed) in wanted.iter().zip(&all) {
+            if let Placed::Found(found) = placed {
+                note_area(work, &self.hash, &self.asked, area, found)?;
+            }
+        }
+        Ok(Some(all))
+    }
+
+    /// True when each table has all its columns, and no row has more values than the header. In a file with commas, a
+    /// price such as `1,50` without quotes makes a longer row.
+    fn is_complete(&mut self, all: &[Placed]) -> Result<bool, RunError> {
+        let mut tables = Vec::with_capacity(all.len());
+        for placed in all {
+            let Placed::Found(found) = placed else {
+                return Ok(false);
+            };
+            if found.places.iter().any(Option::is_none) {
+                return Ok(false);
+            }
+            tables.push((found.loaded.header, found.loaded.rows, 0));
+        }
+        let mut is_right = true;
+        self.source.read_rows("", &self.limits, |row| {
+            for (header, (first, last), width) in &mut tables {
+                if is_header(*header, row.number) {
+                    *width = row.cells.len().max(*width);
+                } else if (*first..=*last).contains(&row.number) {
+                    is_right &= row.cells.len() <= *width;
+                }
+            }
+            if is_right {
+                ControlFlow::Continue(())
+            } else {
+                ControlFlow::Break(())
+            }
+        })?;
+        Ok(is_right)
+    }
+
+    fn placed(
+        &mut self,
+        work: &Work,
+        wanted: &[(&Area, Option<Twin>)],
+    ) -> Result<Vec<Placed>, RunError> {
         let mut all = Vec::with_capacity(wanted.len());
         for (area, _) in wanted {
-            let known = known(work, &self.hash, &self.format, area)?;
+            let known = known(work, &self.hash, &self.asked, area)?;
             all.push(known.map(|found| Placed::Found(Box::new(found))));
         }
         let mut sheets: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
@@ -490,7 +628,7 @@ impl Opened {
                 sheets: sheets.clone(),
                 twin,
             };
-            let note = area_note(&self.hash, &self.format, wanted[at].0)?;
+            let note = area_note(&self.hash, &self.asked, wanted[at].0)?;
             write_note(work, &note, &one)?;
             all[at] = Some(Placed::Found(Box::new(one)));
         }
@@ -878,7 +1016,7 @@ fn all_there(work: &Work, tables: &[Loaded]) -> Result<bool, RunError> {
 
 /// A number that changes when the same file gives other notes, for example after a fix of a guess. Notes of another
 /// version are not found, so they are written again.
-const NOTES: u8 = 6;
+const NOTES: u8 = 7;
 
 fn note_name(name: &str) -> String {
     format!("{NOTES} {name}")

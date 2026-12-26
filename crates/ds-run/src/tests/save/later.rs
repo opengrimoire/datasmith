@@ -48,9 +48,78 @@ fn other_letters_than_the_last_time_ask_before_a_name_is_wrong() {
     assert!(is_right, "{decision:?}");
 }
 
+/// The rows of the only table, in the order of the first column.
+fn names(saving: &Saving) -> Vec<Vec<Option<String>>> {
+    saving.rows("SELECT folio, senor, CAST(importe AS TEXT) FROM ventas_csv ORDER BY folio")
+}
+
+#[test]
+fn a_file_that_is_surely_unicode_is_read_so_without_a_question() {
+    let saving = Saving::new("ventas.csv", windows(NAMES));
+    saving.saves();
+    saving.write("ventas.csv", NAMES.replace("Peña", "Ibáñez"));
+    saving.saves();
+    assert_eq!(names(&saving)[1], cells(["A-2", "Ibáñez", "2"]));
+    // The bytes at the start of UTF-16 say what it is.
+    let wide = NAMES.replace("Peña", "Núñez");
+    let wide = wide.encode_utf16().flat_map(u16::to_le_bytes);
+    let wide: Vec<u8> = [0xff, 0xfe].into_iter().chain(wide).collect();
+    saving.write("ventas.csv", wide);
+    saving.saves();
+    assert_eq!(names(&saving)[1], cells(["A-2", "Núñez", "2"]));
+    // The next month can come from the first program again.
+    saving.write("ventas.csv", windows(&NAMES.replace("Peña", "Cañas")));
+    saving.saves();
+    assert_eq!(names(&saving)[1], cells(["A-2", "Cañas", "2"]));
+}
+
+#[test]
+fn a_file_with_another_separator_is_read_when_all_its_columns_are_there() {
+    let text = "Folio;Señor;Importe\nA-1;Muñoz;1.50\nA-2;Peña;2.25\n";
+    let saving = Saving::new("ventas.csv", windows(text));
+    saving.saves();
+    let other = "\u{feff}\"IMPORTE\",\"folio \",\"Señor\"\n\"3.50\",\"A-3\",\"Ruiz, Ana\"\n\"4.25\",\"A-4\",\"Peña\"\n";
+    saving.write("ventas.csv", other);
+    saving.saves();
+    let new = [
+        cells(["A-3", "Ruiz, Ana", "3.5"]),
+        cells(["A-4", "Peña", "4.25"]),
+    ];
+    assert_eq!(names(&saving), new);
+    // The recipe did not change, and it still reads the files of the first program.
+    saving.write("ventas.csv", windows(&text.replace("A-1", "A-5")));
+    saving.saves();
+    assert_eq!(names(&saving)[1], cells(["A-5", "Muñoz", "1.5"]));
+}
+
+#[test]
+fn a_file_with_another_separator_stops_when_its_rows_are_wider_than_the_header() {
+    let waits = |text: &str, other: &str| {
+        let saving = Saving::new("ventas.csv", text);
+        saving.saves();
+        saving.write("ventas.csv", other);
+        let decision = saving.waits();
+        assert!(matches!(decision, Decision::NoTable(_)), "{decision:?}");
+    };
+    waits(
+        "Folio;Cliente;Importe\nA-1;Ana;1,50\nA-2;Luis;2,00\n",
+        "Folio,Cliente,Importe\nA-3,Eva,3,50\nA-4,Leo,4,25\nA-5,Ana,5,75\n",
+    );
+    // Without the last comma, the cents would be the note.
+    waits(
+        "Folio;Cliente;Importe;Nota\nA-1;Ana;1,50;pagado\nA-2;Luis;2,00;\n",
+        "Folio,Cliente,Importe,Nota\nA-3,Eva,3,50,\nA-4,Leo,4,25,\nA-5,Ana,5,75,\n",
+    );
+    // A column that is not there stays a question.
+    waits(
+        "Folio;Cliente;Importe\nA-1;Ana;1,50\nA-2;Luis;2,00\n",
+        "Folio,Cliente\nA-3,Eva\nA-4,Leo\n",
+    );
+}
+
 #[test]
 fn a_file_with_plain_letters_does_not_ask_about_them() {
-    let saving = Saving::new("ventas.csv", &NAMES.replace("Señor", "Cliente"));
+    let saving = Saving::new("ventas.csv", NAMES.replace("Señor", "Cliente"));
     saving.write(
         "ventas.csv",
         "Folio;Cliente;Importe\nA-1;Ana;1,50\nA-2;Luis;2,00\n",
@@ -63,7 +132,7 @@ fn new_rows_below_the_table_are_not_lost_in_silence() {
     let text = "Folio;Cliente;Importe\nA-1;Ana;1,50\nA-2;Luis;2,00\n";
     let mut saving = Saving::new("ventas.csv", text);
     saving.saves();
-    saving.write("ventas.csv", &format!("{text};;\nFuente: caja;;\n"));
+    saving.write("ventas.csv", format!("{text};;\nFuente: caja;;\n"));
     let decision = saving.waits();
     let is_right = matches!(
         decision,

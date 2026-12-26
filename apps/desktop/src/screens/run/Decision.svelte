@@ -6,6 +6,7 @@
   import type {
     AreaDoubt,
     DecisionView,
+    MoreView,
     PortionView,
     ProjectView,
     Say,
@@ -19,6 +20,7 @@
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import { problemText } from "../../lib/text/problem.ts";
   import { stepText } from "../../lib/text/step.ts";
+  import { isNumber, show } from "../../lib/table/format.ts";
   import Button from "../../lib/ui/Button.svelte";
 
   interface Props {
@@ -54,10 +56,12 @@
   const same = $derived(cause.type === "noColumns" && canAnswer && refused !== decision ? cause.same : null);
   /** New columns that can become rows, like the ones beside them. */
   const added = $derived(cause.type === "newColumns" && canAnswer ? cause : null);
+  /** What the values that do not fit can become from now on. */
+  const more = $derived(cause.type === "noFit" && canAnswer ? cause.more : null);
   /** What the button says that reads the values in the way of the file from now on. */
   const reads = $derived.by(() => {
     if (!canAnswer) return null;
-    if (cause.type === "noFit") return cause.canAdd ? t.run.readThemToo : null;
+    if (more !== null) return isNumber(more.kind) ? t.run.readThemToo.numbers : t.run.readThemToo.dates;
     const canTurn = (cause.type === "otherWay" || cause.type === "otherLook") && cause.canTurn;
     return canTurn ? t.run.readOtherWay : null;
   });
@@ -135,6 +139,8 @@
         return t.run.lost[why.feature](file, names);
       case "broken":
         return t.run.broken(file, names, why.example);
+      case "rewritten":
+        return t.run.rewritten(file, names, why.example);
     }
   }
 
@@ -144,6 +150,11 @@
     const isNew = decision.type === "inFolder" && decision.isNew;
     const said = isNew ? t.run.otherFiles : t.run.lastTime;
     return `${sentence} ${said(before.rows, before.of)}`;
+  }
+
+  /** One of the values, and what the answer makes of it. */
+  function becomes({ example, value, kind }: MoreView): string {
+    return t.run.wouldBe(example, show(value, kind, preferences.marks, t.values));
   }
 
   /** Rows that a step cannot use. */
@@ -293,7 +304,7 @@
 </script>
 
 <section class="flex max-w-[68ch] flex-col items-start gap-2 border-l-2 border-problem pl-3">
-  <p role="status">{text}</p>
+  <p role="status">{more === null ? text : `${text} ${becomes(more)}`}</p>
   <div class="flex flex-wrap gap-1">
     {#if same !== null}
       <Button kind="main" onclick={() => onsave("yes")}>{t.run.isSame}</Button>

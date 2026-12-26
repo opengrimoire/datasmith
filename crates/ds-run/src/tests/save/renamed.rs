@@ -53,7 +53,7 @@ fn a_column_with_another_name_asks_one_time() {
     // Both names are good from now on.
     saving.write("ventas.csv", SALES);
     saving.saves();
-    saving.write("ventas.csv", &RENAMED.replace("Plaza", " PLAZA "));
+    saving.write("ventas.csv", RENAMED.replace("Plaza", " PLAZA "));
     saving.saves();
 }
 
@@ -75,7 +75,7 @@ fn two_new_columns_that_fit_need_the_same_place_or_nothing_is_offered() {
     let two = |headers: &str| {
         saving.write(
             "ventas.csv",
-            &format!("{headers}\nA-4;Lima;Ana;4,50\nA-5;Lima;Eva;5,00\nA-6;Cusco;Luis;6,00\n"),
+            format!("{headers}\nA-4;Lima;Ana;4,50\nA-5;Lima;Eva;5,00\nA-6;Cusco;Luis;6,00\n"),
         );
         pair(&saving.waits()).map(|same| same.header.clone())
     };

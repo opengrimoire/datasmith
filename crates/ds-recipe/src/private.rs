@@ -204,8 +204,12 @@ pub type Looks = BTreeMap<ColumnId, Look>;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Look {
-    /// Says the steps that prepared the values. After other steps, two looks cannot be compared.
+    /// Says the steps that prepared the values. After other steps, only what `base` allows can be compared.
     pub steps: String,
+    /// Says the steps before the type, and what kind of type it is. When only the way to read the type is another one, a
+    /// part of the look can still be compared. Empty for a text.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub base: String,
     /// Rows with a value.
     pub values: u64,
     /// The rows in which the column is not empty, of all rows. A value that does not fit is one too.
@@ -239,6 +243,9 @@ pub struct Look {
     /// The rows of the values with each feature, of all rows with a value.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub features: BTreeMap<Feature, Portion>,
+    /// The rows of the texts with each style. Empty when the column has only a few different texts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub styles: BTreeMap<Style, Portion>,
     /// The hours of the times, one bit for each.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hours: Option<u32>,
@@ -259,6 +266,21 @@ pub enum Feature {
     Afternoon,
     /// A text with a letter that English does not have.
     Accented,
+}
+
+/// A way to write a text that all values of a column can share. It belongs to the program that wrote the file, and not
+/// to one value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Style {
+    /// A text with letters has a small one.
+    Small,
+    /// A text with letters has a capital one.
+    Capital,
+    /// The text has a comma.
+    Comma,
+    /// The text has a space.
+    Spaced,
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde gives a reference")]
