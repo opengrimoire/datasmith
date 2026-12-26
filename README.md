@@ -9,10 +9,12 @@ It is free and open source, and it works on your own computer. It needs no accou
 - **Read** text files (CSV, TSV and others), Excel (`.xlsx` and `.xls`) and OpenDocument spreadsheets. The app finds the tables, the header, the letters and the separator, also when a file has titles, notes, total rows or several tables in one sheet.
 - **Understand** each column. The app proposes a type with its reason and shows the values that do not fit. When the file does not have the answer, for example if the day or the month comes first, it asks.
 - **Correct** a cell, a type, a name, or the words that mean "missing". Each change has undo.
+- **Change** the table with steps: filters, formulas, similar spellings, months that become rows, groups, values of another table, and rules. The app shows the result before you accept a step.
+- **Repeat** the work with the next file, or with a folder of files. The app says what changed and asks only about that.
 - **Count** every row. A row is saved, removed for a reason that you can see, or set aside. The numbers open the rows.
 - **Save** into a SQLite database with exact types and keys. The old database stays as it was until the new one is complete.
 
-The interface is in English and Spanish. More cleaning steps, relations between tables, Postgres, protected copies and work that repeats by itself are not ready.
+The interface is in English and Spanish. Relations between tables, Postgres, protected copies and runs without the app are not ready.
 
 ## Build
 
