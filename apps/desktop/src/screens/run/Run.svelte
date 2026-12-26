@@ -228,6 +228,7 @@
                   </span>
                 </p>
                 {#if run.cause !== null}<p class="text-text-2">{t.run.causes[run.cause]}</p>{/if}
+                {#if run.outcome === "nothingNew"}<p class="text-text-2">{t.run.nothingNew}</p>{/if}
                 {#if run.outcome === "saved"}
                   {#each run.tables as table (table.name)}
                     <p class="text-text-2">{table.name}: {countText(table)}</p>

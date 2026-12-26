@@ -199,6 +199,8 @@ mirror! {
         Started,
         /// The database has the new tables.
         Saved,
+        /// The files and the decisions are the ones of the last time, so nothing changed.
+        NothingNew,
         /// It waits for an answer.
         NeedsDecision,
         /// It did not work.

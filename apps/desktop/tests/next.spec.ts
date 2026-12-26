@@ -77,6 +77,13 @@ for (const [language, theme] of [
     await see("order");
     await other.click();
     await expect(saved).toHaveCount(4);
+
+    // The same file again.
+    await save.click();
+    await expect(page.getByText(t.run.outcomes.nothingNew, { exact: true })).toBeVisible();
+    await expect(page.getByText(t.run.nothingNew)).toBeVisible();
+    await expect(saved).toHaveCount(4);
+    await see("nothing");
     expect(problems).toEqual([]);
   });
 }

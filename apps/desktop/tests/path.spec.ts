@@ -106,6 +106,8 @@ for (const [language, theme] of [
     await project.waitFor();
     await look(page, name("projects"));
     await project.click();
+    // The list of projects can have the same names.
+    await page.getByRole("tab", { name: t.project.clean }).waitFor();
     await page.getByRole("button", { name: SALES }).click();
     await expect(steps).toContainText(saved(158));
 
@@ -127,9 +129,10 @@ for (const [language, theme] of [
     await expect(save).toBeEnabled();
     await look(page, name("saved"));
 
-    // The next run replaces the database of the first one without a question.
+    // The next run finds the same files, so it changes nothing and asks nothing.
     await save.click();
-    await expect(done).toHaveCount(2);
+    await expect(page.getByText(t.run.outcomes.nothingNew, { exact: true })).toBeVisible();
+    await expect(done).toHaveCount(1);
     expect(problems).toEqual([]);
   });
 }

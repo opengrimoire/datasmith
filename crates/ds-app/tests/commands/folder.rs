@@ -1,8 +1,8 @@
 //! A folder whose files are one table, through the commands.
 
 use crate::{
-    app, balances, call, change, files_with, named, number, page, saving, say, settled, start,
-    write,
+    app, balances, call, change, files_with, has_nothing_new, named, number, page, saving, say,
+    settled, start, write,
 };
 use ds_app::{App, Problem};
 use ds_lab::write::sheet::{Cell, Sheet, Workbook};
@@ -235,11 +235,11 @@ fn a_file_with_another_order_of_the_date_stays_outside() {
     assert_eq!(decision["canLeaveOut"], true);
     assert_eq!(decision["why"]["type"], "otherWay");
     let after = without(&app, &asked);
-    assert!(is_saved(&after), "{after}");
+    assert!(has_nothing_new(&after), "{after}");
     let project = settled(&app);
     assert_eq!(named(&project["sources"][0]["files"], "4.csv")["out"], true);
     assert_eq!(project["tables"][0]["count"]["read"], 6);
-    assert!(is_saved(&save(&app)));
+    assert!(has_nothing_new(&save(&app)));
 }
 
 #[test]
@@ -263,9 +263,9 @@ fn a_file_of_something_else_can_only_be_left_out() {
     assert_eq!(decision["canLeaveOut"], true);
     assert_eq!(decision["isNew"], true);
     let after = without(&app, &asked);
-    assert!(is_saved(&after), "{after}");
+    assert!(has_nothing_new(&after), "{after}");
     assert_eq!(settled(&app)["tables"][0]["count"]["read"], 6);
-    assert!(is_saved(&save(&app)));
+    assert!(has_nothing_new(&save(&app)));
 }
 
 #[test]

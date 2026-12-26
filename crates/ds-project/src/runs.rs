@@ -9,6 +9,7 @@ use crate::store::storage;
 use ds_recipe::ids::TableId;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -28,6 +29,8 @@ pub enum Outcome {
     Started,
     /// The destination has the new tables.
     Saved,
+    /// The files and the decisions are the ones of the last run that saved, so the destination did not change.
+    NothingNew,
     /// It waits for an answer. The destination did not change.
     NeedsDecision,
     /// Something is wrong. The destination did not change.
@@ -109,6 +112,9 @@ pub struct Record {
     /// What says that a database is the one of this run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<String>,
+    /// A hash of everything that decides the content of the tables.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
     /// The tables, when they were counted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tables: Vec<TableCount>,
@@ -128,6 +134,7 @@ impl Record {
             destination,
             temporary: None,
             mark: None,
+            content: None,
             tables: Vec::new(),
         }
     }
@@ -188,6 +195,16 @@ impl Runs {
             .collect())
     }
 
+    /// The last run that saved in each place. Without it, nobody knows whose database is there.
+    fn last_saved(&self) -> Result<BTreeSet<RunId>, ProjectError> {
+        let mut places = BTreeSet::new();
+        let mut runs = self.last(usize::MAX)?;
+        runs.retain(|(_, run)| {
+            run.outcome == Outcome::Saved && places.insert(run.destination.clone())
+        });
+        Ok(runs.into_iter().map(|(id, _)| id).collect())
+    }
+
     /// Writes the record of a new run, and forgets the oldest ones.
     ///
     /// # Errors
@@ -206,7 +223,11 @@ impl Runs {
         let id = RunId(format!("{moment:015}-{number:08x}{ENDING}"));
         self.write(&id, record)?;
         let old = (names.len() + 1).saturating_sub(KEPT);
-        for id in names.iter().take(old) {
+        if old == 0 {
+            return Ok(id);
+        }
+        let needed = self.last_saved()?;
+        for id in names.iter().take(old).filter(|id| !needed.contains(id)) {
             // It is tried again in the next run.
             let _ = fs::remove_file(self.folder.join(&id.0));
         }
@@ -262,6 +283,24 @@ mod tests {
         assert_eq!(last.last().unwrap().1.started.as_second(), 1);
         std::fs::write(folder.path().join("runs/999999999999999-0.json"), "{").unwrap();
         assert_eq!(runs.last(1).unwrap(), last[..1]);
+    }
+
+    #[test]
+    fn the_last_run_that_saved_stays() {
+        let folder = tempfile::tempdir().unwrap();
+        let runs = Runs::new(folder.path().join("runs"));
+        let mut saved = Record::new(Timestamp::UNIX_EPOCH, "/a.sqlite".into());
+        saved.outcome = Outcome::Saved;
+        runs.start(&saved).unwrap();
+        runs.start(&saved).unwrap();
+        for _ in 0..=KEPT {
+            let mut run = Record::new(Timestamp::UNIX_EPOCH, "/a.sqlite".into());
+            run.outcome = Outcome::NothingNew;
+            runs.start(&run).unwrap();
+        }
+        let last = runs.last(usize::MAX).unwrap();
+        let saved = last.iter().filter(|(_, run)| run.outcome == Outcome::Saved);
+        assert_eq!(saved.count(), 1);
     }
 
     #[cfg(unix)]

@@ -1970,7 +1970,7 @@ export type RunCause = "questions" | "file" | "shape" | "misfits" | "rule" | "ke
 /**
  * How a run ended.
  */
-export type RunOutcome = "started" | "saved" | "needsDecision" | "failed" | "cancelled";
+export type RunOutcome = "started" | "saved" | "nothingNew" | "needsDecision" | "failed" | "cancelled";
 
 /**
  * A table of a run.

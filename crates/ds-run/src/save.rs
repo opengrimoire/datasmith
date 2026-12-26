@@ -14,10 +14,10 @@ use crate::run::{Run, State};
 use crate::shares::{Compared, Measured, less_fits, measure};
 use crate::tables::{self, Areas, Count, Stop, chain, finish_read, plan, stop};
 use crate::{RunError, folder};
-use ds_engine::Work;
 use ds_engine::export::texts;
 use ds_engine::facts::digits;
 use ds_engine::rows::keep_finished;
+use ds_engine::{Work, cache};
 use ds_import::ReadError;
 use ds_output::OutputError;
 use ds_output::sqlite::{Found, Mark, Writer, look, remove_temporary, resolve};
@@ -30,6 +30,9 @@ use ds_recipe::recipe::{Area, AreaColumn, AreaDoubt, Input, Key, Recipe, TypeCho
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+/// It changes when the same tables would become another database.
+const DATABASE: u8 = 1;
 
 /// Where a run saves.
 #[derive(Clone, Copy)]
@@ -44,14 +47,13 @@ pub struct Target<'a> {
 
 /// Writes down what a person accepted with a run that ended well: the content and the shape of each file. The next run
 /// compares with it.
-pub fn remember(
-    private: &mut Private,
-    recipe: &Recipe,
-    files: &[ReadArea],
-    folders: Vec<(SourceId, Vec<FolderFile>)>,
-    shares: BTreeMap<TableId, Share>,
-) {
-    for file in files {
+pub fn remember(private: &mut Private, recipe: &Recipe, learned: Learned) {
+    let Learned {
+        files,
+        folders,
+        shares,
+    } = learned;
+    for file in &files {
         let mut sources = recipe.sources.iter();
         let source = sources.find(|source| source.areas.iter().any(|area| area.id == file.area));
         let Some(source) = source else {
@@ -78,6 +80,9 @@ pub fn remember(
 pub enum End {
     /// The destination has the new tables.
     Saved(Saved),
+    /// The files and the decisions are the ones of the last run that saved, and its database is still there. The
+    /// destination did not change.
+    NothingNew(Learned),
     /// A person must decide. The destination did not change.
     Waits(Decision),
 }
@@ -87,6 +92,13 @@ pub enum End {
 pub struct Saved {
     /// Where the rows of each table ended.
     pub tables: Vec<(TableId, Count)>,
+    /// What it found out about the files.
+    pub learned: Learned,
+}
+
+/// What a run found out about the files. The next run compares with it.
+#[derive(Clone, Debug)]
+pub struct Learned {
     /// The tables of the files.
     pub files: Vec<ReadArea>,
     /// The files of each folder.
@@ -476,6 +488,7 @@ impl Book<'_> {
     fn close(mut self, result: &Result<End, RunError>) {
         let (outcome, cause) = match result {
             Ok(End::Saved(_)) => (Outcome::Saved, None),
+            Ok(End::NothingNew(_)) => (Outcome::NothingNew, None),
             Ok(End::Waits(decision)) => (Outcome::NeedsDecision, Some(decision.cause())),
             Err(error) if error.is_stopped() => (Outcome::Cancelled, None),
             Err(error) => (Outcome::Failed, Some(cause(*error))),
@@ -547,13 +560,24 @@ fn job(
     if places.any(|source| same(source) || around(source)) {
         return Err(RunError::IsSource);
     }
-    if let Some(decision) = destination(&look(place)?, place, target)? {
+    let there = look(place)?;
+    if let Some(decision) = destination(&there, place, target)? {
         return Ok(End::Waits(decision));
     }
     let mut read = match read(run, work, snapshot, context, target.accepted)? {
         Ok(read) => read,
         Err(decision) => return Ok(End::Waits(decision)),
     };
+    let content = read.content(snapshot)?;
+    if let Found::Database(mark) = &there
+        && let Some(last) = last_saved(target.runs, place)?
+        && last.mark.as_deref() == Some(mark.as_str())
+        && last.content.as_ref() == Some(&content)
+        && let Some(learned) = read.as_before(&snapshot.private)
+    {
+        return Ok(End::NothingNew(learned));
+    }
+    book.record.content = Some(content);
     let areas = read
         .files
         .iter()
@@ -592,10 +616,19 @@ fn job(
             .iter()
             .map(|(id, table)| (*id, table.count))
             .collect(),
-        files,
-        folders,
-        shares,
+        learned: Learned {
+            files,
+            folders,
+            shares,
+        },
     }))
+}
+
+/// The last run that saved in this place.
+fn last_saved(runs: &Runs, place: &Path) -> Result<Option<Record>, RunError> {
+    let runs = runs.last(usize::MAX).map_err(|_| RunError::Record)?;
+    let mut runs = runs.into_iter().map(|(_, run)| run);
+    Ok(runs.find(|run| run.outcome == Outcome::Saved && run.destination == place))
 }
 
 /// Asks before a database goes away that is not the result of the last run.
@@ -608,10 +641,7 @@ fn destination(
         return Ok(None);
     };
     let mark: &Mark = mark;
-    let runs = target.runs.last(usize::MAX).map_err(|_| RunError::Record)?;
-    let mut runs = runs.into_iter().map(|(_, run)| run);
-    let last = runs.find(|run| run.outcome == Outcome::Saved && run.destination == place);
-    let last = last.map(|run| run.mark);
+    let last = last_saved(target.runs, place)?.map(|run| run.mark);
     let is_known = last
         .as_ref()
         .is_some_and(|last| last.as_deref() == Some(mark.as_str()));
@@ -629,6 +659,57 @@ struct Files {
 }
 
 impl Files {
+    /// A hash of everything that decides the content of the tables.
+    fn content(&self, snapshot: &Snapshot) -> Result<String, RunError> {
+        let recipe = serde_json::to_vec(&*snapshot.recipe).map_err(|_| RunError::Unknown)?;
+        let values = serde_json::to_vec(&snapshot.private.values).map_err(|_| RunError::Unknown)?;
+        let mut parts = vec![
+            env!("CARGO_PKG_VERSION").as_bytes().to_vec(),
+            vec![DATABASE],
+            recipe,
+            values,
+        ];
+        for file in &self.files {
+            parts.push(file.area.to_string().into_bytes());
+            parts.push(file.hash.clone().into_bytes());
+        }
+        let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+        Ok(cache::name("run", &parts))
+    }
+
+    /// The same files with the measures of the last run. `None` when a file is not the one that the project knows.
+    fn as_before(&self, private: &Private) -> Option<Learned> {
+        let mut folders = self.folders.clone();
+        for (source, files) in &mut folders {
+            let known = private.folders.get(source)?;
+            for file in files.iter_mut().filter(|file| !file.out) {
+                let known = known.iter().find(|known| known.hash == file.hash)?;
+                for (area, shape) in &mut file.shapes {
+                    shape.shares.clone_from(&known.shapes.get(area)?.shares);
+                }
+            }
+        }
+        let in_folder = |area: AreaId| {
+            let mut files = folders.iter().flat_map(|(_, files)| files);
+            files.any(|file| file.shapes.contains_key(&area))
+        };
+        let mut files = self.files.clone();
+        for read in files.iter_mut().filter(|read| !in_folder(read.area)) {
+            let known = private.shapes.get(&read.area)?;
+            if known.hash != read.hash {
+                return None;
+            }
+            for file in &mut read.files {
+                file.shares.clone_from(&known.shares);
+            }
+        }
+        Some(Learned {
+            files,
+            folders,
+            shares: private.tables.clone(),
+        })
+    }
+
     /// Writes down how much of each file the tables could use, and gives the same for the tables.
     fn measured(&mut self, finished: &BTreeMap<TableId, Finished>) -> BTreeMap<TableId, Share> {
         for (table, finished) in finished {

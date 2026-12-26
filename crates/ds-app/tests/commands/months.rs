@@ -2,7 +2,7 @@
 
 use crate::shape::unpivot;
 use crate::steps::{accepted, tried};
-use crate::{add_all, app, call, number, saving, say, settled, start, write};
+use crate::{add_all, app, call, has_nothing_new, number, saving, say, settled, start, write};
 use ds_app::App;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -79,7 +79,7 @@ fn a_new_month_becomes_rows_like_the_others() {
     // Its values are numbers, like the ones of the other months.
     let sql = "select cast(sum(sales) * 10 as integer) from sales where month = 'March'";
     assert_eq!(number(&database, sql), 945);
-    assert!(is_saved(&save(&app)));
+    assert!(has_nothing_new(&save(&app)));
 
     // One undo takes the answer back.
     call(&app, "undo", json!({}));
@@ -186,7 +186,7 @@ fn months_that_roll_are_never_the_same_column() {
     assert_eq!(count(&database, "April"), 3);
 
     // That January is not there is no news now.
-    assert!(is_saved(&save(&app)));
+    assert!(has_nothing_new(&save(&app)));
     let after = roll(&["March", "April", "May"]);
     assert_eq!(after["decision"]["columns"], json!(["February"]), "{after}");
 }
@@ -253,5 +253,5 @@ fn a_file_of_a_folder_can_have_one_month_more() {
     assert!(is_saved(&after), "{after}");
     // The other files have no March, so they give no rows for it.
     assert_eq!(after["runs"][0]["tables"][0]["count"]["rows"], 33);
-    assert!(is_saved(&save(&app)));
+    assert!(has_nothing_new(&save(&app)));
 }

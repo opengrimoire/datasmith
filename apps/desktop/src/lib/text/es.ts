@@ -881,9 +881,11 @@ export const es: Catalog = {
     replace: "Reemplazarla",
     otherPlace: "Elegir otro lugar",
     last: "Guardados anteriores",
+    nothingNew: "La base de datos ya está al día con estos archivos y pasos.",
     outcomes: {
       started: "En proceso",
       saved: "Guardado",
+      nothingNew: "Nada nuevo que guardar",
       needsDecision: "Sin guardar, faltaba una decisión",
       failed: "Sin guardar",
       cancelled: "Detenido",

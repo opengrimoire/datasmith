@@ -211,7 +211,8 @@ fn the_rows_of_a_group_count_as_joined() {
     ];
     assert_eq!(saving.rows(rows), groups);
     assert_eq!(count(&saving), (6, (0, 5), 1, 0, 3));
-    // The same files give the same rows.
+    // The same files give the same rows in a new database.
+    std::fs::remove_file(&saving.place).unwrap();
     saving.saves();
     assert_eq!(saving.rows(rows), groups);
     // A group that is off joins nothing.

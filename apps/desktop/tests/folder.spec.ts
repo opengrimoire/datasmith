@@ -95,7 +95,8 @@ for (const [language, theme] of [
     await expect(page.getByText(t.run.newFile.noTable("suppliers.csv"))).toBeVisible();
     await see("question");
     await leave.click();
-    await expect(page.getByText(t.run.outcomes.saved, { exact: true })).toHaveCount(2);
+    // Without the new file, the database already has everything.
+    await expect(page.getByText(t.run.outcomes.nothingNew, { exact: true })).toHaveCount(1);
 
     // A file that is gone is a question too.
     rmSync(join(place, "2026-01 January.csv"));
@@ -104,7 +105,7 @@ for (const [language, theme] of [
     await expect(without).toBeVisible();
     await see("gone");
     await without.click();
-    await expect(page.getByText(t.run.outcomes.saved, { exact: true })).toHaveCount(3);
+    await expect(page.getByText(t.run.outcomes.saved, { exact: true })).toHaveCount(2);
     expect(problems).toEqual([]);
   });
 }

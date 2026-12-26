@@ -10,7 +10,7 @@ use ds_recipe::recipe::Recipe;
 use ds_run::RunError;
 use ds_run::compare::Accepted;
 use ds_run::prepare::{Context, Snapshot};
-use ds_run::save::{Decision, End, Saved, Target, remember, save};
+use ds_run::save::{Decision, End, Learned, Target, remember, save};
 use ds_run::settle::settle;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -72,7 +72,8 @@ fn after(
     }
     let mut accepted = Accepted::default();
     match run.save(places, &accepted).map_err(std::io::Error::other)? {
-        End::Saved(saved) => run.take(saved),
+        End::Saved(saved) => run.take(saved.learned),
+        End::NothingNew(_) => return Err(std::io::Error::other("the first files are not new")),
         End::Waits(decision) => {
             let message = format!("the first files wait for {decision:?}");
             return Err(std::io::Error::other(message));
@@ -84,8 +85,15 @@ fn after(
     loop {
         // A file that nobody can read is a question for a person too.
         match run.save(places, &accepted).map_err(std::io::Error::other)? {
+            End::NothingNew(_) if questions == 0 => return Ok(NextOutcome::AlreadyLoaded),
+            End::NothingNew(_) => {
+                return Ok(NextOutcome::Asked {
+                    same_column,
+                    after: None,
+                });
+            }
             End::Saved(saved) => {
-                run.take(saved);
+                run.take(saved.learned);
                 let (tables, counts) = run.finish().map_err(std::io::Error::other)?;
                 let produced = Produced {
                     tables,
@@ -189,15 +197,9 @@ impl Run<'_> {
     }
 
     /// Takes what a run accepted, as the app does.
-    fn take(&mut self, saved: Saved) {
-        remember(
-            &mut self.private,
-            &self.recipe,
-            &saved.files,
-            saved.folders,
-            saved.shares,
-        );
-        for file in saved.files {
+    fn take(&mut self, learned: Learned) {
+        remember(&mut self.private, &self.recipe, learned.clone());
+        for file in learned.files {
             self.areas.files.insert(file.area, file.found);
         }
         self.areas.finished.clear();

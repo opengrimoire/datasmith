@@ -78,6 +78,11 @@ fn start(app: &App, accept: bool) -> Value {
     call(app, "save", input)
 }
 
+/// The last run found the files and the decisions of the one that saved.
+fn has_nothing_new(after: &Value) -> bool {
+    after["decision"] == Value::Null && after["runs"][0]["outcome"] == "nothingNew"
+}
+
 /// Starts to save with an answer to the last question.
 fn say(app: &App, asked: &Value, say: &str) -> Value {
     let revision = call(app, "project", json!({}))["status"]["revision"].clone();

@@ -900,9 +900,11 @@ export const en = {
     replace: "Replace it",
     otherPlace: "Choose another place",
     last: "Saved before",
+    nothingNew: "The database is already up to date with these files and steps.",
     outcomes: {
       started: "In progress",
       saved: "Saved",
+      nothingNew: "Nothing new to save",
       needsDecision: "Not saved, it needed a decision",
       failed: "Not saved",
       cancelled: "Stopped",

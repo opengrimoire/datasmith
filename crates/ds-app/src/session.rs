@@ -27,7 +27,7 @@ use ds_run::files::RawRow;
 use ds_run::prepare::Snapshot;
 use ds_run::propose::{ColumnStudy, Draft, Keep};
 use ds_run::run::Run;
-use ds_run::save::{Decision, ReadArea, Saved, remember};
+use ds_run::save::{Decision, Learned, ReadArea, remember};
 use ds_run::tables::{Areas, Count, reads};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -469,14 +469,18 @@ impl State {
     }
 
     /// Takes what a run found out about the files. A file that changed since the tables were prepared makes them old.
-    pub(crate) fn saved(&mut self, before: &Snapshot, saved: Saved) -> Result<(), Problem> {
+    pub(crate) fn learn(&mut self, before: &Snapshot, learned: Learned) -> Result<(), Problem> {
         let place = |snapshot: &Snapshot, id: AreaId| {
             let mut sources = snapshot.recipe.sources.iter();
             let source = sources.find(|source| source.areas.iter().any(|area| area.id == id))?;
             snapshot.private.places.get(&source.id).cloned()
         };
         // A person can change how a file is read while the run saves it.
-        let mut files = saved.files;
+        let Learned {
+            mut files,
+            mut folders,
+            shares,
+        } = learned;
         let is_current = |id: AreaId| {
             let now = reading(&self.snapshot.recipe, id);
             now.is_some()
@@ -485,14 +489,17 @@ impl State {
         };
         files.retain(|file| is_current(file.area));
         let recipe = Arc::clone(&self.snapshot.recipe);
-        let mut folders = saved.folders;
         folders.retain(|(id, _)| {
             let source = recipe.sources.iter().find(|source| source.id == *id);
             source.is_some_and(|source| source.areas.iter().all(|area| is_current(area.id)))
         });
-        let shares = saved.shares;
+        let learned = Learned {
+            files: files.clone(),
+            folders,
+            shares,
+        };
         self.project
-            .change_private(|private| remember(private, &recipe, &files, folders, shares))?;
+            .change_private(|private| remember(private, &recipe, learned))?;
         self.refresh_private();
         files.retain(|file| self.areas.files.get(&file.area) != Some(&file.found));
         if !files.is_empty() {

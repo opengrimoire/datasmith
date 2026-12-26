@@ -28,7 +28,7 @@ use ds_run::files::{FoundArea, Opened, RawRow};
 use ds_run::prepare::{Context, Ready, Snapshot, prepare};
 use ds_run::propose::{Draft, DraftTable};
 use ds_run::run::Run;
-use ds_run::save::{End, Target, save};
+use ds_run::save::{End, Saved, Target, save};
 use ds_run::tables::{Areas, Chain, Count, chain, finish_read, plan, plan_after, reach, reads};
 use ds_run::{RunError, folder, made};
 use std::borrow::Cow;
@@ -840,8 +840,8 @@ fn finish_save(shared: &Shared, request: &SaveRequest, result: Result<End, RunEr
     state.current = None;
     state.changes += 1;
     match result {
-        Ok(End::Saved(saved)) => {
-            if let Err(problem) = state.saved(&request.snapshot, saved) {
+        Ok(End::Saved(Saved { learned, .. }) | End::NothingNew(learned)) => {
+            if let Err(problem) = state.learn(&request.snapshot, learned) {
                 state.save_problem = Some(problem);
             }
         }

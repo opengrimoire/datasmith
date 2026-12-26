@@ -2,7 +2,9 @@
 
 use crate::lookup::{CITIES, last_step, with_cities};
 use crate::steps::{accepted, filter, id, tried};
-use crate::{add_all, app, call, named, number, saving, say, settled, start, write};
+use crate::{
+    add_all, app, call, has_nothing_new, named, number, saving, say, settled, start, write,
+};
 use ds_app::App;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -76,7 +78,7 @@ fn more_values_that_do_not_fit_are_a_question_only_one_time() {
     let after = say(&app, &after, "accept");
     assert!(is_saved(&after), "{after}");
     assert_eq!(number(&database, "select count(*) from sales"), 6);
-    assert!(is_saved(&save(&app)));
+    assert!(has_nothing_new(&save(&app)));
     // The answer is the new normal.
     write(home.path(), "sales.csv", &sales("South", soon(4)));
     assert!(is_saved(&save(&app)));
@@ -132,7 +134,7 @@ fn a_bad_file_is_not_hidden_by_the_other_ones_of_its_folder() {
 
     let after = say(&app, &after, "accept");
     assert!(is_saved(&after), "{after}");
-    assert!(is_saved(&save(&app)));
+    assert!(has_nothing_new(&save(&app)));
     // A good file with the usual rows is no question.
     write(&folder, "14.csv", &sales("M14", plain));
     assert!(is_saved(&save(&app)));
@@ -165,7 +167,7 @@ fn a_change_of_the_other_table_of_a_step_is_a_question() {
 
     let after = say(&app, &after, "accept");
     assert!(is_saved(&after), "{after}");
-    assert!(is_saved(&save(&app)));
+    assert!(has_nothing_new(&save(&app)));
 }
 
 #[test]
@@ -192,4 +194,44 @@ fn a_new_value_that_has_no_column_is_a_question() {
     assert_eq!(number(&database, "select count(*) from sales"), 4);
     assert!(is_saved(&say(&app, &after, "accept")));
     settled(&app);
+}
+
+#[test]
+fn the_same_files_again_change_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project, database) = project(home.path(), &sales("North", plain));
+    assert!(is_saved(&save(&app)));
+    let first = std::fs::read(&database).unwrap();
+
+    // The same content is the same file, also when somebody wrote it again.
+    write(home.path(), "sales.csv", &sales("North", plain));
+    let after = save(&app);
+    assert!(has_nothing_new(&after), "{after}");
+    assert_eq!(after["runs"][1]["outcome"], "saved");
+    assert_eq!(std::fs::read(&database).unwrap(), first);
+
+    // The run after it still knows how well the last file fitted.
+    write(home.path(), "sales.csv", &sales("North", soon(4)));
+    let after = save(&app);
+    assert_eq!(after["decision"]["type"], "noFit", "{after}");
+    write(home.path(), "sales.csv", &sales("North", plain));
+    assert!(has_nothing_new(&save(&app)));
+
+    // Another decision gives other tables.
+    let one = json!([{ "type": "atLeast", "column": id(&project, "Amount"), "limit": "5" }]);
+    let project = tried(
+        &app,
+        &settled(&app),
+        &Value::Null,
+        &filter(true, false, &one),
+    );
+    accepted(&app, &project);
+    assert!(is_saved(&save(&app)));
+    assert_eq!(number(&database, "select count(*) from sales"), 6);
+    assert!(has_nothing_new(&save(&app)));
+
+    // A database that is gone is written again.
+    std::fs::remove_file(&database).unwrap();
+    assert!(is_saved(&save(&app)));
+    assert_eq!(number(&database, "select count(*) from sales"), 6);
 }

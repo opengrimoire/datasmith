@@ -402,5 +402,5 @@ fn seeing_a_file_that_changed_is_not_the_same_as_accepting_it() {
     // What was saved is accepted.
     saving(&app);
     start(&app, false);
-    assert_eq!(saving(&app)["runs"][0]["outcome"], "saved");
+    assert_eq!(saving(&app)["runs"][0]["outcome"], "nothingNew");
 }
