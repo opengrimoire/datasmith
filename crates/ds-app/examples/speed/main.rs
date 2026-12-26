@@ -1,10 +1,17 @@
 //! Measures the complete path with a large file, through the same commands as the app.
 //!
-//! `cargo run --release --workspace --example speed -- <file> <empty folder>`
+//! `cargo run --release --workspace --example speed -- <file> <empty folder> [steps]`
+//!
+//! With `steps` it measures each kind of step in place of saving. The steps need the columns of the
+//! generated file with 20 columns.
+
+mod steps;
 
 use ds_app::{App, Folders};
 use serde_json::{Value, json};
 use std::error::Error;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -12,6 +19,8 @@ use std::time::{Duration, Instant};
 const JUMPS: u64 = 40;
 /// The size of a page, as a large window asks for it.
 const PAGE: (u64, u64) = (100, 40);
+/// The other table of a lookup.
+const CITIES: &str = "Town;State\nMérida;Yucatán\nPuebla;Puebla\nOaxaca;Oaxaca\n";
 
 type Outcome<T> = Result<T, Box<dyn Error>>;
 
@@ -50,6 +59,51 @@ impl Path {
         self.start = Instant::now();
     }
 
+    /// Reads a file and adds the tables that the app proposes.
+    fn add(&self, file: &std::path::Path) -> Outcome<()> {
+        self.call("read_files", json!({ "paths": [file] }))?;
+        self.wait(|status| status["busy"] == false)?;
+        let project = self.call("project", json!({}))?;
+        let draft = &project["drafts"][0]["id"];
+        let view = self.call("draft", json!({ "draft": draft }))?;
+        let input = json!({ "draft": draft, "tables": view["proposed"] });
+        self.call("add_draft", input)?;
+        Ok(())
+    }
+
+    /// Saves, and says how the run ended.
+    fn save(&mut self, what: &str) -> Outcome<()> {
+        self.call("saving", json!({}))?;
+        self.wait(|status| status["busy"] == false)?;
+        self.start = Instant::now();
+        let revision = self.call("project", json!({}))?["status"]["revision"].clone();
+        let input = json!({ "revision": revision, "answer": null, "number": "Number" });
+        self.call("save", input)?;
+        self.call("saving", json!({}))?;
+        let mut part = (String::new(), Instant::now());
+        loop {
+            let status = self.call("status", json!({}))?;
+            let state = status["work"]["state"].as_str().unwrap_or_default();
+            if state != part.0 {
+                if !part.0.is_empty() {
+                    println!("  {}: {:.2} s", part.0, part.1.elapsed().as_secs_f64());
+                }
+                part = (state.to_owned(), Instant::now());
+            }
+            if status["busy"] == false {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.say(what);
+        let saving = self.call("saving", json!({}))?;
+        println!(
+            "  outcome {}, problem {}, decision {}",
+            saving["runs"][0]["outcome"], saving["problem"], saving["decision"]
+        );
+        Ok(())
+    }
+
     fn page(&self, table: &Value, row: u64) -> Outcome<Value> {
         let revision = self.call("project", json!({}))?["status"]["revision"].clone();
         let input = json!({
@@ -85,9 +139,14 @@ impl Path {
 
 fn main() -> Outcome<()> {
     let arguments: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    let [file, home] = arguments.as_slice() else {
-        return Err("usage: speed <file> <empty folder>".into());
+    let (file, home, with_steps) = match arguments.as_slice() {
+        [file, home] => (file, home, false),
+        [file, home, what] if what.as_os_str() == "steps" => (file, home, true),
+        _ => return Err("usage: speed <file> <empty folder> [steps]".into()),
     };
+    // A copy, because the second save needs a file that changed.
+    let copy = home.join("large.csv");
+    std::fs::copy(file, &copy)?;
     let mut path = Path {
         app: App::new(Folders {
             data: home.join("data"),
@@ -97,7 +156,7 @@ fn main() -> Outcome<()> {
         start: Instant::now(),
     };
     path.call("create_project", json!({ "name": "Speed" }))?;
-    path.call("read_files", json!({ "paths": [file] }))?;
+    path.call("read_files", json!({ "paths": [copy] }))?;
     path.wait(|status| status["busy"] == false)?;
     path.say("file read");
 
@@ -138,19 +197,19 @@ fn main() -> Outcome<()> {
     path.call("saving", json!({}))?;
     path.wait(|status| status["busy"] == false)?;
     path.say("key proposed");
-    let revision = path.call("project", json!({}))?["status"]["revision"].clone();
-    let input = json!({ "revision": revision, "answer": null, "number": "Number" });
-    path.call("save", input)?;
-    path.call("saving", json!({}))?;
-    path.wait(|status| status["busy"] == false)?;
-    path.say("saved");
-    let saving = path.call("saving", json!({}))?;
-    let place = saving["place"].as_str().unwrap_or_default();
-    println!(
-        "problem {}, decision {}, database {} MB",
-        saving["problem"],
-        saving["decision"],
-        std::fs::metadata(place)?.len() / 1_000_000
-    );
-    Ok(())
+    if with_steps {
+        let cities = home.join("cities.csv");
+        std::fs::write(&cities, CITIES)?;
+        path.add(&cities)?;
+        path.wait(|status| status["busy"] == false)?;
+        return path.steps();
+    }
+    path.save("saved")?;
+    path.save("saved again without a change")?;
+    let mut lines = BufReader::new(File::open(&copy)?).lines();
+    let row = lines.nth(1).ok_or("the file has no rows")??;
+    // Its codes are new, or the key stops the run.
+    let row = row.replace("C-0000000", "C-9999999");
+    writeln!(File::options().append(true).open(&copy)?, "{row}")?;
+    path.save("saved again with one more row")
 }
