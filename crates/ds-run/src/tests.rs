@@ -1,6 +1,7 @@
 //! From a file to the final rows.
 
 use crate::RunError;
+use crate::evidence::keys;
 use crate::files::{FileTables, Opened, Placed};
 use crate::join::{Fitting, Studies, Target, fittings, unions, unite};
 use crate::prepare::{Context, Ready, Snapshot, prepare};
@@ -8,6 +9,7 @@ use crate::propose::{Added, Chosen, Draft, study};
 use crate::run::{Run, State};
 use crate::tables::{Areas, Count, chain, finished};
 use ds_engine::export::texts;
+use ds_engine::rows::keep_finished;
 use ds_engine::{Resources, Work};
 use ds_import::layout::Start;
 use ds_import::{Limits, ReadError, Watch};
@@ -15,7 +17,9 @@ use ds_recipe::check::check;
 use ds_recipe::ids::{ColumnId, ProjectId, SourceId, TableId, ValueId};
 use ds_recipe::private::Private;
 use ds_recipe::reading::number::Unit;
-use ds_recipe::recipe::{Action, AreaDoubt, Input, Question, Recipe, RowChoice, Table, TypeChoice};
+use ds_recipe::recipe::{
+    Action, AreaDoubt, Input, Key, Question, Recipe, RowChoice, Table, TypeChoice,
+};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -250,6 +254,37 @@ fn a_file_that_was_read_is_not_read_again() {
     let tables = test.work.tables().unwrap();
     let copy = test.read("b.csv", SALES);
     assert_eq!((first, tables), (copy, test.work.tables().unwrap()));
+}
+
+#[test]
+fn the_key_of_the_same_rows_needs_no_finished_table_again() {
+    let mut test = Test::new();
+    let file = "code,name\nA1,Ana\nA2,Luis\nA3,Ana\nA3,Eva\n";
+    let table = test.add_file("people.csv", file)[0];
+    let mut opened = test.open("people.csv", file);
+    let areas = test.areas(&mut opened);
+    let copies = || {
+        let tables = test.work.tables().unwrap();
+        tables.iter().filter(|name| name.starts_with("t_")).count()
+    };
+    let first = keys(&test.work, &test.snapshot(), &areas).unwrap();
+    assert!(first[&table].is_ok());
+    assert_eq!(copies(), 1);
+    keep_finished(&test.work, &[]).unwrap();
+    assert_eq!(
+        keys(&test.work, &test.snapshot(), &areas),
+        Ok(first.clone())
+    );
+    assert_eq!(copies(), 0);
+    // A chosen key is another question about the same rows.
+    let column = test.columns()[0].0;
+    let key = Key::Columns {
+        columns: vec![column],
+    };
+    test.recipe.set_key(table, Some(key)).unwrap();
+    let chosen = keys(&test.work, &test.snapshot(), &areas).unwrap();
+    let facts = chosen[&table].clone().unwrap().unwrap();
+    assert_eq!((facts.columns, facts.repeated), (vec![column], 1));
 }
 
 #[test]

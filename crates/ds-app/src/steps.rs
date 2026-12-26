@@ -633,6 +633,8 @@ pub(crate) struct Trial {
     pub(crate) areas: Option<Arc<Areas>>,
     /// The rows that reach the step, or the ones that it gives when they are others.
     pub(crate) rows: Option<Listed>,
+    /// True while the rows are only the first ones that the step gives.
+    pub(crate) has_more: bool,
     pub(crate) studies: Option<MadeStudies>,
     pub(crate) count: Option<tables::Count>,
     /// The cells that change.
@@ -651,6 +653,9 @@ pub(crate) struct Trial {
 impl Trial {
     /// True when nothing more will be known about the rows. Until then a page of them can lack what the step does.
     pub(crate) fn knows_rows(&self) -> bool {
+        if self.has_more && self.problem.is_none() {
+            return false;
+        }
         let takes = self
             .tried()
             .is_some_and(|(_, step)| takes_rows(&step.action));
@@ -1363,6 +1368,7 @@ impl State {
             waits: true,
             areas: None,
             rows: None,
+            has_more: false,
             studies: None,
             count: None,
             changed: None,

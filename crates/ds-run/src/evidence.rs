@@ -1,11 +1,12 @@
 //! What the rows of finished tables say about their keys.
 
 use crate::RunError;
+use crate::files::{read_note, write_note};
 use crate::prepare::Snapshot;
-use crate::tables::{Areas, chain, finish_read, finished};
-use ds_engine::Work;
+use crate::tables::{Areas, chain, finish_read, finished, finished_name};
 use ds_engine::facts;
 use ds_engine::rows::keep_finished;
+use ds_engine::{Work, cache};
 use ds_model::structure::{
     self, ColumnFacts, Evidence, Overlap, Place, Repetition, Spread, TableFacts, Versions,
 };
@@ -14,7 +15,11 @@ use ds_recipe::ids::{ColumnId, TableId};
 use ds_recipe::reading::Reading;
 use ds_recipe::reading::number::Mark;
 use ds_recipe::recipe::{Key, Table};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+/// Version of the rules for a key. Results of another version are not found, so they are looked for again.
+const VERSION: u8 = 1;
 
 /// Counts of finished tables, by their place in the list.
 struct Tables<'a> {
@@ -112,7 +117,7 @@ fn describe(
 }
 
 /// Columns that can name each row of a table.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyFacts {
     /// The columns.
     pub columns: Vec<ColumnId>,
@@ -162,15 +167,39 @@ fn key(
     let (stages, count) = chain(work, decisions, areas, table.id)?.whole()?;
     let states = snapshot.checked.tables.get(&table.id);
     let columns = &states.ok_or(RunError::Unknown)?.last;
-    let name = finished(work, decisions, areas, (table.id, &stages))?;
+    let place = (table.id, stages.as_slice());
+    let name = finished_name(work, decisions, areas, place)?;
     ready.push(name.clone());
+    // The headers and types take part in the choice of a key, and the ids are in its result.
+    let known: Vec<_> = columns
+        .iter()
+        .map(|column| (column.id, &column.name, column.kind))
+        .collect();
+    let known = serde_json::to_vec(&(known, &table.key)).map_err(|_| RunError::Unknown)?;
+    let note = cache::name("p", &[&[VERSION], b"key", name.as_bytes(), &known]);
+    if let Some(found) = read_note(work, &note)? {
+        return Ok(found);
+    }
+    finished(work, decisions, areas, place)?;
+    let found = look(work, table, name, (columns, count.rows))?;
+    write_note(work, &note, &found)?;
+    Ok(found)
+}
+
+/// Looks for the key in a finished table.
+fn look(
+    work: &Work,
+    table: &Table,
+    name: String,
+    (columns, rows): (&[Column], u64),
+) -> Result<Option<KeyFacts>, RunError> {
     if let Some(Key::Columns { columns: chosen }) = &table.key {
         return Ok(Some(KeyFacts {
             columns: chosen.clone(),
             repeated: repeated(work, &name, columns, chosen)?,
         }));
     }
-    let facts = describe(work, &name, count.rows, columns)?;
+    let facts = describe(work, &name, rows, columns)?;
     let mut tables = Tables {
         work,
         names: &[name],

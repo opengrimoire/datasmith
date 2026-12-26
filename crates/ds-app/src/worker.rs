@@ -17,7 +17,7 @@ use crate::view::{Taker, View};
 use ds_engine::Work;
 use ds_engine::fit::{changed, with_state};
 use ds_engine::lookup::alone;
-use ds_engine::rows::{Rows, order, taken, taken_by};
+use ds_engine::rows::{Rows, order, rows, taken, taken_by};
 use ds_import::Limits;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
 use ds_recipe::private::FolderFile;
@@ -29,7 +29,9 @@ use ds_run::prepare::{Context, Ready, Snapshot, prepare};
 use ds_run::propose::{Draft, DraftTable, KnownSource};
 use ds_run::run::Run;
 use ds_run::save::{End, Saved, Target, save};
-use ds_run::tables::{Areas, Chain, Count, chain, finish_read, plan, plan_after, reach, reads};
+use ds_run::tables::{
+    Areas, Chain, Count, beginning, chain, finish_read, plan, plan_after, reach, reads,
+};
 use ds_run::{RunError, folder, made};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -673,6 +675,8 @@ enum Tried {
     Finished(Vec<(TableId, String)>),
     Areas(Arc<Areas>),
     Alone(Box<(AloneRows, Listed)>),
+    /// The first rows of a step that still makes the other ones.
+    First(Arc<Areas>, Listed),
     Rows(Listed),
     Made(MadeStudies, Snapshot),
     Count(Count),
@@ -717,6 +721,16 @@ fn try_step(shared: &Shared, work: &Work, task: &TrialTask) -> Result<(), RunErr
         let order = order(work, &plan, rows, earlier - first)?;
         show(Tried::Areas(Arc::new(areas.clone())));
         show(Tried::Rows(Listed::new(order, &plan)));
+    }
+    if is_other {
+        let decisions = task.with.decisions();
+        let (stage, own) = decisions.1.stage_after(table, place + 1);
+        if let Some(areas) = beginning(work, decisions, &areas, (table, stage))? {
+            let plan = plan(decisions, &areas, table, stage)?;
+            let order = order(work, &plan, &rows(work, &plan, own)?, own)?;
+            let listed = Listed::new(order, &plan);
+            show(Tried::First(Arc::new(areas), listed));
+        }
     }
     let year = context().this_year;
     // The values of new columns need the tables that the steps until there make.
@@ -808,7 +822,15 @@ fn show(shared: &Shared, number: u64, tried: Tried) {
             trial.touched = Some(found.1);
         }
         Tried::Areas(areas) => trial.areas = Some(areas),
-        Tried::Rows(rows) => trial.rows = Some(rows),
+        Tried::First(areas, rows) => {
+            trial.areas = Some(areas);
+            trial.rows = Some(rows);
+            trial.has_more = true;
+        }
+        Tried::Rows(rows) => {
+            trial.rows = Some(rows);
+            trial.has_more = false;
+        }
         Tried::Made(studies, snapshot) => {
             trial.studies = Some(studies);
             trial.snapshot = snapshot;

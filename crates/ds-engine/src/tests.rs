@@ -366,6 +366,28 @@ fn the_rows_of_a_new_file_are_there_before_any_value_is_converted() {
 }
 
 #[test]
+fn the_cells_of_a_column_are_counted_again_only_after_a_change_of_it() {
+    let files: [Cells<'_>; 2] = [PEOPLE, &[(DATA, false, "", "5", Stored::Text)]];
+    let actions = || vec![amounts(Misfits::Empty)];
+    let fits = |test: &Test| fit(test.data.get(), &test.plan(), &test.rows()).unwrap();
+    let words = || vec![Value::Texts(vec!["Luis".to_owned()])];
+    let mut test = Test::new(&files, actions(), words());
+    let first = fits(&test);
+    assert_eq!(fits(&test), first);
+    let mut both = actions();
+    both.push(Action::Missing {
+        column: NAME,
+        words: ValueId(1),
+    });
+    let fresh = Test::new(&files, both, words());
+    test.recipe = fresh.recipe.clone();
+    test.checked = check(&test.recipe).unwrap();
+    let second = fits(&test);
+    assert_ne!(second, first);
+    assert_eq!(second, fits(&fresh));
+}
+
+#[test]
 fn the_same_decisions_use_the_same_tables() {
     let test = Test::new(&[PEOPLE], vec![amounts(Misfits::SetAside)], Vec::new());
     let first = test.rows();

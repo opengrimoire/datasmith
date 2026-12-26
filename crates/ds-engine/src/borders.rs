@@ -65,6 +65,35 @@ pub fn border(
     rows: &Rows,
     columns: &[Column],
 ) -> Result<Border, Problem> {
+    some(work, plan, rows, columns, None)
+}
+
+/// Makes only the first rows that the last step of a plan gives, at most `most`. They are the same ones as in the
+/// complete table. A step that needs all rows for its first one gives nothing here.
+///
+/// # Errors
+///
+/// When the work was stopped or the engine fails.
+pub fn beginning(
+    work: &Work,
+    plan: &Plan<'_>,
+    rows: &Rows,
+    columns: &[Column],
+    most: u64,
+) -> Result<Option<Border>, Problem> {
+    match plan.table.steps.last().map(|step| &step.action) {
+        Some(Action::Unpivot { .. }) => some(work, plan, rows, columns, Some(most)).map(Some),
+        _ => Ok(None),
+    }
+}
+
+fn some(
+    work: &Work,
+    plan: &Plan<'_>,
+    rows: &Rows,
+    columns: &[Column],
+    first: Option<u64>,
+) -> Result<Border, Problem> {
     let step = plan.table.steps.last().ok_or(EngineError::Query)?;
     match &step.action {
         Action::Unpivot {
@@ -74,13 +103,14 @@ pub fn border(
             missing,
         } => {
             let most = rows.kept.saturating_mul(from.len() as u64);
-            if most > MOST_ROWS {
+            if first.is_none() && most > MOST_ROWS {
                 return Err(Problem::TooLarge(step.id));
             }
             let new = Unpivot {
                 from: Cells::new(plan, |column| from.contains(&column.id)),
                 label,
                 value,
+                first,
             };
             new.write(work, plan, rows, columns, (step.id, *missing, most))
         }
@@ -166,6 +196,8 @@ struct Unpivot<'a> {
     from: Cells,
     label: &'a NewColumn,
     value: &'a NewColumn,
+    /// Stop after this number of new rows.
+    first: Option<u64>,
 }
 
 impl Unpivot<'_> {
@@ -232,7 +264,10 @@ impl Unpivot<'_> {
         } else if is_folder {
             sql.push(&format!(" WHERE {} OR {}", column(there), column(nothing)));
         }
-        let is_exact = missing == NoValue::Keep && has_all && !is_folder;
+        if let Some(first) = self.first {
+            sql.push(&format!(" LIMIT {first}"));
+        }
+        let is_exact = missing == NoValue::Keep && has_all && !is_folder && self.first.is_none();
         let expected = is_exact.then_some(most);
         let base = create(work, MADE, &sql, expected)?;
         if count(work.connection(), &base)? > MOST_ROWS {

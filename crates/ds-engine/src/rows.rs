@@ -585,6 +585,40 @@ pub struct Order {
 ///
 /// When the engine fails, the work was stopped, or a value is not what its state says.
 pub fn finish(work: &Work, plan: &Plan<'_>, rows: &Rows) -> Result<String, Problem> {
+    let (sql, makers) = final_rows(work, plan, rows)?;
+    prepare(work, &makers)?;
+    let table = write(work, FINISHED, &sql, rows.kept)?;
+    let wrong = format!(
+        "SELECT count(*) FROM (SELECT {ORIGIN} > lag({ORIGIN}) OVER (ORDER BY {POSITION}) AS later FROM {}) WHERE NOT later",
+        quote::name(&table)
+    );
+    let wrong: u64 = work
+        .connection()
+        .query_row(&wrong, [], |row| row.get(0))
+        .map_err(EngineError::from)?;
+    if wrong > 0 {
+        work.remove(&table)?;
+        return Err(EngineError::Query.into());
+    }
+    Ok(table)
+}
+
+/// The name that [`finish`] gives, without any work on the rows. The same name always has the same content.
+///
+/// # Errors
+///
+/// When the plan does not have its columns.
+pub fn finished_name(work: &Work, plan: &Plan<'_>, rows: &Rows) -> Result<String, Problem> {
+    let (sql, _) = final_rows(work, plan, rows)?;
+    Ok(cache::name(FINISHED, &sql.parts()))
+}
+
+/// The query for the final rows, and what makes its cells.
+fn final_rows<'a, 'p>(
+    work: &'a Work,
+    plan: &'a Plan<'p>,
+    rows: &Rows,
+) -> Result<(Sql, Vec<Maker<'a, 'p>>), Problem> {
     let steps = plan.table.steps.len();
     let mut all = Sql::default();
     let mut before = 0;
@@ -617,26 +651,12 @@ pub fn finish(work: &Work, plan: &Plan<'_>, rows: &Rows) -> Result<String, Probl
         before += count;
         makers.push(maker);
     }
-    prepare(work, &makers)?;
     let mut sql = Sql::from(format!(
         "SELECT CAST(row_number() OVER () - 1 AS UBIGINT) AS {POSITION}, * FROM ("
     ));
     sql.add(&all);
     sql.push(")");
-    let table = write(work, FINISHED, &sql, rows.kept)?;
-    let wrong = format!(
-        "SELECT count(*) FROM (SELECT {ORIGIN} > lag({ORIGIN}) OVER (ORDER BY {POSITION}) AS later FROM {}) WHERE NOT later",
-        quote::name(&table)
-    );
-    let wrong: u64 = work
-        .connection()
-        .query_row(&wrong, [], |row| row.get(0))
-        .map_err(EngineError::from)?;
-    if wrong > 0 {
-        work.remove(&table)?;
-        return Err(EngineError::Query.into());
-    }
-    Ok(table)
+    Ok((sql, makers))
 }
 
 /// Removes the finished tables, and the ones that a step made, that are not in the list. Each one is a complete copy,

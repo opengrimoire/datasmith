@@ -3,7 +3,7 @@
 use crate::RunError;
 use crate::files::FoundArea;
 use ds_engine::Work;
-use ds_engine::borders::{Border, border, ends};
+use ds_engine::borders::{self, Border, border, ends};
 use ds_engine::lookup::Finished;
 use ds_engine::rows::{Reason, Rows, finish, rows};
 use ds_engine::table::{Part, Plan};
@@ -12,6 +12,9 @@ use ds_recipe::ids::{AreaId, StepId, TableId};
 use ds_recipe::private::Private;
 use ds_recipe::recipe::{Input, Misfits, Recipe, RowChoice};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The rows that a person sees while a step still makes the others. A page has fewer.
+const FIRST_ROWS: u64 = 1_000;
 
 /// The tables that are in the working data, by their place in the recipe.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -99,6 +102,22 @@ pub fn finished(
     let plan = plan(decisions, areas, table, decisions.1.last_stage(table))?;
     let rows = stages.last().ok_or(RunError::Unknown)?;
     Ok(finish(work, &plan, rows)?)
+}
+
+/// The name that [`finished`] gives, without any work on the rows. The same name always has the same content.
+///
+/// # Errors
+///
+/// When the table has no such plan.
+pub fn finished_name(
+    work: &Work,
+    decisions: Decisions<'_>,
+    areas: &Areas,
+    (table, stages): (TableId, &[Rows]),
+) -> Result<String, RunError> {
+    let plan = plan(decisions, areas, table, decisions.1.last_stage(table))?;
+    let rows = stages.last().ok_or(RunError::Unknown)?;
+    Ok(ds_engine::rows::finished_name(work, &plan, rows)?)
 }
 
 /// Prepares the plan of a stage of a table. A broken step does nothing there, and a column of another table that is not
@@ -308,6 +327,35 @@ pub fn reach(
         areas.borders.insert((table, stage + 1), made);
     }
     Ok(())
+}
+
+/// The tables to read the first rows that a stage gets from the step before it, without waiting for all of them.
+/// Nothing when that step needs all rows for its first one.
+///
+/// # Errors
+///
+/// When a step cannot run, the engine fails or the work was stopped.
+pub fn beginning(
+    work: &Work,
+    decisions: Decisions<'_>,
+    areas: &Areas,
+    (table, stage): (TableId, usize),
+) -> Result<Option<Areas>, RunError> {
+    let (Some(last), Some(next)) = (stage.checked_sub(1), decisions.1.stages(table).get(stage))
+    else {
+        return Ok(None);
+    };
+    let mut areas = areas.clone();
+    reach(work, decisions, &mut areas, (table, last), &mut Vec::new())?;
+    let first = {
+        let plan = plan(decisions, &areas, table, last)?;
+        let rows = rows(work, &plan, plan.table.steps.len())?;
+        borders::beginning(work, &plan, &rows, &next.states.start, FIRST_ROWS)?
+    };
+    Ok(first.map(|border| {
+        areas.borders.insert((table, stage), border);
+        areas
+    }))
 }
 
 /// Where the rows of the files ended, from the rows of all stages.

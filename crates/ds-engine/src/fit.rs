@@ -5,10 +5,11 @@ use crate::pages::POSITION;
 use crate::rows::{GONE, ORIGIN, Order, PART, Problem, Reason, Rows, gone_after, list};
 use crate::table::{Maker, Plan, prepare};
 use crate::work::Work;
-use crate::{EngineError, quote};
+use crate::{EngineError, cache, quote};
 use ds_recipe::cells::State;
 use ds_recipe::ids::ColumnId;
 use duckdb::params_from_iter;
+use std::collections::BTreeMap;
 
 /// Columns that one query counts, so that a wide table does not read the fate of its rows one time for each column.
 const COLUMNS: usize = 16;
@@ -59,60 +60,118 @@ pub fn fit(work: &Work, plan: &Plan<'_>, rows: &Rows) -> Result<Vec<Fit>, Proble
         makers.push(maker);
     }
     prepare(work, &makers)?;
+    let here = counts_here(rows);
     for (part, (fates, _)) in plan.parts.iter().zip(&rows.parts) {
-        for some in fits.chunks_mut(COLUMNS) {
+        let note = cache::name("p", &[b"fit", fates.as_bytes(), here.as_bytes()]);
+        let known = work.note(&note)?;
+        let known = known.and_then(|known| serde_json::from_str(&known).ok());
+        let mut known: BTreeMap<String, Counts> = known.unwrap_or_default();
+        let mut names = Vec::with_capacity(fits.len());
+        for fit in &fits {
+            let mut maker = Maker::new(work, plan, part);
+            maker.steps = steps;
+            let sql = one(&mut maker, fit, fates)?;
+            names.push(cache::name("c", &sql.parts()));
+        }
+        let new: Vec<(&Fit, &String)> = fits
+            .iter()
+            .zip(&names)
+            .filter(|(_, name)| !known.contains_key(*name))
+            .collect();
+        for some in new.chunks(COLUMNS) {
             work.check()?;
             let mut maker = Maker::new(work, plan, part);
             maker.steps = steps;
-            let mut counts = Vec::with_capacity(some.len() * (State::ALL.len() + 1));
-            let mut values = Vec::new();
-            for fit in some.iter() {
-                let cell = maker.cell(fit.column)?;
-                let state = cell.state;
-                counts.extend(State::ALL.map(|known| {
-                    format!(
-                        "CAST(count(*) FILTER (WHERE {state} = {}) AS UBIGINT)",
-                        known.number()
-                    )
-                }));
-                counts.push(match fit.longest {
-                    Some(_) => {
-                        values.extend(cell.value.values);
-                        format!(
-                            "CAST(coalesce(max(length({})), 0) AS UBIGINT)",
-                            cell.value.text
-                        )
-                    }
-                    None => "CAST(0 AS UBIGINT)".to_owned(),
-                });
+            let columns = some.iter().map(|(fit, _)| *fit);
+            let counts = count(work, &mut maker, columns, fates, &here)?;
+            known.extend(some.iter().map(|(_, name)| (*name).clone()).zip(counts));
+        }
+        if !new.is_empty() {
+            let content = serde_json::to_string(&known).map_err(|_| EngineError::Storage)?;
+            work.write_note(&note, &content)?;
+        }
+        for (fit, name) in fits.iter_mut().zip(&names) {
+            let (states, longest) = known.get(name).ok_or(EngineError::Query)?;
+            for (all, count) in fit.states.iter_mut().zip(states) {
+                *all += count;
             }
-            let sql = format!(
-                "SELECT {} FROM {} WHERE {}",
-                counts.join(", "),
-                beside(&maker, fates),
-                counts_here(rows)
-            );
-            let mut read = work.connection().prepare(&sql).map_err(EngineError::from)?;
-            let mut found = read
-                .query(params_from_iter(values))
-                .map_err(EngineError::from)?;
-            let row = found.next().map_err(EngineError::from)?;
-            let row = row.ok_or(EngineError::Query)?;
-            let mut place = 0;
-            let mut next = || {
-                place += 1;
-                row.get::<_, u64>(place - 1).map_err(EngineError::from)
-            };
-            for fit in some {
-                for count in &mut fit.states {
-                    *count += next()?;
-                }
-                let longest = next()?;
-                fit.longest = fit.longest.map(|known| known.max(longest));
-            }
+            fit.longest = fit.longest.map(|known| known.max(*longest));
         }
     }
     Ok(fits)
+}
+
+/// The number of cells of each state in a part, and the letters of the longest value.
+type Counts = ([u64; State::ALL.len()], u64);
+
+/// The figures of a column, for a query that has its tables.
+fn figures(maker: &mut Maker<'_, '_>, fit: &Fit) -> Result<Sql, Problem> {
+    let cell = maker.cell(fit.column)?;
+    let state = cell.state;
+    let counts = State::ALL.map(|known| {
+        format!(
+            "CAST(count(*) FILTER (WHERE {state} = {}) AS UBIGINT)",
+            known.number()
+        )
+    });
+    let mut sql = Sql::from(counts.join(", "));
+    if fit.longest.is_some() {
+        sql.push(", CAST(coalesce(max(length(");
+        sql.add(&cell.value);
+        sql.push(")), 0) AS UBIGINT)");
+    } else {
+        sql.push(", CAST(0 AS UBIGINT)");
+    }
+    Ok(sql)
+}
+
+/// Everything that decides the figures of one column. The maker must not know other columns, because their tables would
+/// change the name of the result.
+fn one(maker: &mut Maker<'_, '_>, fit: &Fit, fates: &str) -> Result<Sql, Problem> {
+    let mut sql = figures(maker, fit)?;
+    sql.push(&beside(maker, fates));
+    Ok(sql)
+}
+
+/// Counts the cells of some columns with one query.
+fn count<'f>(
+    work: &Work,
+    maker: &mut Maker<'_, '_>,
+    fits: impl Iterator<Item = &'f Fit>,
+    fates: &str,
+    here: &str,
+) -> Result<Vec<Counts>, Problem> {
+    let mut sql = Sql::from("SELECT ".to_owned());
+    let mut columns = 0;
+    for fit in fits {
+        if columns > 0 {
+            sql.push(", ");
+        }
+        sql.add(&figures(maker, fit)?);
+        columns += 1;
+    }
+    sql.push(&format!(" FROM {} WHERE {here}", beside(maker, fates)));
+    let connection = work.connection();
+    let mut read = connection.prepare(&sql.text).map_err(EngineError::from)?;
+    let mut found = read
+        .query(params_from_iter(&sql.values))
+        .map_err(EngineError::from)?;
+    let row = found.next().map_err(EngineError::from)?;
+    let row = row.ok_or(EngineError::Query)?;
+    let mut place = 0;
+    let mut next = || {
+        place += 1;
+        row.get::<_, u64>(place - 1).map_err(EngineError::from)
+    };
+    let mut counts = Vec::with_capacity(columns);
+    for _ in 0..columns {
+        let mut states = [0; State::ALL.len()];
+        for count in &mut states {
+            *count = next()?;
+        }
+        counts.push((states, next()?));
+    }
+    Ok(counts)
 }
 
 /// Writes the order of the rows that have a cell with one of these states in a column, so a person can look at them.

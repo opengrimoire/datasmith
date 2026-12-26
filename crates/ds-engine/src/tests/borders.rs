@@ -2,7 +2,7 @@
 
 use super::{AMOUNT, Cells, DATA, HOSTILE, NAME, TABLE, Test, amounts, filter, made::fill};
 use crate::EngineError;
-use crate::borders::{Border, Ends, border, ends};
+use crate::borders::{Border, Ends, beginning, border, ends};
 use crate::export::texts;
 use crate::rows::{Problem, Reason, Rows, finish, rows};
 use crate::table::Plan;
@@ -188,6 +188,25 @@ fn a_row_without_any_value_can_be_left_out_and_is_counted() {
             removed: 2
         }
     );
+}
+
+#[test]
+fn the_first_new_rows_are_the_ones_of_the_complete_table() {
+    let more: Cells<'_> = &[(DATA, false, "nobody", "5,10", Stored::Text)];
+    for missing in [NoValue::Keep, NoValue::LeaveOut] {
+        let actions = vec![copy(), unpivot(&[AMOUNT, COPY], (LABEL, VALUE), missing)];
+        let test = Test::new(&[SALES, more], actions, vec![]);
+        let chain = test.chain().unwrap();
+        let columns = &test.checked.stages(TABLE)[1].states.start;
+        let plan = test.stage(0, None);
+        let some = |most| {
+            let first = beginning(test.data.get(), &plan, &chain.rows[0], columns, most);
+            test.lineage(&first.unwrap().unwrap())
+        };
+        let all = test.lineage(&chain.borders[0]);
+        assert_eq!(some(5), all[..5]);
+        assert_eq!(some(1_000), all);
+    }
 }
 
 #[test]
