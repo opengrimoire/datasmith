@@ -519,6 +519,8 @@ pub struct Totals {
     pub refused: usize,
     /// Wrong in silence.
     pub wrong: usize,
+    /// The wrong ones that had a question, about something else or with an answer that saves the wrong values.
+    pub wrong_after_a_question: usize,
     /// The middle number of questions.
     pub questions: usize,
 }
@@ -527,13 +529,14 @@ impl std::fmt::Display for Totals {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
-            "{} cases, {} right, {} right after a question, {} incomplete, {} refused, {} wrong in silence, middle number of questions {}",
+            "{} cases, {} right, {} right after a question, {} incomplete, {} refused, {} wrong in silence ({} after a question), middle number of questions {}",
             self.cases,
             self.right,
             self.asked,
             self.incomplete,
             self.refused,
             self.wrong,
+            self.wrong_after_a_question,
             self.questions
         )
     }
@@ -549,6 +552,8 @@ impl Totals {
                 .filter(|score| score.verdict == verdict)
                 .count()
         };
+        let is_late =
+            |score: &&Score| score.verdict == Verdict::WrongInSilence && score.questions > 0;
         let mut questions: Vec<usize> = scores.iter().map(|score| score.questions).collect();
         questions.sort_unstable();
         Self {
@@ -558,6 +563,7 @@ impl Totals {
             incomplete: count(Verdict::Incomplete),
             refused: count(Verdict::Refused),
             wrong: count(Verdict::WrongInSilence),
+            wrong_after_a_question: scores.iter().filter(is_late).count(),
             questions: questions.get(questions.len() / 2).copied().unwrap_or(0),
         }
     }
