@@ -114,6 +114,7 @@ pub(super) fn with_other(
         key: None,
         required: Vec::new(),
         notes: Vec::new(),
+        refused: Vec::new(),
     });
     let steps = (LOOKUP.0..).zip(steps).map(|(id, action)| Step {
         id: StepId(id),

@@ -71,6 +71,7 @@ pub(crate) fn stages(table: &Table, states: &States) -> Vec<Stage> {
                     Vec::new()
                 },
                 notes: Vec::new(),
+                refused: Vec::new(),
             },
             states: States {
                 start,

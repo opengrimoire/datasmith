@@ -377,7 +377,7 @@ fn see(session: &Session, input: &TablePageInput) -> Result<Seen, Problem> {
         })),
         Found::None => Seen::Empty,
         Found::Later => {
-            session.shared.wake.notify_all();
+            session.shared.wake(&state);
             Seen::Later
         }
     })

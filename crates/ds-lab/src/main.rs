@@ -89,6 +89,16 @@ fn measure_all(folder: &Path) -> std::io::Result<String> {
                 println!("    {reason}");
             }
         }
+        let found = &measured.suggestions;
+        for cleaning in &found.right {
+            println!("{name}: offered {cleaning:?}");
+        }
+        for cleaning in &found.missing {
+            println!("{name}: wanted and not offered {cleaning:?}");
+        }
+        for cleaning in &found.extra {
+            println!("{name}: offered and not wanted {cleaning:?}");
+        }
         if let Some(structure) = &measured.structure {
             println!("{name}: {} of {} found", structure.found, structure.all);
             for missed in &structure.missed {

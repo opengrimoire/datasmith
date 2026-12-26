@@ -273,6 +273,81 @@ pub fn key<E: Evidence>(
     Ok(None)
 }
 
+/// Rows that say what the same things were at different times.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Versions {
+    /// The column that names each thing.
+    pub key: usize,
+    /// The column with the time of each change.
+    pub date: usize,
+    /// Rows after the first one of each thing.
+    pub repeated: u64,
+}
+
+/// Words of a header for the time of the last change.
+const CHANGES: [&str; 18] = [
+    "update",
+    "updated",
+    "modified",
+    "modification",
+    "change",
+    "changed",
+    "revised",
+    "revision",
+    "version",
+    "actualizado",
+    "actualizada",
+    "actualizacion",
+    "modificado",
+    "modificada",
+    "modificacion",
+    "cambio",
+    "revisado",
+    "revisada",
+];
+
+/// Finds a table with several versions of the same things, such as customers with the date of their last change. Many
+/// tables have a customer and a date, for example sales, so the header of the only date must say it.
+///
+/// # Errors
+///
+/// When a count cannot be made.
+pub fn versions<E: Evidence>(
+    table_place: usize,
+    table: &TableFacts,
+    evidence: &mut E,
+) -> Result<Option<Versions>, E::Error> {
+    let columns = || table.columns.iter().enumerate();
+    let mut dates = columns().filter(|(_, column)| matches!(column.reading, Reading::Date { .. }));
+    let (Some((date, column)), None) = (dates.next(), dates.next()) else {
+        return Ok(None);
+    };
+    let words = words(&column.header);
+    if !words.iter().any(|word| CHANGES.contains(&word.as_str())) {
+        return Ok(None);
+    }
+    let names = columns().filter(|(_, column)| can_name(column));
+    let names = names.map(|(place, column)| (rank(place, column), place));
+    let Some((_, key)) = names
+        .min()
+        .filter(|((changes, unnamed, _), _)| !changes && !unnamed)
+    else {
+        return Ok(None);
+    };
+    let spread = evidence.spread(&Place {
+        table: table_place,
+        columns: vec![key],
+    })?;
+    // With many rows for each thing it is a history, and every row of it matters.
+    let is_list = spread.filled == table.rows && spread.different * 2 >= table.rows;
+    let repeated = table.rows.saturating_sub(spread.different);
+    Ok((is_list && repeated > 0).then_some(Versions {
+        key,
+        date,
+        repeated,
+    }))
+}
+
 /// Groups of columns that have enough different values to name every row.
 fn combinations(parts: &[(usize, u64)], size: usize, rows: u64) -> Vec<Vec<usize>> {
     let mut groups: Vec<(usize, u64, Vec<usize>)> = vec![(0, 1, Vec::new())];

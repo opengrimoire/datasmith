@@ -99,7 +99,7 @@ impl App {
                 };
                 Ok(unite(&mut target, input.table, input.into, &studies)?)
             })?;
-            session.shared.wake.notify_all();
+            session.shared.wake(&state);
             Ok(overview::project(&state))
         })
     }

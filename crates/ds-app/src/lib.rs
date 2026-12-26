@@ -16,6 +16,7 @@ mod rules;
 mod saving;
 mod session;
 mod steps;
+mod suggestions;
 mod table;
 mod unions;
 mod values;

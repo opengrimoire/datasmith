@@ -5,12 +5,20 @@
 <script lang="ts">
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import Plus from "@lucide/svelte/icons/plus";
+  import X from "@lucide/svelte/icons/x";
   import { tick } from "svelte";
-  import type { StepView, TableView, Taken, Taker } from "../../lib/api/generated/commands.ts";
+  import type {
+    StepView,
+    SuggestionView,
+    TableView,
+    Taken,
+    Taker,
+  } from "../../lib/api/generated/commands.ts";
   import { editStep } from "../../lib/project/edit.ts";
   import { type Addition, additionsOf, isStepKind, startInput } from "../../lib/project/input.ts";
   import { readable } from "../../lib/project/lookup.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
+  import { openSuggestion, suggestedColumns, suggestionText } from "../../lib/project/suggestions.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import { stepText } from "../../lib/text/step.ts";
@@ -131,6 +139,11 @@
       preferences.shownLanguage,
     );
     place.write(table.id, null, input, kind);
+  }
+
+  function refuse(suggestion: SuggestionView): void {
+    const columns = [...suggestedColumns(suggestion)];
+    void workbench.change({ type: "refuse", table: table.id, suggestion: suggestion.type, columns });
   }
 
   /** The place of a step among all steps of the table, also the ones that the short list leaves out. */
@@ -318,6 +331,23 @@
       {t.forms.add}
     </Button>
   </div>
+  {#if table.suggestions.length > 0}
+    <ul class="mt-4 flex flex-col text-text-2" aria-label={t.suggestions.label}>
+      {#each table.suggestions as suggestion (JSON.stringify(suggestion))}
+        {const text = $derived(suggestionText(t, suggestion, table.columns))}
+        <li class="-mx-2 flex min-h-8 items-center gap-x-1 rounded pl-2 hover:bg-hover">
+          <button
+            type="button"
+            onclick={() => openSuggestion(t, place, table, suggestion)}
+            class="my-1 min-w-0 flex-1 rounded text-left wrap-break-word"
+          >
+            {text}
+          </button>
+          <IconButton label={t.suggestions.refuse(text)} icon={X} onclick={() => refuse(suggestion)} />
+        </li>
+      {/each}
+    </ul>
+  {/if}
 </div>
 
 {#if adds && addButton !== undefined}

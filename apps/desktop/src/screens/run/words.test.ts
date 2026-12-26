@@ -22,6 +22,7 @@ function table(names: readonly string[]): TableView {
     reads: [],
     columns,
     steps: [],
+    suggestions: [],
     count: null,
     taken: [],
     problem: null,

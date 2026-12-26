@@ -21,7 +21,7 @@ function step(id: string): StepView {
 }
 
 function table(id: string, columns: string[], steps: string[]): TableView {
-  const view = { id, name: id, areas: [], reads: [], count: null, taken: [], problem: null };
+  const view = { id, name: id, areas: [], reads: [], suggestions: [], count: null, taken: [], problem: null };
   return { ...view, columns: columns.map(column), steps: steps.map(step) };
 }
 
@@ -29,7 +29,7 @@ function project(change: Partial<ProjectView>): ProjectView {
   return {
     key: "k",
     name: "Sales",
-    status: { revision: 1, changes: 1, busy: false, work: null },
+    status: { revision: 1, changes: 1, busy: false, suggests: false, work: null },
     canUndo: false,
     canRedo: false,
     sources: [],

@@ -3,8 +3,11 @@
 use crate::projects::Nothing;
 use crate::session::{Session, State, lock};
 use crate::steps::{kinds_at, works};
+use crate::suggestions::refusals;
 use crate::table::{Found, PageCell, find, steps_of, table_of};
-use crate::view::{AreaDoubt, KeyChoice, Misfits, ProjectView, Reading, RowChoice, View};
+use crate::view::{
+    AreaDoubt, KeyChoice, Misfits, ProjectView, Reading, RowChoice, SuggestionKind, View,
+};
 use crate::{App, Problem, overview};
 use ds_engine::{Work, preview};
 use ds_recipe::check::{Column, Found as Types, check};
@@ -109,6 +112,17 @@ pub enum Change {
         doubt: AreaDoubt,
         /// What happens with the rows.
         choice: RowChoice,
+    },
+    /// A suggestion that a person does not want. It never comes back.
+    Refuse {
+        /// The table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// What it proposes.
+        suggestion: SuggestionKind,
+        /// Its columns. Equal rows have none.
+        #[cfg_attr(test, ts(as = "Vec<String>"))]
+        columns: Vec<ColumnId>,
     },
     /// Lets a step rest, or uses it again.
     SetOff {
@@ -298,6 +312,11 @@ fn apply(change: Change, recipe: &mut Recipe, keep: &mut Keep<'_>) -> Result<(),
             doubt,
             choice,
         } => recipe.answer_area(area, doubt.into(), choice.into())?,
+        Change::Refuse {
+            table,
+            suggestion,
+            columns,
+        } => recipe.refuse(table, &refusals(suggestion, &columns))?,
         Change::SetOff { table, step, off } => recipe.set_off(table, step, off)?,
         Change::RemoveStep { table, step } => {
             recipe.remove_step(table, step)?;
@@ -500,7 +519,7 @@ impl App {
     pub(crate) fn repair(&self, input: RepairInput) -> Result<ProjectView, Problem> {
         self.with(|session| {
             repair(session, &input)?;
-            session.shared.wake.notify_all();
+            session.shared.wake(&session.state());
             Ok(overview::project(&session.state()))
         })
     }
@@ -525,7 +544,7 @@ impl App {
             let mut state = session.state();
             if step(&mut state)? {
                 state.decided();
-                session.shared.wake.notify_all();
+                session.shared.wake(&state);
             }
             Ok(overview::project(&state))
         })
@@ -548,8 +567,9 @@ impl App {
             known.finished.clear();
             known.borders.clear();
             state.studies.retain(|id, _| !areas.contains(id));
+            state.suggestions.clear();
             state.decided();
-            session.shared.wake.notify_all();
+            session.shared.wake(&state);
             Ok(overview::project(&state))
         })
     }

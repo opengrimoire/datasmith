@@ -173,7 +173,7 @@ impl App {
             for path in paths {
                 state.add_draft(path);
             }
-            session.shared.wake.notify_all();
+            session.shared.wake(&state);
             Ok(())
         })?;
         self.project(Nothing {})

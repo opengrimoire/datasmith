@@ -7,7 +7,7 @@ use ds_engine::Work;
 use ds_engine::facts;
 use ds_engine::rows::keep_finished;
 use ds_model::structure::{
-    self, ColumnFacts, Evidence, Overlap, Place, Repetition, Spread, TableFacts,
+    self, ColumnFacts, Evidence, Overlap, Place, Repetition, Spread, TableFacts, Versions,
 };
 use ds_recipe::check::{Column, ColumnType};
 use ds_recipe::ids::{ColumnId, TableId};
@@ -184,6 +184,25 @@ fn key(
             .collect(),
         repeated: key.repeated,
     }))
+}
+
+/// Looks for several versions of the same things in a finished table.
+///
+/// # Errors
+///
+/// When the engine fails or the work was stopped.
+pub(crate) fn versions(
+    work: &Work,
+    table: &str,
+    rows: u64,
+    columns: &[Column],
+) -> Result<Option<Versions>, RunError> {
+    let facts = describe(work, table, rows, columns)?;
+    let mut tables = Tables {
+        work,
+        names: &[table.to_owned()],
+    };
+    structure::versions(0, &facts, &mut tables)
 }
 
 /// Rows that have the same key as an earlier row.

@@ -1465,7 +1465,7 @@ impl App {
         self.with(|session| {
             let mut state = session.state();
             act(&mut state)?;
-            session.shared.wake.notify_all();
+            session.shared.wake(&state);
             Ok(overview::project(&state))
         })
     }

@@ -201,7 +201,7 @@ export class Workbench {
     if (this.#follows) return;
     this.#follows = true;
     let problem: Problem | null = null;
-    while (this.project?.status.busy === true) {
+    while (this.project?.status.busy === true || this.project?.status.suggests === true) {
       await new Promise((resolve) => setTimeout(resolve, problem === null ? PAUSE : RETRY));
       // The person can close the project during the pause.
       const shown = this.project as ProjectView | null;
@@ -210,7 +210,8 @@ export class Workbench {
         this.#question = call("status", {});
         const status = await this.#question;
         this.#take(status);
-        if (status.changes !== shown.status.changes || status.busy !== shown.status.busy) {
+        const { changes, busy, suggests } = shown.status;
+        if (status.changes !== changes || status.busy !== busy || status.suggests !== suggests) {
           this.#show(await call("project", {}));
         }
         if (problem !== null && this.attempt.problem === problem) this.attempt.problem = null;

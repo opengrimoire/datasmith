@@ -965,3 +965,86 @@ for (const [language, theme] of [
     expect(problems).toEqual([]);
   });
 }
+
+/** A table with something to clean of several kinds. */
+const UNTIDY = file("clients.csv", [
+  ["Client", "City", "Notes", "Amount"],
+  ["Ana Mora", "Monterrey", "", "120"],
+  ["Luis Gil", "monterrey", "", "80"],
+  ["Eva  Sol", "Monterrey", "", "95"],
+  ["Omar Vega", "Merida", "", "40"],
+  ["Rosa Luna", "MERIDA", "", "310"],
+  ["Juan Rey", "Merida", "", "12"],
+  ["Sara Paz", "Puebla", "", "55"],
+  ["Sara Paz", "Puebla", "", "55"],
+]);
+
+for (const [language, theme] of [
+  ["en", "light"],
+  ["es", "dark"],
+] as const) {
+  const t = texts[language];
+
+  test(`suggestions open a form and never apply themselves (${language}, ${theme})`, async ({ page }) => {
+    const problems = problemsOf(page);
+    const see = async (screen: string): Promise<void> => {
+      await look(page, `suggestions-${screen}-${language}-${theme}`);
+      await page.setViewportSize({ width: 1440, height: 900 });
+    };
+    await prefer(page, language, theme);
+    await open(page, t.files.choose, UNTIDY);
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+    const grid = page.getByRole("grid");
+    const panel = page.getByRole("complementary");
+    const list = page.getByRole("list", { name: t.suggestions.label });
+    const suggestion = (text: string): Locator => list.getByRole("button", { name: text, exact: true });
+    const accept = panel.getByRole("button", { name: t.forms.accept, exact: true });
+    await expect(grid).toHaveAttribute("aria-rowcount", "9");
+
+    const spaces = t.suggestions.spaces(1);
+    const empty = t.suggestions.emptyOne("Notes");
+    const names = t.suggestions.spellings(2, "City");
+    const copies = t.suggestions.copies(1);
+    await expect(list.getByRole("listitem")).toHaveCount(4);
+    for (const text of [spaces, empty, names, copies]) await expect(suggestion(text)).toBeVisible();
+    await see("list");
+
+    // The groups that the sentence counted are already in the step, and the table shows them.
+    await suggestion(names).click();
+    await expect(grid.locator("del")).toHaveCount(2);
+    await see("spellings");
+    await expect(accept).toBeEnabled();
+    await accept.click();
+    await expect(panel).toHaveCount(0);
+    await expect(suggestion(copies)).toBeVisible();
+    await expect(suggestion(names)).toHaveCount(0);
+
+    await suggestion(copies).click();
+    await expect(accept).toBeEnabled();
+    await see("copies");
+    await accept.click();
+    await expect(panel).toHaveCount(0);
+    await expect(grid).toHaveAttribute("aria-rowcount", "8");
+    await expect(suggestion(empty)).toBeVisible();
+    await expect(suggestion(copies)).toHaveCount(0);
+
+    // A person who does not want one does not see it again. The keys can take that back.
+    await list.getByRole("button", { name: t.suggestions.refuse(empty) }).click();
+    await expect(suggestion(empty)).toHaveCount(0);
+    await expect(suggestion(spaces)).toBeVisible();
+    await page.keyboard.press("Control+z");
+    await expect(suggestion(empty)).toBeVisible();
+
+    await suggestion(empty).click();
+    await expect(accept).toBeEnabled();
+    await accept.click();
+    await expect(panel).toHaveCount(0);
+    await expect(grid.getByRole("columnheader").filter({ hasText: "Notes" })).toHaveCount(0);
+    await suggestion(spaces).click();
+    await expect(grid.locator("del")).toHaveCount(1);
+    await expect(accept).toBeEnabled();
+    await accept.click();
+    await expect(list).toHaveCount(0);
+    expect(problems).toEqual([]);
+  });
+}

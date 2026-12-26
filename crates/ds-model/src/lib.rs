@@ -9,6 +9,7 @@ pub mod names;
 pub mod profile;
 pub mod spellings;
 pub mod structure;
+pub mod suggestions;
 pub mod summary;
 
 pub use choices::readings;

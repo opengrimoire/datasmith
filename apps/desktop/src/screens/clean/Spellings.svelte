@@ -13,9 +13,11 @@
     linesOf,
     spellingsOf,
     visible,
+    withAll,
     withJoined,
     withMain,
   } from "../../lib/project/spellings.ts";
+  import type { StepForm } from "../../lib/project/form.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import Button from "../../lib/ui/Button.svelte";
@@ -27,13 +29,14 @@
   import Trouble from "../../lib/ui/Trouble.svelte";
 
   interface Props {
+    form: StepForm;
     input: ReplaceInput;
     table: string;
     heads: readonly ColumnHead[];
     onchange: (input: StepInput) => void;
   }
 
-  const { input, table, heads, onchange }: Props = $props();
+  const { form, input, table, heads, onchange }: Props = $props();
 
   const t = $derived(preferences.t);
   const column = $derived(input.column);
@@ -75,13 +78,22 @@
   }
 
   function joinSure(): void {
-    let pairs: PairInput[] = [...input.pairs];
-    for (const line of sure) {
-      const texts = line.others.map((other) => other.text);
-      pairs = withJoined(pairs, line, line.main.text, texts);
-    }
-    write(pairs);
+    write(withAll(input.pairs, sure));
   }
+
+  $effect(() => {
+    if (!form.joinsSuggested || answer === null) return;
+    form.joinsSuggested = false;
+    write(
+      withAll(
+        [],
+        linesOf(
+          [],
+          answer.groups.filter((group) => group.suggested),
+        ),
+      ),
+    );
+  });
 </script>
 
 <Select

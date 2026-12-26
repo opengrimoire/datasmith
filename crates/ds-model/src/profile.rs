@@ -187,6 +187,8 @@ pub struct ColumnProfile {
     pub damaged_text: u64,
     /// Values with spaces at the ends, or characters that nobody sees.
     pub spaces: u64,
+    /// Values with several lines.
+    pub lines: u64,
     /// Values with the form of a known identifier, and how many have a wrong check digit.
     pub identifiers: BTreeMap<Identifier, (u64, u64)>,
     /// Letters of the longest value.
@@ -221,6 +223,14 @@ impl Debug for ColumnProfile {
             .field("dates", &self.dates)
             .finish_non_exhaustive()
     }
+}
+
+/// What ends a line inside a cell.
+const LINE_ENDS: [char; 2] = ['\n', '\r'];
+
+/// True for a letter that cleaning takes away or changes into a space.
+fn is_odd(letter: char) -> bool {
+    is_hidden(letter) || (letter != ' ' && letter.is_whitespace() && !LINE_ENDS.contains(&letter))
 }
 
 /// Words that mean a missing value, unless the column shows something else. Some databases export an empty date as
@@ -291,8 +301,11 @@ impl ColumnProfile {
             self.blank += rows;
             return;
         }
-        if trimmed.len() != text.len() || trimmed.contains(is_hidden) || trimmed.contains("  ") {
+        if trimmed.len() != text.len() || trimmed.contains("  ") || trimmed.contains(is_odd) {
             self.spaces += rows;
+        }
+        if trimmed.contains(LINE_ENDS) {
+            self.lines += rows;
         }
         if stored == Stored::Error {
             self.all_errors += rows;
@@ -487,6 +500,23 @@ impl ColumnProfile {
 mod tests {
     use super::ColumnProfile;
     use ds_recipe::reading::Stored;
+
+    #[test]
+    fn extra_spaces_are_counted_and_the_lines_of_a_cell_are_not() {
+        let mut profile = ColumnProfile::default();
+        for text in [
+            "Ana Ruiz",
+            " Ana",
+            "Ana  Ruiz",
+            "Ana\u{a0}Ruiz",
+            "Ana\u{200b}",
+        ] {
+            profile.add(text, Stored::Text);
+        }
+        assert_eq!((profile.spaces, profile.lines), (4, 0));
+        profile.add("Main street 5\r\nLima", Stored::Text);
+        assert_eq!((profile.spaces, profile.lines), (4, 1));
+    }
 
     #[test]
     fn a_very_wide_table_remembers_less_and_says_it() {

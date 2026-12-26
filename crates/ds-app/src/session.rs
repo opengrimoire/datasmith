@@ -4,6 +4,7 @@
 //! it. Every decision raises the revision, and a result of an older revision is dropped.
 
 use crate::steps::{AloneRows, Trial};
+use crate::suggestions::Suggested;
 use crate::values::{Found, Wanted};
 use crate::view::View;
 use crate::{Problem, worker};
@@ -106,7 +107,7 @@ impl Session {
         let mut state = self.state();
         state.is_current(revision)?;
         state.change(change)?;
-        self.shared.wake.notify_all();
+        self.shared.wake(&state);
         Ok(())
     }
 }
@@ -131,6 +132,16 @@ pub(crate) struct Shared {
     pub(crate) wake: Condvar,
 }
 
+impl Shared {
+    /// Tells the worker that there is something to do. Work that nobody waits for makes place for it.
+    pub(crate) fn wake(&self, state: &State) {
+        if state.is_busy() {
+            state.stop(Subject::Idle);
+        }
+        self.wake.notify_all();
+    }
+}
+
 /// The state of an open project.
 pub(crate) struct State {
     pub(crate) project: Project,
@@ -146,6 +157,8 @@ pub(crate) struct State {
     pub(crate) studies: BTreeMap<AreaId, Vec<ColumnStudy>>,
     /// What the values of the columns that steps make show.
     pub(crate) made: BTreeMap<TableId, BTreeMap<ColumnId, ColumnStudy>>,
+    /// What a person can clean next.
+    pub(crate) suggestions: BTreeMap<TableId, Suggested>,
     pub(crate) tables: BTreeMap<TableId, Prepared>,
     /// Rows that a person looks at, besides the result. `None` when there is no such row.
     pub(crate) views: BTreeMap<(TableId, View), Result<Option<Listed>, Problem>>,
@@ -195,6 +208,8 @@ pub(crate) enum Subject {
     Trial,
     /// The destination. A new decision does not stop it.
     Save,
+    /// Something that nobody waits for. Any other work stops it.
+    Idle,
 }
 
 /// The work of this moment.
@@ -314,6 +329,7 @@ impl State {
             area_problems: BTreeMap::new(),
             studies: BTreeMap::new(),
             made: BTreeMap::new(),
+            suggestions: BTreeMap::new(),
             tables: BTreeMap::new(),
             views: BTreeMap::new(),
             drafts: BTreeMap::new(),
@@ -346,7 +362,7 @@ impl State {
     }
 
     pub(crate) fn is_busy(&self) -> bool {
-        self.current.is_some()
+        self.waited().is_some()
             || self.save.is_some()
             || self.prepare
             || self.trial.as_ref().is_some_and(|trial| trial.waits)
@@ -354,6 +370,12 @@ impl State {
             || !self.jobs.is_empty()
             || !self.wanted.is_empty()
             || !self.wanted_values.is_empty()
+    }
+
+    /// The present work, when a person waits for it.
+    pub(crate) fn waited(&self) -> Option<&Current> {
+        let current = self.current.as_ref();
+        current.filter(|current| current.about != Subject::Idle)
     }
 
     /// Stops the present work, when it is about this.
@@ -429,6 +451,7 @@ impl State {
             needed.all(|id| is_same(&before, recipe, *id))
         };
         areas.finished.retain(|id, _| same(id));
+        self.suggestions.retain(|id, _| same(id));
         areas.borders.retain(|(id, _), _| same(id));
         self.studies.retain(|id, _| here(id));
         self.area_problems.clear();
@@ -482,6 +505,7 @@ impl State {
             let known = Arc::make_mut(&mut self.areas);
             known.finished.clear();
             known.borders.clear();
+            self.suggestions.clear();
             self.decided();
         }
         Ok(())
@@ -593,9 +617,14 @@ fn reading(
     Some((format, &area.sheet, area.header_rows, &area.columns))
 }
 
-/// True when a table has the same rows of the same files, and the same steps.
+/// True when a table has the same rows of the same files, and the same steps. A refused suggestion changes no row.
 fn is_same(before: &Recipe, now: &Recipe, id: TableId) -> bool {
-    let of = |recipe: &Recipe| recipe.tables.iter().find(|table| table.id == id).cloned();
+    let of = |recipe: &Recipe| {
+        let table = recipe.tables.iter().find(|table| table.id == id);
+        let mut table = table?.clone();
+        table.refused.clear();
+        Some(table)
+    };
     let (Some(old), Some(new)) = (of(before), of(now)) else {
         return false;
     };

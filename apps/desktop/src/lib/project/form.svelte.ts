@@ -32,6 +32,8 @@ export class StepForm {
   problem = $state.raw<Problem | null>(null);
   /** Puts a column into the text of the step, where the person writes. Only a step with a formula has one. */
   insert: ((column: string) => void) | null = null;
+  /** True until the groups of spellings that a suggestion counted are in the step. */
+  joinsSuggested = $state(false);
   /** True to see only the rows that change. */
   onlyTouched = $state(false);
   /** True after the person wanted the step, until it is a decision. */

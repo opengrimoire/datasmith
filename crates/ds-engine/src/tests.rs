@@ -102,6 +102,7 @@ impl Test {
             key: None,
             required: Vec::new(),
             notes: Vec::new(),
+            refused: Vec::new(),
         });
         let private = Private {
             values: (1..).map(ValueId).zip(values).collect(),

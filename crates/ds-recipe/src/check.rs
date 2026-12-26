@@ -27,6 +27,8 @@ pub mod limits {
     pub const PARTS: usize = 500;
     /// Columns of a table.
     pub const COLUMNS: usize = 4_000;
+    /// Refused suggestions of one table. Each column can have one of each kind.
+    pub const REFUSED: usize = 6 * COLUMNS;
     /// Steps of a table.
     pub const STEPS: usize = 5_000;
     /// Looks at a column, for all steps together. A small file could ask for hours of work otherwise.
@@ -1027,6 +1029,9 @@ impl<'a> Checker<'a> {
             let short = note.text.chars().count() <= limits::TEXT;
             self.need(short, place, Reason::Name);
         }
+        // A refusal about a column that is gone does nothing, so only their number counts.
+        let few = table.refused.len() <= limits::REFUSED;
+        self.need(few, place, Reason::TooMany);
         states
     }
 
@@ -1741,6 +1746,7 @@ pub(crate) mod tests {
                     }),
                     required: Vec::new(),
                     notes: Vec::new(),
+                    refused: Vec::new(),
                 },
                 Table {
                     id: TableId(10),
@@ -1783,6 +1789,7 @@ pub(crate) mod tests {
                     }),
                     required: Vec::new(),
                     notes: Vec::new(),
+                    refused: Vec::new(),
                 },
             ],
             relations: vec![Relation {
@@ -2477,6 +2484,7 @@ pub(crate) mod tests {
             key: None,
             required: Vec::new(),
             notes: Vec::new(),
+            refused: Vec::new(),
         });
         add(&mut recipe, lookup(13, 51, 52));
         recipe

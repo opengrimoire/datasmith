@@ -433,6 +433,20 @@ export const es: Catalog = {
       exists: (column, table) => `Cada ${column} está en ${table}`,
     },
   },
+  suggestions: {
+    label: "Sugerencias",
+    refuse: (text) => `No sugerir: ${text}`,
+    spaces: (cells) => `${some(cells, "celda tiene", "celdas tienen")} espacios de más`,
+    emptyOne: (column) => `${column} siempre está vacía`,
+    empty: (count) => `${n(count)} columnas siempre están vacías`,
+    periods: (count) => `${n(count)} columnas son meses o fechas que podrían ser filas`,
+    fill: (columns, cells) =>
+      `${some(cells, "celda vacía", "celdas vacías")} de ${columns} ${cells === 1 ? "podría" : "podrían"} tomar el valor de arriba`,
+    spellings: (count, column) =>
+      `${some(count, "nombre", "nombres")} de ${column} con más de una forma de escribirse`,
+    copies: (count) => `${some(count, "fila es copia exacta", "filas son copias exactas")} de otra`,
+    repeated: (count, columns) => `${some(count, "fila repite", "filas repiten")} ${columns} de otra`,
+  },
   spellings: {
     groups: "Grupos de formas de escribir",
     none: "Ningún valor de esta columna parece ser lo mismo que otro.",

@@ -369,6 +369,7 @@ mod tests {
                     key: None,
                     required: Vec::new(),
                     notes: Vec::new(),
+                    refused: Vec::new(),
                 });
             })
             .unwrap();

@@ -736,7 +736,7 @@ fn all_there(work: &Work, tables: &[Loaded]) -> Result<bool, RunError> {
 
 /// A number that changes when the same file gives other notes, for example after a fix of a guess. Notes of another
 /// version are not found, so they are written again.
-const NOTES: u8 = 2;
+const NOTES: u8 = 3;
 
 fn note_name(name: &str) -> String {
     format!("{NOTES} {name}")

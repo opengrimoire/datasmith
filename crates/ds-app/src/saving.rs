@@ -636,7 +636,7 @@ impl App {
             let has_tables = !state.snapshot.recipe.tables.is_empty();
             if has_tables && matches!(state.keys, KeyLook::Unasked) {
                 state.keys = KeyLook::Asked;
-                session.shared.wake.notify_all();
+                session.shared.wake(&state);
             }
             saving(&state, &self.folders)
         })
@@ -646,7 +646,7 @@ impl App {
         self.with(|session| {
             let mut state = session.state();
             start(&mut state, &self.folders, &input)?;
-            session.shared.wake.notify_all();
+            session.shared.wake(&state);
             saving(&state, &self.folders)
         })
     }

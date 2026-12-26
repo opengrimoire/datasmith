@@ -197,7 +197,19 @@ doubt: AreaDoubt,
 /**
  * What happens with the rows.
  */
-choice: RowChoice, } | { "type": "setOff", 
+choice: RowChoice, } | { "type": "refuse", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * What it proposes.
+ */
+suggestion: SuggestionKind, 
+/**
+ * Its columns. Equal rows have none.
+ */
+columns: Array<string>, } | { "type": "setOff", 
 /**
  * The table.
  */
@@ -437,6 +449,19 @@ asks: Array<ColumnAsk>,
  * What a person should know about it.
  */
 notices: Array<ColumnNotice>, };
+
+/**
+ * Columns with the count of the cells that change.
+ */
+export type ColumnsAndCells = { 
+/**
+ * The columns.
+ */
+columns: Array<string>, 
+/**
+ * The cells.
+ */
+cells: number, };
 
 /**
  * A value that many rows have.
@@ -1972,7 +1997,11 @@ cells: number,
 /**
  * The other values. The surest and most common ones come first.
  */
-others: Array<OtherSpelling>, };
+others: Array<OtherSpelling>, 
+/**
+ * True for a group that the suggestion of the column counts.
+ */
+suggested: boolean, };
 
 /**
  * A column whose spellings are compared.
@@ -2025,7 +2054,11 @@ changes: number,
  */
 busy: boolean, 
 /**
- * The present work.
+ * True when suggestions can still come. Nobody waits for them.
+ */
+suggests: boolean, 
+/**
+ * The present work that a person waits for.
  */
 work: WorkView | null, };
 
@@ -2399,6 +2432,48 @@ doesNotFit: number,
 missing: number, };
 
 /**
+ * The kinds of suggestions.
+ */
+export type SuggestionKind = "spaces" | "empty" | "periods" | "fill" | "spellings" | "copies" | "repeated";
+
+/**
+ * A step that a person can add to clean a table. It comes from evidence, and it never applies itself.
+ */
+export type SuggestionView = { "type": "spaces" } & ColumnsAndCells | { "type": "fill" } & ColumnsAndCells | { "type": "empty", 
+/**
+ * The columns.
+ */
+columns: Array<string>, } | { "type": "periods", 
+/**
+ * The columns.
+ */
+columns: Array<string>, } | { "type": "spellings", 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * Names with more than one spelling.
+ */
+names: number, } | { "type": "copies", 
+/**
+ * Rows that go away.
+ */
+rows: number, } | { "type": "repeated", 
+/**
+ * The key.
+ */
+columns: Array<string>, 
+/**
+ * Rows that go away.
+ */
+rows: number, 
+/**
+ * The only date of the table, which can say what row is the newest.
+ */
+date: string | null, };
+
+/**
  * What a value says about the rows of a group.
  */
 export type Summary = "count" | "sum" | "average" | "smallest" | "largest" | "first" | "last";
@@ -2528,6 +2603,10 @@ columns: Array<ColumnView>,
  * Its steps.
  */
 steps: Array<StepView>, 
+/**
+ * What a person can clean next.
+ */
+suggestions: Array<SuggestionView>, 
 /**
  * Its rows, when they are counted with the present decisions.
  */

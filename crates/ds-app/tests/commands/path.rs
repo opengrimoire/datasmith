@@ -111,7 +111,7 @@ fn from_an_empty_home_to_a_corrected_table() {
     let stale = json!({ "revision": old, "change": to_text });
     assert_eq!(app.call("change", stale), Err(Problem::Stale));
     call(&app, "undo", json!({}));
-    let project = settled(&app);
+    let project = crate::suggestions::suggested(&app);
     assert_eq!(project["canRedo"], true);
     let table = named(&project["tables"], "sales").clone();
     let all = page(&app, &project, &table, &json!({ "type": "all" }));
@@ -128,7 +128,7 @@ fn from_an_empty_home_to_a_corrected_table() {
     std::fs::write(working, "damaged").unwrap();
     assert_eq!(call(&app, "projects", json!({}))[0]["name"], "Shop");
     call(&app, "open_project", json!({ "key": key }));
-    let again = settled(&app);
+    let again = crate::suggestions::suggested(&app);
     assert_eq!(again["tables"], project["tables"]);
     assert_eq!(again["sources"], project["sources"]);
     let table = named(&again["tables"], "sales");

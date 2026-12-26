@@ -93,12 +93,14 @@ export class Place {
   }
 
   /** Opens a step to write it. `null` makes a new one. The form can be about more than the step says. */
-  write(table: string, step: string | null, input: StepInput, kind: FormKind = input.type): void {
+  write(table: string, step: string | null, input: StepInput, kind: FormKind = input.type): StepForm {
     this.closeForm();
     this.open(table);
     this.#column = null;
     this.#view = ALL;
-    this.#form = new StepForm(table, step, input, kind);
+    const form = new StepForm(table, step, input, kind);
+    this.#form = form;
+    return form;
   }
 
   /** True while the person chooses another table, whose rows go below the visible one. */

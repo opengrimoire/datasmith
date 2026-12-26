@@ -10,6 +10,7 @@ use crate::session::{
 use crate::steps::{
     AloneRows, Known, MadeStudies, TryStepInput, attempt, changes_in_place, takes_rows,
 };
+use crate::suggestions::{self, SuggestTask};
 use crate::table::steps_of;
 use crate::values::{Found, Wanted, read};
 use crate::view::{Taker, View};
@@ -76,6 +77,7 @@ enum Task {
         areas: Arc<Areas>,
         stages: Arc<Vec<Rows>>,
     },
+    Suggest(Box<SuggestTask>),
 }
 
 /// A step to try, with everything that it needs.
@@ -165,6 +167,11 @@ pub(crate) fn run(shared: &Shared, base: &Work) {
                 let result = run.work(|_| read(&work, &snapshot, &areas, &stages, wanted));
                 finish_values(shared, revision, wanted, result);
             }
+            Task::Suggest(task) => {
+                let revision = task.revision;
+                let result = run.work(|_| suggestions::search(shared, &work, *task));
+                suggestions::finish(shared, revision, result);
+            }
         }
     }
 }
@@ -189,7 +196,10 @@ fn next(shared: &Shared, base: &Work) -> Option<(Task, Work, Arc<Run>)> {
             state = woken.unwrap_or_else(PoisonError::into_inner);
             continue;
         };
-        state.changes += 1;
+        // Nothing that a screen shows changes when work starts that nobody waits for.
+        if !matches!(task, Task::Suggest(_)) {
+            state.changes += 1;
+        }
         match base.another() {
             Ok(work) => {
                 let run = Arc::new(Run::new(&work));
@@ -203,6 +213,7 @@ fn next(shared: &Shared, base: &Work) -> Option<(Task, Work, Arc<Run>)> {
                         | Task::Keys { .. }
                         | Task::View { .. }
                         | Task::Values { .. } => Subject::Tables,
+                        Task::Suggest(_) => Subject::Idle,
                     },
                     by_person: false,
                 });
@@ -231,6 +242,7 @@ fn next(shared: &Shared, base: &Work) -> Option<(Task, Work, Arc<Run>)> {
                 Task::Values { wanted, .. } => {
                     state.values.insert(wanted, Err(error.into()));
                 }
+                Task::Suggest(_) => suggestions::give_up(&mut state),
             },
         }
     }
@@ -297,7 +309,7 @@ fn pick(state: &mut State) -> Option<Task> {
             });
         }
     }
-    None
+    suggestions::pick(state).map(|task| Task::Suggest(Box::new(task)))
 }
 
 /// The step that a person tries. It goes before the tables, but it needs their files.
@@ -483,6 +495,8 @@ fn see(shared: &Shared, revision: u64, snapshot: &Snapshot, ready: Ready) {
             }
             state.area_problems.remove(&id);
             Arc::make_mut(&mut state.areas).files.insert(id, *found);
+            // What was found is about the file as it was.
+            state.suggestions.clear();
         }
         Ready::NoArea(id, error) => {
             state.area_problems.insert(id, error.into());

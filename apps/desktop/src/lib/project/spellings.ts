@@ -70,3 +70,13 @@ export function withMain(pairs: readonly PairInput[], line: Line, main: string):
   const all = joined.length > 0 ? joined : line.others.map(({ text }) => text);
   return withJoined(pairs, line, main, [line.main.text, ...all]);
 }
+
+/** The pairs after the person joined all values of some groups. */
+export function withAll(pairs: readonly PairInput[], lines: readonly Line[]): PairInput[] {
+  let all = [...pairs];
+  for (const line of lines) {
+    const texts = line.others.map(({ text }) => text);
+    all = withJoined(all, line, line.main.text, texts);
+  }
+  return all;
+}

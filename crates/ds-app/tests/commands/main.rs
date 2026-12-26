@@ -14,6 +14,7 @@ mod saving;
 mod shape;
 mod spellings;
 mod steps;
+mod suggestions;
 
 use ds_app::{App, Folders};
 use serde_json::{Value, json};

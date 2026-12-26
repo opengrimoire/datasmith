@@ -9,11 +9,13 @@ use ds_engine::Work;
 use ds_engine::rows::Rows;
 use ds_engine::values::{common, values};
 use ds_model::spellings::groups;
+use ds_model::suggestions::is_name_with_spellings;
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{ColumnId, StepId, TableId};
 use ds_recipe::rules::shape;
 use ds_run::RunError;
 use ds_run::prepare::Snapshot;
+use ds_run::suggest::MOST_COMPARED;
 use ds_run::tables::{Areas, plan_after};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -21,8 +23,6 @@ use std::collections::HashMap;
 
 /// The most values that become columns. A person has to read all of them.
 const MOST: usize = 200;
-/// The most values that are compared with each other.
-const MOST_COMPARED: usize = 20_000;
 /// The most shapes of a column. A person has to read all of them.
 const MOST_SHAPES: usize = 100;
 /// The most groups of spellings for one time. The next ones come after a person joined these.
@@ -118,6 +118,8 @@ pub struct SpellingGroup {
     pub cells: u64,
     /// The other values. The surest and most common ones come first.
     pub others: Vec<OtherSpelling>,
+    /// True for a group that the suggestion of the column counts.
+    pub suggested: bool,
 }
 
 /// Another spelling of a value.
@@ -227,6 +229,7 @@ fn compare(values: &[(String, u64)], left_out: bool) -> SpellingsView {
     groups.truncate(MOST_GROUPS);
     let of = |place: usize| texts.get(place).copied().unwrap_or_default();
     let views = groups.into_iter().map(|group| {
+        let suggested = is_name_with_spellings(&texts, &group);
         let (main, cells) = of(group.main);
         let others = group.others.iter().map(|other| {
             let (text, cells) = of(other.value);
@@ -240,6 +243,7 @@ fn compare(values: &[(String, u64)], left_out: bool) -> SpellingsView {
             main: main.to_owned(),
             cells,
             others: others.collect(),
+            suggested,
         }
     });
     SpellingsView {
@@ -316,7 +320,7 @@ impl App {
             let mut state = session.state();
             let found = find(&mut state, wanted)?;
             if found.is_none() {
-                session.shared.wake.notify_all();
+                session.shared.wake(&state);
             }
             Ok(found)
         })

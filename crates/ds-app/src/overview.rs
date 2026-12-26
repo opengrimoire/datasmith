@@ -2,6 +2,7 @@
 
 use crate::session::{Prepared, State, Subject};
 use crate::steps;
+use crate::suggestions;
 use crate::view::{
     AreaView, ColumnView, DraftCard, ProjectView, SourceView, Status, StepAction, StepView, Strip,
     TableView, Taken, Taker, WorkView, columns_of,
@@ -19,13 +20,14 @@ pub(crate) fn status(state: &State) -> Status {
         revision: state.revision,
         changes: state.changes,
         busy: state.is_busy(),
-        work: state.current.as_ref().map(|current| {
+        suggests: suggestions::is_looking(state),
+        work: state.waited().map(|current| {
             let progress = current.run.progress();
             WorkView {
                 state: current.run.state().into(),
                 draft: match current.about {
                     Subject::Draft(draft) => Some(draft),
-                    Subject::Tables | Subject::Trial | Subject::Save => None,
+                    Subject::Tables | Subject::Trial | Subject::Save | Subject::Idle => None,
                 },
                 saving: current.about == Subject::Save,
                 done: progress.done,
@@ -218,6 +220,7 @@ fn table(state: &State, table: &Table) -> TableView {
         reads: readable(&state.snapshot.recipe, table.id),
         columns: last.iter().map(column).collect(),
         steps,
+        suggestions: suggestions::view(state, table),
         count: prepared.count.map(Into::into),
         taken,
         problem: prepared.problem,

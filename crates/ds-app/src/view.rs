@@ -1177,12 +1177,94 @@ pub struct TableView {
     pub columns: Vec<ColumnView>,
     /// Its steps.
     pub steps: Vec<StepView>,
+    /// What a person can clean next.
+    pub suggestions: Vec<SuggestionView>,
     /// Its rows, when they are counted with the present decisions.
     pub count: Option<Count>,
     /// The rows that are not in the result.
     pub taken: Vec<Taken>,
     /// Why it cannot be prepared.
     pub problem: Option<crate::Problem>,
+}
+
+/// The kinds of suggestions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum SuggestionKind {
+    /// Extra spaces.
+    Spaces,
+    /// Columns without values.
+    Empty,
+    /// Months, quarters or years as columns.
+    Periods,
+    /// Empty cells below a value.
+    Fill,
+    /// Names with several spellings.
+    Spellings,
+    /// Equal rows.
+    Copies,
+    /// Rows with the same key.
+    Repeated,
+}
+
+/// Columns with the count of the cells that change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnsAndCells {
+    /// The columns.
+    #[cfg_attr(test, ts(as = "Vec<String>"))]
+    pub columns: Vec<ColumnId>,
+    /// The cells.
+    pub cells: u64,
+}
+
+/// A step that a person can add to clean a table. It comes from evidence, and it never applies itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum SuggestionView {
+    /// Take away extra spaces and characters that nobody sees.
+    Spaces(ColumnsAndCells),
+    /// Give empty cells the value above them.
+    Fill(ColumnsAndCells),
+    /// Remove columns without any value.
+    Empty {
+        /// The columns.
+        #[cfg_attr(test, ts(as = "Vec<String>"))]
+        columns: Vec<ColumnId>,
+    },
+    /// Turn months, quarters or years into rows.
+    Periods {
+        /// The columns.
+        #[cfg_attr(test, ts(as = "Vec<String>"))]
+        columns: Vec<ColumnId>,
+    },
+    /// Join the spellings of the same name.
+    Spellings {
+        /// The column.
+        #[cfg_attr(test, ts(as = "String"))]
+        column: ColumnId,
+        /// Names with more than one spelling.
+        names: usize,
+    },
+    /// Keep one of several equal rows.
+    Copies {
+        /// Rows that go away.
+        rows: u64,
+    },
+    /// Keep one of several rows with the same key.
+    Repeated {
+        /// The key.
+        #[cfg_attr(test, ts(as = "Vec<String>"))]
+        columns: Vec<ColumnId>,
+        /// Rows that go away.
+        rows: u64,
+        /// The only date of the table, which can say what row is the newest.
+        #[cfg_attr(test, ts(as = "Option<String>"))]
+        date: Option<ColumnId>,
+    },
 }
 
 /// A table of a file.
@@ -1271,7 +1353,9 @@ pub struct Status {
     pub changes: u64,
     /// True when something else will come without a new decision.
     pub busy: bool,
-    /// The present work.
+    /// True when suggestions can still come. Nobody waits for them.
+    pub suggests: bool,
+    /// The present work that a person waits for.
     pub work: Option<WorkView>,
 }
 

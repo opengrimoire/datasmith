@@ -5,8 +5,8 @@
 use crate::check::{columns_of, made_by, read_there};
 use crate::ids::{AreaId, ColumnId, StepId, TableId, ValueId};
 use crate::recipe::{
-    Action, Area, AreaDoubt, Key, Match, Misfits, Recipe, RowChoice, RowChoices, Step, Table,
-    TypeChoice,
+    Action, Area, AreaDoubt, Key, Match, Misfits, Recipe, Refused, RowChoice, RowChoices, Step,
+    Table, TypeChoice,
 };
 use std::collections::HashSet;
 
@@ -211,6 +211,11 @@ impl Recipe {
             table
                 .notes
                 .retain(|note| note.column.is_none_or(|column| !gone.contains(&column)));
+            let stays = |refused: &Refused| {
+                let column = refused.column();
+                column.is_none_or(|column| !gone.contains(&column))
+            };
+            table.refused.retain(stays);
             if matches!(&table.key, Some(Key::Columns { columns }) if columns.iter().any(|column| gone.contains(column)))
             {
                 table.key = None;
@@ -267,6 +272,21 @@ impl Recipe {
                 if !table.required.contains(column) {
                     table.required.push(*column);
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Remembers suggestions that a person does not want.
+    ///
+    /// # Errors
+    ///
+    /// When the recipe does not have the table.
+    pub fn refuse(&mut self, table: TableId, refused: &[Refused]) -> Result<(), NotThere> {
+        let table = self.table_mut(table)?;
+        for one in refused {
+            if !table.refused.contains(one) {
+                table.refused.push(*one);
             }
         }
         Ok(())
@@ -501,6 +521,7 @@ mod tests {
             key: None,
             required: Vec::new(),
             notes: Vec::new(),
+            refused: Vec::new(),
         });
         recipe
     }
@@ -815,5 +836,19 @@ mod tests {
         recipe.set_key(TABLE, None).unwrap();
         assert_eq!(recipe.tables[0].required, [ColumnId(7)]);
         assert_eq!(recipe.set_key(TableId(9), None), Err(NotThere));
+    }
+
+    #[test]
+    fn a_refusal_goes_away_with_its_column() {
+        let mut recipe = recipe(vec![cut(&[4, 5])]);
+        let of = |column| Refused::Spaces {
+            column: ColumnId(column),
+        };
+        let all = [of(4), of(2), Refused::Copies {}, of(2)];
+        recipe.refuse(TABLE, &all).unwrap();
+        assert_eq!(recipe.tables[0].refused, all[..3]);
+        recipe.remove_step(TABLE, StepId(10)).unwrap();
+        assert_eq!(recipe.tables[0].refused, all[1..3]);
+        assert_eq!(recipe.refuse(TableId(9), &all), Err(NotThere));
     }
 }

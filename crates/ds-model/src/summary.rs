@@ -25,6 +25,12 @@ pub struct ColumnSummary {
     pub values: u64,
     /// Different values, or `None` when there are too many to remember.
     pub different: Option<usize>,
+    /// Never less than the different values. With several files, it counts the same value in each one.
+    pub different_at_most: Option<usize>,
+    /// Values with extra spaces, or with characters that nobody sees.
+    pub spaces: u64,
+    /// Values with several lines.
+    pub lines: u64,
     /// Letters of the longest value.
     pub longest: usize,
     /// The most common values with their rows. When there are many, the ones of only one row say nothing and are out.
@@ -73,6 +79,9 @@ impl ColumnSummary {
             errors: profile.all_errors,
             values: profile.values,
             different: profile.different(),
+            different_at_most: profile.different(),
+            spaces: profile.spaces,
+            lines: profile.lines,
             longest: profile.longest,
             common: common
                 .into_iter()
@@ -92,6 +101,10 @@ impl ColumnSummary {
         self.values += other.values;
         // The same value can be in both, and nobody compared them.
         self.different = None;
+        let sum = self.different_at_most.zip(other.different_at_most);
+        self.different_at_most = sum.map(|(one, two)| one.saturating_add(two));
+        self.spaces += other.spaces;
+        self.lines += other.lines;
         self.longest = self.longest.max(other.longest);
         for (value, rows) in &other.common {
             match self.common.iter_mut().find(|(known, _)| known == value) {

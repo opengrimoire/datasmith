@@ -4,26 +4,32 @@
 //! Keys and relations are only measured as proposals.
 
 use crate::THIS_YEAR;
-use crate::score::{Outcome, Produced, Score, Totals, answer, score};
+use crate::score::{Outcome, Produced, Score, Totals, answer, score, wanted};
 use crate::structure::{Structure, structure};
-use crate::truth::{Column, Counts, Gate, Kind, Question, Refusal, Table, Truth, Warning};
+use crate::truth::{
+    Cleaning, Column, Counts, Gate, Kind, Question, Refusal, Table, Truth, Warning,
+};
 use ds_engine::export::texts;
 use ds_engine::{Resources, Work};
 use ds_import::{Limits, ReadError};
 use ds_model::guess::{reading_with_mark, reading_with_order};
 use ds_model::{ColumnGuess, ColumnQuestion, ColumnSummary, ColumnWarning};
-use ds_recipe::check::ColumnType;
+use ds_recipe::check::{ColumnType, check_with};
 use ds_recipe::file;
-use ds_recipe::ids::{ProjectId, TableId, ValueId};
+use ds_recipe::ids::{ColumnId, ProjectId, TableId, ValueId};
 use ds_recipe::private::{Private, Value};
 use ds_recipe::reading::number::Mark;
 use ds_recipe::reading::{Reading, YesNo};
-use ds_recipe::recipe::{AreaDoubt, Recipe, RowChoice};
+use ds_recipe::recipe::{AreaDoubt, Input, Recipe, RowChoice};
 use ds_run::RunError;
+use ds_run::evidence::keys;
 use ds_run::files::Opened;
 use ds_run::join::Target;
+use ds_run::prepare::Snapshot;
 use ds_run::propose::{ColumnStudy, Draft, DraftTable};
+use ds_run::suggest::{Suggestion, Summaries, quick, slow};
 use ds_run::tables::{Areas, chain, finished};
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -38,6 +44,42 @@ pub struct Measured {
     pub structure: Option<Structure>,
     /// Headers with a wrong type.
     pub wrong: Vec<String>,
+    /// The suggestions for cleaning.
+    pub suggestions: Suggestions,
+}
+
+/// The suggestions of the app next to what a careful person wants.
+#[derive(Clone, Debug, Default)]
+pub struct Suggestions {
+    /// Offered and wanted.
+    pub right: Vec<Cleaning>,
+    /// Wanted and not offered.
+    pub missing: Vec<Cleaning>,
+    /// Offered and not wanted.
+    pub extra: Vec<Cleaning>,
+}
+
+impl Suggestions {
+    fn of(truth: &Truth, offered: Vec<Cleaning>) -> Self {
+        let mut found = Self::default();
+        let mut known = Vec::new();
+        for cleaning in offered {
+            if let Some(cleaning) = wanted(truth, &cleaning) {
+                known.push(cleaning);
+            } else {
+                found.extra.push(cleaning);
+            }
+        }
+        for cleaning in &truth.cleaning {
+            let place = if known.contains(&cleaning) {
+                &mut found.right
+            } else {
+                &mut found.missing
+            };
+            place.push(cleaning.clone());
+        }
+        found
+    }
 }
 
 /// Measures the case in a folder.
@@ -66,6 +108,7 @@ pub fn measure(folder: &Path) -> std::io::Result<Measured> {
         }
     }
     let (tables, counts) = run.finish().map_err(std::io::Error::other)?;
+    let offered = run.suggestions().map_err(std::io::Error::other)?;
     let (mut right, mut asked, mut wrong) = (0, 0, Vec::new());
     for column in truth.tables.iter().flat_map(|table| &table.columns) {
         let found = tables
@@ -96,6 +139,7 @@ pub fn measure(folder: &Path) -> std::io::Result<Measured> {
         columns,
         structure,
         wrong,
+        suggestions: Suggestions::of(&truth, offered),
     })
 }
 
@@ -105,6 +149,8 @@ pub struct Report {
     scores: Vec<Score>,
     columns: (usize, usize, usize),
     structures: Vec<Structure>,
+    /// Offered and wanted, wanted and not offered, offered and not wanted.
+    suggestions: (usize, usize, usize),
 }
 
 impl Report {
@@ -115,6 +161,10 @@ impl Report {
         self.columns.1 += measured.columns.1;
         self.columns.2 += measured.columns.2;
         self.structures.extend(measured.structure);
+        let found = &measured.suggestions;
+        self.suggestions.0 += found.right.len();
+        self.suggestions.1 += found.missing.len();
+        self.suggestions.2 += found.extra.len();
     }
 }
 
@@ -136,6 +186,11 @@ impl std::fmt::Display for Report {
         writeln!(
             formatter,
             "columns: {right} right, {asked} right after a question, {wrong} not right"
+        )?;
+        let (right, missing, extra) = self.suggestions;
+        writeln!(
+            formatter,
+            "suggestions: {right} offered and wanted, {missing} wanted and not offered, {extra} offered and not wanted"
         )?;
         let sum = |part: fn(&Structure) -> usize| self.structures.iter().map(part).sum::<usize>();
         write!(
@@ -180,6 +235,8 @@ struct Run<'a> {
     questions: usize,
     /// Headers with a question.
     asked: Vec<String>,
+    /// What the values of the columns of each table show, in the order of the table.
+    summaries: BTreeMap<TableId, Vec<ColumnSummary>>,
 }
 
 impl<'a> Run<'a> {
@@ -199,6 +256,7 @@ impl<'a> Run<'a> {
             warnings: Vec::new(),
             questions: 0,
             asked: Vec::new(),
+            summaries: BTreeMap::new(),
         })
     }
 
@@ -247,6 +305,10 @@ impl<'a> Run<'a> {
             draft.add(&self.work, &mut target, file, &chosen, None)?
         };
         for ((table, area, found), chosen) in added.tables.into_iter().zip(chosen) {
+            let studies = draft.tables.get(chosen.table);
+            let studies = studies.ok_or(RunError::Unknown)?.columns.iter();
+            let summaries = studies.map(|study| study.summary.clone()).collect();
+            self.summaries.insert(table, summaries);
             self.named
                 .push((table, chosen.name, found.loaded.columns.clone()));
             self.areas.files.insert(area, found);
@@ -338,6 +400,85 @@ impl<'a> Run<'a> {
             });
         }
         Ok((tables, counts))
+    }
+
+    /// What the app suggests for the tables, in the words of the truth.
+    fn suggestions(&self) -> Result<Vec<Cleaning>, RunError> {
+        let checked = check_with(&self.recipe, &self.private).map_err(|_| RunError::Unknown)?;
+        let snapshot = Snapshot {
+            recipe: Arc::new(self.recipe.clone()),
+            checked: Arc::new(checked),
+            private: Arc::new(self.private.clone()),
+        };
+        let keys = keys(&self.work, &snapshot, &self.areas)?;
+        let mut found = Vec::new();
+        for table in &self.recipe.tables {
+            let Input::Areas { columns, .. } = &table.input else {
+                continue;
+            };
+            let studies = self.summaries.get(&table.id).ok_or(RunError::Unknown)?;
+            let summaries: Summaries<'_> = columns
+                .iter()
+                .map(|column| column.id)
+                .zip(studies)
+                .collect();
+            found.extend(quick(&snapshot, table.id, &summaries));
+            let key = match keys.get(&table.id) {
+                Some(Ok(key)) => key.as_ref(),
+                _ => None,
+            };
+            let (work, areas) = (&self.work, &self.areas);
+            found.extend(slow(work, &snapshot, areas, table.id, &summaries, key)?);
+        }
+        let columns = self
+            .recipe
+            .tables
+            .iter()
+            .flat_map(|table| match &table.input {
+                Input::Areas { columns, .. } => columns.as_slice(),
+                Input::Split { .. } => &[],
+            });
+        let names: HashMap<ColumnId, &str> = columns
+            .map(|column| (column.id, column.name.as_str()))
+            .collect();
+        let name = |id: &ColumnId| {
+            names
+                .get(id)
+                .map_or_else(String::new, |name| (*name).into())
+        };
+        let all = |ids: &[ColumnId]| ids.iter().map(name).collect::<Vec<_>>();
+        let mut cleaning = Vec::new();
+        for suggestion in found {
+            match suggestion {
+                Suggestion::Spaces { columns } => {
+                    let columns = columns.iter().map(|(column, _)| name(column));
+                    cleaning.extend(columns.map(|column| Cleaning::Spaces { column }));
+                }
+                Suggestion::Fill { columns } => {
+                    let columns = columns.iter().map(|(column, _)| name(column));
+                    cleaning.extend(columns.map(|column| Cleaning::FillDown { column }));
+                }
+                Suggestion::Empty { .. } => cleaning.push(Cleaning::EmptyColumns {}),
+                Suggestion::Copies { .. } => cleaning.push(Cleaning::ExactDuplicates {}),
+                Suggestion::Periods { columns } => cleaning.push(Cleaning::ColumnsIntoRows {
+                    columns: all(&columns),
+                    name_column: String::new(),
+                    value_column: String::new(),
+                }),
+                Suggestion::Spellings { column, .. } => cleaning.push(Cleaning::Spellings {
+                    column: name(&column),
+                    groups: Vec::new(),
+                }),
+                Suggestion::Repeated { columns, date, .. } => {
+                    cleaning.push(Cleaning::DuplicatesByKey {
+                        columns: all(&columns),
+                        by: date.as_ref().map(name),
+                        keep_last: true,
+                    });
+                }
+            }
+        }
+        Ok(cleaning)
     }
 
     fn answer_column(&mut self, header: &str, summary: &ColumnSummary, guess: &mut ColumnGuess) {

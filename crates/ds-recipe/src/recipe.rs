@@ -199,6 +199,68 @@ pub struct Table {
     /// What the table and its columns mean, for the person who receives the database.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<Note>,
+    /// Suggestions that a person does not want to see again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<Refused>,
+}
+
+/// A suggestion about a column or a table that a person refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Refused {
+    /// Extra spaces go away.
+    Spaces {
+        /// The column.
+        column: ColumnId,
+    },
+    /// The column goes away, because it has no value.
+    Empty {
+        /// The column.
+        column: ColumnId,
+    },
+    /// The column is a month, a quarter or a year, and becomes rows.
+    Periods {
+        /// The column.
+        column: ColumnId,
+    },
+    /// An empty cell gets the value above it.
+    Fill {
+        /// The column.
+        column: ColumnId,
+    },
+    /// Several spellings of the same thing become one.
+    Spellings {
+        /// The column.
+        column: ColumnId,
+    },
+    /// Only one of several equal rows stays.
+    Copies {},
+    /// Only one of several rows with the same key stays.
+    Repeated {
+        /// A column of the key.
+        column: ColumnId,
+    },
+}
+
+impl Refused {
+    /// The column that it is about.
+    #[must_use]
+    pub const fn column(self) -> Option<ColumnId> {
+        match self {
+            Self::Spaces { column }
+            | Self::Empty { column }
+            | Self::Periods { column }
+            | Self::Fill { column }
+            | Self::Spellings { column }
+            | Self::Repeated { column } => Some(column),
+            Self::Copies {} => None,
+        }
+    }
 }
 
 /// Where the rows of a table come from.

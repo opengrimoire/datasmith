@@ -30,7 +30,7 @@ fn a_group_of_spellings_becomes_a_list_of_other_values() {
     let expected = json!({ "main": "Monterrey", "cells": 3, "others": [
         { "text": "monterrey", "cells": 1, "alike": "writing" },
         { "text": "Monterey", "cells": 1, "alike": "letters" },
-    ] });
+    ], "suggested": true });
     assert_eq!(
         found,
         json!({ "ready": true, "groups": [expected], "more": false, "leftOut": false })

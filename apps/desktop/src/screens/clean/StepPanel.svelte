@@ -345,7 +345,7 @@
         {/if}
       </div>
     {:else if input.type === "replace" && form.kind === "spellings"}
-      <Spellings {input} table={table.id} {heads} onchange={(next: StepInput) => form.change(next)} />
+      <Spellings {form} {input} table={table.id} {heads} onchange={(next: StepInput) => form.change(next)} />
     {:else if input.type === "replace"}
       {@render columnSelect()}
       <div role="group" aria-label={t.forms.pairs} class="flex flex-col gap-1">

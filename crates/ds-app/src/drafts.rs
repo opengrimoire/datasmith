@@ -1,7 +1,7 @@
 //! Commands for files that are not in the project yet.
 
 use crate::projects::Nothing;
-use crate::session::{DraftJob, DraftSlot, SheetChoice, State, lock};
+use crate::session::{DraftJob, DraftSlot, SheetChoice, State, Subject, lock};
 use crate::view::{
     AreaDoubt, ColumnAsk, ColumnNotice, Encoding, Format, ProjectView, Reading, RowChoice,
     RowChoices, TableStart,
@@ -432,7 +432,7 @@ impl App {
             let mut state = session.state();
             let paths = input.paths.into_iter();
             let ids = paths.map(|path| state.add_draft(path)).collect();
-            session.shared.wake.notify_all();
+            session.shared.wake(&state);
             Ok(ids)
         })
     }
@@ -447,8 +447,9 @@ impl App {
 
     pub(crate) fn read_again(&self, input: SourceInput) -> Result<u32, Problem> {
         self.with(|session| {
-            let draft = session.state().read_again(input.source)?;
-            session.shared.wake.notify_all();
+            let mut state = session.state();
+            let draft = state.read_again(input.source)?;
+            session.shared.wake(&state);
             Ok(draft)
         })
     }
@@ -467,7 +468,7 @@ impl App {
             }
             if !overview::is_reading(&state, input.draft) {
                 state.push(input.draft, DraftJob::Look(place.0, place.1));
-                session.shared.wake.notify_all();
+                session.shared.wake(&state);
             }
             Ok(None)
         })
@@ -507,7 +508,7 @@ impl App {
                 } => DraftJob::Answer(table, doubt.into(), choice.into()),
             };
             state.push(input.draft, job);
-            session.shared.wake.notify_all();
+            session.shared.wake(&state);
             Ok(overview::project(&state))
         })
     }
@@ -567,7 +568,7 @@ impl App {
                 .map(|(_, area, found)| (area, found));
             Arc::make_mut(&mut state.areas).files.extend(areas);
             state.drop_draft(input.draft);
-            session.shared.wake.notify_all();
+            session.shared.wake(&state);
             Ok(overview::project(&state))
         })
     }
@@ -576,7 +577,9 @@ impl App {
     pub(crate) fn stop(&self, _: Nothing) -> Result<ProjectView, Problem> {
         self.with(|session| {
             let mut state = session.state();
-            if let Some(current) = &mut state.current {
+            if let Some(current) = &mut state.current
+                && current.about != Subject::Idle
+            {
                 current.by_person = true;
                 current.run.stop();
             }
@@ -593,7 +596,7 @@ impl App {
         self.with(|session| {
             let mut state = session.state();
             state.decided();
-            session.shared.wake.notify_all();
+            session.shared.wake(&state);
             Ok(overview::project(&state))
         })
     }

@@ -10,8 +10,9 @@ const GROUPS: SpellingGroup[] = [
       { text: "monterrey", cells: 2, alike: "writing" },
       { text: "Monterey", cells: 1, alike: "letters" },
     ],
+    suggested: true,
   },
-  { main: "Ana Ruiz", cells: 3, others: [{ text: "Ruiz Ana", cells: 1, alike: "order" }] },
+  { main: "Ana Ruiz", cells: 3, others: [{ text: "Ruiz Ana", cells: 1, alike: "order" }], suggested: true },
 ];
 
 test("nothing is joined before the person wants it", () => {

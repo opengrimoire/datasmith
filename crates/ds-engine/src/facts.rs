@@ -2,7 +2,7 @@
 //!
 //! Two values are the same when their exact texts are the same, as in the database that comes out.
 
-use crate::pages::column;
+use crate::pages::{POSITION, column};
 use crate::work::Work;
 use crate::{EngineError, quote};
 use duckdb::ToSql;
@@ -94,6 +94,55 @@ pub fn spread(work: &Work, table: &str, columns: &[usize]) -> Result<Spread, Eng
         filled: small(filled)?,
         different: small(different)?,
     })
+}
+
+/// Counts the rows that say the same as an earlier one in all columns. There must be at least one column.
+///
+/// It compares short numbers of the rows, so in a very large table it can be wrong by a row.
+///
+/// # Errors
+///
+/// As [`spread`].
+pub fn copies(work: &Work, table: &str, columns: usize) -> Result<u64, EngineError> {
+    let cells: Vec<String> = (0..columns).map(name).collect();
+    let sql = format!(
+        "SELECT CAST(count(*) - count(DISTINCT hash({})) AS HUGEINT) FROM {}",
+        cells.join(", "),
+        quote::name(table)
+    );
+    let [copies] = numbers(work, &sql, &[])?;
+    small(copies)
+}
+
+/// Counts the empty cells of a column that only has a value where a new group of rows starts, or gives nothing when it
+/// is another kind of column. The columns of larger groups come `before`, and a value of them starts a group too.
+///
+/// # Errors
+///
+/// As [`spread`].
+pub fn gaps(
+    work: &Work,
+    table: &str,
+    column: usize,
+    before: &[usize],
+) -> Result<Option<u64>, EngineError> {
+    let cell = name(column);
+    let mut starts = "false".to_owned();
+    for index in before {
+        starts.push_str(&format!(" OR {} IS NOT NULL", name(*index)));
+    }
+    // A value after the same value starts nothing, and a first row without a value has nothing above it.
+    let sql = format!(
+        "SELECT CAST((SELECT count(*) FROM {table} WHERE {cell} IS NULL) AS HUGEINT), \
+         CAST((SELECT count(*) FROM {table} WHERE {POSITION} = 0 AND {cell} IS NULL) AS HUGEINT), \
+         CAST(count(*) FILTER (WHERE same AND NOT starts) AS HUGEINT) FROM \
+         (SELECT coalesce({cell} = lag({cell}) OVER (ORDER BY {POSITION}), false) AS same, ({starts}) AS starts \
+         FROM {table} WHERE {cell} IS NOT NULL)",
+        table = quote::name(table),
+    );
+    let [empty, first, repeated] = numbers(work, &sql, &[])?;
+    let is_group = empty > 0 && first == 0 && repeated == 0;
+    is_group.then(|| small(empty)).transpose()
 }
 
 /// Counts how often `decided` changes while `by` stays the same. An empty cell of `decided` is a value too.
@@ -245,7 +294,10 @@ pub fn texts(work: &Work, table: &str, columns: usize) -> Result<Vec<Texts>, Eng
 
 #[cfg(test)]
 mod tests {
-    use super::{Overlap, Repetition, Spread, Texts, digits, overlap, repetition, spread, texts};
+    use super::{
+        Overlap, Repetition, Spread, Texts, copies, digits, gaps, overlap, repetition, spread,
+        texts,
+    };
     use crate::EngineError;
     use crate::work::tests::Temporary;
 
@@ -270,6 +322,34 @@ mod tests {
         assert_eq!(count(&[0]), of(6, 3));
         assert_eq!(count(&[0, 1]), of(4, 3));
         assert_eq!(count(&[3, 0]), of(6, 5));
+    }
+
+    #[test]
+    fn rows_that_say_the_same_are_copies_also_with_empty_cells() {
+        let data = data();
+        assert_eq!(copies(data.get(), "t_a", 2), Ok(2));
+        // The fourth column is different in some of them.
+        assert_eq!(copies(data.get(), "t_a", 4), Ok(1));
+        assert_eq!(copies(data.get(), "t_b", 2), Ok(0));
+    }
+
+    #[test]
+    fn a_column_with_a_value_only_at_the_start_of_each_group_has_gaps() {
+        let data = Temporary::new();
+        let sql = "\
+            CREATE TABLE t_a (position UBIGINT, c0 VARCHAR, c1 VARCHAR, c2 VARCHAR, c3 VARCHAR, c4 DATE);
+            INSERT INTO t_a VALUES
+                (0, 'North', 'Lima', 'a', NULL, '2026-01-01'), (1, NULL, NULL, 'a', 'x', NULL),
+                (2, NULL, 'Cusco', NULL, NULL, '2026-01-02'), (3, 'South', 'Cusco', 'b', 'y', NULL),
+                (4, NULL, NULL, NULL, NULL, NULL);";
+        data.get().connection().execute_batch(sql).unwrap();
+        let count = |column, before: &[usize]| gaps(data.get(), "t_a", column, before).unwrap();
+        assert_eq!(count(0, &[]), Some(3));
+        // The same city comes again, but in another region.
+        assert_eq!((count(1, &[]), count(1, &[0])), (None, Some(2)));
+        assert_eq!((count(2, &[]), count(3, &[])), (None, None));
+        assert_eq!(count(4, &[]), Some(3));
+        assert_eq!(gaps(data.get(), "t_a", 9, &[]), Err(EngineError::Query));
     }
 
     #[test]

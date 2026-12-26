@@ -441,6 +441,22 @@ export const en = {
       exists: (column: string, table: string) => `Each ${column} is in ${table}`,
     },
   },
+  suggestions: {
+    label: "Suggestions",
+    refuse: (text: string) => `Do not suggest: ${text}`,
+    spaces: (cells: number) => `${some(cells, "cell has", "cells have")} extra spaces`,
+    emptyOne: (column: string) => `${column} is always empty`,
+    empty: (count: number) => `${n(count)} columns are always empty`,
+    periods: (count: number) => `${n(count)} columns are months or dates that could be rows`,
+    fill: (columns: string, cells: number) =>
+      `${some(cells, "empty cell", "empty cells")} in ${columns} could take the value above`,
+    spellings: (count: number, column: string) =>
+      `${some(count, "name", "names")} in ${column} with more than one spelling`,
+    copies: (count: number) =>
+      `${some(count, "row is an exact copy", "rows are exact copies")} of another one`,
+    repeated: (count: number, columns: string) =>
+      `${some(count, "row repeats", "rows repeat")} the ${columns} of another one`,
+  },
   spellings: {
     groups: "Groups of spellings",
     none: "No values of this column look like the same thing.",

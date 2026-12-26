@@ -10,6 +10,7 @@ pub mod prepare;
 pub mod propose;
 pub mod run;
 pub mod save;
+pub mod suggest;
 pub mod tables;
 
 pub use error::RunError;
