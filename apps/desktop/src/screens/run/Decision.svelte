@@ -152,9 +152,10 @@
     return `${sentence} ${said(before.rows, before.of)}`;
   }
 
-  /** One of the values, and what the answer makes of it. */
+  /** One of the values, and what the answer makes of it, if that looks different. */
   function becomes({ example, value, kind }: MoreView): string {
-    return t.run.becomes(example, show(value, kind, preferences.marks, t.values));
+    const shown = show(value, kind, preferences.marks, t.values);
+    return shown === example ? "" : ` ${t.run.becomes(example, shown)}`;
   }
 
   /** Rows that a step cannot use. */
@@ -304,7 +305,7 @@
 </script>
 
 <section class="flex max-w-[68ch] flex-col items-start gap-2 border-l-2 border-problem pl-3">
-  <p role="status">{more === null ? text : `${text} ${becomes(more)}`}</p>
+  <p role="status">{more === null ? text : `${text}${becomes(more)}`}</p>
   <div class="flex flex-wrap gap-1">
     {#if same !== null}
       <Button kind="main" onclick={() => onsave("yes")}>{t.run.isSame}</Button>
