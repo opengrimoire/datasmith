@@ -445,3 +445,41 @@ fn a_run_says_when_the_columns_came_in_another_order_or_writing() {
     assert!(is_saved(&after), "{after}");
     assert_eq!(said(&after), json!(["sales"]));
 }
+
+/// The headers have two words in the project.
+fn with_long_headers(region: &str) -> String {
+    let text = sales(region, plain);
+    text.replacen(
+        "Order;Region;Day;Amount",
+        "Order ID;Region;Order day;Unit price",
+        1,
+    )
+}
+
+#[test]
+fn headers_in_the_writing_of_another_program_ask_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, _, database) = project(home.path(), &with_long_headers("North"));
+    assert!(is_saved(&save(&app)));
+
+    let south = with_long_headers("South");
+    for headers in [
+        "order_id;region;order_day;unit_price",
+        "OrderID;Region;OrderDay;UnitPrice",
+    ] {
+        let text = south.replacen("Order ID;Region;Order day;Unit price", headers, 1);
+        write(home.path(), "sales.csv", &text);
+        let after = save(&app);
+        assert!(is_saved(&after), "{after}");
+        assert_eq!(after["runs"][0]["otherForm"], json!(["sales"]));
+        let project = settled(&app);
+        assert_eq!(area(&project)["newColumns"], json!([]));
+        let rows = "SELECT count(*) FROM sales WHERE region = 'South' AND unit_price > 0";
+        assert_eq!(number(&database, rows), 10);
+    }
+
+    // Read again, they are still the same columns.
+    let before = columns(&settled(&app));
+    let after = read_with(&app, &settled(&app), &[]);
+    assert_eq!(columns(&after), before);
+}

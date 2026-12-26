@@ -156,9 +156,11 @@ pub fn new_headers<'a>(area: &Area, shapes: impl Iterator<Item = &'a Shape>) -> 
     let mut seen = BTreeSet::new();
     let mut new = Vec::new();
     for shape in shapes {
+        let places = area.places(&shape.headers);
         for place in named_once(area, &shape.headers) {
             let header = &shape.headers[place];
-            let is_known = area.columns.iter().any(|column| column.is(header));
+            let is_known = places.contains(&Some(place))
+                || area.columns.iter().any(|column| column.is(header));
             if !is_known && seen.insert(plain(header)) {
                 new.push(header.clone());
             }

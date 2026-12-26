@@ -1773,6 +1773,30 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn a_header_in_another_writing_is_only_taken_when_no_other_one_fits() {
+        let mut recipe = orders();
+        let area = &mut recipe.sources[0].areas[0];
+        for (column, header) in
+            area.columns
+                .iter_mut()
+                .zip(["Order ID", "Order date", "Total", "Total %"])
+        {
+            column.header = header.to_owned();
+        }
+        let places = |area: &Area, headers: &[&str]| {
+            let headers: Vec<String> = headers.iter().map(|&one| one.to_owned()).collect();
+            area.places(&headers)
+        };
+        let other = ["total", "order_date", "OrderID", "Total_%"];
+        assert_eq!(places(area, &other), [Some(2), Some(1), Some(0), Some(3)]);
+        // Two of them can be the column, so nobody knows which one.
+        let two = ["order_id", "OrderID", "Order date", "Total"];
+        assert_eq!(places(area, &two), [None, Some(2), Some(3), None]);
+        area.ignored = vec!["order_id".to_owned()];
+        assert_eq!(places(area, &two), [Some(1), Some(2), Some(3), None]);
+    }
+
     /// Orders whose customers move to their own table.
     pub(crate) fn orders() -> Recipe {
         let names = ["order", "customer", "city", "amount"];

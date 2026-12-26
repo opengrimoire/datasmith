@@ -8,7 +8,7 @@ use crate::ids::{AreaId, ColumnId, ProjectId, RelationId, SourceId, StepId, Tabl
 use crate::reading::date::{DateFormat, ShortYears};
 use crate::reading::number::{Mark, Unit};
 use crate::reading::text::TextFormat;
-use crate::words::plain;
+use crate::words::{joined, plain};
 use serde::{Deserialize, Serialize};
 
 /// The number of the format that this version writes and reads.
@@ -137,7 +137,8 @@ pub struct Area {
 
 impl Area {
     /// For each column, its place in the headers of a file. Without a header row, a column only has its order. The
-    /// main header of a column comes before the other ones, for all columns.
+    /// main header of a column comes before the other ones, for all columns. At the end, a column without a place gets
+    /// the only header that is the same in the writing of another program, such as `order_date` for `Order date`.
     #[must_use]
     pub fn places(&self, headers: &[String]) -> Vec<Option<usize>> {
         if self.header_rows == 0 {
@@ -164,7 +165,42 @@ impl Area {
                 *place = column.also.iter().find_map(|header| take(header));
             }
         }
+        self.place_joined(headers, &mut found);
         found
+    }
+
+    fn place_joined(&self, headers: &[String], found: &mut [Option<usize>]) {
+        if found.iter().all(Option::is_some) {
+            return;
+        }
+        let is_free = |place: &usize| !found.contains(&Some(*place));
+        let free = (0..headers.len()).filter(is_free);
+        let free = free.map(|place| (place, joined(&headers[place])));
+        let mut free: Vec<(usize, String)> = free.filter(|(_, name)| !name.is_empty()).collect();
+        free.retain(|(place, _)| !self.ignores(&headers[*place]));
+        let mut fits: Vec<(usize, usize)> = Vec::new();
+        for (index, column) in self.columns.iter().enumerate() {
+            if found[index].is_some() {
+                continue;
+            }
+            let names: Vec<String> = column.headers().map(joined).collect();
+            let places = free.iter().filter(|(_, name)| names.contains(name));
+            fits.extend(places.map(|(place, _)| (index, *place)));
+        }
+        let is_alone = |(index, place): &&(usize, usize)| {
+            let same = |(one, other): &&(usize, usize)| one == index || other == place;
+            fits.iter().filter(same).count() == 1
+        };
+        for (index, place) in fits.iter().filter(is_alone) {
+            found[*index] = Some(*place);
+        }
+    }
+
+    /// True when a file with these headers has the column.
+    #[must_use]
+    pub fn has(&self, column: ColumnId, headers: &[String]) -> bool {
+        let mut places = self.columns.iter().zip(self.places(headers));
+        places.any(|(known, place)| known.id == column && place.is_some())
     }
 
     /// True when a person said that they do not want this column of the file.
@@ -266,6 +302,13 @@ impl AreaColumn {
     pub fn is(&self, header: &str) -> bool {
         let header = plain(header);
         self.headers().any(|known| plain(known) == header)
+    }
+
+    /// True when a header is the same name in the writing of another program, such as `order_id` for `Order ID`.
+    #[must_use]
+    pub fn is_like(&self, header: &str) -> bool {
+        let header = joined(header);
+        !header.is_empty() && self.headers().any(|known| joined(known) == header)
     }
 }
 

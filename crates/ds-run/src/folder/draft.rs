@@ -474,8 +474,9 @@ fn areas_of(draft: &Draft) -> Result<Vec<(Area, Option<Twin>)>, RunError> {
 fn add_known(columns: &mut Vec<AreaColumn>, known: impl Iterator<Item = AreaColumn>) {
     let mut taken: BTreeSet<String> = columns.iter().map(|one| plain(&one.header)).collect();
     for known in known {
-        let mut own = columns.iter_mut();
-        let own = own.find(|column| known.is(&column.header));
+        let is_same =
+            |column: &AreaColumn| known.is(&column.header) || known.is_like(&column.header);
+        let own = columns.iter_mut().find(|column| is_same(column));
         let mut headers: Vec<String> = known.headers().map(str::to_owned).collect();
         headers.retain(|header| taken.insert(plain(header)));
         if let Some(own) = own {

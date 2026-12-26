@@ -587,7 +587,7 @@ impl Compare<'_> {
             // A person saw that some files do not have a column. It is no news in another one.
             let is_known = |column: &AreaColumn| {
                 let mut shapes = shapes.iter();
-                shapes.any(|shape| !shape.headers.iter().any(|header| column.is(header)))
+                shapes.any(|shape| !area.has(column.id, &shape.headers))
             };
             let found = found.as_ref();
             all.push(found);

@@ -9,7 +9,7 @@ use crate::limits::Limits;
 use crate::source::Source;
 use ds_recipe::private::Twin;
 use ds_recipe::recipe::Area;
-use ds_recipe::words::plain;
+use ds_recipe::words::joined;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::ops::ControlFlow;
@@ -328,8 +328,7 @@ fn without_header(
 
 /// Looks for the row with the headers of a table, for a file where the guess would choose another row.
 struct Lookout {
-    /// The headers, or their last words when the header has two rows.
-    /// The headers that each column can have.
+    /// The headers that each column can have, without what programs change when they write them.
     wanted: Vec<Vec<String>>,
     header_rows: u8,
     found: Option<u64>,
@@ -341,7 +340,7 @@ impl Lookout {
             wanted: area
                 .columns
                 .iter()
-                .map(|column| column.headers().map(plain).collect())
+                .map(|column| column.headers().map(joined).collect())
                 .collect(),
             header_rows: area.header_rows,
             found: None,
@@ -356,7 +355,8 @@ impl Lookout {
             .cells
             .iter()
             .filter(|cell| !cell.is_blank())
-            .map(|cell| plain(&cell.text))
+            .map(|cell| joined(&cell.text))
+            .filter(|text| !text.is_empty())
             .collect();
         // A header without a name got a number, and a repeated one got another name, so some can be different.
         let is_header = |wanted: &String| {
@@ -461,6 +461,14 @@ mod tests {
         let found = find_in(text, &area).unwrap();
         assert_eq!(found.table.header, Some((2, 2)));
         assert_eq!(found.places, [Some(0), Some(1), Some(2)]);
+    }
+
+    #[test]
+    fn a_table_is_found_when_another_program_wrote_its_headers() {
+        let area = area(1, &["Order date", "Unit price", "City"]);
+        let text = "Report,of,2026\ncity,unit_price,order_date\nA,2,2026-01-02\nB,3,2026-01-03\n";
+        let found = find_in(text, &area).unwrap();
+        assert_eq!(found.places, [Some(2), Some(1), Some(0)]);
     }
 
     #[test]

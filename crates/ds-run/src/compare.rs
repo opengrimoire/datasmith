@@ -16,7 +16,7 @@ use ds_recipe::program::Program;
 use ds_recipe::reading::date::month_number;
 use ds_recipe::reading::text::Encoding;
 use ds_recipe::recipe::{Action, AreaDoubt, Input, TypeChoice};
-use ds_recipe::words::{plain, words};
+use ds_recipe::words::{joined, plain, words};
 use std::collections::BTreeSet;
 
 /// What a person can accept about a file that changed.
@@ -117,8 +117,8 @@ pub(crate) fn letters(
 pub(crate) fn has_other_form(before: &Shape, now: &FoundArea) -> bool {
     let now = &now.loaded.columns;
     let shared = |own: &[String], others: &[String]| {
-        let others: BTreeSet<String> = others.iter().map(|header| plain(header)).collect();
-        let own = own.iter().filter(|header| others.contains(&plain(header)));
+        let others: BTreeSet<String> = others.iter().map(|header| joined(header)).collect();
+        let own = own.iter().filter(|header| others.contains(&joined(header)));
         own.cloned().collect::<Vec<_>>()
     };
     shared(&before.headers, now) != shared(now, &before.headers)

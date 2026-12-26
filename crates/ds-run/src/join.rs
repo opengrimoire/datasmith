@@ -656,7 +656,7 @@ fn keep_headers(old: &Area, new: &mut Area) {
         let Some(before) = old.columns.iter().find(|known| known.id == column.id) else {
             continue;
         };
-        if !before.is(&column.header) {
+        if !before.is(&column.header) && !before.is_like(&column.header) {
             // The header was damaged or read in another way, so the old one names nothing.
             column.also.extend(before.also.iter().cloned());
         } else {
@@ -729,7 +729,7 @@ pub(crate) fn replace(recipe: &mut Recipe, earlier: &Earlier, new: &mut Area, ke
         };
         let new = &mut new.columns[place];
         new.id = column.id;
-        if !column.is(&new.header) {
+        if !column.is(&new.header) && !column.is_like(&new.header) {
             renamed.push((column.id, plain(&column.header), new.header.clone()));
         }
     }

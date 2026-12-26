@@ -763,3 +763,30 @@ fn a_column_with_two_names_keeps_its_values_when_the_folder_is_read_again() {
     let amount = columns.iter().find(|column| column["name"] == "Amount");
     assert_eq!(amount.unwrap()["strip"]["fits"], 9, "{project}");
 }
+
+#[test]
+fn a_file_with_headers_of_another_program_is_part_of_the_same_table() {
+    let home = tempfile::tempdir().unwrap();
+    let one = "Order ID;Order day;Unit price\nA-1;13/01/2026;1,50\nA-2;14/01/2026;2,50\nA-3;15/01/2026;3,50\n";
+    let other = "unit_price;order_id;order_day\n4,50;B-1;16/02/2026\n5,50;B-2;17/02/2026\n6,50;B-3;18/02/2026\n";
+    let folder = folder(home.path(), &[("a.csv", one)]);
+    let app = app(home.path());
+    let project = add(&app, &read(&app, &folder));
+    assert!(is_saved(&save(&app)));
+
+    std::fs::write(folder.join("b.csv"), other).unwrap();
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+    let count = &after["runs"][0]["tables"][0]["count"];
+    assert_eq!(count["saved"], 6);
+
+    // Read again, both are still the same three columns.
+    let names = |project: &Value| -> Vec<Value> {
+        let columns = project["tables"][0]["columns"].as_array().unwrap().iter();
+        columns.map(|column| column["name"].clone()).collect()
+    };
+    let project_now = settled(&app);
+    let again = read_again(&app, &project_now);
+    let after = add(&app, &again);
+    assert_eq!(names(&after), names(&project));
+}

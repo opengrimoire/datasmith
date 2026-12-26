@@ -56,6 +56,28 @@ fn with_single_spaces(letters: impl Iterator<Item = char>) -> String {
     result
 }
 
+/// The letters of a header without what programs change when they write it: `Order date`, `order_date` and `OrderDate`
+/// give `orderdate`. Two numbers stay apart, so `Q1 2025` and `Q12025` are not the same, and every other sign stays,
+/// because `Total %` is not `Total`.
+#[must_use]
+pub fn joined(name: &str) -> String {
+    let mut result = String::with_capacity(name.len());
+    let mut is_apart = false;
+    let is_digit = |letter: char| letter.is_ascii_digit();
+    for letter in plain(name).chars().filter(|&letter| !is_hidden(letter)) {
+        if matches!(letter, ' ' | '_' | '-' | '.') {
+            is_apart = true;
+            continue;
+        }
+        if is_apart && is_digit(letter) && result.ends_with(is_digit) {
+            result.push(' ');
+        }
+        is_apart = false;
+        result.push(letter);
+    }
+    result
+}
+
 /// The words of a name, for example `["no", "empleado"]` for `No. empleado`, and `["order", "id"]` for `OrderID`.
 #[must_use]
 pub fn words(name: &str) -> Vec<String> {
@@ -88,13 +110,31 @@ pub fn words(name: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{plain, words};
+    use super::{joined, plain, words};
 
     #[test]
     fn plain_text_has_no_case_accents_or_extra_spaces() {
         assert_eq!(plain("  Teléfono\u{a0} MÓVIL "), "telefono movil");
         assert_eq!(plain("AÑO"), "ano");
         assert_eq!(plain("  Total \t\r\n GENERAL "), "total general");
+    }
+
+    #[test]
+    fn a_header_is_the_same_in_the_writing_of_another_program() {
+        for name in [
+            "order_date",
+            "OrderDate",
+            "ORDER-DATE",
+            "Order. date",
+            "orderdate",
+        ] {
+            assert_eq!(joined(name), joined("Order date"), "{name}");
+        }
+        assert_eq!(joined("Día_de\u{200b}Pago"), "diadepago");
+        for (one, other) in [("Total %", "Total"), ("Nota 1 1", "Nota 11"), ("1.5", "15")] {
+            assert_ne!(joined(one), joined(other));
+        }
+        assert_eq!(joined(" - "), "");
     }
 
     #[test]

@@ -837,7 +837,7 @@ fn read(
             };
             // The last file did not have this month either.
             let is_no_news = |column: &AreaColumn| {
-                let has = |shape: &Shape| shape.headers.iter().any(|header| column.is(header));
+                let has = |shape: &Shape| area.has(column.id, &shape.headers);
                 becomes_rows(recipe, column.id) && shape(area).is_some_and(|shape| !has(shape))
             };
             let mut asked = no_columns(work, recipe, context, of_file, missing, is_no_news)?;
