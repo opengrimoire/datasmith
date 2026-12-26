@@ -85,8 +85,20 @@
   const repeated = $derived(last?.problem?.code === "not_unique" ? last.problem.rows : null);
   /** The rows that find nothing there. */
   const alone = $derived(last?.alone ?? null);
+  /** True when the step cannot be used as it is, and another try would say the same. */
+  const isBlocked = $derived(repeated !== null || last?.problem?.code === "too_many_rows");
+  /** True for the steps about any number of columns. */
+  const hasPicker = $derived(
+    ["remove", "clean", "fill", "join", "unpivot"].some((type) => type === input.type),
+  );
+  /** The rows before and after a step that makes others, and the ones that became none. */
+  const made = $derived.by(() => {
+    const [before, after] = [table.count?.rows, last?.count?.rows];
+    if (input.type !== "unpivot" || before === undefined || after === undefined) return null;
+    return { before, after, gone: last?.gone?.removed ?? 0 };
+  });
   /** The rows that the step takes. */
-  const gone = $derived(last?.gone ?? null);
+  const gone = $derived(input.type === "unpivot" ? null : (last?.gone ?? null));
   const cells = $derived(last?.changed?.filter((column) => column.cells > 0) ?? null);
   const saved = $derived.by(() => {
     const [before, after] = [table.count?.saved, last?.count?.saved];
@@ -168,8 +180,14 @@
       form.accept();
     }}
   >
-    {#if input.type === "remove" || input.type === "clean" || input.type === "fill" || input.type === "join"}
-      <ColumnPicker {heads} {chosen} onpick={pick} ordered={input.type === "join"} />
+    {#if hasPicker}
+      <ColumnPicker
+        label={input.type === "unpivot" ? t.unpivot.columns : t.forms.columns}
+        {heads}
+        {chosen}
+        onpick={pick}
+        ordered={input.type === "join"}
+      />
     {/if}
 
     {#if input.type === "filter"}
@@ -178,6 +196,22 @@
       <Duplicates {input} {heads} onpick={pick} onchange={(next: StepInput) => form.change(next)} />
     {:else if input.type === "lookup"}
       <Lookup {input} {heads} {others} onchange={(next: StepInput) => form.change(next)} />
+    {:else if input.type === "unpivot"}
+      <Field
+        label={t.unpivot.label}
+        value={input.label}
+        oninput={(event: Typed) => form.change({ ...input, label: event.currentTarget.value })}
+      />
+      <Field
+        label={t.unpivot.value}
+        value={input.value}
+        oninput={(event: Typed) => form.change({ ...input, value: event.currentTarget.value })}
+      />
+      <div class="-mx-1">
+        <Check checked={input.leaveOut} onchange={(leaveOut: boolean) => form.change({ ...input, leaveOut })}>
+          {t.unpivot.leaveOut}
+        </Check>
+      </div>
     {:else if input.type === "clean"}
       <div class="-mx-1">
         <Check checked={input.spaces} onchange={(spaces: boolean) => form.change({ ...input, spaces })}>
@@ -359,7 +393,12 @@
         {#if alone.withoutPartner + alone.withoutValue === 0}<p>{t.lookup.allFound(from)}</p>{/if}
         {@render onlyTouched(alone.withoutPartner + alone.withoutValue > 0, t.lookup.onlyAlone)}
       {/if}
-      {#if saved !== null}<p>{t.forms.saved(saved.before, saved.after)}</p>{/if}
+      {#if made !== null}
+        <p>{t.unpivot.rows(made.before, made.after)}</p>
+        {#if made.gone > 0}<p>{t.unpivot.gone(made.gone)}</p>{/if}
+      {:else if saved !== null}
+        <p>{t.forms.saved(saved.before, saved.after)}</p>
+      {/if}
       {#if breaks.length > 0}
         <div class="text-problem">
           <p>{t.forms.breaks(breaks.length)}</p>
@@ -373,7 +412,7 @@
     </div>
 
     <div class="flex gap-2">
-      <Button kind="main" type="submit" disabled={!form.canAccept || form.accepts || repeated !== null}>
+      <Button kind="main" type="submit" disabled={!form.canAccept || form.accepts || isBlocked}>
         {form.step === null ? t.forms.accept : t.forms.change}
       </Button>
       <Button kind="quiet" onclick={onclose}>{t.common.cancel}</Button>

@@ -3,11 +3,12 @@
 use crate::RunError;
 use crate::files::FoundArea;
 use ds_engine::Work;
+use ds_engine::borders::{Border, border, ends};
 use ds_engine::lookup::Finished;
 use ds_engine::rows::{Reason, Rows, finish, rows};
 use ds_engine::table::{Part, Plan};
 use ds_recipe::check::{Checked, read_by};
-use ds_recipe::ids::{AreaId, TableId};
+use ds_recipe::ids::{AreaId, StepId, TableId};
 use ds_recipe::private::Private;
 use ds_recipe::recipe::{Input, Misfits, Recipe, RowChoice};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +20,22 @@ pub struct Areas {
     pub files: BTreeMap<AreaId, FoundArea>,
     /// The final tables that other tables read, for the present decisions.
     pub finished: BTreeMap<TableId, String>,
+    /// The tables that steps made, by the stage that reads them. After a change they are the old ones until the table is
+    /// calculated again, so only a page of rows can use them before that.
+    pub borders: BTreeMap<(TableId, usize), Border>,
 }
+
+impl Areas {
+    /// The names of all tables that were made for the present decisions.
+    pub fn made(&self) -> impl Iterator<Item = String> {
+        let borders = self.borders.values();
+        let borders = borders.flat_map(|border| [border.base.clone(), border.lineage.clone()]);
+        self.finished.values().cloned().chain(borders)
+    }
+}
+
+/// The recipe, its columns and its values.
+pub type Decisions<'a> = (&'a Recipe, &'a Checked, &'a Private);
 
 /// The tables that a table reads, also through others, in an order in which they can be prepared.
 #[must_use]
@@ -49,45 +65,107 @@ pub fn reads(recipe: &Recipe, checked: &Checked, table: TableId) -> Vec<TableId>
 /// When one of them cannot be prepared, the engine fails or the work was stopped.
 pub fn finish_read(
     work: &Work,
-    (recipe, checked, private): (&Recipe, &Checked, &Private),
+    decisions: Decisions<'_>,
     areas: &mut Areas,
     table: TableId,
 ) -> Result<Vec<(TableId, String)>, RunError> {
     let mut new = Vec::new();
-    for id in reads(recipe, checked, table) {
+    for id in reads(decisions.0, decisions.1, table) {
         // Another job can have removed it already.
         if let Some(name) = areas.finished.get(&id)
             && work.has(name)?
         {
             continue;
         }
-        let plan = plan(recipe, checked, private, areas, id)?;
-        let (rows, _) = count(work, &plan)?;
-        let name = finish(work, &plan, &rows)?;
+        let (stages, _) = chain(work, decisions, areas, id)?.whole()?;
+        let name = finished(work, decisions, areas, (id, &stages))?;
         areas.finished.insert(id, name.clone());
         new.push((id, name));
     }
     Ok(new)
 }
 
-/// Prepares the plan of a table. A broken step does nothing there, and a column of another table that is not finished
-/// waits.
+/// Writes the final table from the rows of all its stages, and gives its name.
 ///
 /// # Errors
 ///
-/// When the recipe has no such table, or one of its files is not in the working data.
+/// When the engine fails or the work was stopped.
+pub fn finished(
+    work: &Work,
+    decisions: Decisions<'_>,
+    areas: &Areas,
+    (table, stages): (TableId, &[Rows]),
+) -> Result<String, RunError> {
+    let plan = plan(decisions, areas, table, decisions.1.last_stage(table))?;
+    let rows = stages.last().ok_or(RunError::Unknown)?;
+    Ok(finish(work, &plan, rows)?)
+}
+
+/// Prepares the plan of a stage of a table. A broken step does nothing there, and a column of another table that is not
+/// finished waits.
+///
+/// A table whose steps keep its rows has only the stage 0.
+///
+/// # Errors
+///
+/// When the recipe has no such table, one of its files is not in the working data, or the step before the stage did not
+/// run yet.
 pub fn plan<'a>(
-    recipe: &'a Recipe,
-    checked: &'a Checked,
-    private: &'a Private,
+    (recipe, checked, private): Decisions<'a>,
     ready: &Areas,
     table: TableId,
+    stage: usize,
 ) -> Result<Plan<'a>, RunError> {
     let recipe = checked.usable(recipe);
-    let found = recipe.tables.iter().find(|known| known.id == table);
-    let table = found.ok_or(RunError::Unknown)?;
-    let states = checked.tables.get(&table.id).ok_or(RunError::Unknown)?;
-    let Input::Areas { areas, .. } = &table.input else {
+    let (table, states, area) = if let Some(known) = checked.stages(table).get(stage) {
+        (&known.table, &known.states, known.area.as_ref())
+    } else {
+        let found = recipe.tables.iter().find(|known| known.id == table);
+        let known = found.filter(|_| stage == 0).ok_or(RunError::Unknown)?;
+        let states = checked.tables.get(&known.id).ok_or(RunError::Unknown)?;
+        (known, states, None)
+    };
+    let parts = match area {
+        Some(area) => {
+            let border = ready.borders.get(&(table.id, stage));
+            vec![border.ok_or(RunError::Waits)?.part(area)]
+        }
+        None => parts(recipe, ready, &table.input)?,
+    };
+    let others = read_by(table).into_iter().filter_map(|id| {
+        let finished = Finished {
+            table: ready.finished.get(&id)?.clone(),
+            columns: checked.tables.get(&id)?.last.clone(),
+        };
+        Some((id, finished))
+    });
+    Ok(Plan {
+        table,
+        states,
+        private,
+        parts,
+        others: others.collect(),
+    })
+}
+
+/// The plan of the stage that a table is in after its first steps, and how many of these steps are before the stage.
+///
+/// # Errors
+///
+/// The same as for a plan.
+pub fn plan_after<'a>(
+    decisions: Decisions<'a>,
+    ready: &Areas,
+    table: TableId,
+    steps: usize,
+) -> Result<(Plan<'a>, usize), RunError> {
+    let (stage, own) = decisions.1.stage_after(table, steps);
+    Ok((plan(decisions, ready, table, stage)?, steps - own))
+}
+
+/// The tables of files that a table reads.
+fn parts<'a>(recipe: &'a Recipe, ready: &Areas, input: &Input) -> Result<Vec<Part<'a>>, RunError> {
+    let Input::Areas { areas, .. } = input else {
         return Err(RunError::Unknown);
     };
     let mut parts = Vec::with_capacity(areas.len());
@@ -109,20 +187,7 @@ pub fn plan<'a>(
                 .collect(),
         });
     }
-    let others = read_by(table).into_iter().filter_map(|id| {
-        let finished = Finished {
-            table: ready.finished.get(&id)?.clone(),
-            columns: checked.tables.get(&id)?.last.clone(),
-        };
-        Some((id, finished))
-    });
-    Ok(Plan {
-        table,
-        states,
-        private,
-        parts,
-        others: others.collect(),
-    })
+    Ok(parts)
 }
 
 /// Where the rows of the files ended. Each one is in exactly one place.
@@ -143,9 +208,8 @@ pub struct Count {
 }
 
 impl Count {
-    /// The count of a table.
-    #[must_use]
-    pub fn of(rows: &Rows) -> Self {
+    /// The count of a table that has only one stage.
+    fn of(rows: &Rows) -> Self {
         let mut count = Self {
             read: rows.all(),
             saved: rows.kept,
@@ -162,7 +226,8 @@ impl Count {
                 }
                 Reason::Read(RowChoice::Remove | RowChoice::Keep)
                 | Reason::Filter(_)
-                | Reason::Duplicate(_) => {
+                | Reason::Duplicate(_)
+                | Reason::NoValue(_) => {
                     count.removed += found;
                 }
             }
@@ -177,16 +242,94 @@ impl Count {
     }
 }
 
-/// Decides about every row of a table.
+/// What happened to the rows of a table in each of its stages.
+#[derive(Clone, Debug)]
+pub struct Chain {
+    /// The rows of each stage that could be calculated, in order.
+    pub stages: Vec<Rows>,
+    /// Where the rows of the files ended, or the reason why a step cannot run.
+    pub end: Result<Count, RunError>,
+}
+
+impl Chain {
+    /// All stages with the count.
+    ///
+    /// # Errors
+    ///
+    /// When a step cannot run.
+    pub fn whole(self) -> Result<(Vec<Rows>, Count), RunError> {
+        Ok((self.stages, self.end?))
+    }
+}
+
+/// Decides about every row of a table, through all its stages. The tables that steps make go into `areas`.
 ///
 /// # Errors
 ///
-/// When a step cannot run, the work was stopped, or the count does not balance.
-pub fn count(work: &Work, plan: &Plan<'_>) -> Result<(Rows, Count), RunError> {
-    let rows = rows(work, plan, plan.table.steps.len())?;
-    let count = Count::of(&rows);
+/// When the work was stopped, or the engine fails. A step that cannot run is in the result, with the stages before it.
+pub fn chain(
+    work: &Work,
+    decisions: Decisions<'_>,
+    areas: &mut Areas,
+    table: TableId,
+) -> Result<Chain, RunError> {
+    let mut stages = Vec::new();
+    let end = reach(work, decisions, areas, (table, usize::MAX), &mut stages)
+        .and_then(|()| end(work, areas, table, &stages));
+    match end {
+        Err(error) if !error.is_of_table() => Err(error),
+        end => Ok(Chain { stages, end }),
+    }
+}
+
+/// Makes the tables that the steps before a stage give, so that the stage has a plan. The rows of the stages before it,
+/// and of itself when it is the last one, go into `stages`.
+///
+/// # Errors
+///
+/// When a step cannot run, the engine fails or the work was stopped.
+pub fn reach(
+    work: &Work,
+    decisions: Decisions<'_>,
+    areas: &mut Areas,
+    (table, until): (TableId, usize),
+    stages: &mut Vec<Rows>,
+) -> Result<(), RunError> {
+    for stage in 0..until {
+        let plan = plan(decisions, areas, table, stage)?;
+        let found = rows(work, &plan, plan.table.steps.len())?;
+        stages.push(found.clone());
+        let Some(next) = decisions.1.stages(table).get(stage + 1) else {
+            return Ok(());
+        };
+        let made = border(work, &plan, &found, &next.states.start)?;
+        areas.borders.insert((table, stage + 1), made);
+    }
+    Ok(())
+}
+
+/// Where the rows of the files ended, from the rows of all stages.
+fn end(work: &Work, areas: &Areas, table: TableId, stages: &[Rows]) -> Result<Count, RunError> {
+    let count = if let [rows] = stages {
+        Count::of(rows)
+    } else {
+        let made = (1..stages.len()).map(|stage| areas.borders.get(&(table, stage)));
+        let made: Option<Vec<&Border>> = made.collect();
+        let ends = ends(work, stages, &made.ok_or(RunError::Unknown)?)?;
+        let (Some(first), Some(last)) = (stages.first(), stages.last()) else {
+            return Err(RunError::Unknown);
+        };
+        Count {
+            read: first.all(),
+            saved: ends.there,
+            joined: 0,
+            set_aside: ends.waiting,
+            removed: ends.removed,
+            rows: last.kept,
+        }
+    };
     if count.balances() {
-        Ok((rows, count))
+        Ok(count)
     } else {
         Err(RunError::Unknown)
     }
@@ -194,11 +337,10 @@ pub fn count(work: &Work, plan: &Plan<'_>) -> Result<(Rows, Count), RunError> {
 
 /// The first step that says that the run must stop, because a value does not fit.
 #[must_use]
-pub fn stop(rows: &Rows) -> Option<(ds_recipe::ids::StepId, u64)> {
-    rows.reasons
-        .iter()
-        .find_map(|(reason, found)| match reason {
-            Reason::Misfit(step, Misfits::Stop) if *found > 0 => Some((*step, *found)),
-            _ => None,
-        })
+pub fn stop(stages: &[Rows]) -> Option<(StepId, u64)> {
+    let mut reasons = stages.iter().flat_map(|rows| &rows.reasons);
+    reasons.find_map(|(reason, found)| match reason {
+        Reason::Misfit(step, Misfits::Stop) if *found > 0 => Some((*step, *found)),
+        _ => None,
+    })
 }

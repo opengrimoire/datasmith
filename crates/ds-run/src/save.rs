@@ -9,11 +9,11 @@ use crate::evidence::repeated;
 use crate::files::{FoundArea, Placed};
 use crate::prepare::{Context, Snapshot, open, wanted};
 use crate::run::{Run, State};
-use crate::tables::{Areas, Count, count, finish_read, plan, stop};
+use crate::tables::{self, Areas, Count, chain, finish_read, plan, stop};
 use ds_engine::Work;
 use ds_engine::export::texts;
 use ds_engine::facts::digits;
-use ds_engine::rows::{finish, keep_finished};
+use ds_engine::rows::keep_finished;
 use ds_import::ReadError;
 use ds_output::OutputError;
 use ds_output::sqlite::{Found, Mark, Writer, look, remove_temporary, resolve};
@@ -156,6 +156,13 @@ pub enum Decision {
         /// Rows of the other table with the key of another one.
         rows: u64,
     },
+    /// A step would make more rows than the program can work with.
+    TooLarge {
+        /// The table of the step.
+        table: TableId,
+        /// The step.
+        step: StepId,
+    },
     /// The destination has a database that this project did not write, or that somebody changed after the last run.
     Destination {
         /// What to accept.
@@ -188,6 +195,7 @@ impl Decision {
             | Self::Misfits { .. }
             | Self::Key { .. }
             | Self::NotUnique { .. }
+            | Self::TooLarge { .. }
             | Self::Destination { .. } => None,
         }
     }
@@ -206,6 +214,7 @@ impl Decision {
             | Self::OtherWay { .. } => Cause::Shape,
             Self::Misfits { .. } => Cause::Misfits,
             Self::Key { .. } | Self::NotUnique { .. } => Cause::Key,
+            Self::TooLarge { .. } => Cause::Step,
             Self::Destination { .. } => Cause::Destination,
         }
     }
@@ -214,7 +223,10 @@ impl Decision {
 const fn cause(error: RunError) -> Cause {
     match error {
         RunError::Read(_) => Cause::File,
-        RunError::NeedsValues(_) | RunError::Value(_) | RunError::NotUnique(..) => Cause::Step,
+        RunError::NeedsValues(_)
+        | RunError::Value(_)
+        | RunError::NotUnique(..)
+        | RunError::TooLarge(_) => Cause::Step,
         RunError::NeedsHeader => Cause::Questions,
         RunError::IsSource | RunError::Output(OutputError::NotADatabase | OutputError::Changed) => {
             Cause::Destination
@@ -317,21 +329,18 @@ fn job(
         Err(decision) => return Ok(End::Waits(decision)),
     };
     let areas = files.iter().map(|(id, found, _)| (*id, found.clone()));
-    let areas = Areas {
+    let mut areas = Areas {
         files: areas.collect(),
         ..Areas::default()
     };
-    let finished = match prepare(
-        run,
-        work,
-        snapshot,
-        (areas, &files),
-        (target.accepted, book),
-    )? {
+    let accepted = (target.accepted, &mut *book);
+    let finished = match prepare(run, work, snapshot, (&mut areas, &files), accepted)? {
         Ok(finished) => finished,
         Err(decision) => return Ok(End::Waits(decision)),
     };
-    let names: Vec<String> = finished.values().map(|table| table.name.clone()).collect();
+    let names = finished.values().map(|table| table.name.clone());
+    // The screen can still show rows of the tables between the steps.
+    let names: Vec<String> = names.chain(areas.made()).collect();
     keep_finished(work, &names)?;
     run.go(State::Saving);
     let mut writer = Writer::new(place)?;
@@ -466,7 +475,7 @@ fn prepare(
     run: &Run,
     work: &Work,
     snapshot: &Snapshot,
-    (mut areas, files): (Areas, &Files),
+    (areas, files): (&mut Areas, &Files),
     (accepted, book): (&Accepted, &mut Book<'_>),
 ) -> Result<Result<BTreeMap<TableId, Finished>, Decision>, RunError> {
     run.go(State::Preparing);
@@ -475,21 +484,28 @@ fn prepare(
         checked,
         private,
     } = snapshot;
+    let decisions = snapshot.decisions();
+    let known = |id: TableId| {
+        let mut tables = checked.usable(recipe).tables.iter();
+        tables.find(|table| table.id == id).ok_or(RunError::Unknown)
+    };
     let mut counted = Vec::with_capacity(checked.order.len());
     for id in &checked.order {
-        finish_read(work, (recipe, checked, private), &mut areas, *id)?;
-        let plan = plan(recipe, checked, private, &areas, *id)?;
-        let (rows, count) = match count(work, &plan) {
+        finish_read(work, decisions, areas, *id)?;
+        let (stages, count) = match chain(work, decisions, areas, *id)?.whole() {
             Ok(counted) => counted,
             Err(RunError::NotUnique(step, rows)) => {
                 let table = *id;
                 return Ok(Err(Decision::NotUnique { table, step, rows }));
             }
+            Err(RunError::TooLarge(step)) => {
+                return Ok(Err(Decision::TooLarge { table: *id, step }));
+            }
             Err(error) => return Err(error),
         };
         book.record.tables.push(TableCount {
             table: *id,
-            name: plan.table.name.clone(),
+            name: known(*id)?.name.clone(),
             read: count.read,
             saved: count.saved,
             joined: count.joined,
@@ -497,27 +513,27 @@ fn prepare(
             removed: count.removed,
             rows: count.rows,
         });
-        counted.push((*id, plan, rows, count));
+        counted.push((*id, stages, count));
     }
-    let sources = recipe.sources.iter().flat_map(|source| &source.areas);
-    let sources: BTreeMap<AreaId, &Area> = sources.map(|area| (area.id, area)).collect();
-    for (_, plan, ..) in &counted {
-        if let Some(decision) = other_way(work, plan.table, &sources, private, files, accepted)? {
+    for (id, stages, _) in &counted {
+        let plans = (0..stages.len()).map(|stage| plan(decisions, areas, *id, stage));
+        let plans = plans.collect::<Result<Vec<_>, _>>()?;
+        if let Some(decision) = other_way(work, &plans, private, files, accepted)? {
             return Ok(Err(decision));
         }
     }
     let mut stops = counted
         .iter()
-        .filter_map(|(id, _, rows, _)| Some((*id, stop(rows)?)));
+        .filter_map(|(id, stages, _)| Some((*id, stop(stages)?)));
     if let Some((table, (step, rows))) = stops.next() {
         return Ok(Err(Decision::Misfits { table, step, rows }));
     }
     run.go(State::Checking);
     let mut finished = BTreeMap::new();
-    for (id, plan, rows, count) in counted {
-        let name = finish(work, &plan, &rows)?;
-        let columns = &plan.states.last;
-        if let Some(Key::Columns { columns: key }) = &plan.table.key {
+    for (id, stages, count) in counted {
+        let name = tables::finished(work, decisions, areas, (id, &stages))?;
+        let columns = &checked.tables.get(&id).ok_or(RunError::Unknown)?.last;
+        if let Some(Key::Columns { columns: key }) = &known(id)?.key {
             let rows = repeated(work, &name, columns, key)?;
             if rows > 0 {
                 return Ok(Err(Decision::Key { table: id, rows }));

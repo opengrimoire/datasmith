@@ -11,6 +11,7 @@ use crate::recipe::{
     Action, Condition, FORMAT, Input, Key, NewColumn, Question, Recipe, Relation, Separator, Step,
     Table, Taken, TypeChoice,
 };
+use crate::stages::{Stage, stages};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -37,6 +38,8 @@ pub mod limits {
     pub const CELL: usize = 1024 * 1024;
     /// New columns of one cut.
     pub const CUTS: usize = 20;
+    /// Steps of a table that give it other rows. Each one is a new copy of the table in the working data.
+    pub const SHAPES: usize = 10;
     /// Digits of an exact number.
     pub const DIGITS: u8 = 18;
     /// Rows of a header.
@@ -206,6 +209,22 @@ impl Live {
     /// True when a step gives names that no other column has.
     fn has_place(&self, action: &Action) -> bool {
         match action {
+            // The columns that go away leave their names.
+            Action::Unpivot {
+                columns,
+                label,
+                value,
+                ..
+            } => {
+                let gone: HashSet<&ColumnId> = columns.iter().collect();
+                let stay = self
+                    .columns
+                    .iter()
+                    .filter(|known| !gone.contains(&known.id));
+                let stay = stay.map(|known| known.name.to_lowercase());
+                let new = [label, value].map(|new| new.name.to_lowercase());
+                good_list(&stay.chain(new).collect::<Vec<_>>())
+            }
             Action::Rename { column, name } => {
                 let new = name.to_lowercase();
                 let same = |known: &Column| known.id == *column && known.name.to_lowercase() == new;
@@ -244,6 +263,10 @@ impl Live {
             _ => {}
         }
         apply(action, &mut self.columns, found);
+        if action.changes_shape() {
+            *self = Self::new(std::mem::take(&mut self.columns));
+            return;
+        }
         for new in made_by(action) {
             self.names.insert(new.name.to_lowercase());
             let kind = self.columns.iter().find(|known| known.id == new.id);
@@ -253,8 +276,55 @@ impl Live {
     }
 }
 
+/// The type of a column that gets the cells of all these columns. `None` when nobody could read them as one.
+///
+/// Without a type for all of them, the new column has the text of every cell, and a person gives it one type.
+fn together(kinds: impl IntoIterator<Item = ColumnType>) -> Option<ColumnType> {
+    let mut all: Option<ColumnType> = None;
+    let mut has_raw = false;
+    for kind in kinds {
+        if kind.is_raw() {
+            has_raw = true;
+            continue;
+        }
+        all = Some(match (all, kind) {
+            (None, kind) => kind,
+            (Some(known), kind) if known == kind => kind,
+            (Some(ColumnType::Decimal { scale }), ColumnType::Integer)
+            | (Some(ColumnType::Integer), ColumnType::Decimal { scale }) => {
+                ColumnType::Decimal { scale }
+            }
+            (Some(ColumnType::Decimal { scale: one }), ColumnType::Decimal { scale: other }) => {
+                ColumnType::Decimal {
+                    scale: one.max(other),
+                }
+            }
+            _ => return None,
+        });
+    }
+    match all {
+        // A person writes a number in many ways, and a typed one has only one. Together nobody could read them.
+        Some(kind) if has_raw && !kind.is_text() => None,
+        Some(kind) if !has_raw => Some(kind),
+        _ => Some(ColumnType::Raw),
+    }
+}
+
+/// Gives a table with other rows its columns. The new ones stand in the place of those that go away. Without a type, a
+/// column that stays is text from here on, because the new rows do not know how a file stored their cells.
+fn reshape(columns: &mut Vec<Column>, gone: &[ColumnId], new: impl IntoIterator<Item = Column>) {
+    let gone: HashSet<&ColumnId> = gone.iter().collect();
+    let place = columns.iter().position(|known| gone.contains(&known.id));
+    let place = place.unwrap_or(columns.len());
+    columns.retain(|known| !gone.contains(&known.id));
+    for known in columns.iter_mut().filter(|known| known.kind.is_raw()) {
+        known.kind = ColumnType::Text;
+    }
+    columns.splice(place..place, new);
+}
+
 /// Changes the columns as a step does.
-fn apply(action: &Action, columns: &mut Vec<Column>, found: &Found) {
+pub(crate) fn apply(action: &Action, columns: &mut Vec<Column>, found: &Found) {
     match action {
         Action::Rename { column, name } => {
             for found in columns.iter_mut().filter(|found| found.id == *column) {
@@ -289,6 +359,21 @@ fn apply(action: &Action, columns: &mut Vec<Column>, found: &Found) {
             });
             insert(columns, &from, new);
         }
+        Action::Unpivot {
+            columns: from,
+            label,
+            value,
+            ..
+        } => {
+            let used: HashSet<&ColumnId> = from.iter().collect();
+            let used = columns.iter().filter(|known| used.contains(&known.id));
+            let kind = together(used.map(|known| known.kind)).unwrap_or(ColumnType::Raw);
+            let new = [
+                Column::new(label, ColumnType::Raw),
+                Column::new(value, kind),
+            ];
+            reshape(columns, from, new);
+        }
         Action::Clean { .. }
         | Action::Missing { .. }
         | Action::Replace { .. }
@@ -312,6 +397,7 @@ pub fn made_by(action: &Action) -> Vec<&NewColumn> {
         Action::Copy { to, .. } | Action::Join { to, .. } => vec![to],
         Action::Cut { to, .. } => to.iter().collect(),
         Action::Lookup { take, .. } => take.iter().map(|taken| &taken.to).collect(),
+        Action::Unpivot { label, value, .. } => vec![label, value],
         Action::Rename { .. }
         | Action::Remove { .. }
         | Action::Clean { .. }
@@ -379,9 +465,43 @@ pub struct Checked {
     pub tables: BTreeMap<TableId, States>,
     /// The tables in an order where each one comes after the tables that it needs.
     pub order: Vec<TableId>,
+    /// The stages of the tables that have more than one.
+    stages: BTreeMap<TableId, Vec<Stage>>,
 }
 
 impl Checked {
+    /// The stages of a table. The list is empty for a table whose steps keep its rows, because it is its own stage.
+    #[must_use]
+    pub fn stages(&self, table: TableId) -> &[Stage] {
+        self.stages.get(&table).map_or(&[], Vec::as_slice)
+    }
+
+    /// The place of the last stage of a table, from 0.
+    #[must_use]
+    pub fn last_stage(&self, table: TableId) -> usize {
+        self.stages(table).len().saturating_sub(1)
+    }
+
+    /// The stage of a table after its first steps, and how many of the steps are in that stage. After a step that gives
+    /// other rows, this is the start of the next stage.
+    #[must_use]
+    pub fn stage_after(&self, table: TableId, steps: usize) -> (usize, usize) {
+        let mut stages = self.stages(table).iter().enumerate().rev();
+        let own = stages.find(|(_, stage)| stage.first <= steps);
+        own.map_or((0, steps), |(place, stage)| (place, steps - stage.first))
+    }
+
+    /// The stage that has a step at a place of the table, and the place of the step there. Both start from 0.
+    #[must_use]
+    pub fn stage_of(&self, table: TableId, step: usize) -> (usize, usize) {
+        let (stage, steps) = self.stage_after(table, step + 1);
+        match steps.checked_sub(1) {
+            Some(place) => (stage, place),
+            // The step is the last one of the stage before.
+            None => self.stage_after(table, step),
+        }
+    }
+
     /// The recipe that can be calculated: the same one, where the broken parts do nothing.
     #[must_use]
     pub fn usable<'a>(&'a self, recipe: &'a Recipe) -> &'a Recipe {
@@ -506,6 +626,13 @@ fn too_large(recipe: &Recipe) -> Option<Place> {
         if table.steps.len() > limits::STEPS {
             return Some(Place::Table(table.id));
         }
+        let shapes = table
+            .steps
+            .iter()
+            .filter(|step| step.action.changes_shape());
+        if shapes.count() > limits::SHAPES {
+            return Some(Place::Table(table.id));
+        }
         let made = |step: &Step| made_by(&step.action).len();
         let columns = start.saturating_add(table.steps.iter().map(made).sum());
         // A split table starts with the most columns, so that its new ones do not count as too many.
@@ -599,6 +726,16 @@ fn run(recipe: &Recipe, private: Option<&Private>) -> Result<Checked, Vec<Fault>
         let mut done = checker.done;
         if !done.broken.is_empty() {
             done.mended = Some(Box::new(mend(recipe, &done.broken, &done.tables)));
+        }
+        let usable = done.mended.as_deref().unwrap_or(recipe);
+        for table in &usable.tables {
+            let stages = done
+                .tables
+                .get(&table.id)
+                .map(|states| stages(table, states));
+            if let Some(stages) = stages.filter(|stages| !stages.is_empty()) {
+                done.stages.insert(table.id, stages);
+            }
         }
         Ok(done)
     } else {
@@ -959,6 +1096,9 @@ impl<'a> Checker<'a> {
             Action::Duplicates { keep, .. } => keep
                 .column()
                 .is_none_or(|column| all(&[column], ColumnType::has_order)),
+            Action::Unpivot { columns, .. } => {
+                together(columns.iter().filter_map(|id| kinds.get(id).copied())).is_some()
+            }
             Action::Rename { .. }
             | Action::Remove { .. }
             | Action::Copy { .. }
@@ -987,7 +1127,7 @@ impl<'a> Checker<'a> {
                 return Some(Reason::Filled);
             }
             self.filled.extend(used);
-        } else if is_filled {
+        } else if is_filled && !action.changes_shape() {
             self.filled.extend(made_by(action).iter().map(|new| new.id));
         }
         live.apply(action, found);
@@ -1003,7 +1143,8 @@ impl<'a> Checker<'a> {
             Action::Rename { name, .. } => self.need(is_good(name), place, Reason::Name),
             Action::Remove { columns }
             | Action::Clean { columns, .. }
-            | Action::Fill { columns } => {
+            | Action::Fill { columns }
+            | Action::Unpivot { columns, .. } => {
                 self.need(!columns.is_empty(), place, Reason::List);
             }
             Action::Missing { .. } | Action::Replace { .. } | Action::Copy { .. } => {}
@@ -1165,7 +1306,8 @@ pub fn columns_of(action: &Action) -> Vec<ColumnId> {
         Action::Remove { columns }
         | Action::Clean { columns, .. }
         | Action::Join { columns, .. }
-        | Action::Fill { columns } => columns.clone(),
+        | Action::Fill { columns }
+        | Action::Unpivot { columns, .. } => columns.clone(),
         Action::Filter { condition, .. } => {
             let mut found = BTreeSet::new();
             visit(condition, 0, &mut |condition| {
@@ -1237,6 +1379,7 @@ pub fn values_of(action: &Action) -> Vec<(ValueId, ValueKind)> {
         | Action::Fill { .. }
         | Action::Duplicates { .. }
         | Action::Lookup { .. }
+        | Action::Unpivot { .. }
         | Action::Split { .. } => Vec::new(),
     }
 }

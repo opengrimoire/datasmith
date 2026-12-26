@@ -88,3 +88,13 @@ test("a click on a column makes it one that must be the same", () => {
   expect(withPicked(en, byPrice, "c2", HEADS)).toMatchObject({ keep: byPrice.keep });
   expect(withPicked(en, byPrice, "c3", HEADS)).toMatchObject({ keep: { type: "first" } });
 });
+
+test("columns become rows only with the names of both new columns", () => {
+  const start = startInput(en, "unpivot", ["c3"], HEADS);
+  if (start.type !== "unpivot") throw new Error("another step");
+  expect(finished(start)).toEqual(start);
+  expect(finished({ ...start, label: " " })).toBeNull();
+  expect(finished(withPicked(en, start, "c3", HEADS))).toBeNull();
+  const taken = [...HEADS, { id: "c4", name: start.value, kind: { type: "text" } }] as const;
+  expect(startInput(en, "unpivot", [], taken)).toMatchObject({ columns: [], value: `${start.value} (2)` });
+});

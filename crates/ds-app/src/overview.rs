@@ -138,10 +138,9 @@ fn strip(fit: &Fit) -> Strip {
 fn table(state: &State, table: &Table) -> TableView {
     let empty = Prepared::default();
     let prepared = state.tables.get(&table.id).unwrap_or(&empty);
-    let reasons = prepared.counted.as_ref();
-    let reasons = reasons.map_or(&[][..], |(rows, _)| &rows.reasons);
-    let taken: Vec<Taken> = reasons
-        .iter()
+    let stages = prepared.stages.iter().flat_map(|stages| stages.iter());
+    let taken: Vec<Taken> = stages
+        .flat_map(|rows| &rows.reasons)
         .filter(|(_, rows)| *rows > 0)
         .map(|(reason, rows)| Taken {
             by: (*reason).into(),
@@ -219,7 +218,7 @@ fn table(state: &State, table: &Table) -> TableView {
         reads: readable(&state.snapshot.recipe, table.id),
         columns: last.iter().map(column).collect(),
         steps,
-        count: prepared.counted.as_ref().map(|(_, count)| (*count).into()),
+        count: prepared.count.map(Into::into),
         taken,
         problem: prepared.problem,
     }

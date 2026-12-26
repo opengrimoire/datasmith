@@ -14,12 +14,12 @@ use ds_recipe::names::Names;
 use ds_recipe::private::{Pair, Private, Value};
 use ds_recipe::reading::Stored;
 use ds_recipe::recipe::{
-    self, Action, Clean, Condition, Match, NewColumn, Recipe, Step, Table, Taken,
+    self, Action, Clean, Condition, Match, NewColumn, NoValue, Recipe, Step, Table, Taken,
 };
 use ds_run::made::{self, new_columns, place_of};
 use ds_run::prepare::Snapshot;
 use ds_run::propose::{ColumnStudy, Keep};
-use ds_run::tables;
+use ds_run::tables::{self, Areas};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -123,6 +123,19 @@ pub enum StepInput {
         pairs: Vec<MatchInput>,
         /// The columns that come.
         take: Vec<TakenInput>,
+    },
+    /// One row for each of some columns.
+    #[serde(rename_all = "camelCase")]
+    Unpivot {
+        /// The columns that become rows.
+        #[cfg_attr(test, ts(as = "Vec<String>"))]
+        columns: Vec<ColumnId>,
+        /// The name of the new column with their names.
+        label: String,
+        /// The name of the new column with their values.
+        value: String,
+        /// True when a cell without a value becomes no row.
+        leave_out: bool,
     },
 }
 
@@ -542,7 +555,9 @@ pub(crate) struct Trial {
     pub(crate) snapshot: Snapshot,
     /// True when the worker has to start with it.
     pub(crate) waits: bool,
-    /// The rows that reach the step.
+    /// The tables that its rows are read from, when they are not the ones of the present decisions.
+    pub(crate) areas: Option<Arc<Areas>>,
+    /// The rows that reach the step, or the ones that it gives when they are others.
     pub(crate) rows: Option<Listed>,
     pub(crate) studies: Option<MadeStudies>,
     pub(crate) count: Option<tables::Count>,
@@ -554,6 +569,8 @@ pub(crate) struct Trial {
     pub(crate) alone: Option<AloneRows>,
     /// The rows that the step changes, takes or leaves without a partner.
     pub(crate) touched: Option<Listed>,
+    /// The columns that had no value in any file when the trial started.
+    pub(crate) empty: Vec<ColumnId>,
     pub(crate) problem: Option<Problem>,
 }
 
@@ -574,6 +591,12 @@ impl Trial {
         Some((table, step))
     }
 
+    /// True when the rows after the step are others than the ones before.
+    pub(crate) fn gives_others(&self) -> bool {
+        self.tried()
+            .is_some_and(|(_, step)| step.action.changes_shape())
+    }
+
     /// The place of the tried step, from 0.
     pub(crate) fn place(&self) -> Option<usize> {
         place_of(self.tried()?.0, self.step)
@@ -585,6 +608,10 @@ impl Trial {
             None => false,
             // The other table can have two rows for one value, and then the step cannot work.
             Some(Action::Lookup { .. }) => self.alone.is_some(),
+            // A step can give more rows than the app can work with.
+            Some(action) if action.changes_shape() => {
+                self.studies.is_some() && self.count.is_some()
+            }
             Some(action) => self.studies.is_some() || new_columns(action).is_empty(),
         }
     }
@@ -663,11 +690,20 @@ pub(crate) const fn takes_rows(action: &Action) -> bool {
     matches!(action, Action::Filter { .. } | Action::Duplicates { .. })
 }
 
+/// What the app knows about the values that a tried step works with.
+#[derive(Clone, Copy)]
+pub(crate) struct Known<'a> {
+    /// The columns that have no value in any file.
+    pub(crate) empty: &'a [ColumnId],
+    /// What the values of its new columns show.
+    pub(crate) studies: Option<&'a MadeStudies>,
+}
+
 /// The decisions with the tried step, and the step. Nothing of it goes to the disk.
 pub(crate) fn attempt(
     base: &Snapshot,
     input: &TryStepInput,
-    studies: Option<&MadeStudies>,
+    known: Known<'_>,
 ) -> Result<(Snapshot, StepId), Problem> {
     let mut recipe = Recipe::clone(&base.recipe);
     let mut private = Private::clone(&base.private);
@@ -680,7 +716,7 @@ pub(crate) fn attempt(
         values.insert(ValueId(next), value);
         Ok(ValueId(next))
     };
-    let step = write(&mut recipe, &mut keep, input, studies)?;
+    let step = write(&mut recipe, &mut keep, input, known)?;
     let checked = check_with(&recipe, &private).map_err(|_| Problem::DoesNotFit)?;
     let snapshot = Snapshot {
         recipe: Arc::new(recipe),
@@ -695,7 +731,7 @@ fn write(
     recipe: &mut Recipe,
     keep: &mut Keep<'_>,
     input: &TryStepInput,
-    studies: Option<&MadeStudies>,
+    facts: Known<'_>,
 ) -> Result<StepId, Problem> {
     let TryStepInput {
         table, step, to, ..
@@ -719,6 +755,12 @@ fn write(
                 .filter(|kind| kind.kind.is_raw() && columns.contains(&kind.id));
             let raw: Vec<ColumnId> = raw.map(|kind| kind.id).collect();
             made::settle_text(recipe, *table, &raw)?;
+            action(to, recipe, keep, &old)?
+        }
+        StepInput::Unpivot { columns, .. } => {
+            let empty = columns.iter().filter(|column| facts.empty.contains(column));
+            let empty: Vec<ColumnId> = empty.copied().collect();
+            made::settle_like(recipe, *table, &empty, columns)?;
             action(to, recipe, keep, &old)?
         }
         StepInput::Filter {
@@ -750,12 +792,17 @@ fn write(
         }
         None => recipe.add_step(*table, action)?,
     };
-    if let Some(studies) = studies {
+    if let Some(studies) = facts.studies {
         for (column, study) in &studies.now {
             let mut before = studies.before.iter();
             let before = before.find(|(known, _)| known == column);
             let before = before.map(|(_, study)| &study.guess);
             made::propose(recipe, keep, *table, *column, before, &study.guess)?;
+        }
+        for (column, study) in &studies.before {
+            if old.contains(column) && !studies.now.iter().any(|(known, _)| known == column) {
+                made::withdraw(recipe, *table, *column, &study.guess)?;
+            }
         }
     }
     works(recipe, id)?;
@@ -763,7 +810,11 @@ fn write(
 }
 
 /// The columns that reach a step, or the end of the table for a new one.
-fn kinds_at(recipe: &Recipe, table: TableId, place: Option<usize>) -> Result<Vec<Column>, Problem> {
+pub(crate) fn kinds_at(
+    recipe: &Recipe,
+    table: TableId,
+    place: Option<usize>,
+) -> Result<Vec<Column>, Problem> {
     let checked = check(recipe).map_err(|_| Problem::DoesNotFit)?;
     let usable = checked.usable(recipe);
     let known = usable.tables.iter().find(|known| known.id == table);
@@ -877,6 +928,26 @@ fn action(
                 })
                 .collect(),
         },
+        StepInput::Unpivot {
+            columns,
+            label,
+            value,
+            leave_out,
+        } => {
+            if columns.is_empty() {
+                return Err(Problem::BadValue);
+            }
+            Action::Unpivot {
+                columns: columns.clone(),
+                label: new(label),
+                value: new(value),
+                missing: if *leave_out {
+                    NoValue::LeaveOut
+                } else {
+                    NoValue::Keep
+                },
+            }
+        }
         // Its values need the types of the columns, so `write` makes it.
         StepInput::Filter { .. } => return Err(Problem::Request),
     })
@@ -996,6 +1067,17 @@ fn opened(action: &Action, private: &Private) -> Result<StepInput, Problem> {
                 })
                 .collect(),
         },
+        Action::Unpivot {
+            columns,
+            label,
+            value,
+            missing,
+        } => StepInput::Unpivot {
+            columns: columns.clone(),
+            label: label.name.clone(),
+            value: value.name.clone(),
+            leave_out: *missing == NoValue::LeaveOut,
+        },
         Action::Rename { .. }
         | Action::Missing { .. }
         | Action::SetType { .. }
@@ -1016,8 +1098,15 @@ impl State {
 
     fn try_step(&mut self, input: TryStepInput) -> Result<(), Problem> {
         self.is_current(input.revision)?;
-        let (snapshot, step) = attempt(&self.snapshot, &input, None)?;
-        // The rows that reach the step stay on the screen while a person writes.
+        let table = table_of(self, input.table)?;
+        let studies = overview::studies(self, table).into_iter();
+        let empty = studies.filter(|(_, study)| study.summary.is_empty());
+        let empty: Vec<ColumnId> = empty.map(|(column, _)| column).collect();
+        let known = Known {
+            empty: &empty,
+            studies: None,
+        };
+        let (snapshot, step) = attempt(&self.snapshot, &input, known)?;
         let number = self.next_trial;
         self.next_trial += 1;
         let mut trial = Trial {
@@ -1025,6 +1114,7 @@ impl State {
             step,
             snapshot,
             waits: true,
+            areas: None,
             rows: None,
             studies: None,
             count: None,
@@ -1032,15 +1122,23 @@ impl State {
             fates: None,
             alone: None,
             touched: None,
+            empty,
             problem: None,
             input: Arc::new(input),
         };
+        // The rows that reach the step stay on the screen while a person writes. The rows that a step makes are other
+        // ones after each change.
         let old = self.trial.take().filter(|old| {
             old.input.table == trial.input.table
                 && old.step == trial.step
                 && old.place() == trial.place()
+                && !old.gives_others()
+                && !trial.gives_others()
         });
-        trial.rows = old.and_then(|old| old.rows);
+        if let Some(old) = old {
+            trial.rows = old.rows;
+            trial.areas = old.areas;
+        }
         self.trial = Some(trial);
         self.changes += 1;
         self.stop(Subject::Trial);
@@ -1075,8 +1173,13 @@ impl State {
         }
         let input = Arc::clone(&trial.input);
         let studies = trial.studies.clone();
+        let empty = trial.empty.clone();
         self.change(|recipe, keep| {
-            write(recipe, keep, &input, studies.as_ref())?;
+            let known = Known {
+                empty: &empty,
+                studies: studies.as_ref(),
+            };
+            write(recipe, keep, &input, known)?;
             Ok(())
         })?;
         if let Some(studies) = studies {

@@ -7,7 +7,10 @@ use crate::Problem;
 use crate::session::{
     Current, DraftJob, KeyLook, Listed, SaveRequest, Shared, SheetChoice, State, Subject, lock,
 };
-use crate::steps::{AloneRows, MadeStudies, TryStepInput, attempt, changes_in_place, takes_rows};
+use crate::steps::{
+    AloneRows, Known, MadeStudies, TryStepInput, attempt, changes_in_place, takes_rows,
+};
+use crate::table::steps_of;
 use crate::view::{Taker, View};
 use ds_engine::Work;
 use ds_engine::fit::{changed, with_state};
@@ -23,7 +26,7 @@ use ds_run::prepare::{Context, Ready, Snapshot, prepare};
 use ds_run::propose::{Draft, DraftTable};
 use ds_run::run::Run;
 use ds_run::save::{End, Target, save};
-use ds_run::tables::{Areas, Count, count, finish_read, plan, reads};
+use ds_run::tables::{Areas, Chain, Count, chain, finish_read, plan, plan_after, reach, reads};
 use ds_run::{RunError, made};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -63,7 +66,7 @@ enum Task {
         view: View,
         snapshot: Snapshot,
         areas: Arc<Areas>,
-        rows: Arc<Rows>,
+        stages: Arc<Vec<Rows>>,
     },
 }
 
@@ -77,8 +80,10 @@ struct TrialTask {
     with: Snapshot,
     step: StepId,
     areas: Arc<Areas>,
-    /// What happens to the rows with the present decisions, when it is known.
-    rows: Option<Arc<Rows>>,
+    /// The columns that have no value in any file.
+    empty: Vec<ColumnId>,
+    /// What happens to the rows of each stage with the present decisions, when it is known.
+    stages: Option<Arc<Vec<Rows>>>,
 }
 
 /// Works until the project closes.
@@ -136,9 +141,10 @@ pub(crate) fn run(shared: &Shared, base: &Work) {
                 view,
                 snapshot,
                 areas,
-                rows,
+                stages,
             } => {
-                let result = run.work(|_| look(&work, &snapshot, &areas, &rows, table, view));
+                let key = (table, view);
+                let result = run.work(|_| look(&work, &snapshot, &areas, &stages, key));
                 finish_view(shared, revision, (table, view), result);
             }
         }
@@ -246,14 +252,14 @@ fn pick(state: &mut State) -> Option<Task> {
     }
     while let Some((table, view)) = state.wanted.pop_front() {
         let prepared = state.tables.get(&table);
-        if let Some((rows, _)) = prepared.and_then(|table| table.counted.as_ref()) {
+        if let Some(stages) = prepared.and_then(|table| table.stages.as_ref()) {
             return Some(Task::View {
                 revision: state.revision,
                 table,
                 view,
                 snapshot: state.snapshot.clone(),
                 areas: Arc::clone(&state.areas),
-                rows: Arc::clone(rows),
+                stages: Arc::clone(stages),
             });
         }
     }
@@ -278,11 +284,8 @@ fn pick_trial(state: &mut State) -> Option<Task> {
     }
     let areas = Arc::clone(&state.areas);
     let base = state.snapshot.clone();
-    let counted = state
-        .tables
-        .get(&table)
-        .and_then(|table| table.counted.as_ref());
-    let rows = counted.map(|(rows, _)| Arc::clone(rows));
+    let prepared = state.tables.get(&table);
+    let stages = prepared.and_then(|table| table.stages.clone());
     let missing = state.area_problems.values().next().copied();
     let trial = state.trial.as_mut()?;
     trial.waits = false;
@@ -298,8 +301,9 @@ fn pick_trial(state: &mut State) -> Option<Task> {
         base,
         with: trial.snapshot.clone(),
         step: trial.step,
+        empty: trial.empty.clone(),
         areas,
-        rows,
+        stages,
     })))
 }
 
@@ -450,33 +454,34 @@ fn see(shared: &Shared, revision: u64, snapshot: &Snapshot, ready: Ready) {
             state.area_problems.insert(id, error.into());
         }
         Ready::First(id, order) => {
-            let plan = plan(
-                &snapshot.recipe,
-                &snapshot.checked,
-                &snapshot.private,
-                &state.areas,
-                id,
-            );
-            if let Ok(plan) = plan {
-                let table = state.tables.entry(id).or_default();
-                if !table.rows.as_ref().is_some_and(|old| old.fits(&plan)) {
-                    table.rows = Some(Listed::new(order, &plan));
-                }
+            let last = snapshot.checked.last_stage(id);
+            let shown = plan(snapshot.decisions(), &state.areas, id, last);
+            let first = plan(snapshot.decisions(), &state.areas, id, 0);
+            let table = state.tables.entry(id).or_default();
+            let old = table.rows.as_ref();
+            let is_shown = shown.is_ok_and(|plan| old.is_some_and(|old| old.fits(&plan)));
+            // The rows of the files are not the rows of the table when a step gives others.
+            if let (Ok(first), false, 0) = (first, is_shown, last) {
+                table.rows = Some(Listed::new(order, &first));
             }
         }
-        Ready::Counted(id, rows, count, order) => {
-            let plan = plan(
-                &snapshot.recipe,
-                &snapshot.checked,
-                &snapshot.private,
-                &state.areas,
-                id,
-            );
-            if let Ok(plan) = plan {
+        Ready::Counted(id, counted) => {
+            let known = Arc::make_mut(&mut state.areas);
+            known.borders.extend(counted.borders);
+            let last = snapshot.checked.last_stage(id);
+            if let Ok(plan) = plan(snapshot.decisions(), &state.areas, id, last) {
                 let table = state.tables.entry(id).or_default();
-                table.rows = Some(Listed::new(order, &plan));
-                table.counted = Some((Arc::new(rows), count));
+                table.rows = Some(Listed::new(counted.last, &plan));
+                table.stages = Some(Arc::new(counted.stages));
+                table.count = Some(counted.count);
             }
+        }
+        Ready::Partly(id, stages, borders, error) => {
+            let known = Arc::make_mut(&mut state.areas);
+            known.borders.extend(borders);
+            let table = state.tables.entry(id).or_default();
+            table.stages = Some(Arc::new(stages));
+            table.problem = Some(error.into());
         }
         Ready::Finished(id, name) => {
             Arc::make_mut(&mut state.areas).finished.insert(id, name);
@@ -519,12 +524,13 @@ fn finish_tables(shared: &Shared, revision: u64, result: Result<(), RunError>) {
 /// Something that a trial found out.
 enum Tried {
     Finished(Vec<(TableId, String)>),
+    Areas(Arc<Areas>),
     Alone(Box<(AloneRows, Listed)>),
     Rows(Listed),
     Made(MadeStudies, Snapshot),
     Count(Count),
     Changed(Vec<(ColumnId, u64)>, Listed),
-    Taken(Arc<Rows>, Listed),
+    Taken(Arc<Rows>, Option<Listed>),
 }
 
 /// Finds out what a step does, first what a person sees first.
@@ -543,67 +549,86 @@ fn try_step(shared: &Shared, work: &Work, task: &TrialTask) -> Result<(), RunErr
     let place = place.ok_or(RunError::Unknown)?;
     let mut areas = Areas::clone(&task.areas);
     for snapshot in [&task.base, &task.with] {
-        let decisions = (
-            snapshot.recipe.as_ref(),
-            snapshot.checked.as_ref(),
-            snapshot.private.as_ref(),
-        );
+        let decisions = snapshot.decisions();
         show(Tried::Finished(finish_read(
             work, decisions, &mut areas, table,
         )?));
     }
-    let areas = &areas;
-    let base = plan(
-        &task.base.recipe,
-        &task.base.checked,
-        &task.base.private,
-        areas,
-        table,
-    )?;
+    let base = task.base.decisions();
+    let is_other = steps
+        .get(place)
+        .is_some_and(|step| step.action.changes_shape());
     // The steps before this one are the same in both, besides types of text, which take no row.
     let earlier = steps.iter().take(place);
     let is_known = |step: &&Step| before.iter().any(|known| known.id == step.id);
     let earlier = earlier.filter(is_known).count();
-    if let Some(rows) = &task.rows {
-        show(Tried::Rows(Listed::new(
-            order(work, &base, rows, earlier)?,
-            &base,
-        )));
+    let (stage, _) = base.1.stage_after(table, earlier);
+    let known = task.stages.as_ref().and_then(|stages| stages.get(stage));
+    let known = known.filter(|_| !is_other);
+    if let Some(rows) = known {
+        let (plan, first) = plan_after(base, &areas, table, earlier)?;
+        let order = order(work, &plan, rows, earlier - first)?;
+        show(Tried::Areas(Arc::new(areas.clone())));
+        show(Tried::Rows(Listed::new(order, &plan)));
     }
     let year = context().this_year;
-    let mut with = task.with.clone();
-    let made = {
-        let plan = plan(&with.recipe, &with.checked, &with.private, areas, table)?;
-        made::study(work, &plan, place, year)?
+    // The values of new columns need the tables that the steps until there make.
+    let study = |snapshot: &Snapshot, place: usize| {
+        let (decisions, mut areas) = (snapshot.decisions(), areas.clone());
+        let (stage, _) = decisions.1.stage_after(table, place + 1);
+        let until = (table, stage);
+        reach(work, decisions, &mut areas, until, &mut Vec::new())?;
+        made::study(work, decisions, &areas, (table, place), year)
     };
+    let mut with = task.with.clone();
+    let made = study(&with, place)?;
     if !made.is_empty() {
         let studies = MadeStudies {
             before: match task.input.step {
-                Some(_) => made::study(work, &base, earlier, year)?,
+                Some(_) => study(&task.base, earlier)?,
                 None => Vec::new(),
             },
             now: made,
         };
+        let known = Known {
+            empty: &task.empty,
+            studies: Some(&studies),
+        };
         let (snapshot, _) =
-            attempt(&task.base, &task.input, Some(&studies)).map_err(|_| RunError::Unknown)?;
+            attempt(&task.base, &task.input, known).map_err(|_| RunError::Unknown)?;
         with = snapshot;
         show(Tried::Made(studies, with.clone()));
     }
-    let plan = plan(&with.recipe, &with.checked, &with.private, areas, table)?;
-    let (rows, count) = count(work, &plan)?;
-    if task.rows.is_none() {
-        let order = order(work, &plan, &rows, place)?;
+    let decisions = with.decisions();
+    let Chain { stages, end } = chain(work, decisions, &mut areas, table)?;
+    show(Tried::Areas(Arc::new(areas.clone())));
+    let shown = if is_other { place + 1 } else { place };
+    let (stage, own) = decisions.1.stage_after(table, shown);
+    // A step that cannot run is this one or a later one.
+    let Some(rows) = stages.get(stage) else {
+        return end.map(|_| ());
+    };
+    let plan = plan(decisions, &areas, table, stage)?;
+    if known.is_none() {
+        let order = order(work, &plan, rows, own)?;
         show(Tried::Rows(Listed::new(order, &plan)));
     }
-    show(Tried::Count(count));
+    // The rows that a step takes before it makes others are rows of the stage before.
+    if let Some(ended) = stage.checked_sub(1).and_then(|last| stages.get(last))
+        && is_other
+    {
+        show(Tried::Taken(Arc::new(ended.clone()), None));
+    }
+    show(Tried::Count(end?));
     let action = steps.get(place).map(|step| &step.action);
     if action.is_some_and(takes_rows) {
-        let order = taken_by(work, &rows, task.step)?;
-        show(Tried::Taken(Arc::new(rows), Listed::new(order, &plan)));
+        let order = taken_by(work, rows, task.step)?;
+        let fates = Arc::new(rows.clone());
+        show(Tried::Taken(fates, Some(Listed::new(order, &plan))));
         return Ok(());
     }
     if matches!(action, Some(Action::Lookup { .. })) {
-        let found = alone(work, &plan, &rows, task.step)?;
+        let found = alone(work, &plan, rows, task.step)?;
         let counts = AloneRows::from(&found);
         let listed = Listed::new(found.order, &plan);
         show(Tried::Alone(Box::new((counts, listed))));
@@ -611,7 +636,7 @@ fn try_step(shared: &Shared, work: &Work, task: &TrialTask) -> Result<(), RunErr
     }
     let columns = action.map(changes_in_place).unwrap_or_default();
     if !columns.is_empty() {
-        let (cells, order) = changed(work, &plan, &rows, place, &columns)?;
+        let (cells, order) = changed(work, &plan, rows, own, &columns)?;
         show(Tried::Changed(cells, Listed::new(order, &plan)));
     }
     Ok(())
@@ -635,6 +660,7 @@ fn show(shared: &Shared, number: u64, tried: Tried) {
             trial.alone = Some(found.0);
             trial.touched = Some(found.1);
         }
+        Tried::Areas(areas) => trial.areas = Some(areas),
         Tried::Rows(rows) => trial.rows = Some(rows),
         Tried::Made(studies, snapshot) => {
             trial.studies = Some(studies);
@@ -647,7 +673,7 @@ fn show(shared: &Shared, number: u64, tried: Tried) {
         }
         Tried::Taken(fates, rows) => {
             trial.fates = Some(fates);
-            trial.touched = Some(rows);
+            trial.touched = rows;
         }
     }
     state.changes += 1;
@@ -717,23 +743,19 @@ fn look(
     work: &Work,
     snapshot: &Snapshot,
     areas: &Areas,
-    rows: &Rows,
-    table: TableId,
-    view: View,
+    stages: &[Rows],
+    (table, view): (TableId, View),
 ) -> Result<Option<Listed>, RunError> {
-    let plan = plan(
-        &snapshot.recipe,
-        &snapshot.checked,
-        &snapshot.private,
-        areas,
-        table,
-    )?;
+    let decisions = snapshot.decisions();
+    let mut tables = snapshot.recipe.tables.iter();
+    let known = tables.find(|known| known.id == table);
+    let steps = known.and_then(|known| steps_of(known, view).ok());
+    let steps = steps.ok_or(RunError::Unknown)?;
+    let (stage, own) = decisions.1.stage_after(table, steps);
+    let plan = plan(decisions, areas, table, stage)?;
+    let rows = stages.get(stage).ok_or(RunError::Unknown)?;
     let found = match view {
-        View::All {} => order(work, &plan, rows, plan.table.steps.len())?,
-        View::After { step } => {
-            let steps = plan.steps_until(step).ok_or(RunError::Unknown)?;
-            order(work, &plan, rows, steps)?
-        }
+        View::All {} | View::After { .. } => order(work, &plan, rows, own)?,
         View::Taken { by } => {
             let mut reasons = rows.reasons.iter().map(|(reason, _)| *reason);
             match reasons.find(|reason| Taker::from(*reason) == by) {

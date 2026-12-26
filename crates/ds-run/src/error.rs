@@ -24,6 +24,9 @@ pub enum RunError {
     /// The table where a step looks has these rows with the same key as another one.
     #[error("the other table of a step has {1} rows with a repeated key")]
     NotUnique(StepId, u64),
+    /// A step would make more rows than the app can work with.
+    #[error("a step would make too many rows")]
+    TooLarge(StepId),
     /// Nobody said yet which rows are the header, so values could enter the recipe as names of columns.
     #[error("a table needs an answer about its header")]
     NeedsHeader,
@@ -62,6 +65,18 @@ impl RunError {
             Self::Read(ReadError::Stopped) | Self::Engine(EngineError::Interrupted)
         )
     }
+
+    /// True when only one table cannot be calculated, and the others can.
+    pub(crate) const fn is_of_table(&self) -> bool {
+        matches!(
+            self,
+            Self::NeedsValues(_)
+                | Self::Value(_)
+                | Self::NotUnique(..)
+                | Self::TooLarge(_)
+                | Self::Unknown
+        )
+    }
 }
 
 impl From<Problem> for RunError {
@@ -72,6 +87,7 @@ impl From<Problem> for RunError {
             Problem::Value(step) => Self::Value(step),
             Problem::Waits => Self::Waits,
             Problem::NotUnique(step, rows) => Self::NotUnique(step, rows),
+            Problem::TooLarge(step) => Self::TooLarge(step),
         }
     }
 }

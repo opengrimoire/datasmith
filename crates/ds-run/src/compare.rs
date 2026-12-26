@@ -8,13 +8,14 @@ use crate::files::{FoundArea, Letters};
 use crate::save::Decision;
 use ds_engine::Work;
 use ds_engine::column::results;
+use ds_engine::table::Plan;
 use ds_recipe::cells::{Outcome, State};
-use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId};
+use ds_recipe::ids::{AreaId, SourceId, StepId};
 use ds_recipe::private::{Private, Shape};
 use ds_recipe::program::Program;
 use ds_recipe::reading::text::Encoding;
-use ds_recipe::recipe::{Action, Area, Input, Table};
-use std::collections::{BTreeMap, BTreeSet};
+use ds_recipe::recipe::Action;
+use std::collections::BTreeSet;
 
 /// What a person can accept about a file that changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -122,35 +123,41 @@ pub(crate) fn size(
 
 /// Asks when values of a file that changed do not fit a step, and fit it with the other order of the date or the other
 /// decimal mark. The values that fit both ways can then be wrong too.
+///
+/// It gets the plans of all stages of one table. The later stages have the rows of all its files together, so there the
+/// question is about the file that changed.
 pub(crate) fn other_way(
     work: &Work,
-    table: &Table,
-    sources: &BTreeMap<AreaId, &Area>,
+    stages: &[Plan<'_>],
     private: &Private,
     files: &[(AreaId, FoundArea, String)],
     accepted: &Accepted,
 ) -> Result<Option<Decision>, RunError> {
-    let Input::Areas { areas, columns } = &table.input else {
-        return Ok(None);
-    };
-    for (id, found, hash) in files.iter().filter(|(id, ..)| areas.contains(id)) {
+    for (id, _, hash) in files {
         let shape = private.shapes.get(id);
         if shape.is_none_or(|shape| shape.hash == *hash) {
             continue;
         }
-        let area = sources.get(id).ok_or(RunError::Unknown)?;
-        for (at, step) in table.steps.iter().enumerate() {
+        let mut parts = stages.iter().take(1).flat_map(|plan| &plan.parts);
+        let Some(own) = parts.find(|part| part.area.id == *id) else {
+            continue;
+        };
+        let steps = stages.iter().enumerate().flat_map(|(stage, plan)| {
+            let part = if stage == 0 {
+                Some(own)
+            } else {
+                plan.parts.first()
+            };
+            let steps = plan.table.steps.iter().enumerate();
+            steps.filter_map(move |(at, step)| Some((plan, part?, at, step)))
+        });
+        for (plan, part, at, step) in steps {
+            let table = plan.table;
             let Action::SetType { column, to, .. } = &step.action else {
                 continue;
             };
             let Some(other) = to.other_way().filter(|_| !step.off) else {
                 continue;
-            };
-            // A step can make the column from others, so all of them count.
-            let place = |column: ColumnId| {
-                let from = columns.iter().find(|known| known.id == column)?;
-                let mut places = area.columns.iter().zip(&found.places);
-                places.find_map(|(known, place)| from.from.contains(&known.id).then_some(*place)?)
             };
             let decision = Decision::OtherWay {
                 area: *id,
@@ -179,11 +186,12 @@ pub(crate) fn other_way(
             };
             results(
                 work,
-                &found.loaded.source,
-                found.loaded.shape(),
-                area.rows,
+                &part.source,
+                part.shape,
+                part.area.rows,
                 &[&now, &other],
-                place,
+                // A step can make the column from others, so all of them count.
+                |column| plan.place(part, column),
                 see,
             )?;
             if is_other {

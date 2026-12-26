@@ -98,6 +98,8 @@ commands! {
     try_step(TryStepInput) -> ProjectView;
     /// Forgets the step that a person tries.
     drop_trial(TrialNumber) -> ProjectView;
+    /// Lists the columns that a tried step can use. They are the ones before it.
+    trial_columns(TrialNumber) -> Vec<ColumnHead>;
     /// Makes the tried step a decision.
     accept_trial(TrialNumber) -> ProjectView;
     /// Lists the tables whose rows can go below the rows of a table.

@@ -1,5 +1,6 @@
 //! Steps over source tables, from the raw cells to the final rows.
 
+mod borders;
 mod duplicates;
 mod lookup;
 mod made;

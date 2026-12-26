@@ -6,9 +6,9 @@ use crate::join::{Fitting, Studies, Target, fittings, unions, unite};
 use crate::prepare::{Context, Ready, Snapshot, prepare};
 use crate::propose::{Added, Chosen, Draft, study};
 use crate::run::{Run, State};
-use crate::tables::{Areas, Count, count, plan};
+use crate::tables::{Areas, Count, chain, finished};
 use ds_engine::export::texts;
-use ds_engine::{Resources, Work, rows};
+use ds_engine::{Resources, Work};
 use ds_import::layout::Start;
 use ds_import::{Limits, ReadError, Watch};
 use ds_recipe::check::check;
@@ -145,9 +145,13 @@ impl Test {
                 Ready::Studied(area, columns) => format!("{area} studied {}", columns.len()),
                 Ready::NoArea(area, error) => format!("{area}: {error}"),
                 Ready::First(table, order) => format!("{table} first {}", order.rows),
-                Ready::Counted(table, _, count, order) => {
+                Ready::Counted(table, counted) => {
+                    let (count, last) = (counted.count, &counted.last);
                     assert!(count.balances());
-                    format!("{table} {} of {}", order.rows, count.read)
+                    format!("{table} {} of {}", last.rows, count.read)
+                }
+                Ready::Partly(table, stages, _, error) => {
+                    format!("{table} {} stages, {error}", stages.len())
                 }
                 Ready::Fits(table, fits) => format!("{table} fits {}", fits.len()),
                 Ready::Made(table, columns) => format!("{table} made {}", columns.len()),
@@ -181,12 +185,14 @@ impl Test {
     /// Runs the table over a file that the recipe already describes.
     fn run(&self, table: TableId, file: &mut Opened) -> (Count, Vec<Vec<Option<String>>>) {
         let checked = check(&self.recipe).unwrap();
-        let areas = self.areas(file);
-        let plan = plan(&self.recipe, &checked, &self.private, &areas, table).unwrap();
-        let (rows, count) = count(&self.work, &plan).unwrap();
-        let finished = rows::finish(&self.work, &plan, &rows).unwrap();
+        let mut areas = self.areas(file);
+        let decisions = (&self.recipe, &checked, &self.private);
+        let chain = chain(&self.work, decisions, &mut areas, table).unwrap();
+        let (stages, count) = chain.whole().unwrap();
+        let finished = finished(&self.work, decisions, &areas, (table, &stages)).unwrap();
         let mut found = Vec::new();
-        let kinds: Vec<_> = plan.states.last.iter().map(|column| column.kind).collect();
+        let last = &checked.tables[&table].last;
+        let kinds: Vec<_> = last.iter().map(|column| column.kind).collect();
         texts::<RunError>(&self.work, &finished, &kinds, |row| {
             found.push(row.iter().map(|text| text.map(str::to_owned)).collect());
             Ok(())
@@ -639,7 +645,7 @@ fn two_tables_of_the_project_become_one() {
         let (mut studies, mut last) = (Studies::new(), None);
         let mut see = |ready| match ready {
             Ready::Studied(area, found) => drop(studies.insert(area, found)),
-            Ready::Counted(_, _, count, _) => last = Some(count),
+            Ready::Counted(_, counted) => last = Some(counted.count),
             _ => {}
         };
         let (work, snapshot) = (&test.work, test.snapshot());

@@ -198,6 +198,15 @@ pub enum DecisionView {
         /// Rows of the other table with the key of another one.
         rows: u64,
     },
+    /// A step would make more rows than the app can work with.
+    TooManyRows {
+        /// The table of the step.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The step.
+        #[cfg_attr(test, ts(as = "String"))]
+        step: StepId,
+    },
     /// The place has another database. A person can accept to replace it.
     Destination {
         /// True when this project wrote it, and somebody changed it after that.
@@ -315,6 +324,10 @@ fn decision_view(recipe: &Recipe, decision: &Decision) -> DecisionView {
             step: *step,
             rows: *rows,
         },
+        Decision::TooLarge { table, step } => DecisionView::TooManyRows {
+            table: *table,
+            step: *step,
+        },
         Decision::Destination { changed, .. } => DecisionView::Destination { changed: *changed },
     }
 }
@@ -395,11 +408,11 @@ fn place(state: &State, folders: &Folders) -> PathBuf {
 fn is_ready(state: &State) -> bool {
     let tables = &state.snapshot.recipe.tables;
     let is_known = |table: &ds_recipe::recipe::Table| {
-        // A step that finds two rows for one is a question of the run, so the person can get to it.
+        // A step that cannot run is a question of the run, so the person can get to it.
         table.key.is_some()
             || matches!(
                 facts(state, table.id),
-                Some(Ok(_) | Err(RunError::NotUnique(..)))
+                Some(Ok(_) | Err(RunError::NotUnique(..) | RunError::TooLarge(_)))
             )
     };
     !tables.is_empty() && tables.iter().all(is_known)
@@ -477,6 +490,12 @@ fn missing_keys(state: &State, number: &str) -> Result<Vec<(TableId, KeyChoice)>
                     table: table.id,
                     step: *step,
                     rows: *rows,
+                });
+            }
+            Some(Err(RunError::TooLarge(step))) => {
+                return Err(Decision::TooLarge {
+                    table: table.id,
+                    step: *step,
                 });
             }
             Some(Ok(Some(found))) => KeyChoice::Columns {

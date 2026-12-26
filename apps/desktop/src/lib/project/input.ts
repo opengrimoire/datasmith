@@ -13,6 +13,7 @@ export const STEP_KINDS: readonly StepKind[] = [
   "filter",
   "duplicates",
   "lookup",
+  "unpivot",
   "remove",
   "clean",
   "replace",
@@ -65,6 +66,11 @@ export function startInput(
       return { type: kind, all: all.length === 0, columns: all, keep: { type: "first" } };
     case "lookup":
       return lookupOf(columns, heads, others);
+    case "unpivot": {
+      const { label, value } = t.unpivot.start;
+      const names = { label: unused(label, heads), value: unused(value, heads) };
+      return { type: kind, columns: all, ...names, leaveOut: false };
+    }
     case "clean":
       return { type: kind, columns: all, spaces: true, accents: false, case: null };
     case "replace":
@@ -200,6 +206,10 @@ export function finished(input: StepInput): StepInput | null {
       return input.columns.length > 0 ? input : null;
     case "lookup":
       return isFinishedLookup(input) ? input : null;
+    case "unpivot": {
+      const hasNames = input.label.trim() !== "" && input.value.trim() !== "";
+      return input.columns.length > 0 && hasNames ? input : null;
+    }
     case "clean":
       return input.columns.length > 0 && (input.spaces || input.accents || input.case !== null)
         ? input
@@ -233,5 +243,6 @@ export function withPair(
 /** True when a step only waits for the name of a new column. */
 export function lacksOnlyName(input: StepInput): boolean {
   if (input.type === "join") return input.columns.length > 1;
+  if (input.type === "unpivot") return input.columns.length > 0;
   return (input.type === "copy" || input.type === "cut") && input.column !== "";
 }

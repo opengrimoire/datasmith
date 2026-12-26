@@ -3,6 +3,7 @@
 use crate::RunError;
 use crate::files::{read_note, write_note};
 use crate::propose::{ColumnStudy, Keep, steps_of, type_choice};
+use crate::tables::{Areas, Decisions, plan};
 use ds_engine::table::Plan;
 use ds_engine::{Work, cache, column};
 use ds_model::{ColumnGuess, ColumnProfile, ColumnSummary, guess_columns};
@@ -22,25 +23,42 @@ pub fn new_columns(action: &Action) -> Vec<&NewColumn> {
     }
 }
 
-/// Looks at the values of the columns that a step makes, as they are right after it. The step has a place, from 0.
+/// Looks at the values of the columns that a step of a table makes, as they are right after it. The step has a place,
+/// from 0.
 ///
 /// # Errors
 ///
-/// When a step has no values, the work was stopped, or the engine fails.
+/// When a step has no values, the stage of the step is not ready, the work was stopped, or the engine fails.
 pub fn study(
     work: &Work,
-    plan: &Plan<'_>,
-    step: usize,
+    decisions: Decisions<'_>,
+    areas: &Areas,
+    (table, step): (TableId, usize),
     this_year: u16,
 ) -> Result<Vec<(ColumnId, ColumnStudy)>, RunError> {
-    let steps = plan.table.steps.get(..=step).ok_or(RunError::Unknown)?;
-    let Some(made) = steps.last().filter(|step| !step.off) else {
-        return Ok(Vec::new());
-    };
+    let (recipe, checked, _) = decisions;
+    let mut tables = checked.usable(recipe).tables.iter();
+    let known = tables.find(|known| known.id == table);
+    let made = known.and_then(|known| known.steps.get(step));
+    let made = made.ok_or(RunError::Unknown)?;
     let columns = new_columns(&made.action);
+    if made.off || columns.is_empty() {
+        return Ok(Vec::new());
+    }
+    // The columns of a step that gives other rows are read from the table that it made.
+    let (stage, steps) = checked.stage_after(table, step + 1);
+    let plan = &plan(decisions, areas, table, stage)?;
+    // A column that got its type from the cells of others says nothing new.
+    let raw = plan.columns(steps);
+    let raw = |wanted: &&NewColumn| {
+        let mut known = raw.iter();
+        known.any(|column| column.id == wanted.id && column.kind.is_raw())
+    };
+    let columns: Vec<&NewColumn> = columns.into_iter().filter(raw).collect();
     if columns.is_empty() {
         return Ok(Vec::new());
     }
+    let steps = plan.table.steps.get(..steps).ok_or(RunError::Unknown)?;
     let programs = columns
         .iter()
         .map(|column| Program::of(steps, column.id, plan.private))
@@ -194,6 +212,28 @@ pub fn propose(
     Ok(())
 }
 
+/// Takes back the type that the app proposed for a new column, because the column has one without it now. A type that a
+/// person chose stays, and shows that it does not work any more.
+///
+/// # Errors
+///
+/// When the recipe does not have the table.
+pub fn withdraw(
+    recipe: &mut Recipe,
+    table: TableId,
+    column: ColumnId,
+    before: &ColumnGuess,
+) -> Result<(), RunError> {
+    let mut tables = recipe.tables.iter_mut();
+    let table = tables.find(|known| known.id == table);
+    let steps = &mut table.ok_or(RunError::Unknown)?.steps;
+    steps.retain(|step| {
+        !matches!(&step.action, Action::SetType { column: known, to, .. }
+            if *known == column && is_same(to, &before.reading))
+    });
+    Ok(())
+}
+
 fn reads_text(action: &Action, column: ColumnId) -> bool {
     match action {
         Action::Missing { column: known, .. } | Action::Replace { column: known, .. } => {
@@ -235,6 +275,46 @@ pub fn settle_text(
                 .set_type(table, *column, TypeChoice::Text {}, Misfits::SetAside)
                 .map_err(|_| RunError::Unknown)?;
         }
+    }
+    Ok(())
+}
+
+/// Gives columns without any value the type that others have, because a step puts the cells of all of them into one
+/// column. It changes nothing when the others have no type, or one that needs its own words.
+///
+/// # Errors
+///
+/// When the recipe does not have the table.
+pub fn settle_like(
+    recipe: &mut Recipe,
+    table: TableId,
+    empty: &[ColumnId],
+    others: &[ColumnId],
+) -> Result<(), RunError> {
+    let known = recipe.tables.iter().find(|known| known.id == table);
+    let known = known.ok_or(RunError::Unknown)?;
+    let type_of = |column: &ColumnId| {
+        let mut steps = known.steps.iter().filter(|step| !step.off);
+        steps.find_map(|step| match &step.action {
+            Action::SetType {
+                column: own, to, ..
+            } if own == column => Some(to.clone()),
+            _ => None,
+        })
+    };
+    let mut typed = others.iter().filter(|column| !empty.contains(column));
+    let to = typed.find_map(type_of);
+    let to = to.filter(|to| !matches!(to, TypeChoice::Boolean { words: Some(_) }));
+    let Some(to) = to else { return Ok(()) };
+    let free: Vec<ColumnId> = empty
+        .iter()
+        .copied()
+        .filter(|column| type_of(column).is_none())
+        .collect();
+    for column in free {
+        recipe
+            .set_type(table, column, to.clone(), Misfits::SetAside)
+            .map_err(|_| RunError::Unknown)?;
     }
     Ok(())
 }

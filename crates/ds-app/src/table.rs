@@ -1,17 +1,19 @@
 //! Commands for the rows of a table.
 
 use crate::session::{Listed, Session, State, lock};
-use crate::steps::{Trial, changes_in_place};
+use crate::steps::{Trial, TrialNumber, changes_in_place};
 use crate::view::{CellState, ColumnChange, ColumnKind, Taker, View};
 use crate::{App, Problem};
 use ds_engine::pages::LIMITS;
 use ds_engine::preview;
 use ds_engine::rows::{Reason, Rows, reasons};
+use ds_engine::table::Plan;
 use ds_recipe::check::Column;
 use ds_recipe::ids::{ColumnId, StepId, TableId};
 use ds_recipe::recipe::Table;
+use ds_run::RunError;
 use ds_run::prepare::Snapshot;
-use ds_run::tables::{Areas, plan};
+use ds_run::tables::{Areas, plan_after};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -159,11 +161,15 @@ pub(crate) fn steps_of(table: &Table, view: View) -> Result<usize, Problem> {
         place.map(|place| place + 1).ok_or(Problem::NotThere)
     };
     match view {
-        View::After { step }
-        | View::Alone { step }
-        | View::Taken {
+        View::After { step } | View::Alone { step } => until(step),
+        View::Taken {
             by: Taker::Step { step } | Taker::Tie { step },
-        } => until(step),
+        } => {
+            let after = until(step)?;
+            // Rows that never became other rows are still in the table before the step.
+            let gives_others = table.steps[after - 1].action.changes_shape();
+            Ok(after - usize::from(gives_others))
+        }
         View::Taken {
             by: Taker::Reading { .. },
         } => Ok(0),
@@ -183,6 +189,29 @@ enum Place {
     After(usize),
     /// Before and after the step that a person tries, which has this place, from 0.
     Trial(usize),
+    /// After the step that a person tries, which has this place. Its rows are others than the ones before.
+    Others(usize),
+}
+
+impl Place {
+    /// The place of a tried step.
+    fn of(trial: &Trial) -> Option<Self> {
+        let place = trial.place()?;
+        Some(if trial.gives_others() {
+            Self::Others(place)
+        } else {
+            Self::Trial(place)
+        })
+    }
+
+    /// The number of steps that say in which table the rows are.
+    const fn steps(self) -> usize {
+        match self {
+            Self::After(steps) => steps,
+            Self::Trial(step) => step,
+            Self::Others(step) => step + 1,
+        }
+    }
 }
 
 /// A column of a view, and where its cells are read.
@@ -191,6 +220,17 @@ struct Head {
     /// The number of steps that already happened to its cells.
     steps: usize,
     change: Option<ColumnChange>,
+}
+
+impl From<Head> for ColumnHead {
+    fn from(head: Head) -> Self {
+        Self {
+            id: head.column.id,
+            name: head.column.name,
+            kind: head.column.kind.into(),
+            change: head.change,
+        }
+    }
 }
 
 /// All columns of a view. For a trial they are the ones before and after the step together.
@@ -211,6 +251,15 @@ fn heads(snapshot: &Snapshot, table: TableId, place: Place) -> Result<Vec<Head>,
         Place::After(steps) => {
             let columns = states.after(table, steps).into_owned().into_iter();
             return Ok(columns.map(head(steps, None)).collect());
+        }
+        Place::Others(step) => {
+            let before = states.after(table, step).into_owned();
+            let after = states.after(table, step + 1).into_owned().into_iter();
+            let heads = after.map(|column| {
+                let is_new = !before.iter().any(|known| known.id == column.id);
+                head(step + 1, is_new.then_some(ColumnChange::New))(column)
+            });
+            return Ok(heads.collect());
         }
         Place::Trial(step) => step,
     };
@@ -255,7 +304,7 @@ pub(crate) fn find(state: &mut State, table: TableId, view: View) -> Result<Foun
     let problem = prepared.problem.or(state.problem);
     if view == (View::All {}) {
         return match (&prepared.rows, problem) {
-            (Some(rows), _) => Ok(Found::Rows(rows.clone(), prepared.counted.is_some())),
+            (Some(rows), _) => Ok(Found::Rows(rows.clone(), prepared.count.is_some())),
             (None, Some(problem)) => Err(problem),
             (None, None) => Ok(Found::Later),
         };
@@ -265,12 +314,15 @@ pub(crate) fn find(state: &mut State, table: TableId, view: View) -> Result<Foun
         Some(Ok(None)) => Ok(Found::None),
         Some(Err(problem)) => Err(*problem),
         None => {
-            if prepared.counted.is_some() {
-                if !state.wanted.contains(&(table, view)) {
-                    state.wanted.push_back((table, view));
-                }
-            } else if let Some(problem) = problem {
-                return Err(problem);
+            // A step that cannot run hides only the rows after it.
+            let steps = steps_of(table_of(state, table)?, view)?;
+            let stage = state.snapshot.checked.stage_after(table, steps).0;
+            let stages = prepared.stages.as_ref().map_or(0, |stages| stages.len());
+            if stage >= stages {
+                return problem.map_or(Ok(Found::Later), Err);
+            }
+            if !state.wanted.contains(&(table, view)) {
+                state.wanted.push_back((table, view));
             }
             Ok(Found::Later)
         }
@@ -286,6 +338,14 @@ struct Ready {
     place: Place,
     /// What takes the rows of a trial, and its step.
     fates: Option<(Arc<Rows>, StepId)>,
+}
+
+impl Ready {
+    /// The plan that reads the rows, and how many steps are before it.
+    fn plan(&self, table: TableId) -> Result<(Plan<'_>, usize), RunError> {
+        let decisions = self.snapshot.decisions();
+        plan_after(decisions, &self.areas, table, self.place.steps())
+    }
 }
 
 /// What is there of a view.
@@ -328,8 +388,8 @@ fn trial_of(state: &State, table: TableId, number: u64) -> Result<(&Trial, Place
     let trial = state.trial.as_ref();
     let trial = trial.filter(|trial| trial.number == number && trial.input.table == table);
     let trial = trial.ok_or(Problem::Stale)?;
-    let place = trial.place().ok_or(Problem::NotThere)?;
-    Ok((trial, Place::Trial(place)))
+    let place = Place::of(trial).ok_or(Problem::NotThere)?;
+    Ok((trial, place))
 }
 
 /// Finds the rows that reach a tried step, or only the ones that it changes.
@@ -343,11 +403,15 @@ fn see_trial(state: &State, table: TableId, number: u64, touched: bool) -> Resul
     match (listed, trial.problem) {
         (Some(listed), _) => Ok(Seen::Ready(Box::new(Ready {
             snapshot: trial.snapshot.clone(),
-            areas: Arc::clone(&state.areas),
+            areas: Arc::clone(trial.areas.as_ref().unwrap_or(&state.areas)),
             listed: listed.clone(),
             settled: trial.knows_rows(),
             place,
-            fates: trial.fates.clone().map(|fates| (fates, trial.step)),
+            // The rows that a step makes are not the rows that it takes.
+            fates: match place {
+                Place::Others(_) => None,
+                _ => trial.fates.clone().map(|fates| (fates, trial.step)),
+            },
         }))),
         (None, Some(problem)) => Err(problem),
         (None, None) => Ok(Seen::Later),
@@ -392,13 +456,7 @@ fn copy(session: &Session, input: &CopyCellsInput) -> Result<String, Problem> {
         Seen::Empty => return Ok(String::new()),
         Seen::Ready(_) | Seen::Later => return Err(Problem::Stale),
     };
-    let plan = plan(
-        &ready.snapshot.recipe,
-        &ready.snapshot.checked,
-        &ready.snapshot.private,
-        &ready.areas,
-        input.table,
-    )?;
+    let (plan, first) = ready.plan(input.table)?;
     if !ready.listed.fits(&plan) {
         return Err(Problem::Stale);
     }
@@ -423,7 +481,7 @@ fn copy(session: &Session, input: &CopyCellsInput) -> Result<String, Problem> {
         .flat_map(|heads| heads.chunks(LIMITS.columns))
         .filter_map(|heads| {
             let columns = heads.iter().map(|head| head.column.id).collect();
-            Some((heads.first()?.steps, columns))
+            Some((heads.first()?.steps.checked_sub(first)?, columns))
         })
         .collect();
     let mut row = input.row;
@@ -471,13 +529,19 @@ impl App {
                 let steps = steps_of(table_of(&state, input.table)?, input.view)?;
                 heads(&state.snapshot, input.table, Place::After(steps))?
             };
-            let head = |head: Head| ColumnHead {
-                id: head.column.id,
-                name: head.column.name,
-                kind: head.column.kind.into(),
-                change: head.change,
-            };
-            Ok(heads.into_iter().map(head).collect())
+            Ok(heads.into_iter().map(ColumnHead::from).collect())
+        })
+    }
+
+    pub(crate) fn trial_columns(&self, input: TrialNumber) -> Result<Vec<ColumnHead>, Problem> {
+        self.with(|session| {
+            let state = session.state();
+            let trial = state.trial.as_ref();
+            let trial = trial.filter(|trial| trial.number == input.number);
+            let trial = trial.ok_or(Problem::Stale)?;
+            let step = trial.place().ok_or(Problem::NotThere)?;
+            let heads = heads(&trial.snapshot, trial.input.table, Place::After(step))?;
+            Ok(heads.into_iter().map(ColumnHead::from).collect())
         })
     }
 
@@ -499,15 +563,10 @@ impl App {
                     });
                 }
             };
-            let plan = plan(
-                &ready.snapshot.recipe,
-                &ready.snapshot.checked,
-                &ready.snapshot.private,
-                &ready.areas,
-                input.table,
-            );
             // The file of an old table can be away, or read in another way.
-            let Ok(plan) = plan else { return Ok(later) };
+            let Ok((plan, first)) = ready.plan(input.table) else {
+                return Ok(later);
+            };
             let order = &ready.listed.order;
             if !ready.listed.fits(&plan) {
                 return Ok(later);
@@ -516,10 +575,12 @@ impl App {
             let rows = input.row..input.row.saturating_add(input.rows);
             let desk = lock(&session.desk);
             let page = |steps: usize, columns: &[ColumnId]| {
+                let steps = steps.saturating_sub(first);
                 preview::page(&desk, &plan, order, steps, rows.clone(), columns)
             };
             let mut page = match ready.place {
-                Place::After(steps) => {
+                Place::After(_) | Place::Others(_) => {
+                    let steps = ready.place.steps();
                     let columns: Vec<ColumnId> = heads.iter().map(|head| head.column.id).collect();
                     page(steps, &columns)?.into_iter().map(as_read).collect()
                 }

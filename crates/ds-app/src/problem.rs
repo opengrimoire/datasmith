@@ -77,6 +77,12 @@ pub enum Problem {
     /// More cells than another program can take.
     #[error("there are too many cells")]
     TooMany,
+    /// A step would make more rows than the app can work with.
+    #[error("a step would make too many rows")]
+    TooManyRows,
+    /// A step made the value or its row from others, and only those can be repaired.
+    #[error("a step made the value from others")]
+    MadeByStep,
     /// The project would be larger than what the app can read again.
     #[error("the project is too large")]
     TooLarge,
@@ -202,6 +208,7 @@ impl From<RunError> for Problem {
             RunError::NeedsValues(_) => Self::NeedsValues,
             RunError::Value(_) => Self::BadValue,
             RunError::NotUnique(step, rows) => Self::NotUnique { step, rows },
+            RunError::TooLarge(_) => Self::TooManyRows,
             RunError::NeedsHeader => Self::NeedsHeader,
             RunError::Unclear => Self::UnclearTable,
             RunError::Output(error) => error.into(),

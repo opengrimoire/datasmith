@@ -49,6 +49,12 @@ impl Debug for ColumnSummary {
 }
 
 impl ColumnSummary {
+    /// True when no row has a value, or a word or an error in place of one.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.values == 0 && self.errors == 0 && self.missing_words == 0
+    }
+
     /// The summary of a profile.
     #[must_use]
     pub fn of(profile: &ColumnProfile) -> Self {

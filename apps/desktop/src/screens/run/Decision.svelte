@@ -7,6 +7,7 @@
   import type { System } from "../../lib/api/system.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
+  import { editStep } from "../../lib/project/edit.ts";
   import { chooseOne, lookedIn } from "../../lib/project/repeated.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import { problemText } from "../../lib/text/problem.ts";
@@ -98,6 +99,8 @@
         return t.run.repeatedRows(decision.rows, name);
       case "notUnique":
         return t.lookup.repeated(lookedIn(project, decision.step), decision.rows);
+      case "tooManyRows":
+        return t.unpivot.tooMany(name);
       case "destination":
         return decision.changed ? t.run.changedDatabase(database) : t.run.otherDatabase(database);
     }
@@ -114,7 +117,10 @@
     if (table === undefined) return;
     const column = table.steps.find((one) => one.id === step)?.columns[0];
     place.open(table.id);
-    if (column !== undefined) place.view = { type: "cells", column, kind: "doesNotFit" };
+    // A later step can take the column away. Then only the rows that the step takes can be shown.
+    const isThere = table.columns.some((one) => one.id === column);
+    if (column !== undefined && isThere) place.view = { type: "cells", column, kind: "doesNotFit" };
+    else place.view = { type: "taken", by: { type: "step", step } };
   }
 
   function chooseFile(): void {
@@ -148,6 +154,9 @@
     {:else if decision.type === "notUnique"}
       {const step = $derived(decision.step)}
       <Button onclick={() => chooseOne(project, place, step)}>{t.lookup.chooseOne}</Button>
+    {:else if decision.type === "tooManyRows"}
+      {const { table, step } = $derived(decision)}
+      <Button onclick={() => editStep(place, { table, step })}>{t.unpivot.change}</Button>
     {:else if decision.type === "key"}
       {const id = $derived(decision.table)}
       <Button onclick={() => onnumber(id)}>{t.run.useNumber}</Button>

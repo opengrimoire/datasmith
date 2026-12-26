@@ -250,8 +250,10 @@ impl Listed {
 pub(crate) struct Prepared {
     /// The rows of the result. After a change they are the old ones for a moment, so that the screen is never empty.
     pub(crate) rows: Option<Listed>,
-    /// What happened to each row, with the present decisions.
-    pub(crate) counted: Option<(Arc<Rows>, Count)>,
+    /// What happened to each row, with the present decisions. When a step cannot run, only the stages before it.
+    pub(crate) stages: Option<Arc<Vec<Rows>>>,
+    /// Where the rows of the files ended, when all steps ran.
+    pub(crate) count: Option<Count>,
     /// The cells of each column, with the present decisions.
     pub(crate) fits: Option<Vec<Fit>>,
     /// The rows that got nothing from the other table of a step, with the present decisions.
@@ -397,7 +399,8 @@ impl State {
         self.tables.retain(|id, _| is_there(id));
         self.made.retain(|id, _| is_there(id));
         for table in self.tables.values_mut() {
-            table.counted = None;
+            table.stages = None;
+            table.count = None;
             table.fits = None;
             table.alone.clear();
             table.problem = None;
@@ -417,6 +420,7 @@ impl State {
             needed.all(|id| is_same(&before, recipe, *id))
         };
         areas.finished.retain(|id, _| same(id));
+        areas.borders.retain(|(id, _), _| same(id));
         self.studies.retain(|id, _| here(id));
         self.area_problems.clear();
         self.stop(Subject::Tables);
@@ -466,7 +470,9 @@ impl State {
                 self.studies.remove(&id);
                 Arc::make_mut(&mut self.areas).files.insert(id, found);
             }
-            Arc::make_mut(&mut self.areas).finished.clear();
+            let known = Arc::make_mut(&mut self.areas);
+            known.finished.clear();
+            known.borders.clear();
             self.decided();
         }
         Ok(())

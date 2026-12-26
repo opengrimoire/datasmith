@@ -592,6 +592,7 @@ const fn own_column(action: &Action) -> Option<ColumnId> {
         | Action::Filter { .. }
         | Action::Duplicates { .. }
         | Action::Lookup { .. }
+        | Action::Unpivot { .. }
         | Action::Split { .. } => None,
     }
 }

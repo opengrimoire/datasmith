@@ -118,7 +118,10 @@
   /** Where the rows of a table ended. Parts without rows do not appear. */
   function countText({ count }: RunView["tables"][number]): string {
     const parts = PARTS.filter((part) => part === "saved" || count[part] > 0);
-    return t.common.list(parts.map((part) => t.run.counts[part](count[part])));
+    const texts = [t.common.list(parts.map((part) => t.run.counts[part](count[part]))), t.run.of(count.read)];
+    // Steps can make more or fewer rows of the ones in the file.
+    if (count.rows !== count.saved) texts.push(t.run.became(count.rows));
+    return texts.join(", ");
   }
 </script>
 
@@ -222,7 +225,7 @@
                 {#if run.cause !== null}<p class="text-text-2">{t.run.causes[run.cause]}</p>{/if}
                 {#if run.outcome === "saved"}
                   {#each run.tables as table (table.name)}
-                    <p class="text-text-2">{table.name}: {countText(table)}, {t.run.of(table.count.read)}</p>
+                    <p class="text-text-2">{table.name}: {countText(table)}</p>
                   {/each}
                 {/if}
               </div>

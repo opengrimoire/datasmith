@@ -454,3 +454,73 @@ for (const [language, theme] of [
     expect(problems).toEqual([]);
   });
 }
+
+/** A column for each month, as in a report. No product has a value in the last one. */
+const MONTHS = file("months.csv", [
+  ["Product", "Kind", "January", "February", "March", "April"],
+  ["Salt", "Food", "1.50", "2.00", "3.10", ""],
+  ["Bread", "Food", "4.00", "", "5.25", ""],
+  ["Honey", "Food", "", "", "", ""],
+  ["Soap", "Home", "7.00", "8.00", "9.00", ""],
+]);
+
+for (const [language, theme] of [
+  ["en", "light"],
+  ["es", "dark"],
+] as const) {
+  test(`a person turns columns into rows (${language}, ${theme})`, async ({ page }) => {
+    const t = texts[language];
+    const problems = problemsOf(page);
+    const see = async (screen: string): Promise<void> => {
+      await look(page, `rows-${screen}-${language}-${theme}`);
+      await page.setViewportSize({ width: 1440, height: 860 });
+    };
+    await prefer(page, language, theme);
+    await open(page, t.files.choose, MONTHS);
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+    const grid = page.getByRole("grid");
+    const panel = page.getByRole("complementary");
+    const steps = page.getByRole("navigation");
+    const header = (column: string): Locator => grid.getByRole("columnheader").filter({ hasText: column });
+    const accept = page.getByRole("button", { name: t.forms.accept, exact: true });
+    await expect(grid).toHaveAttribute("aria-rowcount", "5");
+
+    // A column that is rows now is not in the table any more, but the form still has it.
+    await addStep(page, t, t.forms.names.unpivot);
+    await expect(accept).toBeDisabled();
+    await header("January").click();
+    await expect(header("January")).toHaveCount(0);
+    for (const month of ["February", "March", "April"]) {
+      await panel.getByRole("checkbox", { name: month }).click();
+      await expect(header(month)).toHaveCount(0);
+    }
+    await expect(grid).toHaveAttribute("aria-rowcount", "17");
+    await expect(panel.getByText(t.unpivot.rows(4, 16))).toBeVisible();
+    await panel.getByRole("textbox", { name: t.unpivot.label }).fill("Month");
+    await panel.getByRole("textbox", { name: t.unpivot.value }).fill("Sales");
+    await panel.getByRole("checkbox", { name: t.unpivot.leaveOut }).click();
+    await expect(panel.getByText(t.unpivot.rows(4, 8))).toBeVisible();
+    await expect(panel.getByText(t.unpivot.gone(1))).toBeVisible();
+    await expect(header("Sales")).toBeVisible();
+    await expect(grid).toHaveAttribute("aria-rowcount", "9");
+    await see("form");
+    await accept.click();
+    await expect(panel).toHaveCount(0);
+    await expect(grid).toHaveAttribute("aria-rowcount", "9");
+    await expect(steps.getByText(t.steps.newRows)).toBeVisible();
+    await see("done");
+
+    // The rows before the step are still there, with a column for each month.
+    const text = t.steps.unpivot(4, "Month", "Sales");
+    await steps
+      .getByRole("listitem")
+      .filter({ hasText: text })
+      .getByRole("button", { name: /1/ })
+      .last()
+      .click();
+    await expect(grid.getByRole("gridcell", { name: "Honey" })).toBeVisible();
+    await expect(header("January")).toBeVisible();
+    await see("gone");
+    expect(problems).toEqual([]);
+  });
+}

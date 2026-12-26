@@ -6,8 +6,8 @@
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import Plus from "@lucide/svelte/icons/plus";
   import { tick } from "svelte";
-  import { call } from "../../lib/api/client.ts";
   import type { StepView, TableView, Taken, Taker } from "../../lib/api/generated/commands.ts";
+  import { editStep } from "../../lib/project/edit.ts";
   import { type Addition, additionsOf, isStepKind, startInput } from "../../lib/project/input.ts";
   import { readable } from "../../lib/project/lookup.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
@@ -37,6 +37,7 @@
     table.steps.filter(
       (step) =>
         step.took === 0 &&
+        step.action.type !== "unpivot" &&
         tiesOf(step) === 0 &&
         aloneOf(step) === 0 &&
         !step.open &&
@@ -48,6 +49,12 @@
   const isShort = $derived(quiet.length > MOST_QUIET && !showsQuiet);
   const steps = $derived(isShort ? table.steps.filter((step) => !quiet.includes(step)) : table.steps);
   const byReading = $derived(table.taken.filter((taken) => taken.by.type === "reading"));
+  /** The rows that steps made from others. With them the list is a sum. */
+  const made = $derived.by(() => {
+    if (table.count === null) return 0;
+    const gone = table.taken.reduce((sum, taken) => sum + taken.rows, table.count.joined);
+    return table.count.rows + gone - table.count.read;
+  });
   const byRequired = $derived(table.taken.filter((taken) => taken.by.type === "required"));
 
   let menu = $state.raw<{ step: StepView; anchor: Element } | null>(null);
@@ -93,13 +100,8 @@
 
   const writing = $derived({ columns: table.columns, marks: preferences.marks });
 
-  /** Opens the form of a step. The values that it has are private, so they are asked for only now. */
   function edit(step: StepView): void {
-    const where = { table: table.id, step: step.id };
-    void workbench.beside(async () => {
-      const input = await call("step", where);
-      place.write(where.table, where.step, input);
-    });
+    editStep(place, { table: table.id, step: step.id });
   }
 
   function add(kind: Addition): void {
@@ -266,12 +268,18 @@
         <span class="text-text-2">{preferences.change(-table.count.joined)}</span>
       </li>
     {/if}
+    {#if made > 0}
+      <li class="flex min-h-8 items-center justify-between gap-2">
+        <span>{t.steps.newRows}</span>
+        <span class="text-text-2">{preferences.change(made)}</span>
+      </li>
+    {/if}
     {#if table.count !== null}
       <li
         class="mt-1 flex min-h-9 items-center justify-between gap-2 border-t border-rule-strong font-semibold"
       >
         <span>{t.steps.saved}</span>
-        <span>{preferences.count(table.count.saved)}</span>
+        <span>{preferences.count(table.count.rows)}</span>
       </li>
     {/if}
   </ol>

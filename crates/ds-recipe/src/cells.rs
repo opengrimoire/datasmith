@@ -144,6 +144,7 @@ impl Change {
             | Action::Filter { .. }
             | Action::Duplicates { .. }
             | Action::Lookup { .. }
+            | Action::Unpivot { .. }
             | Action::Split { .. } => return Ok(None),
         }))
     }

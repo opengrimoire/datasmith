@@ -5,9 +5,10 @@
 use crate::files::{FoundArea, Opened, Placed, known};
 use crate::propose::{ColumnStudy, study};
 use crate::run::{Run, State};
-use crate::tables::{Areas, Count, count, finish_read, plan};
+use crate::tables::{Areas, Chain, Count, Decisions, chain, finish_read, plan};
 use crate::{RunError, made};
 use ds_engine::Work;
+use ds_engine::borders::Border;
 use ds_engine::fit::{Fit, fit};
 use ds_engine::lookup::{Alone, alone};
 use ds_engine::rows::{Order, Rows, order, rows};
@@ -50,7 +51,9 @@ pub enum Ready {
     /// The final table of a table that others read.
     Finished(TableId, String),
     /// What happened to each row of a table, and the rows that stay.
-    Counted(TableId, Rows, Count, Order),
+    Counted(TableId, Box<Counted>),
+    /// A step of a table cannot run. These are the stages before it, with the tables between them.
+    Partly(TableId, Vec<Rows>, Borders, RunError),
     /// What the cells of each column are.
     Fits(TableId, Vec<Fit>),
     /// The rows of a table that got nothing from the other table of a step.
@@ -61,6 +64,30 @@ pub enum Ready {
     Made(TableId, Vec<(ColumnId, ColumnStudy)>),
     /// A table cannot be prepared.
     NoTable(TableId, RunError),
+}
+
+/// The tables that the steps of a table made, by the stage that reads them.
+pub type Borders = Vec<((TableId, usize), Border)>;
+
+/// A table that was calculated completely.
+#[derive(Clone, Debug)]
+pub struct Counted {
+    /// What happened to the rows of each stage.
+    pub stages: Vec<Rows>,
+    /// The tables between the stages.
+    pub borders: Borders,
+    /// Where the rows of the files ended.
+    pub count: Count,
+    /// The rows that stay, for a person who looks at them.
+    pub last: Order,
+}
+
+impl Snapshot {
+    /// The parts of the decisions.
+    #[must_use]
+    pub fn decisions(&self) -> Decisions<'_> {
+        (&self.recipe, &self.checked, &self.private)
+    }
 }
 
 /// Prepares all tables and gives each part as soon as it is ready. `areas` has the tables of files that are known
@@ -81,14 +108,10 @@ pub fn prepare(
         load(run, work, snapshot, source, &mut areas, context.limits, see)?;
     }
     run.go(State::Preparing);
-    let Snapshot {
-        recipe,
-        checked,
-        private,
-    } = snapshot;
-    let mut there = Vec::with_capacity(checked.order.len());
-    for table in &checked.order {
-        match plan(recipe, checked, private, &areas, *table) {
+    let decisions = snapshot.decisions();
+    let mut there = Vec::with_capacity(snapshot.checked.order.len());
+    for table in &snapshot.checked.order {
+        match plan(decisions, &areas, *table, 0) {
             Ok(plan) => {
                 let first = order(work, &plan, &rows(work, &plan, 0)?, 0)?;
                 see(Ready::First(*table, first));
@@ -98,53 +121,96 @@ pub fn prepare(
         }
     }
     let mut counted = Vec::with_capacity(there.len());
-    let decisions = (recipe.as_ref(), checked.as_ref(), private.as_ref());
     for table in there {
-        let mut ready = || {
-            for (other, name) in finish_read(work, decisions, &mut areas, table)? {
-                see(Ready::Finished(other, name));
+        match finish_read(work, decisions, &mut areas, table) {
+            Ok(others) => {
+                for (other, name) in others {
+                    see(Ready::Finished(other, name));
+                }
             }
-            let plan = plan(recipe, checked, private, &areas, table)?;
-            let (rows, count) = count(work, &plan)?;
-            let last = order(work, &plan, &rows, plan.table.steps.len())?;
-            see(Ready::Counted(table, rows.clone(), count, last));
-            Ok((table, plan, rows))
-        };
-        match ready() {
-            Ok(ready) => counted.push(ready),
             // A table that another one reads can have a file that is not there.
-            Err(
-                error @ (RunError::NeedsValues(_)
-                | RunError::Value(_)
-                | RunError::NotUnique(..)
-                | RunError::Unknown),
-            ) => see(Ready::NoTable(table, error)),
+            Err(error) if error.is_of_table() => {
+                see(Ready::NoTable(table, error));
+                continue;
+            }
             Err(error) => return Err(error),
+        }
+        let Chain { stages, end } = chain(work, decisions, &mut areas, table)?;
+        let borders = areas.borders.range((table, 0)..=(table, usize::MAX));
+        let borders = borders.map(|(place, border)| (*place, border.clone()));
+        let borders: Borders = borders.collect();
+        match end {
+            Ok(count) => {
+                let last = snapshot.checked.last_stage(table);
+                let plan = plan(decisions, &areas, table, last)?;
+                let rows = stages.last().ok_or(RunError::Unknown)?;
+                let last = order(work, &plan, rows, plan.table.steps.len())?;
+                see(Ready::Counted(
+                    table,
+                    Box::new(Counted {
+                        stages: stages.clone(),
+                        borders,
+                        count,
+                        last,
+                    }),
+                ));
+                counted.push((table, stages));
+            }
+            Err(error) if stages.is_empty() => see(Ready::NoTable(table, error)),
+            Err(error) => see(Ready::Partly(table, stages, borders, error)),
         }
     }
     run.go(State::Checking);
-    for (table, plan, rows) in counted {
-        see(Ready::Fits(table, fit(work, &plan, &rows)?));
-        let mut studied = Vec::new();
-        let mut without = Vec::new();
-        for (place, step) in plan.table.steps.iter().enumerate() {
-            studied.extend(made::study(work, &plan, place, context.this_year)?);
-            if matches!(step.action, Action::Lookup { .. }) && !step.off {
-                without.push((step.id, alone(work, &plan, &rows, step.id)?));
-            }
-        }
-        if !without.is_empty() {
-            see(Ready::Alone(table, without));
-        }
-        if !studied.is_empty() {
-            see(Ready::Made(table, studied));
-        }
+    for (table, stages) in counted {
+        describe(work, decisions, &areas, (table, &stages), context, see)?;
     }
-    for area in recipe.sources.iter().flat_map(|source| &source.areas) {
+    let sources = &snapshot.recipe.sources;
+    for area in sources.iter().flat_map(|source| &source.areas) {
         if let Some(found) = areas.files.get(&area.id) {
             let studied = study(work, &found.loaded, area.rows, context.this_year)?;
             see(Ready::Studied(area.id, studied));
         }
+    }
+    Ok(())
+}
+
+/// Finds out what a person sees around the rows of a table.
+fn describe(
+    work: &Work,
+    decisions: Decisions<'_>,
+    areas: &Areas,
+    (table, stages): (TableId, &[Rows]),
+    context: Context,
+    see: &mut dyn FnMut(Ready),
+) -> Result<(), RunError> {
+    let mut studied = Vec::new();
+    let mut without = Vec::new();
+    for (stage, rows) in stages.iter().enumerate() {
+        let plan = plan(decisions, areas, table, stage)?;
+        if stage + 1 == stages.len() {
+            see(Ready::Fits(table, fit(work, &plan, rows)?));
+        }
+        let first = decisions.1.stages(table).get(stage);
+        let first = first.map_or(0, |stage| stage.first);
+        for (place, step) in (first..).zip(&plan.table.steps) {
+            let made = (table, place);
+            studied.extend(made::study(
+                work,
+                decisions,
+                areas,
+                made,
+                context.this_year,
+            )?);
+            if matches!(step.action, Action::Lookup { .. }) && !step.off {
+                without.push((step.id, alone(work, &plan, rows, step.id)?));
+            }
+        }
+    }
+    if !without.is_empty() {
+        see(Ready::Alone(table, without));
+    }
+    if !studied.is_empty() {
+        see(Ready::Made(table, studied));
     }
     Ok(())
 }

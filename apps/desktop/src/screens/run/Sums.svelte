@@ -12,7 +12,7 @@
   /** The sum, or `null` while a table is not counted. */
   const saved = $derived(
     project.tables.reduce<number | null>(
-      (sum, { count }) => (sum === null || count === null ? null : sum + count.saved),
+      (sum, { count }) => (sum === null || count === null ? null : sum + count.rows),
       0,
     ),
   );
@@ -29,7 +29,7 @@
       >
         {table.name}
       </button>
-      {#if table.count !== null}<span>{preferences.count(table.count.saved)}</span>{/if}
+      {#if table.count !== null}<span>{preferences.count(table.count.rows)}</span>{/if}
     </li>
   {/each}
   {#if saved !== null}

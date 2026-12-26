@@ -60,10 +60,14 @@ impl Recipe {
                 | Action::Replace { .. }
                 | Action::Fill { .. }
         );
+        // They need the text of the file, which the rows after a new shape do not have. A cleaned text can be a new one.
+        let needs_file = speaks_about_file && !matches!(action, Action::Clean { .. });
         self.insert(table, action, |steps| {
             let first = if speaks_about_file {
                 let typed = |step: &Step| matches!(step.action, Action::SetType { column, .. } if used.contains(&column));
-                steps.iter().position(typed)
+                let shapes = used.iter().filter_map(|column| before_shape(steps, *column));
+                let shape = shapes.min().filter(|_| needs_file);
+                steps.iter().position(typed).or(shape)
             } else {
                 // A split takes its columns to another table.
                 let split = |step: &Step| matches!(step.action, Action::Split { .. });
@@ -366,6 +370,14 @@ fn after_maker(steps: &[Step], column: ColumnId) -> usize {
     steps.iter().position(makes).map_or(0, |place| place + 1)
 }
 
+/// The place of the first step after the maker of a column that gives the table other rows.
+fn before_shape(steps: &[Step], column: ColumnId) -> Option<usize> {
+    let start = after_maker(steps, column);
+    let mut rest = steps.get(start..)?.iter();
+    let place = rest.position(|step| step.action.changes_shape())?;
+    Some(start + place)
+}
+
 /// The ids of the columns that an action makes.
 fn ids_of(action: &Action) -> HashSet<ColumnId> {
     made_by(action).into_iter().map(|new| new.id).collect()
@@ -384,7 +396,10 @@ fn keep_without(action: &mut Action, gone: &HashSet<ColumnId>) -> bool {
             let is_whole = |pair: &Match| !gone.contains(&pair.own) && !gone.contains(&pair.other);
             pairs.iter().all(is_whole) && !take.is_empty()
         }
-        Action::Remove { columns } | Action::Clean { columns, .. } | Action::Fill { columns } => {
+        Action::Remove { columns }
+        | Action::Clean { columns, .. }
+        | Action::Fill { columns }
+        | Action::Unpivot { columns, .. } => {
             columns.retain(|column| !gone.contains(column));
             !columns.is_empty()
         }
@@ -431,7 +446,7 @@ mod tests {
     use super::*;
     use crate::ids::ProjectId;
     use crate::reading::number::Mark;
-    use crate::recipe::{Condition, Input, NewColumn, Separator, Side};
+    use crate::recipe::{Condition, Input, NewColumn, NoValue, Separator, Side};
 
     const TABLE: TableId = TableId(1);
     const COLUMN: ColumnId = ColumnId(2);
@@ -603,6 +618,34 @@ mod tests {
             (11, true, filter()),
         ];
         assert_eq!(steps(&recipe), expected);
+    }
+
+    #[test]
+    fn a_step_about_the_file_comes_before_the_table_gets_other_rows() {
+        let shape = Action::Unpivot {
+            columns: vec![ColumnId(3)],
+            label: NewColumn {
+                id: ColumnId(30),
+                name: "what".to_owned(),
+            },
+            value: NewColumn {
+                id: ColumnId(31),
+                name: "how much".to_owned(),
+            },
+            missing: NoValue::Keep,
+        };
+        let mut recipe = recipe(vec![shape]);
+        recipe.next_id = 40;
+        // The column of the file has its text only before the new shape, and the new column has it only after.
+        recipe.add_step(TABLE, missing(1)).unwrap();
+        recipe
+            .set_type(TABLE, COLUMN, INTEGER, Misfits::SetAside)
+            .unwrap();
+        recipe.add_step(TABLE, filter()).unwrap();
+        recipe
+            .set_type(TABLE, ColumnId(31), INTEGER, Misfits::SetAside)
+            .unwrap();
+        assert_eq!(ids(&recipe), [40, 41, 10, 43, 42]);
     }
 
     fn ids(recipe: &Recipe) -> Vec<u32> {

@@ -8,7 +8,7 @@ use crate::score::{Outcome, Produced, Score, Totals, answer, score};
 use crate::structure::{Structure, structure};
 use crate::truth::{Column, Counts, Gate, Kind, Question, Refusal, Table, Truth, Warning};
 use ds_engine::export::texts;
-use ds_engine::{Resources, Work, rows};
+use ds_engine::{Resources, Work};
 use ds_import::{Limits, ReadError};
 use ds_model::guess::{reading_with_mark, reading_with_order};
 use ds_model::{ColumnGuess, ColumnQuestion, ColumnSummary, ColumnWarning};
@@ -23,7 +23,7 @@ use ds_run::RunError;
 use ds_run::files::Opened;
 use ds_run::join::Target;
 use ds_run::propose::{ColumnStudy, Draft, DraftTable};
-use ds_run::tables::{Areas, count, plan};
+use ds_run::tables::{Areas, chain, finished};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -298,16 +298,17 @@ impl<'a> Run<'a> {
         let (recipe, checked) = file::read(text.as_bytes()).map_err(|_| RunError::Unknown)?;
         let mut tables = Vec::with_capacity(self.named.len());
         let mut counts = Counts::default();
+        let mut areas = self.areas.clone();
         for (id, name, headers) in &self.named {
-            let plan = plan(&recipe, &checked, &self.private, &self.areas, *id)?;
-            let (rows, count) = count(&self.work, &plan)?;
+            let decisions = (&recipe, &checked, &self.private);
+            let (stages, count) = chain(&self.work, decisions, &mut areas, *id)?.whole()?;
             let size = |count: u64| usize::try_from(count).unwrap_or(usize::MAX);
             counts.read += size(count.read);
             counts.saved += size(count.saved);
             counts.set_aside += size(count.set_aside);
             counts.removed += size(count.removed);
-            let finished = rows::finish(&self.work, &plan, &rows)?;
-            let kinds = &plan.states.last;
+            let finished = finished(&self.work, decisions, &areas, (*id, &stages))?;
+            let kinds = &checked.tables.get(id).ok_or(RunError::Unknown)?.last;
             let columns: Vec<Column> = headers
                 .iter()
                 .zip(kinds)

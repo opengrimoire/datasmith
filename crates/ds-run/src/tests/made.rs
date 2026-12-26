@@ -2,9 +2,8 @@
 
 use super::Test;
 use crate::RunError;
-use crate::made::{propose, study};
+use crate::made::{propose, settle_like, study};
 use crate::propose::ColumnStudy;
-use crate::tables::plan;
 use ds_recipe::check::check;
 use ds_recipe::ids::{ColumnId, StepId, TableId, ValueId};
 use ds_recipe::private::Value;
@@ -61,9 +60,10 @@ impl Pieces {
         let test = &self.test;
         let checked = check(&test.recipe).unwrap();
         let areas = test.areas(&mut test.open("piezas.csv", PIECES));
-        let plan = plan(&test.recipe, &checked, &test.private, &areas, self.table).unwrap();
+        let decisions = (&test.recipe, &checked, &test.private);
         let place = self.steps().iter().position(|step| step.id == self.step);
-        study(&test.work, &plan, place.unwrap(), 2026).unwrap()
+        let place = (self.table, place.unwrap());
+        study(&test.work, decisions, &areas, place, 2026).unwrap()
     }
 
     /// Writes the types, as the app does after it studied the columns.
@@ -171,4 +171,29 @@ fn rows_of_another_file_ask_about_the_dates_that_a_step_makes() {
     pieces.test.join(text, Some(pieces.table), None);
     assert!(pieces.kind(FIRST).1);
     assert!(pieces.kind(REST).1);
+}
+
+#[test]
+fn a_column_without_values_gets_the_type_of_the_columns_beside_it() {
+    let mut test = Test::new();
+    let text = "Producto;Enero;Febrero\nSal;1,50;\nPan;4,00;\nMiel;2,25;\n";
+    let table = test.add_file("ventas.csv", text)[0];
+    let columns: Vec<ColumnId> = test.columns().iter().map(|column| column.0).collect();
+    let type_of = |test: &Test, column: ColumnId| {
+        let mut steps = test.recipe.tables[0].steps.iter();
+        steps.find_map(|step| match &step.action {
+            Action::SetType {
+                column: own, to, ..
+            } if *own == column => Some(to.clone()),
+            _ => None,
+        })
+    };
+    assert_eq!(type_of(&test, columns[2]), None);
+    // Without a type beside it, nothing changes.
+    settle_like(&mut test.recipe, table, &columns[2..], &columns[..1]).unwrap();
+    assert_eq!(type_of(&test, columns[2]), None);
+    settle_like(&mut test.recipe, table, &columns[2..], &columns[1..]).unwrap();
+    assert!(type_of(&test, columns[1]).is_some());
+    assert_eq!(type_of(&test, columns[2]), type_of(&test, columns[1]));
+    assert_eq!(type_of(&test, columns[0]), None);
 }

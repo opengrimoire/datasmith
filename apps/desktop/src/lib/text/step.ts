@@ -111,6 +111,8 @@ export function stepText(
     }
     case "lookup":
       return t.steps.lookup(t.common.list(action.to), action.from);
+    case "unpivot":
+      return t.steps.unpivot(ids.length, action.label, action.value);
     case "split":
       return t.steps.split;
   }

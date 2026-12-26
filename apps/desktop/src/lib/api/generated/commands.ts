@@ -679,7 +679,15 @@ step: string,
 /**
  * Rows of the other table with the key of another one.
  */
-rows: number, } | { "type": "destination", 
+rows: number, } | { "type": "tooManyRows", 
+/**
+ * The table of the step.
+ */
+table: string, 
+/**
+ * The step.
+ */
+step: string, } | { "type": "destination", 
 /**
  * True when this project wrote it, and somebody changed it after that.
  */
@@ -1220,7 +1228,7 @@ why: FileProblem, } | { "code": "destination",
 /**
  * Why.
  */
-why: DestinationProblem, } | { "code": "too_many" } | { "code": "too_large" } | { "code": "storage" } | { "code": "not_unique", 
+why: DestinationProblem, } | { "code": "too_many" } | { "code": "too_many_rows" } | { "code": "made_by_step" } | { "code": "too_large" } | { "code": "storage" } | { "code": "not_unique", 
 /**
  * The step.
  */
@@ -1822,7 +1830,15 @@ from: string,
 /**
  * The names of the new columns.
  */
-to: Array<string>, } | { "type": "split", 
+to: Array<string>, } | { "type": "unpivot", 
+/**
+ * The name of the new column with their names.
+ */
+label: string, 
+/**
+ * The name of the new column with their values.
+ */
+value: string, } | { "type": "split", 
 /**
  * The table.
  */
@@ -1940,7 +1956,23 @@ pairs: Array<MatchInput>,
 /**
  * The columns that come.
  */
-take: Array<TakenInput>, };
+take: Array<TakenInput>, } | { "type": "unpivot", 
+/**
+ * The columns that become rows.
+ */
+columns: Array<string>, 
+/**
+ * The name of the new column with their names.
+ */
+label: string, 
+/**
+ * The name of the new column with their values.
+ */
+value: string, 
+/**
+ * True when a cell without a value becomes no row.
+ */
+leaveOut: boolean, };
 
 /**
  * A step of a table.
@@ -2496,6 +2528,8 @@ export interface Commands {
   try_step: { input: TryStepInput; output: ProjectView };
   /** Forgets the step that a person tries. */
   drop_trial: { input: TrialNumber; output: ProjectView };
+  /** Lists the columns that a tried step can use. They are the ones before it. */
+  trial_columns: { input: TrialNumber; output: Array<ColumnHead> };
   /** Makes the tried step a decision. */
   accept_trial: { input: TrialNumber; output: ProjectView };
   /** Lists the tables whose rows can go below the rows of a table. */

@@ -5,6 +5,7 @@ use crate::view::{ColumnAsk, ColumnKind, ColumnNotice, Misfits, Reading};
 use crate::worker::context;
 use crate::{App, Problem, overview};
 use ds_model::{ColumnSummary, readings};
+use ds_recipe::check::made_by;
 use ds_recipe::ids::{ColumnId, StepId, TableId};
 use ds_recipe::private::Value;
 use ds_recipe::recipe::{Action, Step};
@@ -204,6 +205,15 @@ impl App {
             // A step can take a column away, and a person can still look at it before that step.
             let column = states.last.iter().find(find);
             let column = column.or_else(|| states.start.iter().find(find));
+            let mut steps = table.steps.iter();
+            let maker = steps.position(|step| {
+                made_by(&step.action)
+                    .iter()
+                    .any(|new| new.id == input.column)
+            });
+            let made = maker.map(|place| states.after(table, place + 1));
+            let made = made.iter().flat_map(|columns| columns.iter());
+            let column = column.or_else(|| made.into_iter().find(find));
             let column = column.ok_or(Problem::NotThere)?;
             let private = &state.snapshot.private;
             let mut type_step = None;

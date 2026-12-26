@@ -350,6 +350,9 @@ export const en = {
       earliest: (columns: string, by: string) => `One row for each ${columns}, with the earliest ${by}`,
     },
     lookup: (columns: string, from: string) => `${columns} from ${from}`,
+    unpivot: (count: number, label: string, value: string) =>
+      `${some(count, "column", "columns")} into rows, in ${label} and ${value}`,
+    newRows: "New rows",
     ties: "Unclear which one stays",
     split: "A table of its own",
   },
@@ -389,6 +392,19 @@ export const en = {
       `${table} has ${rows(count)} with a value that must be there only once, so it is not clear which row counts.`,
     chooseOne: "Choose the row that stays",
   },
+  unpivot: {
+    /** The first names of the new columns. */
+    start: { label: "Column", value: "Value" },
+    columns: "Columns that become rows",
+    label: "New column for their names",
+    value: "New column for their values",
+    leaveOut: "Leave out cells without a value",
+    rows: (before: number, after: number) => `The table has ${rows(after)} instead of ${n(before)}.`,
+    gone: (count: number) =>
+      `${rows(count)} ${count === 1 ? "disappears, because it has" : "disappear, because they have"} no value in these columns.`,
+    tooMany: (table: string) => `A step of ${table} would make too many rows.`,
+    change: "Change the step",
+  },
   forms: {
     add: "Add a step",
     searchSteps: "Search the steps",
@@ -396,6 +412,7 @@ export const en = {
       filter: "Keep or remove rows",
       duplicates: "Remove duplicate rows",
       lookup: "Bring columns from another table",
+      unpivot: "Turn columns into rows",
       remove: "Remove columns",
       clean: "Clean text",
       replace: "Replace values",
@@ -409,6 +426,7 @@ export const en = {
       filter: "Only the rows that fit a condition, a filter",
       duplicates: "Rows that are there twice, or only the latest of each customer",
       lookup: "Each order finds its customer, as with VLOOKUP",
+      unpivot: "A table with one column for each month gets one row for each month",
       remove: "Leave out columns that nobody needs",
       clean: "Extra spaces, accents, capital letters",
       replace: "Change a value everywhere in a column",
@@ -614,6 +632,7 @@ export const en = {
       removed: (count: number) => `${n(count)} removed`,
     },
     of: (count: number) => `of ${rows(count)}`,
+    became: (count: number) => `${rows(count)} in the database`,
   },
   kinds,
   formats,
@@ -640,6 +659,9 @@ export const en = {
     needs_values: "Some values of this project are not on this computer. Somebody has to enter them again.",
     bad_value: "A value has the wrong form.",
     too_many: "This is too much at once. Select fewer cells.",
+    too_many_rows: "This would make too many rows. Choose fewer columns, or leave out cells without a value.",
+    made_by_step:
+      "An earlier step made this value or its row. Choose the step before that one in the list, and repair the value there.",
     too_large: "The project would be too large to open again, so nothing changed.",
     storage: "The working data could not be read or written. Your files were not changed.",
     resources: "There was not enough memory or disk space. Your files were not changed.",

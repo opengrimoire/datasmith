@@ -167,9 +167,12 @@ export class StepForm {
       try {
         await workbench.inTurn("try_step", () => ({ revision: workbench.revision, table, step, to }));
         const number = workbench.project?.trial?.number ?? 0;
-        const heads = await call("columns", { table, view: { type: "trial", number, touched: false } });
+        const [heads, columns] = await Promise.all([
+          call("columns", { table, view: { type: "trial", number, touched: false } }),
+          call("trial_columns", { number }),
+        ]);
         if (!this.#closed) {
-          this.columns = heads.filter((head) => head.change !== "new");
+          this.columns = columns;
           this.shown = { number, heads };
         }
         return null;

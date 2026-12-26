@@ -2,10 +2,10 @@
 
 use crate::RunError;
 use crate::prepare::Snapshot;
-use crate::tables::{Areas, count, finish_read, plan};
+use crate::tables::{Areas, chain, finish_read, finished};
 use ds_engine::Work;
 use ds_engine::facts;
-use ds_engine::rows::{finish, keep_finished};
+use ds_engine::rows::keep_finished;
 use ds_model::structure::{
     self, ColumnFacts, Evidence, Overlap, Place, Repetition, Spread, TableFacts,
 };
@@ -142,7 +142,7 @@ pub fn keys(work: &Work, snapshot: &Snapshot, areas: &Areas) -> Result<Keys, Run
         }
         found.insert(table.id, result);
     }
-    ready.extend(areas.finished.into_values());
+    ready.extend(areas.made());
     keep_finished(work, &ready)?;
     Ok(found)
 }
@@ -157,22 +157,12 @@ fn key(
     if matches!(table.key, Some(Key::Generated { .. })) {
         return Ok(None);
     }
-    let decisions = (
-        snapshot.recipe.as_ref(),
-        snapshot.checked.as_ref(),
-        snapshot.private.as_ref(),
-    );
+    let decisions = snapshot.decisions();
     finish_read(work, decisions, areas, table.id)?;
-    let plan = plan(
-        &snapshot.recipe,
-        &snapshot.checked,
-        &snapshot.private,
-        areas,
-        table.id,
-    )?;
-    let (rows, _) = count(work, &plan)?;
-    let columns = &plan.states.last;
-    let name = finish(work, &plan, &rows)?;
+    let (stages, count) = chain(work, decisions, areas, table.id)?.whole()?;
+    let states = snapshot.checked.tables.get(&table.id);
+    let columns = &states.ok_or(RunError::Unknown)?.last;
+    let name = finished(work, decisions, areas, (table.id, &stages))?;
     ready.push(name.clone());
     if let Some(Key::Columns { columns: chosen }) = &table.key {
         return Ok(Some(KeyFacts {
@@ -180,7 +170,7 @@ fn key(
             repeated: repeated(work, &name, columns, chosen)?,
         }));
     }
-    let facts = describe(work, &name, rows.kept, columns)?;
+    let facts = describe(work, &name, count.rows, columns)?;
     let mut tables = Tables {
         work,
         names: &[name],

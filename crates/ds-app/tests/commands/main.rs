@@ -9,6 +9,7 @@ mod cases;
 mod lookup;
 mod path;
 mod saving;
+mod shape;
 mod steps;
 
 use ds_app::{App, Folders};

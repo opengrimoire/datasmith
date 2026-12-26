@@ -37,7 +37,7 @@ fn text(column: ColumnId) -> Action {
     }
 }
 
-fn fill() -> Action {
+pub(super) fn fill() -> Action {
     Action::Fill {
         columns: vec![NAME],
     }

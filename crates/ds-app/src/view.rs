@@ -707,9 +707,10 @@ impl From<Reason> for Taker {
             Reason::Read(choice) => Self::Reading {
                 choice: choice.into(),
             },
-            Reason::Filter(step) | Reason::Duplicate(step) | Reason::Misfit(step, _) => {
-                Self::Step { step }
-            }
+            Reason::Filter(step)
+            | Reason::Duplicate(step)
+            | Reason::NoValue(step)
+            | Reason::Misfit(step, _) => Self::Step { step },
             Reason::Tie(step) => Self::Tie { step },
             Reason::Required(column) => Self::Required { column },
         }
@@ -864,6 +865,13 @@ pub enum StepAction {
         /// The names of the new columns.
         to: Vec<String>,
     },
+    /// Columns that became rows.
+    Unpivot {
+        /// The name of the new column with their names.
+        label: String,
+        /// The name of the new column with their values.
+        value: String,
+    },
     /// Columns that become another table.
     Split {
         /// The table.
@@ -933,6 +941,10 @@ impl StepAction {
                     to: take.iter().map(|taken| taken.to.name.clone()).collect(),
                 }
             }
+            Action::Unpivot { label, value, .. } => Self::Unpivot {
+                label: label.name.clone(),
+                value: value.name.clone(),
+            },
             Action::Split { into, .. } => Self::Split { into: *into },
         }
     }
@@ -951,6 +963,7 @@ pub(crate) fn columns_of(action: &Action) -> Vec<ColumnId> {
         | Action::Fill { columns }
         | Action::Join { columns, .. }
         | Action::Clean { columns, .. }
+        | Action::Unpivot { columns, .. }
         | Action::Split { columns, .. } => columns.clone(),
         Action::Filter { .. } | Action::Duplicates { .. } | Action::Lookup { .. } => {
             check::columns_of(action)

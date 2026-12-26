@@ -1,5 +1,6 @@
 //! What happens to each row of a table: it stays, or one step or decision takes it.
 
+use crate::borders::MADE;
 use crate::duplicates::{conditions, duplicates};
 use crate::filter::{Sql, condition, sql_type};
 use crate::pages::{POSITION, column, count};
@@ -10,7 +11,7 @@ use crate::{EngineError, cache, quote};
 use ds_recipe::cells::State;
 use ds_recipe::check::{ColumnType, made_by};
 use ds_recipe::ids::{ColumnId, StepId};
-use ds_recipe::recipe::{Action, Misfits, RowChoice, RowChoices};
+use ds_recipe::recipe::{Action, Misfits, NoValue, RowChoice, RowChoices};
 use ds_recipe::rows::RowKind;
 use duckdb::{params, params_from_iter};
 use std::ops::Range;
@@ -42,6 +43,9 @@ pub enum Problem {
     /// A step looks in another table that has these rows with the same key as another one, so nobody knows which is right.
     #[error("the other table of a step has {1} rows with a repeated key")]
     NotUnique(StepId, u64),
+    /// A step would make more than the program can keep.
+    #[error("the result of a step is too large")]
+    TooLarge(StepId),
 }
 
 /// Who took a row.
@@ -57,6 +61,8 @@ pub enum Reason {
     Tie(StepId),
     /// A value does not fit the type that this step gives. With [`Misfits::Stop`] the run must stop.
     Misfit(StepId, Misfits),
+    /// All its cells that would become rows are empty, and the step leaves these out.
+    NoValue(StepId),
     /// A column that needs a value has none.
     Required(ColumnId),
 }
@@ -69,6 +75,7 @@ impl Reason {
             Self::Filter(step)
             | Self::Duplicate(step)
             | Self::Tie(step)
+            | Self::NoValue(step)
             | Self::Misfit(step, _) => Some(step),
             Self::Read(_) | Self::Required(_) => None,
         }
@@ -79,7 +86,10 @@ impl Reason {
     pub const fn waits(self) -> bool {
         !matches!(
             self,
-            Self::Filter(_) | Self::Duplicate(_) | Self::Read(RowChoice::Remove | RowChoice::Keep)
+            Self::Filter(_)
+                | Self::Duplicate(_)
+                | Self::NoValue(_)
+                | Self::Read(RowChoice::Remove | RowChoice::Keep)
         )
     }
 }
@@ -250,7 +260,22 @@ fn fates<'t>(
                 add(Reason::Duplicate(step.id), &removed.into());
                 add(Reason::Tie(step.id), &tied.into());
             }
-            Action::SetType { .. }
+            Action::Unpivot {
+                columns,
+                missing: NoValue::LeaveOut,
+                ..
+            } => {
+                maker.steps = place;
+                let mut empty = Vec::with_capacity(columns.len());
+                for column in columns {
+                    let state = maker.cell(*column)?.state;
+                    empty.push(format!("{state} <> {}", State::Value.number()));
+                }
+                let when = format!("({})", empty.join(" AND "));
+                add(Reason::NoValue(step.id), &when.into());
+            }
+            Action::Unpivot { .. }
+            | Action::SetType { .. }
             | Action::Rename { .. }
             | Action::Remove { .. }
             | Action::Clean { .. }
@@ -389,6 +414,7 @@ pub(crate) fn gone_after(plan: &Plan<'_>, rows: &Rows, steps: usize) -> usize {
         Reason::Filter(step)
         | Reason::Duplicate(step)
         | Reason::Tie(step)
+        | Reason::NoValue(step)
         | Reason::Misfit(step, _) => plan.steps_until(*step).is_some_and(|place| place <= steps),
         Reason::Required(_) => false,
     });
@@ -557,15 +583,17 @@ pub fn finish(work: &Work, plan: &Plan<'_>, rows: &Rows) -> Result<String, Probl
     Ok(table)
 }
 
-/// Removes the finished tables that are not in the list. Each one is a complete copy, and it can be made again.
+/// Removes the finished tables, and the ones that a step made, that are not in the list. Each one is a complete copy,
+/// and it can be made again.
 ///
 /// # Errors
 ///
 /// When the engine fails.
 pub fn keep_finished(work: &Work, tables: &[String]) -> Result<(), EngineError> {
-    let prefix = format!("{FINISHED}_");
+    let prefixes = [FINISHED, MADE].map(|prefix| format!("{prefix}_"));
     for table in work.tables()? {
-        if table.starts_with(&prefix) && !tables.contains(&table) {
+        let is_copy = prefixes.iter().any(|prefix| table.starts_with(prefix));
+        if is_copy && !tables.contains(&table) {
             work.remove(&table)?;
         }
     }

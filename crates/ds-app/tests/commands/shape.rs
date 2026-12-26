@@ -1,0 +1,286 @@
+//! Steps that give a table other rows, through the commands.
+
+use crate::steps::{accepted, filter, heads, id, input, refused, texts, tried, view};
+use crate::{
+    add_all, balances, call, change, named, number, page, repair, saving, settled, start, write,
+};
+use ds_app::{App, Problem};
+use serde_json::{Value, json};
+use std::path::Path;
+
+const MONTHS: &str = "Product;Kind;January;February;March;April\n\
+    Salt;Food;1,50;2,00;3,10;\n\
+    Bread;Food;4,00;;5,25;\n\
+    Honey;Food;;;;\n\
+    Soap;Home;7,00;8,00;9,00;\n";
+
+const NAMES: [&str; 4] = ["January", "February", "March", "April"];
+
+fn months(home: &Path) -> (App, Value) {
+    let app = crate::app(home);
+    let file = write(home, "sales.csv", MONTHS);
+    call(&app, "create_project", json!({ "name": "Sales" }));
+    call(&app, "read_files", json!({ "paths": [file] }));
+    let project = add_all(&app);
+    assert_eq!(project["questions"], 0, "{project}");
+    (app, project)
+}
+
+fn unpivot(project: &Value, names: &[&str], leave_out: bool) -> Value {
+    let columns: Vec<Value> = names.iter().map(|name| id(project, name)).collect();
+    json!({
+        "type": "unpivot", "columns": columns, "label": "Month", "value": "Sales",
+        "leaveOut": leave_out,
+    })
+}
+
+/// The last step of a kind.
+fn step<'a>(project: &'a Value, kind: &str) -> &'a Value {
+    let steps = project["tables"][0]["steps"].as_array().unwrap();
+    let mut steps = steps.iter().rev();
+    steps.find(|step| step["action"]["type"] == kind).unwrap()
+}
+
+fn all() -> Value {
+    json!({ "type": "all" })
+}
+
+#[test]
+fn columns_become_rows_that_are_seen_first() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = months(home.path());
+    let to = unpivot(&project, &NAMES, false);
+    let seen = tried(&app, &project, &Value::Null, &to);
+    let trial = view(&seen, false);
+    let known: Vec<(String, Option<String>)> = heads(&app, &seen, &trial);
+    let new = Some("new".to_owned());
+    assert_eq!(
+        known,
+        [
+            ("Product".to_owned(), None),
+            ("Kind".to_owned(), None),
+            ("Month".to_owned(), new.clone()),
+            ("Sales".to_owned(), new),
+        ]
+    );
+    // The form still needs the columns that are rows now.
+    let usable = call(&app, "trial_columns", json!({ "number": trial["number"] }));
+    let usable: Vec<&Value> = usable.as_array().unwrap().iter().collect();
+    let usable: Vec<&str> = usable
+        .iter()
+        .map(|head| head["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(usable, [&["Product", "Kind"], &NAMES[..]].concat());
+    let sales = texts(&app, &seen, &trial, "Sales");
+    assert_eq!(sales.len(), 16);
+    assert_eq!(sales[..5], ["1.5", "2", "3.1", "-", "4"]);
+    assert_eq!(seen["trial"]["count"]["rows"], 16);
+    assert_eq!(seen["trial"]["count"]["saved"], 4);
+    // The table itself did not change.
+    assert_eq!(texts(&app, &seen, &all(), "January").len(), 4);
+
+    let done = accepted(&app, &seen);
+    let table = &done["tables"][0];
+    assert_eq!(done["questions"], 0, "{}", table["steps"]);
+    balances(&table["count"]);
+    assert_eq!(table["count"]["rows"], 16);
+    // The month without any value has the type of the others.
+    let kind = &named(&table["columns"], "Sales")["kind"];
+    assert_eq!(*kind, json!({ "type": "decimal", "scale": 2 }));
+    let step = step(&done, "unpivot");
+    let action = json!({ "type": "unpivot", "label": "Month", "value": "Sales" });
+    assert_eq!(step["action"], action);
+    assert_eq!(step["names"], json!(NAMES));
+    assert_eq!(texts(&app, &done, &all(), "Month")[..4], NAMES);
+}
+
+#[test]
+fn rows_before_the_step_are_there_and_a_row_without_values_is_counted() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = months(home.path());
+    // The rows of a try that had all cells do not stay.
+    let all_cells = unpivot(&project, &NAMES, false);
+    let project = tried(&app, &project, &Value::Null, &all_cells);
+    let rows = view(&project, false);
+    assert_eq!(texts(&app, &project, &rows, "Product").len(), 16);
+    let to = unpivot(&project, &NAMES, true);
+    let asked = input(&project, &Value::Null, &to);
+    let started = call(&app, "try_step", asked);
+    let first = page(
+        &app,
+        &started,
+        &started["tables"][0],
+        &view(&started, false),
+    );
+    assert_eq!(first["total"], 8);
+    let seen = tried(&app, &project, &Value::Null, &to);
+    let gone = json!({ "removed": 1, "setAside": 0 });
+    assert_eq!(seen["trial"]["gone"], gone);
+    let rows = view(&seen, false);
+    assert_eq!(texts(&app, &seen, &rows, "Product").len(), 8);
+    let done = accepted(&app, &seen);
+    let table = &done["tables"][0];
+    balances(&table["count"]);
+    assert_eq!(table["count"]["rows"], 8);
+    assert_eq!(table["count"]["saved"], 3);
+    assert_eq!(table["count"]["removed"], 1);
+    let step = step(&done, "unpivot");
+    assert_eq!(step["took"], 1);
+    // The row that went away is a row of the table before the step.
+    let taken = json!({ "type": "taken", "by": { "type": "step", "step": step["id"] } });
+    assert_eq!(texts(&app, &done, &taken, "Product"), ["Honey"]);
+    // The rows after an earlier step still have a column for each month.
+    let first = &table["steps"][0]["id"];
+    let earlier = json!({ "type": "after", "step": first });
+    assert_eq!(texts(&app, &done, &earlier, "January").len(), 4);
+    let after = json!({ "type": "after", "step": step["id"] });
+    assert_eq!(texts(&app, &done, &after, "Month").len(), 8);
+}
+
+#[test]
+fn the_step_opens_again_and_later_steps_work_on_its_rows() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = months(home.path());
+    let to = unpivot(&project, &NAMES, false);
+    let done = accepted(&app, &tried(&app, &project, &Value::Null, &to));
+    let long = step(&done, "unpivot")["id"].clone();
+    let place = json!({ "table": done["tables"][0]["id"], "step": long });
+    assert_eq!(call(&app, "step", place), to);
+
+    let march = json!([{ "type": "oneOf", "column": id(&done, "Month"), "values": ["March"] }]);
+    let seen = tried(&app, &done, &Value::Null, &filter(true, false, &march));
+    assert_eq!(
+        seen["trial"]["gone"],
+        json!({ "removed": 12, "setAside": 0 })
+    );
+    let done = accepted(&app, &seen);
+    assert_eq!(
+        texts(&app, &done, &all(), "Sales"),
+        ["3.1", "5.25", "-", "9"]
+    );
+    assert_eq!(done["tables"][0]["count"]["saved"], 4);
+    assert_eq!(step(&done, "filter")["took"], 12);
+
+    // Without April the filter still works.
+    let to = unpivot(&project, &NAMES[..3], true);
+    let seen = tried(&app, &done, &long, &to);
+    let done = accepted(&app, &seen);
+    let known: Vec<String> = heads(&app, &done, &all())
+        .into_iter()
+        .map(|head| head.0)
+        .collect();
+    assert_eq!(known, ["Product", "Kind", "Month", "Sales", "April"]);
+    assert_eq!(texts(&app, &done, &all(), "Sales"), ["3.1", "5.25", "9"]);
+    assert_eq!(done["questions"], 0, "{done}");
+}
+
+#[test]
+fn a_cell_is_repaired_only_in_the_rows_that_its_column_comes_from() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = months(home.path());
+    let to = unpivot(&project, &NAMES, false);
+    let done = accepted(&app, &tried(&app, &project, &Value::Null, &to));
+    let table = &done["tables"][0];
+    page(&app, &done, table, &all());
+    let cell = |column: &str| {
+        json!({
+            "revision": done["status"]["revision"], "table": table["id"], "view": all(),
+            "row": 0, "column": id(&done, column),
+        })
+    };
+    for column in ["Product", "Sales"] {
+        let refused = app.call("cell", cell(column));
+        assert_eq!(refused.unwrap_err(), Problem::MadeByStep, "{column}");
+    }
+    // The step made this column from names, so a rule for them comes after the step.
+    repair(&app, &done, &cell("Month"), "Jan");
+    let repaired = settled(&app);
+    assert_eq!(repaired["questions"], 0, "{repaired}");
+    let known = texts(&app, &repaired, &all(), "Month");
+    assert_eq!(known[..5], ["Jan", "February", "March", "April", "Jan"]);
+    // The rows before the step can be repaired.
+    let before = &repaired["tables"][0]["steps"][3]["id"];
+    let before = json!({ "type": "after", "step": before });
+    page(&app, &repaired, table, &before);
+    let cell = json!({
+        "revision": repaired["status"]["revision"], "table": table["id"], "view": before,
+        "row": 0, "column": id(&project, "January"),
+    });
+    repair(&app, &repaired, &cell, "2,5");
+    let repaired = settled(&app);
+    let sales = texts(&app, &repaired, &all(), "Sales");
+    assert_eq!(sales[..3], ["2.5", "2", "3.1"]);
+    balances(&repaired["tables"][0]["count"]);
+}
+
+#[test]
+fn a_step_without_columns_or_with_a_used_name_is_refused() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = months(home.path());
+    let nothing = unpivot(&project, &[], false);
+    assert_eq!(refused(&app, &project, &nothing), Problem::BadValue);
+    let mut taken = unpivot(&project, &NAMES, false);
+    taken["label"] = "Kind".into();
+    assert_eq!(refused(&app, &project, &taken), Problem::NameTaken);
+    taken["label"] = "Sales".into();
+    assert_eq!(refused(&app, &project, &taken), Problem::NameTaken);
+    // Texts and numbers do not fit into one column.
+    let mixed = unpivot(&project, &["Kind", "January"], false);
+    assert_eq!(refused(&app, &project, &mixed), Problem::DoesNotFit);
+    let unchanged = input(&project, &Value::Null, &nothing);
+    assert_eq!(unchanged["revision"], settled(&app)["status"]["revision"]);
+}
+
+#[test]
+fn the_database_has_the_rows_of_the_step() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = months(home.path());
+    let to = unpivot(&project, &NAMES, true);
+    accepted(&app, &tried(&app, &project, &Value::Null, &to));
+    let ready = saving(&app);
+    let place = home.path().join("sales.sqlite");
+    call(&app, "save_to", json!({ "path": place }));
+    assert_eq!(ready["decision"], Value::Null, "{ready}");
+    start(&app, false);
+    let done = saving(&app);
+    assert_eq!(done["decision"], Value::Null, "{done}");
+    assert_eq!(number(&place, "SELECT count(*) FROM sales"), 8);
+    let honey = "SELECT count(*) FROM sales WHERE product = 'Honey'";
+    assert_eq!(number(&place, honey), 0);
+}
+
+#[test]
+fn an_undone_step_gives_the_old_rows_back() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = months(home.path());
+    let to = unpivot(&project, &NAMES, false);
+    let done = accepted(&app, &tried(&app, &project, &Value::Null, &to));
+    let long = &step(&done, "unpivot")["id"];
+    let off = json!({
+        "type": "setOff", "table": done["tables"][0]["id"], "step": long, "off": true,
+    });
+    change(&app, &off);
+    let off = settled(&app);
+    assert_eq!(texts(&app, &off, &all(), "January").len(), 4);
+    assert_eq!(off["tables"][0]["count"]["rows"], 4);
+    call(&app, "undo", json!({}));
+    let back = settled(&app);
+    assert_eq!(texts(&app, &back, &all(), "Sales").len(), 16);
+}
+
+#[test]
+fn a_column_that_a_step_made_and_another_took_is_still_there_to_look_at() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = months(home.path());
+    let copy = json!({ "type": "copy", "column": id(&project, "January"), "name": "Start" });
+    let copied = accepted(&app, &tried(&app, &project, &Value::Null, &copy));
+    let start = id(&copied, "Start");
+    let to = unpivot(&copied, &["January", "Start"], false);
+    let done = accepted(&app, &tried(&app, &copied, &Value::Null, &to));
+    let columns = done["tables"][0]["columns"].as_array().unwrap();
+    assert!(columns.iter().all(|column| column["id"] != start));
+    let table = &done["tables"][0]["id"];
+    let detail = call(&app, "column", json!({ "table": table, "column": start }));
+    assert_eq!(detail["name"], "Start");
+    assert_eq!(detail["kind"], json!({ "type": "decimal", "scale": 2 }));
+}

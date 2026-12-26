@@ -431,6 +431,17 @@ pub enum Action {
         /// The columns that come from there.
         take: Vec<Taken>,
     },
+    /// Makes one row for each of some columns, for files that have a column for each month. The other columns repeat.
+    Unpivot {
+        /// The columns. They go away.
+        columns: Vec<ColumnId>,
+        /// The new column with their names.
+        label: NewColumn,
+        /// The new column with their values.
+        value: NewColumn,
+        /// What happens with a cell that has no value.
+        missing: NoValue,
+    },
     /// Moves columns that repeat with a key to their own table, where each key is there one time.
     Split {
         /// The other table.
@@ -442,6 +453,25 @@ pub enum Action {
         /// What happens when one key has different values.
         conflicts: Conflicts,
     },
+}
+
+impl Action {
+    /// True when the step gives the table other rows, so a row after it is not a row before it.
+    #[must_use]
+    pub const fn changes_shape(&self) -> bool {
+        matches!(self, Self::Unpivot { .. })
+    }
+}
+
+/// What happens with a cell that has no value, when each cell becomes a row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NoValue {
+    /// It becomes a row without a value.
+    #[default]
+    Keep,
+    /// It becomes no row.
+    LeaveOut,
 }
 
 /// A column here and a column of another table that must say the same.

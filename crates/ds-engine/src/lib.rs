@@ -1,6 +1,7 @@
 //! The only crate that knows DuckDB.
 
 mod batch;
+pub mod borders;
 pub mod cache;
 pub mod column;
 mod connection;

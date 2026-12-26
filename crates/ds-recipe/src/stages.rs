@@ -1,0 +1,352 @@
+//! Cuts the steps of a table at each one that gives it other rows.
+//!
+//! Most steps look at one row after another, and a row stays the same row. A step that changes the shape of a table ends
+//! a stage: the next steps work on a new table, which has the same form as one that comes from a file.
+
+use crate::check::{Column, States, apply};
+use crate::ids::AreaId;
+use crate::recipe::{Area, AreaColumn, Input, InputColumn, RowChoices, Step, Table};
+
+/// Steps over the same rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stage {
+    /// The table with only these steps. The step that ends the stage is the last one. Only the last stage has the key and
+    /// the columns that need a value.
+    pub table: Table,
+    /// The columns after each step. At the end they are those before the step that ends the stage.
+    pub states: States,
+    /// The table that the step before made, as if a file had it. The first stage has the tables of the files.
+    pub area: Option<Area>,
+    /// The place of its first step in the complete table.
+    pub first: usize,
+}
+
+/// True for a step that gives the table other rows.
+pub(crate) fn is_border(step: &Step) -> bool {
+    !step.off && step.action.changes_shape()
+}
+
+/// The stages of a table. A table that keeps its rows has none, because it is its own stage.
+pub(crate) fn stages(table: &Table, states: &States) -> Vec<Stage> {
+    let borders = table.steps.iter().enumerate();
+    let borders = borders.filter_map(|(place, step)| is_border(step).then_some(place));
+    let ends: Vec<usize> = borders.collect();
+    if ends.is_empty() {
+        return Vec::new();
+    }
+    let mut stages = Vec::with_capacity(ends.len() + 1);
+    let mut columns = states.start.clone();
+    let mut first = 0;
+    for end in ends.iter().map(|end| end + 1).chain([table.steps.len()]) {
+        let is_last = stages.len() == ends.len();
+        let steps = table.steps.get(first..end).unwrap_or_default().to_vec();
+        let start = columns.clone();
+        let mut last = start.clone();
+        for step in &steps {
+            // The last step of a stage that is not the last one makes the columns of the next stage.
+            last.clone_from(&columns);
+            if !step.off {
+                apply(&step.action, &mut columns, &states.found);
+            }
+        }
+        if is_last {
+            last.clone_from(&columns);
+        }
+        let (input, area) = if first == 0 {
+            (table.input.clone(), None)
+        } else {
+            let (input, area) = made(&start);
+            (input, Some(area))
+        };
+        stages.push(Stage {
+            table: Table {
+                id: table.id,
+                name: table.name.clone(),
+                input,
+                steps,
+                key: table.key.clone().filter(|_| is_last),
+                required: if is_last {
+                    table.required.clone()
+                } else {
+                    Vec::new()
+                },
+                notes: Vec::new(),
+            },
+            states: States {
+                start,
+                last,
+                found: states.found.clone(),
+            },
+            area,
+            first,
+        });
+        first = end;
+    }
+    stages
+}
+
+/// The table that a step made. Each column has its own id there, and every row is data.
+fn made(columns: &[Column]) -> (Input, Area) {
+    let input = columns.iter().map(|column| InputColumn {
+        id: column.id,
+        name: column.name.clone(),
+        from: vec![column.id],
+    });
+    let headers = columns.iter().map(|column| AreaColumn {
+        id: column.id,
+        header: column.name.clone(),
+    });
+    let input = Input::Areas {
+        areas: Vec::new(),
+        columns: input.collect(),
+    };
+    let area = Area {
+        id: AreaId(0),
+        sheet: None,
+        header_rows: 0,
+        columns: headers.collect(),
+        rows: RowChoices::default(),
+        open: Vec::new(),
+    };
+    (input, area)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Stage;
+    use crate::check::tests::orders;
+    use crate::check::{Checked, Column, ColumnType, Place, Reason, check};
+    use crate::ids::{ColumnId, StepId, TableId};
+    use crate::reading::number::Mark;
+    use crate::recipe::{
+        Action, Condition, Key, Misfits, NewColumn, NoValue, Recipe, Step, TypeChoice,
+    };
+
+    /// A table with the columns 11 to 14, all of them without a type.
+    const TABLE: TableId = TableId(10);
+
+    fn new(id: u32, name: &str) -> NewColumn {
+        NewColumn {
+            id: ColumnId(id),
+            name: name.to_owned(),
+        }
+    }
+
+    fn unpivot(columns: &[u32], label: NewColumn, value: NewColumn) -> Action {
+        Action::Unpivot {
+            columns: columns.iter().copied().map(ColumnId).collect(),
+            label,
+            value,
+            missing: NoValue::Keep,
+        }
+    }
+
+    fn typed(column: u32, scale: u8) -> Action {
+        Action::SetType {
+            column: ColumnId(column),
+            to: TypeChoice::Decimal {
+                mark: Mark::Comma,
+                scale,
+                unit: None,
+            },
+            misfits: Misfits::SetAside,
+        }
+    }
+
+    fn filter(column: u32) -> Action {
+        Action::Filter {
+            keep: true,
+            condition: Condition::NotEmpty {
+                column: ColumnId(column),
+            },
+        }
+    }
+
+    /// One table with these steps, from 40.
+    fn recipe(actions: Vec<Action>) -> Recipe {
+        let mut recipe = orders();
+        recipe.relations.clear();
+        recipe.tables.retain(|table| table.id == TABLE);
+        let steps = (40..).zip(actions).map(|(id, action)| Step {
+            id: StepId(id),
+            off: false,
+            open: false,
+            action,
+        });
+        recipe.tables[0].steps = steps.collect();
+        recipe.tables[0].key = None;
+        recipe
+    }
+
+    fn checked(recipe: &Recipe) -> Checked {
+        check(recipe).expect("the recipe has no faults")
+    }
+
+    fn line(columns: &[Column]) -> String {
+        let parts = columns.iter().map(|column| {
+            let kind = match column.kind {
+                ColumnType::Raw => "raw".to_owned(),
+                ColumnType::Text => "text".to_owned(),
+                ColumnType::Decimal { scale } => format!("decimal {scale}"),
+                other => format!("{other:?}"),
+            };
+            format!("{}: {kind}", column.name)
+        });
+        parts.collect::<Vec<_>>().join(", ")
+    }
+
+    /// Two steps that give other rows, with steps before, between and after them. One of the steps is off.
+    fn long() -> Recipe {
+        let mut recipe = recipe(vec![
+            typed(13, 2),
+            typed(14, 3),
+            filter(11),
+            unpivot(&[13, 14], new(50, "what"), new(51, "how much")),
+            filter(51),
+            Action::Rename {
+                column: ColumnId(12),
+                name: "client".to_owned(),
+            },
+            unpivot(&[11, 12], new(52, "field"), new(53, "city")),
+            Action::Remove {
+                columns: vec![ColumnId(50)],
+            },
+        ]);
+        recipe.tables[0].steps[4].off = true;
+        recipe.tables[0].key = Some(Key::Columns {
+            columns: vec![ColumnId(52)],
+        });
+        recipe
+    }
+
+    #[test]
+    fn a_table_that_keeps_its_rows_is_its_own_stage() {
+        let mut recipe = recipe(vec![filter(11)]);
+        assert!(checked(&recipe).stages(TABLE).is_empty());
+        assert_eq!(checked(&recipe).stage_after(TABLE, 1), (0, 1));
+        assert_eq!(checked(&recipe).stage_of(TABLE, 0), (0, 0));
+        recipe.tables[0].steps = long().tables[0].steps.clone();
+        for step in &mut recipe.tables[0].steps {
+            step.off = true;
+        }
+        assert!(checked(&recipe).stages(TABLE).is_empty());
+    }
+
+    #[test]
+    fn a_step_that_gives_other_rows_ends_its_stage() {
+        let recipe = long();
+        let checked = checked(&recipe);
+        let stages = checked.stages(TABLE);
+        let steps = |stage: &Stage| -> Vec<u32> {
+            let steps = stage.table.steps.iter();
+            steps.map(|step| step.id.0).collect()
+        };
+        let places: Vec<_> = stages
+            .iter()
+            .map(|stage| (stage.first, steps(stage), stage.area.is_some()))
+            .collect();
+        let expected = [
+            (0, vec![40, 41, 42, 43], false),
+            (4, vec![44, 45, 46], true),
+            (7, vec![47], true),
+        ];
+        assert_eq!(places, expected);
+        let keys: Vec<bool> = stages
+            .iter()
+            .map(|stage| stage.table.key.is_some())
+            .collect();
+        assert_eq!(keys, [false, false, true]);
+        assert_eq!(checked.last_stage(TABLE), 2);
+    }
+
+    #[test]
+    fn each_stage_has_the_columns_of_the_complete_table() {
+        let recipe = long();
+        let checked = checked(&recipe);
+        let whole = &checked.tables[&TABLE];
+        let table = &recipe.tables[0];
+        for steps in 0..=table.steps.len() {
+            let (stage, local) = checked.stage_after(TABLE, steps);
+            let stage = &checked.stages(TABLE)[stage];
+            assert_eq!(stage.first + local, steps);
+            assert_eq!(
+                line(&stage.states.after(&stage.table, local)),
+                line(&whole.after(table, steps)),
+                "after {steps} steps"
+            );
+        }
+        let last = &checked.stages(TABLE)[2].states.last;
+        assert_eq!(*last, whole.last);
+        assert_eq!(line(last), "field: raw, city: text, how much: decimal 3");
+    }
+
+    #[test]
+    fn the_step_that_ends_a_stage_belongs_to_the_stage_before() {
+        let recipe = long();
+        let checked = checked(&recipe);
+        let places: Vec<_> = (0..8).map(|step| checked.stage_of(TABLE, step)).collect();
+        let expected = [
+            (0, 0),
+            (0, 1),
+            (0, 2),
+            (0, 3),
+            (1, 0),
+            (1, 1),
+            (1, 2),
+            (2, 0),
+        ];
+        assert_eq!(places, expected);
+        assert_eq!(checked.stage_after(TABLE, 4), (1, 0));
+    }
+
+    #[test]
+    fn a_broken_step_ends_no_stage() {
+        let recipe = recipe(vec![
+            Action::Remove {
+                columns: vec![ColumnId(13)],
+            },
+            unpivot(&[13, 14], new(50, "what"), new(51, "how much")),
+        ]);
+        let checked = checked(&recipe);
+        assert_eq!(checked.broken[0].place, Place::Step(StepId(41)));
+        assert!(checked.stages(TABLE).is_empty());
+    }
+
+    #[test]
+    fn cells_become_one_column_only_when_they_can_be_read_together() {
+        let ends = |actions: Vec<Action>| {
+            let recipe = recipe(actions);
+            let checked = checked(&recipe);
+            let broken: Vec<Reason> = checked.broken.iter().map(|fault| fault.reason).collect();
+            (line(&checked.tables[&TABLE].last), broken)
+        };
+        let both = |label: &str| unpivot(&[13, 14], new(50, label), new(51, "value"));
+        let text = |column| Action::SetType {
+            column: ColumnId(column),
+            to: TypeChoice::Text {},
+            misfits: Misfits::SetAside,
+        };
+        assert_eq!(
+            ends(vec![both("month")]).0,
+            "order: text, customer: text, month: raw, value: raw"
+        );
+        assert_eq!(
+            ends(vec![typed(13, 1), typed(14, 4), both("month")]).0,
+            "order: text, customer: text, month: raw, value: decimal 4"
+        );
+        assert_eq!(
+            ends(vec![typed(13, 1), text(14), both("month")]).1,
+            [Reason::Type]
+        );
+        // A number in the writing of a file cannot stand below one that was read, but text can.
+        assert_eq!(ends(vec![typed(13, 1), both("month")]).1, [Reason::Type]);
+        assert_eq!(
+            ends(vec![text(14), both("month")]).0,
+            "order: text, customer: text, month: raw, value: raw"
+        );
+        // The name of a column that goes away is free.
+        assert!(ends(vec![both("amount")]).1.is_empty());
+        assert_eq!(ends(vec![both("Order")]).1, [Reason::SameName]);
+        assert_eq!(ends(vec![both("value")]).1, [Reason::SameName]);
+    }
+}

@@ -2,12 +2,12 @@
 
 use crate::projects::Nothing;
 use crate::session::{Session, State, lock};
-use crate::steps::works;
+use crate::steps::{kinds_at, works};
 use crate::table::{Found, PageCell, find, steps_of, table_of};
 use crate::view::{AreaDoubt, KeyChoice, Misfits, ProjectView, Reading, RowChoice, View};
 use crate::{App, Problem, overview};
 use ds_engine::{Work, preview};
-use ds_recipe::check::check;
+use ds_recipe::check::{Column, check};
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
 use ds_recipe::names::Names;
 use ds_recipe::private::{Pair, Value};
@@ -15,7 +15,7 @@ use ds_recipe::program::Program;
 use ds_recipe::reading::Stored;
 use ds_recipe::recipe::{Action, Key, NewColumn, Recipe, Step};
 use ds_run::propose::Keep;
-use ds_run::tables::plan;
+use ds_run::tables::plan_after;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -398,23 +398,26 @@ fn opened(
     (table, view, row): (TableId, View, u64),
     column: ColumnId,
 ) -> Result<(String, Stored), Problem> {
-    steps_of(table_of(state, table)?, view)?;
+    let steps = steps_of(table_of(state, table)?, view)?;
     let Found::Rows(listed, true) = find(state, table, view)? else {
         return Err(Problem::Stale);
     };
     let (place, _) = around_repairs(state, table, column)?;
     let snapshot = state.snapshot.clone();
-    let plan = plan(
-        &snapshot.recipe,
-        &snapshot.checked,
-        &snapshot.private,
-        &state.areas,
-        table,
-    )?;
+    let (plan, before) = plan_after(snapshot.decisions(), &state.areas, table, steps)?;
     if !listed.fits(&plan) || row >= listed.order.rows {
         return Err(Problem::Stale);
     }
-    let (from, stored) = preview::cell(desk, &plan, &listed.order, place, row, column)?;
+    // A row of the view can be made from many others, and then it does not say which one to repair. A value that a step
+    // read already is repaired in the column that it comes from.
+    let of_repairs = snapshot.checked.stage_after(table, place).0;
+    let kinds = kinds_at(&snapshot.recipe, table, Some(place))?;
+    let is_raw = |known: &Column| known.id == column && known.kind.is_raw();
+    if of_repairs != snapshot.checked.stage_after(table, steps).0 || !kinds.iter().any(is_raw) {
+        return Err(Problem::MadeByStep);
+    }
+    let own = place.saturating_sub(before);
+    let (from, stored) = preview::cell(desk, &plan, &listed.order, own, row, column)?;
     let from = from.unwrap_or_default();
     // An empty cell has no kind.
     let stored = if from.is_empty() {
@@ -527,6 +530,7 @@ impl App {
             let known = Arc::make_mut(&mut state.areas);
             known.files.retain(|id, _| !areas.contains(id));
             known.finished.clear();
+            known.borders.clear();
             state.studies.retain(|id, _| !areas.contains(id));
             state.decided();
             session.shared.wake.notify_all();
