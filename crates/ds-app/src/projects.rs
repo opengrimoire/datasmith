@@ -1,7 +1,8 @@
 //! Commands for the list of projects.
 
-use crate::example::{self, Language};
+use crate::example;
 use crate::session::Session;
+use crate::view::Language;
 use crate::view::{ProjectView, Status};
 use crate::{App, Problem, overview};
 use ds_project::project::{Project, ProjectError};

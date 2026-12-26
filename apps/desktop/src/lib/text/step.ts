@@ -111,6 +111,8 @@ export function stepText(
       const kind = writing.columns.find((one) => one.id === column)?.kind ?? { type: "raw" };
       return t.steps.duplicates[isDay(kind) ? DAY_RULES[type] : type](same, names.at(-1) ?? "");
     }
+    case "formula":
+      return t.steps.formula(action.name);
     case "lookup":
       return t.steps.lookup(t.common.list(action.to), action.from);
     case "unpivot":

@@ -28,6 +28,7 @@
   import Conditions from "./Conditions.svelte";
   import Duplicates from "./Duplicates.svelte";
   import Figures from "./Figures.svelte";
+  import Formula from "./Formula.svelte";
   import Lookup from "./Lookup.svelte";
   import Pivots from "./Pivots.svelte";
   import Repeated from "./Repeated.svelte";
@@ -65,7 +66,7 @@
   const t = $derived(preferences.t);
   const input = $derived(form.input);
   const heads = $derived(form.columns ?? table.columns.map((column) => ({ ...column, change: null })));
-  const chosen = $derived(columnsOf(input));
+  const chosen = $derived(columnsOf(input, heads));
   /** Only texts can be cut. */
   const usable = $derived(
     input.type === "cut" ? heads.filter(({ kind }) => kind.type === "raw" || kind.type === "text") : heads,
@@ -75,9 +76,17 @@
   let last = $state.raw<TrialView | null>(null);
   $effect(() => {
     const trial = form.trial;
-    if (form.shown === null) last = null;
+    if (form.shown === null || hasMistake) last = null;
     else if (trial !== null && (isFinished(trial) || trial.problem !== null)) last = trial;
   });
+  /** True when the formula has a mistake. It stands at the formula, and the table shows the last one that worked. */
+  const hasMistake = $derived(form.problem?.code === "formula");
+  /** The column that a formula makes. */
+  const result = $derived(
+    input.type === "formula" && !hasMistake
+      ? form.shown?.heads.find(({ change }) => change === "new")
+      : undefined,
+  );
   /** True for the steps that change cells and make no columns. The app counts these cells at the end. */
   const isInPlace = $derived(input.type === "clean" || input.type === "replace" || input.type === "fill");
   /** The name of the table where the step looks. */
@@ -92,7 +101,7 @@
   const alone = $derived(last?.alone ?? null);
   /** True when the step cannot be used as it is, and another try would say the same. */
   const isBlocked = $derived(
-    repeated !== null || shared !== null || last?.problem?.code === "result_too_large",
+    hasMistake || repeated !== null || shared !== null || last?.problem?.code === "result_too_large",
   );
   /** True for the steps about any number of columns. */
   const hasPicker = $derived(
@@ -131,7 +140,7 @@
   });
 
   function isFinished(trial: TrialView): boolean {
-    if (input.type === "filter" || input.type === "duplicates") return trial.gone !== null;
+    if (["filter", "duplicates", "formula"].includes(input.type)) return trial.gone !== null;
     if (input.type === "lookup") return trial.alone !== null;
     return isInPlace ? trial.changed !== null : trial.count !== null;
   }
@@ -230,6 +239,13 @@
       />
     {:else if input.type === "group"}
       <Figures {input} {heads} onchange={(next: StepInput) => form.change(next)} />
+    {:else if input.type === "formula"}
+      <Formula {form} {input} {heads} />
+      <Field
+        label={t.forms.newName}
+        value={input.name}
+        oninput={(event: Typed) => form.change({ ...input, name: event.currentTarget.value })}
+      />
     {:else if input.type === "clean"}
       <div class="-mx-1">
         <Check checked={input.spaces} onchange={(spaces: boolean) => form.change({ ...input, spaces })}>
@@ -356,7 +372,7 @@
     {/if}
 
     <div class="flex flex-col gap-3" aria-live="polite">
-      {#if form.problem !== null}
+      {#if form.problem !== null && !hasMistake}
         <Trouble problem={form.problem} onretry={() => form.renew()} />
       {:else if repeated !== null && input.type === "lookup"}
         <Repeated table={from} rows={repeated} onchoose={() => onrepeated(input)} />
@@ -400,7 +416,16 @@
         {/if}
         {@render onlyTouched(cells.length > 0, t.forms.onlyTouched)}
       {/if}
-      {#if gone !== null}
+      {#if result !== undefined}
+        <p class="flex items-baseline justify-between gap-2">
+          <span class="min-w-0 truncate" title={result.name}>{result.name}</span>
+          <span class="shrink-0 text-text-2">{t.kinds[result.kind.type]}</span>
+        </p>
+      {/if}
+      {#if gone !== null && input.type === "formula"}
+        {#if gone.setAside > 0}<p class="text-problem">{t.formula.aside(gone.setAside)}</p>{/if}
+        {@render onlyTouched(gone.setAside > 0, t.formula.onlyAside)}
+      {:else if gone !== null}
         {#if gone.removed > 0 || gone.setAside === 0}
           <p>{gone.removed === 0 ? t.forms.nothingGoes : t.forms.goes(gone.removed)}</p>
         {/if}

@@ -524,7 +524,7 @@ mod tests {
         private
             .values
             .insert(words, Value::Texts(vec!["s/d".to_owned()]));
-        Program::of(&steps, column, &private).unwrap()
+        Program::of(&steps, column, &Default::default(), &private).unwrap()
     }
 
     fn write(

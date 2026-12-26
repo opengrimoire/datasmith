@@ -86,17 +86,17 @@ fn a_formula_calculates_with_exact_decimals() {
     let row = [("Price", "19.99"), ("Pieces", "3")];
     assert_eq!(with("=[Price] * [Pieces]", &row), "59.97");
     assert_eq!(with("price*pieces*16%", &row), "9.5952");
-    assert_eq!(with("ROUND([Price] * [Pieces] * 0.16, 2)", &row), "9.60");
+    assert_eq!(with("ROUND([Price] * [Pieces] * 0.16, 2)", &row), "9.6");
     assert_eq!(with("[Price] / [Pieces]", &row), "6.663333");
     assert_eq!(
         with("[Price] / [Pieces] * [Pieces] = [Price]", &row),
         "true"
     );
-    assert_eq!(value("1 + 2 * 3 - 4 / 2"), "5.000000");
+    assert_eq!(value("1 + 2 * 3 - 4 / 2"), "5");
     assert_eq!(value("(1 + 2) * -3"), "-9");
     assert_eq!(value("10 - 3 - 2"), "5");
     assert_eq!(value("MOD(-7, 3)"), "2");
-    assert_eq!(value("ABS(-2.50)"), "2.50");
+    assert_eq!(value("ABS(-2.50)"), "2.5");
     assert_eq!(value("ROUND(1250, -2)"), "1300");
 }
 
@@ -106,10 +106,10 @@ fn a_missing_value_is_never_a_zero() {
     assert_eq!(with("[Price] + [Pieces]", &row), "missing");
     assert_eq!(with("[Price] > 5", &row), "missing");
     assert_eq!(with("IF([Price] > 5, \"big\", \"small\")", &row), "missing");
-    assert_eq!(with("IFBLANK([Price], 0) + [Pieces]", &row), "3.00");
-    assert_eq!(with("SUM([Price], [Pieces])", &row), "3.00");
-    assert_eq!(with("AVERAGE([Price], [Pieces], 4)", &row), "3.500000");
-    assert_eq!(with("MAX([Price], [Pieces])", &row), "3.00");
+    assert_eq!(with("IFBLANK([Price], 0) + [Pieces]", &row), "3");
+    assert_eq!(with("SUM([Price], [Pieces])", &row), "3");
+    assert_eq!(with("AVERAGE([Price], [Pieces], 4)", &row), "3.5");
+    assert_eq!(with("MAX([Price], [Pieces])", &row), "3");
     assert_eq!(with("MIN([Price])", &row), "missing");
     assert_eq!(with("AND([Paid], FALSE)", &row), "false");
     assert_eq!(with("OR([Paid], FALSE)", &row), "missing");
@@ -137,7 +137,7 @@ fn texts_can_be_joined_and_cut() {
     assert_eq!(with("[Name] & \" \" & [Last name]", &row), "José de la O");
     assert_eq!(with("[Name] & \" \" & [Last name]", &row[..1]), "José");
     assert_eq!(with("[Name] & \" \" & [Last name]", &[]), "missing");
-    assert_eq!(with("\"$\" & [Price]", &row), "$0.50");
+    assert_eq!(with("\"$\" & [Price]", &row), "$0.5");
     assert_eq!(with("UPPER(LEFT([Name], 1))", &row), "J");
     assert_eq!(with("RIGHT([Name], 2)", &row), "sé");
     assert_eq!(with("LEFT([Name], 99)", &row), "José");

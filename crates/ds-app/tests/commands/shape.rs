@@ -1,6 +1,6 @@
 //! Steps that give a table other rows, through the commands.
 
-use crate::steps::{accepted, filter, heads, id, input, refused, texts, tried, view};
+use crate::steps::{accepted, filter, heads, id, in_english, input, refused, texts, tried, view};
 use crate::{
     add_all, balances, call, change, named, number, page, repair, saving, settled, start, write,
 };
@@ -146,7 +146,7 @@ fn the_step_opens_again_and_later_steps_work_on_its_rows() {
     let done = accepted(&app, &tried(&app, &project, &Value::Null, &to));
     let long = step(&done, "unpivot")["id"].clone();
     let place = json!({ "table": done["tables"][0]["id"], "step": long });
-    assert_eq!(call(&app, "step", place), to);
+    assert_eq!(call(&app, "step", in_english(&place)), to);
 
     let march = json!([{ "type": "oneOf", "column": id(&done, "Month"), "values": ["March"] }]);
     let seen = tried(&app, &done, &Value::Null, &filter(true, false, &march));
@@ -346,7 +346,7 @@ fn rows_become_one_for_each_group() {
     assert_eq!(step["names"], json!(["Kind"]));
     // The form opens with what the person wrote.
     let place = json!({ "table": table["id"], "step": step["id"] });
-    assert_eq!(call(&app, "step", place), to);
+    assert_eq!(call(&app, "step", in_english(&place)), to);
 
     let place = home.path().join("sales.sqlite");
     call(&app, "save_to", json!({ "path": place }));
@@ -480,7 +480,7 @@ fn values_become_columns() {
     let step = step(&done, "pivot");
     assert_eq!(step["names"], json!(["Shop", "Month", "Amount"]));
     let place = json!({ "table": table["id"], "step": step["id"] });
-    assert_eq!(call(&app, "step", place), to);
+    assert_eq!(call(&app, "step", in_english(&place)), to);
     // The form of the step still offers the values before it.
     let found = values(&app, &done, &step["id"], &id(&project, "Month"));
     assert_eq!(found["values"], json!(months));

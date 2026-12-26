@@ -4,13 +4,15 @@
 use crate::session::{Listed, State, Subject};
 use crate::table::table_of;
 use crate::view::{
-    Case, Count, ProjectView, Reading, Separator, Side, StepAction, Summary, columns_of,
+    Case, Count, Language, ProjectView, Reading, Separator, Side, StepAction, Summary, columns_of,
 };
-use crate::{App, Problem, overview};
+use crate::{App, Problem, formula, overview};
 use ds_engine::lookup::Alone;
 use ds_engine::rows::Rows;
 use ds_recipe::cells::value_of;
 use ds_recipe::check::{Checked, Column, Fault, Place, Reason, check, check_with, made_by};
+use ds_recipe::formula::Formula;
+use ds_recipe::formula::write::write as write_formula;
 use ds_recipe::ids::{ColumnId, StepId, TableId, ValueId};
 use ds_recipe::names::Names;
 use ds_recipe::private::{Pair, Private, Value};
@@ -23,7 +25,7 @@ use ds_run::prepare::Snapshot;
 use ds_run::propose::{ColumnStudy, Keep};
 use ds_run::tables::{self, Areas};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// A step as a person writes it.
@@ -69,6 +71,15 @@ pub enum StepInput {
         columns: Vec<ColumnId>,
         /// What stands between them.
         between: Separator,
+        /// The name of the new column.
+        name: String,
+    },
+    /// A new column that a formula calculates.
+    Formula {
+        /// The formula, with the words of the language and the names of the columns before the step.
+        text: String,
+        /// The language of its words.
+        language: Language,
         /// The name of the new column.
         name: String,
     },
@@ -460,17 +471,19 @@ pub struct TryStepInput {
 /// Most values in the list of one condition.
 const MOST_VALUES: usize = 1000;
 
-/// A step of a table.
+/// A step that a person opens to change it.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
-pub struct StepPlace {
+pub struct OpenStepInput {
     /// The table.
     #[cfg_attr(test, ts(as = "String"))]
     pub table: TableId,
     /// The step.
     #[cfg_attr(test, ts(as = "String"))]
     pub step: StepId,
+    /// The language for the words of a formula.
+    pub language: Language,
 }
 
 /// The number of a trial.
@@ -744,7 +757,10 @@ pub(crate) fn changes_in_place(action: &Action) -> Vec<ColumnId> {
 
 /// True for a step that takes rows because of what is in them.
 pub(crate) const fn takes_rows(action: &Action) -> bool {
-    matches!(action, Action::Filter { .. } | Action::Duplicates { .. })
+    matches!(
+        action,
+        Action::Filter { .. } | Action::Duplicates { .. } | Action::Formula { .. }
+    )
 }
 
 /// What the app knows about the values that a tried step works with.
@@ -813,6 +829,23 @@ fn write(
             let raw: Vec<ColumnId> = raw.map(|kind| kind.id).collect();
             made::settle_text(recipe, *table, &raw)?;
             action(to, recipe, keep, &old)?
+        }
+        StepInput::Formula {
+            text,
+            language,
+            name,
+        } => {
+            let kinds = kinds_at(recipe, *table, place)?;
+            let formula = formula::read(text, *language, &kinds, keep)?;
+            made::settle_text(recipe, *table, &formula::raw(&formula, &kinds))?;
+            let to = NewColumn {
+                id: match old.first() {
+                    Some(id) => *id,
+                    None => ColumnId(recipe.take_id()),
+                },
+                name: Names::default().make(name),
+            };
+            Action::Formula { formula, to }
         }
         StepInput::Unpivot { columns, .. } => {
             let empty = columns.iter().filter(|column| facts.empty.contains(column));
@@ -1053,7 +1086,8 @@ fn action(
             }
         }
         // Its values need the types of the columns, so `write` makes it.
-        StepInput::Filter { .. } => return Err(Problem::Request),
+        // They need to know the columns, so `write` makes them.
+        StepInput::Filter { .. } | StepInput::Formula { .. } => return Err(Problem::Request),
     })
 }
 
@@ -1095,9 +1129,43 @@ fn written(pairs: &[Pair]) -> Vec<PairInput> {
     written
 }
 
+/// The formula of a step as a person writes it. A column that is not there any more keeps its name, so that a person
+/// sees what is missing.
+fn opened_formula(
+    snapshot: &Snapshot,
+    input: OpenStepInput,
+    formula: &Formula,
+) -> Result<String, Problem> {
+    let mut tables = snapshot.recipe.tables.iter();
+    let table = tables.find(|table| table.id == input.table);
+    let table = table.ok_or(Problem::NotThere)?;
+    let there = kinds_at(&snapshot.recipe, input.table, place_of(table, input.step))?;
+    let states = snapshot.checked.tables.get(&input.table);
+    let start = states.map(|states| &states.start).into_iter().flatten();
+    let made = table.steps.iter().flat_map(|step| made_by(&step.action));
+    let mut names: HashMap<ColumnId, &str> = start
+        .map(|column| (column.id, column.name.as_str()))
+        .chain(made.map(|new| (new.id, new.name.as_str())))
+        .collect();
+    names.extend(there.iter().map(|column| (column.id, column.name.as_str())));
+    let name = |column| names.get(&column).copied();
+    let text = write_formula(formula, &name, &snapshot.private, input.language.into());
+    text.map_err(|_| Problem::NeedsValues)
+}
+
 /// A step as a person writes it, to change it.
-fn opened(action: &Action, private: &Private) -> Result<StepInput, Problem> {
-    Ok(match action {
+fn opened(snapshot: &Snapshot, input: OpenStepInput) -> Result<StepInput, Problem> {
+    let private = &snapshot.private;
+    let mut tables = snapshot.recipe.tables.iter();
+    let table = tables.find(|table| table.id == input.table);
+    let mut steps = table.ok_or(Problem::NotThere)?.steps.iter();
+    let step = steps.find(|step| step.id == input.step);
+    Ok(match &step.ok_or(Problem::NotThere)?.action {
+        Action::Formula { formula, to } => StepInput::Formula {
+            text: opened_formula(snapshot, input, formula)?,
+            language: input.language,
+            name: to.name.clone(),
+        },
         Action::Remove { columns } => StepInput::Remove {
             columns: columns.clone(),
         },
@@ -1330,16 +1398,8 @@ impl State {
 
 impl App {
     /// A step to change it.
-    pub(crate) fn step(&self, input: StepPlace) -> Result<StepInput, Problem> {
-        self.with(|session| {
-            let state = session.state();
-            let table = table_of(&state, input.table)?;
-            let step = table.steps.iter().find(|step| step.id == input.step);
-            opened(
-                &step.ok_or(Problem::NotThere)?.action,
-                &state.snapshot.private,
-            )
-        })
+    pub(crate) fn step(&self, input: OpenStepInput) -> Result<StepInput, Problem> {
+        self.with(|session| opened(&session.state().snapshot, input))
     }
 
     pub(crate) fn try_step(&self, input: TryStepInput) -> Result<ProjectView, Problem> {

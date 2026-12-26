@@ -1,6 +1,8 @@
 //! Columns that come from another table, through the commands.
 
-use crate::steps::{accepted, filter, heads, id, input, people, refused, texts, tried, view};
+use crate::steps::{
+    accepted, filter, heads, id, in_english, input, people, refused, texts, tried, view,
+};
 use crate::{add_all, balances, call, change, named, saving, settled, start, write};
 use ds_app::{App, Problem};
 use serde_json::{Value, json};
@@ -83,7 +85,7 @@ fn columns_of_another_table_are_seen_first_and_then_stay() {
 
     // The step opens as it was written, and can bring other columns.
     let place = json!({ "table": done["tables"][0]["id"], "step": step["id"] });
-    let opened = call(&app, "step", place);
+    let opened = call(&app, "step", in_english(&place));
     assert_eq!(opened, to);
     let to = lookup(&done, &[("Founded", "Year")]);
     let seen = tried(&app, &done, &step["id"], &to);

@@ -746,3 +746,104 @@ for (const [language, theme] of [
     expect(problems).toEqual([]);
   });
 }
+
+const BOXES = file("boxes.csv", [
+  ["Order", "Unit price", "Pieces", "Boxes"],
+  ["A-1", "120.50", "3", "1"],
+  ["A-2", "80.00", "12", "4"],
+  ["A-3", "95.25", "7", "0"],
+  ["A-4", "40.00", "10", "5"],
+  ["A-5", "310.75", "2", "1"],
+]);
+
+for (const [language, theme] of [
+  ["en", "light"],
+  ["es", "dark"],
+] as const) {
+  test(`a formula shows its result and the place of a mistake (${language}, ${theme})`, async ({ page }) => {
+    const t = texts[language];
+    const problems = problemsOf(page);
+    const see = async (screen: string): Promise<void> => {
+      await look(page, `formula-${screen}-${language}-${theme}`);
+      await page.setViewportSize({ width: 1440, height: 860 });
+    };
+    /** Takes out the answers about mistakes, which the test wants. */
+    const mistakes = (): number => {
+      const others = problems.filter((problem) => !problem.includes("formula"));
+      const count = problems.length - others.length;
+      problems.splice(0, problems.length, ...others);
+      return count;
+    };
+    await prefer(page, language, theme);
+    await open(page, t.files.choose, BOXES);
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+    const grid = page.getByRole("grid");
+    const panel = page.getByRole("complementary");
+    const cell = (text: string): Locator => grid.getByRole("gridcell", { name: text, exact: true });
+    const header = (column: string): Locator => grid.getByRole("columnheader").filter({ hasText: column });
+    const formula = panel.getByRole("textbox", { name: t.formula.label });
+    const name = panel.getByRole("textbox", { name: t.forms.newName });
+    const mark = panel.locator("[data-mark]");
+    const accept = page.getByRole("button", { name: t.forms.accept, exact: true });
+    await expect(grid).toHaveAttribute("aria-rowcount", "6");
+
+    await addStep(page, t, t.forms.names.formula);
+    await expect(formula).toBeFocused();
+    await expect(accept).toBeDisabled();
+    await expect(name).toHaveValue(t.formula.start);
+    await see("empty");
+
+    // A click on a header writes the column, and the person goes on where they were.
+    await header("Unit price").click();
+    await expect(formula).toHaveValue("[Unit price]");
+    await expect(formula).toBeFocused();
+    await page.keyboard.type(" * pie");
+    await expect(panel.getByRole("option")).toHaveCount(1);
+    await page.keyboard.press("Enter");
+    await expect(formula).toHaveValue("[Unit price] * [Pieces]");
+    await expect(cell("361.50")).toBeVisible();
+    await expect(header(t.formula.start)).toHaveCount(1);
+    await expect(accept).toBeEnabled();
+    await see("result");
+
+    // While there is a mistake, the last result stays, but nobody can use it.
+    await page.keyboard.type(" * Boxs + 1");
+    await expect(mark).toHaveText("Boxs");
+    await expect(panel.getByText(t.formula.faults.unknownColumn(t.common.quoted("Boxs")))).toBeVisible();
+    await expect(accept).toBeDisabled();
+    await expect(cell("361.50")).toBeVisible();
+    await see("mistake");
+    await formula.press("Enter");
+    await expect(panel).toHaveCount(1);
+
+    // A row without a result is counted before the step is a decision.
+    await formula.fill("[Pieces] / [Boxes]");
+    await expect(panel.getByText(t.formula.aside(1))).toBeVisible();
+    await expect(mark).toHaveCount(0);
+    await see("aside");
+    const word = language === "en" ? "IF" : "SI";
+    await formula.fill(`${word}(Boxes = 0, 0, Pieces / Boxes`);
+    await expect(panel.getByText(t.formula.faults.open)).toBeVisible();
+    await expect(accept).toBeDisabled();
+    await formula.press("End");
+    await page.keyboard.type(")");
+    await expect(accept).toBeEnabled();
+    await expect(panel.getByText(t.formula.aside(1))).toHaveCount(0);
+    await name.fill("");
+    await expect(accept).toBeDisabled();
+    await name.fill("Each");
+    await accept.click();
+    await expect(panel).toHaveCount(0);
+    await expect(header("Each")).toHaveCount(1);
+    await expect(grid).toHaveAttribute("aria-rowcount", "6");
+    expect(mistakes()).toBeGreaterThan(0);
+
+    // The step opens with the same words.
+    await page.getByRole("button", { name: t.steps.formula("Each"), exact: true }).click();
+    await page.getByRole("complementary").waitFor();
+    await expect(formula).toHaveValue(`${word}([Boxes] = 0, 0, [Pieces] / [Boxes])`);
+    await expect(name).toHaveValue("Each");
+    mistakes();
+    expect(problems).toEqual([]);
+  });
+}

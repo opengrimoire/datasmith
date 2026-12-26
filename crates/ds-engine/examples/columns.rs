@@ -81,7 +81,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             misfits: Misfits::SetAside,
         },
     };
-    let program = Program::of(&[step], column, &Private::default())
+    let program = Program::of(&[step], column, &Default::default(), &Private::default())
         .map_err(|_| "the program needs values")?;
     let start = Instant::now();
     for index in 0..columns {

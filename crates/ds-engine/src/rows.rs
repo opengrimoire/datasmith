@@ -230,6 +230,13 @@ fn fates<'t>(
                     add(Reason::Misfit(step.id, Misfits::SetAside), &when.into());
                 }
             }
+            // Its state counts right after the step, also when a later one takes the column away.
+            Action::Formula { to, .. } => {
+                maker.steps = place + 1;
+                let state = maker.cell(to.id)?.state;
+                let when = format!("({state} = {})", State::Misfit.number());
+                add(Reason::Misfit(step.id, Misfits::SetAside), &when.into());
+            }
             Action::Fill { columns } => {
                 maker.steps = place + 1;
                 for column in columns {
@@ -344,7 +351,7 @@ fn too_long(
         let columns = plan.columns(steps);
         let known = columns.iter().find(|known| known.id == new.id);
         if known.is_some_and(|known| known.kind == ColumnType::Raw)
-            && plan.program(new.id, steps)?.joins()
+            && plan.program(new.id, steps)?.can_fail()
         {
             let state = maker.cell(new.id)?.state;
             when.push(format!("{state} = {}", State::Misfit.number()));

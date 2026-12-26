@@ -15,6 +15,7 @@ mod tests;
 use crate::ids::{ColumnId, ValueId};
 use crate::private::{Private, Value};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// The most parts of a formula.
 pub const PARTS: usize = 500;
@@ -217,9 +218,10 @@ impl Formula {
     #[must_use]
     pub fn columns(&self) -> Vec<ColumnId> {
         let mut found = Vec::new();
+        let mut seen = HashSet::new();
         self.visit(&mut |part| {
             if let Self::Column { column } = part
-                && !found.contains(column)
+                && seen.insert(*column)
             {
                 found.push(*column);
             }
@@ -251,6 +253,20 @@ impl Formula {
                 if of.iter().any(|part| count(part, depth - 1, left)))
         }
         count(self, DEPTH, &mut PARTS.clone())
+    }
+
+    /// True when each private value is there and is one of its kind.
+    pub(crate) fn has_good_values(&self, private: &Private) -> bool {
+        let mut good = true;
+        self.visit(&mut |part| {
+            if let Self::Value { value, kind } = part {
+                good &= Self::text_of(*value, private).is_ok_and(|text| match kind {
+                    Literal::Text => true,
+                    Literal::Number => number::Number::read(text).is_some(),
+                });
+            }
+        });
+        good
     }
 
     fn text_of(value: ValueId, private: &Private) -> Result<&str, NeedsValue> {

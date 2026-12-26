@@ -30,6 +30,8 @@ export class StepForm {
   columns = $state.raw<readonly ColumnHead[] | null>(null);
   /** Why the step cannot be tried or used. */
   problem = $state.raw<Problem | null>(null);
+  /** Puts a column into the text of the step, where the person writes. Only a step with a formula has one. */
+  insert: ((column: string) => void) | null = null;
   /** True to see only the rows that change. */
   onlyTouched = $state(false);
   /** True after the person wanted the step, until it is a decision. */
@@ -57,11 +59,17 @@ export class StepForm {
     return this.#input;
   }
 
+  /** The input that the problem and the trial are about. A person can have written more since then. */
+  get tried(): StepInput | null {
+    return this.#tried;
+  }
+
   /** The trial of the present input. */
   get trial(): TrialView | null {
     const trial = workbench.project?.trial ?? null;
     const isPresent = !this.#busy && this.#tried === this.#input && trial?.number === this.shown?.number;
-    return isPresent ? trial : null;
+    // While a formula has a mistake, the table shows the last one that worked. That one is not what the person wants.
+    return isPresent && this.problem?.code !== "formula" ? trial : null;
   }
 
   /** True when nothing that the step needs is missing, and it is another one than before. */
@@ -139,6 +147,9 @@ export class StepForm {
       this.problem = problem;
       if (problem === null) continue;
       this.accepts = false;
+      const isHere = this.shown !== null && workbench.project?.trial?.number === this.shown.number;
+      // The table does not blink while a person writes a formula.
+      if (problem.code === "formula" && isHere) continue;
       this.shown = null;
       await this.#drop();
     }

@@ -1,6 +1,7 @@
-import type { ColumnHead, PairInput, StepInput, TableView } from "../api/generated/commands.ts";
+import type { ColumnHead, Language, PairInput, StepInput, TableView } from "../api/generated/commands.ts";
 import type { Catalog } from "../text/en.ts";
 import { aboutColumn, conditionOf, finishedCondition, hasOrder } from "./condition.ts";
+import { columnText, usedIn } from "./formula.ts";
 import { groupOf, isClearGroup, withKeys } from "./group.ts";
 import { type Other, isFinishedLookup, lookupOf, withOwnPicked } from "./lookup.ts";
 import { unused } from "./names.ts";
@@ -21,6 +22,7 @@ export const STEP_KINDS: readonly StepKind[] = [
   "unpivot",
   "pivot",
   "group",
+  "formula",
   "remove",
   "clean",
   "replace",
@@ -55,6 +57,7 @@ export function additionsOf(table: TableView, tables: readonly TableView[]): Add
  * @param kind - What it does.
  * @param columns - The columns that the person looked at.
  * @param others - The tables where the step can look.
+ * @param language - The language of the words in a formula.
  */
 export function startInput(
   t: Catalog,
@@ -62,6 +65,7 @@ export function startInput(
   columns: readonly string[],
   heads: Heads,
   others: readonly Other[] = [],
+  language: Language = "en",
 ): StepInput {
   const all = [...columns];
   const column = columns[0] ?? "";
@@ -83,6 +87,10 @@ export function startInput(
       return pivotOf(columns, heads);
     case "group":
       return groupOf(t, columns, heads);
+    case "formula": {
+      const names = heads.filter((head) => columns.includes(head.id)).map((head) => columnText(head.name));
+      return { type: kind, text: names.join(" "), language, name: unused(t.formula.start, heads) };
+    }
     case "clean":
       return { type: kind, columns: all, spaces: true, accents: false, case: null };
     case "replace":
@@ -100,8 +108,13 @@ export function startInput(
   }
 }
 
-/** The columns that a step is about, in the order of the person. */
-export function columnsOf(input: StepInput): readonly string[] {
+/**
+ * The columns that a step is about, in the order of the person.
+ *
+ * @param heads - The columns before the step. A formula has only their names.
+ */
+export function columnsOf(input: StepInput, heads: Heads = []): readonly string[] {
+  if (input.type === "formula") return usedIn(input.text, heads);
   if (input.type === "duplicates" && input.all) return [];
   // The columns that stay are most of the table, so they are not what the step is about.
   if (input.type === "pivot") return known([input.label, input.value]);
@@ -150,6 +163,7 @@ export function withColumns(
   heads: Heads,
 ): StepInput {
   if (input.type === "filter" || input.type === "lookup" || input.type === "pivot") return input;
+  if (input.type === "formula") return input;
   if (input.type === "duplicates") return withSame(input, columns);
   if (input.type === "group") return withKeys(t, input, columns, heads);
   const next =
@@ -244,6 +258,8 @@ export function finished(input: StepInput): StepInput | null {
       return input.columns.length > 0 && (input.spaces || input.accents || input.case !== null)
         ? input
         : null;
+    case "formula":
+      return input.text.trim() !== "" && input.name.trim() !== "" ? input : null;
     case "copy":
       return input.column !== "" && input.name.trim() !== "" ? input : null;
     case "join":
@@ -273,6 +289,7 @@ export function withPair(
 /** True when a step only waits for the name of a new column. */
 export function lacksOnlyName(input: StepInput): boolean {
   if (input.type === "join") return input.columns.length > 1;
+  if (input.type === "formula") return input.text.trim() !== "";
   if (input.type === "unpivot") return input.columns.length > 0;
   if (input.type === "group") return isClearGroup(input);
   if (input.type === "pivot") return isClearPivot(input);

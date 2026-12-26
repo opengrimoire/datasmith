@@ -265,6 +265,17 @@ pub enum KeyChoice {
     },
 }
 
+/// The language of the interface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum Language {
+    /// English.
+    En,
+    /// Spanish.
+    Es,
+}
+
 /// The type of a column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -838,6 +849,11 @@ pub enum StepAction {
         /// The name of the new column.
         name: String,
     },
+    /// A new column that a formula calculates.
+    Formula {
+        /// The name of the new column.
+        name: String,
+    },
     /// Parts of a text that become new columns.
     Cut {
         /// What stands between the parts.
@@ -936,6 +952,9 @@ impl StepAction {
                 between: (*between).into(),
                 name: to.name.clone(),
             },
+            Action::Formula { to, .. } => Self::Formula {
+                name: to.name.clone(),
+            },
             Action::Cut { at, from, to, .. } => Self::Cut {
                 at: (*at).into(),
                 from: (*from).into(),
@@ -1014,6 +1033,7 @@ pub(crate) fn columns_of(action: &Action) -> Vec<ColumnId> {
         | Action::Group { columns, .. }
         | Action::Split { columns, .. } => columns.clone(),
         Action::Filter { .. }
+        | Action::Formula { .. }
         | Action::Duplicates { .. }
         | Action::Lookup { .. }
         | Action::Pivot { .. } => check::columns_of(action),

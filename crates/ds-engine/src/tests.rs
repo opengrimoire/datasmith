@@ -2,6 +2,7 @@
 
 mod borders;
 mod duplicates;
+mod formulas;
 mod lookup;
 mod made;
 

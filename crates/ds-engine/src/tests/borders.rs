@@ -30,11 +30,11 @@ const LABEL: ColumnId = ColumnId(31);
 const VALUE: ColumnId = ColumnId(32);
 
 /// All stages of a table.
-struct Chain {
-    rows: Vec<Rows>,
+pub(super) struct Chain {
+    pub(super) rows: Vec<Rows>,
     borders: Vec<Border>,
     /// The final table.
-    result: Vec<String>,
+    pub(super) result: Vec<String>,
 }
 
 impl Test {
@@ -55,7 +55,7 @@ impl Test {
         }
     }
 
-    fn chain(&self) -> Result<Chain, Problem> {
+    pub(super) fn chain(&self) -> Result<Chain, Problem> {
         let work = self.data.get();
         let stages = self.checked.stages(TABLE);
         let (mut all, mut borders) = (Vec::new(), Vec::<Border>::new());

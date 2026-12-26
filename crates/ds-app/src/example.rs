@@ -4,7 +4,7 @@
 //! values, a quantity with a unit, a date that does not exist, and a customer that is not in the other file.
 
 use crate::Problem;
-use serde::Deserialize;
+use crate::view::Language;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -12,17 +12,6 @@ use std::path::{Path, PathBuf};
 const SALES: usize = 160;
 /// Customers in the example.
 const CUSTOMERS: usize = 24;
-
-/// The language of the example.
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub enum Language {
-    /// English.
-    En,
-    /// Spanish.
-    Es,
-}
 
 /// Everything that depends on the language.
 struct Words {

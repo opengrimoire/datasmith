@@ -4,6 +4,7 @@
 
 use crate::cells::value_of;
 use crate::formula::number::DECIMALS;
+use crate::formula::{Formula, kinds};
 use crate::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId, ValueId};
 use crate::names::is_good;
 use crate::private::{Private, Value, ValueKind};
@@ -150,7 +151,8 @@ impl Column {
     }
 }
 
-/// The types of the columns that come from other tables.
+/// The types that a list of steps does not say: the ones of columns that come from other tables, and of the results of
+/// formulas and the columns that they read. A column keeps its type once it has one.
 pub type Found = BTreeMap<ColumnId, ColumnType>;
 
 /// The columns of a table at its start and at its end.
@@ -160,7 +162,7 @@ pub struct States {
     pub start: Vec<Column>,
     /// The columns of the result.
     pub last: Vec<Column>,
-    /// The types of the columns that its steps bring from other tables.
+    /// The types of the columns that its steps bring from other tables or use in formulas.
     pub found: Found,
 }
 
@@ -389,6 +391,10 @@ pub(crate) fn apply(action: &Action, columns: &mut Vec<Column>, found: &Found) {
             });
             insert(columns, &from, new);
         }
+        Action::Formula { formula, to } => {
+            let kind = found.get(&to.id).copied().unwrap_or(ColumnType::Text);
+            insert(columns, &formula.columns(), [Column::new(to, kind)]);
+        }
         Action::Unpivot {
             columns: from,
             label,
@@ -467,7 +473,7 @@ fn insert(columns: &mut Vec<Column>, from: &[ColumnId], new: impl IntoIterator<I
 #[must_use]
 pub fn made_by(action: &Action) -> Vec<&NewColumn> {
     match action {
-        Action::Copy { to, .. } | Action::Join { to, .. } => vec![to],
+        Action::Copy { to, .. } | Action::Join { to, .. } | Action::Formula { to, .. } => vec![to],
         Action::Cut { to, .. } | Action::Pivot { to, .. } => to.iter().collect(),
         Action::Lookup { take, .. } => take.iter().map(|taken| &taken.to).collect(),
         Action::Unpivot { label, value, .. } => vec![label, value],
@@ -1166,6 +1172,15 @@ impl<'a> Checker<'a> {
             Action::Fill { columns } => all(columns, ColumnType::is_raw),
             // A number of a spreadsheet does not say how a person writes it until it has a type.
             Action::Join { columns, .. } => all(columns, |kind| !kind.is_raw()),
+            Action::Formula { formula, to } => {
+                let kind = calculated(formula, kinds);
+                if let Some(kind) = kind {
+                    let known = used.iter().filter_map(|id| Some((*id, *kinds.get(id)?)));
+                    found.extend(known);
+                    found.insert(to.id, kind);
+                }
+                kind.is_some()
+            }
             Action::Filter { condition, .. } => fits(condition, kinds, 0),
             Action::Duplicates { keep, .. } => keep
                 .column()
@@ -1230,6 +1245,9 @@ impl<'a> Checker<'a> {
             }
             Action::Missing { .. } | Action::Replace { .. } | Action::Copy { .. } => {}
             Action::Join { columns, .. } => self.need(columns.len() > 1, place, Reason::List),
+            Action::Formula { formula, .. } => {
+                self.need(!formula.is_too_large(), place, Reason::TooDeep);
+            }
             Action::Cut { at, to, .. } => {
                 let good = to.len() > 1 && *at != Separator::Nothing;
                 self.need(good, place, Reason::List);
@@ -1383,6 +1401,13 @@ pub fn read_there(action: &Action) -> Vec<ColumnId> {
     }
 }
 
+/// The type of the result of a formula. `None` when it does not work with the types of its columns.
+fn calculated(formula: &Formula, kinds: &HashMap<ColumnId, ColumnType>) -> Option<ColumnType> {
+    // How a value of a file is written is not known before it has a type.
+    let typed = |id: ColumnId| kinds.get(&id).copied().filter(|kind| !kind.is_raw());
+    kinds::check(formula, &typed).ok()
+}
+
 /// The columns of its own table that an action uses. A condition can use one of them many times.
 #[must_use]
 pub fn columns_of(action: &Action) -> Vec<ColumnId> {
@@ -1409,6 +1434,7 @@ pub fn columns_of(action: &Action) -> Vec<ColumnId> {
             columns.iter().copied().chain(keep.column()).collect()
         }
         Action::Lookup { pairs, .. } => pairs.iter().map(|pair| pair.own).collect(),
+        Action::Formula { formula, .. } => formula.columns(),
         Action::Group { columns, figures } => {
             let mut seen: HashSet<ColumnId> = columns.iter().copied().collect();
             let from = figures.iter().filter_map(|figure| figure.column);
@@ -1456,6 +1482,10 @@ pub fn values_of(action: &Action) -> Vec<(ValueId, ValueKind)> {
         Action::Missing { words, .. } => vec![(*words, ValueKind::Texts)],
         Action::Replace { pairs, .. } => vec![(*pairs, ValueKind::Pairs)],
         Action::Pivot { labels, .. } => vec![(*labels, ValueKind::Texts)],
+        Action::Formula { formula, .. } => {
+            let values = formula.values().into_iter();
+            values.map(|value| (value, ValueKind::Text)).collect()
+        }
         Action::SetType { to, .. } => match to {
             TypeChoice::Boolean { words: Some(words) } => vec![(*words, ValueKind::Texts)],
             _ => Vec::new(),
@@ -1517,6 +1547,9 @@ fn bad_value(action: &Action, columns: &[Column], private: &Private) -> Option<R
             let good = texts.len() == to.len() && good_list(texts) && fits(label, texts);
             return (!good).then_some(Reason::Value);
         }
+        Action::Formula { formula, .. } => {
+            return (!formula.has_good_values(private)).then_some(Reason::Value);
+        }
         _ => return None,
     };
     let mut wrong = None;
@@ -1562,7 +1595,10 @@ pub fn used_values(recipe: &Recipe) -> BTreeSet<ValueId> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{ColumnType, Fault, Place, Reason, check, check_with, readable, used_values};
+    use super::{
+        ColumnType, Fault, Place, Reason, bad_value, check, check_with, readable, used_values,
+    };
+    use crate::formula::{Formula, Function, Literal};
     use crate::ids::{AreaId, ColumnId, ProjectId, RelationId, SourceId, StepId, TableId, ValueId};
     use crate::private::{Private, Value};
     use crate::reading::Reading;
@@ -1744,6 +1780,91 @@ pub(crate) mod tests {
             ColumnType::Decimal { scale: 2 }
         );
         assert_eq!(states.after(table, table.steps.len()), states.last);
+    }
+
+    /// Makes a column from a function and some columns.
+    fn calculate(function: Function, columns: &[u32]) -> Action {
+        let of = columns.iter().map(|&column| Formula::Column {
+            column: ColumnId(column),
+        });
+        Action::Formula {
+            formula: Formula::Call {
+                function,
+                of: of.collect(),
+            },
+            to: new(41, "result"),
+        }
+    }
+
+    #[test]
+    fn a_formula_makes_a_column_with_its_type() {
+        let mut recipe = orders();
+        let amount = orders().tables[1].input.clone();
+        let Input::Areas { columns, .. } = amount else {
+            panic!("the orders come from a file");
+        };
+        let (amount, city) = (columns[3].id.0, columns[2].id.0);
+        add(
+            &mut recipe,
+            calculate(Function::Multiply, &[amount, amount]),
+        );
+        let checked = check(&recipe).expect("the recipe has no faults");
+        assert_eq!(checked.broken, []);
+        let last = &checked.tables[&TableId(10)].last;
+        let made = last.iter().find(|column| column.id == ColumnId(41));
+        assert_eq!(made.unwrap().kind, ColumnType::Decimal { scale: 4 });
+        let broken_type = [fault(Place::Step(StepId(40)), Reason::Type)];
+        // A column without a type, and one that is not a number.
+        for column in [city, 0] {
+            let of = if column == 0 {
+                vec![]
+            } else {
+                vec![amount, column]
+            };
+            let found = broken(|recipe| add(recipe, calculate(Function::Add, &of)));
+            assert_eq!(found, broken_type);
+        }
+    }
+
+    #[test]
+    fn a_formula_with_a_bad_private_value_does_nothing() {
+        let compare = |kind| Action::Formula {
+            formula: Formula::Value {
+                value: ValueId(9),
+                kind,
+            },
+            to: new(41, "result"),
+        };
+        for (kind, text, good) in [
+            (Literal::Number, "12.5", true),
+            (Literal::Number, "twelve", false),
+            (Literal::Text, "twelve", true),
+        ] {
+            let mut private = Private::default();
+            private
+                .values
+                .insert(ValueId(9), Value::Text(text.to_owned()));
+            let before = bad_value(&compare(kind), &[], &private);
+            assert_eq!(before.is_none(), good, "{text}");
+        }
+        let missing = bad_value(&compare(Literal::Text), &[], &Private::default());
+        assert_eq!(missing, Some(Reason::NoValues));
+    }
+
+    #[test]
+    fn a_formula_that_is_too_deep_is_refused() {
+        let mut formula = Formula::Number {
+            digits: "1".to_owned(),
+        };
+        for _ in 0..60 {
+            formula = Formula::Call {
+                function: Function::Abs,
+                of: vec![formula],
+            };
+        }
+        let to = new(41, "result");
+        let found = faults(|recipe| add(recipe, Action::Formula { formula, to }));
+        assert!(found.contains(&fault(Place::Step(StepId(40)), Reason::TooDeep)));
     }
 
     #[test]

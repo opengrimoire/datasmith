@@ -10,7 +10,7 @@ use crate::projects::{
     CopyInput, Done, ExampleInput, FilePath, Nothing, ProjectCard, ProjectKey, ProjectName,
 };
 use crate::saving::{SaveInput, SavingView};
-use crate::steps::{StepInput, StepPlace, TrialNumber, TryStepInput};
+use crate::steps::{OpenStepInput, StepInput, TrialNumber, TryStepInput};
 use crate::table::{ColumnHead, CopyCellsInput, PageCell, TablePage, TablePageInput, ViewInput};
 use crate::unions::{TableInput, UnionsView, UniteInput};
 use crate::values::{SpellingsInput, SpellingsView, ValuesInput, ValuesView};
@@ -94,7 +94,7 @@ commands! {
     /// Says what a text becomes in a column, before it replaces a cell.
     try_text(TryTextInput) -> PageCell;
     /// Gives a step as a person writes it, to change it.
-    step(StepPlace) -> StepInput;
+    step(OpenStepInput) -> StepInput;
     /// Shows what a step would do, before it is a decision.
     try_step(TryStepInput) -> ProjectView;
     /// Forgets the step that a person tries.
@@ -138,6 +138,7 @@ commands! {
 #[cfg(test)]
 mod tests {
     use super::describe;
+    use crate::formula::tests::words;
     use crate::{App, Folders, Problem};
     use serde_json::json;
     use std::collections::BTreeMap;
@@ -199,8 +200,9 @@ mod tests {
         describe(&mut types);
         let declared: Vec<String> = types.declared.into_values().collect();
         let content = format!(
-            "// Written by a test of the crate `ds-app`. Do not edit it: run `pnpm run types`.\n\n{}\n/** Every command, with its input and its output. */\nexport interface Commands {{\n{}}}\n",
+            "// Written by a test of the crate `ds-app`. Do not edit it: run `pnpm run types`.\n\n{}\n{}\n/** Every command, with its input and its output. */\nexport interface Commands {{\n{}}}\n",
             declared.join("\n"),
+            words(),
             types.commands
         );
         let file = Path::new(env!("CARGO_MANIFEST_DIR"))

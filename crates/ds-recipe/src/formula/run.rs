@@ -9,8 +9,10 @@ use crate::ids::ColumnId;
 use crate::private::Private;
 use crate::reading::date::is_day;
 use crate::words::{is_blank, is_hidden, plain, trimmed};
+use serde::Serialize;
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::fmt::{self, Debug, Formatter};
 use unicode_normalization::char::is_combining_mark;
 
 /// Why a formula has no result for a row.
@@ -27,7 +29,7 @@ pub enum Trouble {
 }
 
 /// A value during a calculation. Dates and times are canonical texts.
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 enum Cell<'a> {
     Missing,
     Number(Number),
@@ -36,7 +38,7 @@ enum Cell<'a> {
     Truth(bool),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 enum What {
     /// The place of a column in the row.
     Column(usize),
@@ -45,7 +47,7 @@ enum What {
     Call(Function, Vec<Part>),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 struct Part {
     what: What,
     /// The type of its value. A missing value has no type.
@@ -53,10 +55,20 @@ struct Part {
 }
 
 /// A formula that is ready for the rows of a table.
-#[derive(Clone, Debug)]
+///
+/// As data it has its private values and the types of its columns, so two of them are only equal when they always give
+/// the same results.
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Calculation {
     root: Part,
     kind: ColumnType,
+}
+
+/// It never shows its values.
+impl Debug for Calculation {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        write!(formatter, "Calculation({:?})", self.kind)
+    }
 }
 
 impl Calculation {
@@ -151,7 +163,14 @@ fn text(cell: Cell<'_>, kind: ColumnType) -> Result<Option<Cow<'_, str>>, Troubl
         Cell::Missing => None,
         Cell::Number(number) => {
             let scale = scale_of(kind).unwrap_or(0);
-            Some(number.text(scale).ok_or(Trouble::TooLarge)?.into())
+            let text = number.text(scale).ok_or(Trouble::TooLarge)?;
+            // The same number has the same text in every column.
+            let short = if text.contains('.') {
+                text.trim_end_matches('0').trim_end_matches('.')
+            } else {
+                &text
+            };
+            Some(short.to_owned().into())
         }
         Cell::Text(text) | Cell::Moment(text) => Some(text),
         Cell::Truth(yes) => Some(if yes { "true" } else { "false" }.into()),

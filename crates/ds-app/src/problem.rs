@@ -1,5 +1,6 @@
 //! Failures of commands. The interface has a text for each code, in both languages.
 
+use crate::formula::FormulaFault;
 use ds_engine::EngineError;
 use ds_import::ReadError;
 use ds_output::OutputError;
@@ -67,6 +68,16 @@ pub enum Problem {
     File {
         /// Which one.
         why: FileProblem,
+    },
+    /// A formula has a mistake.
+    #[error("the formula has a mistake")]
+    Formula {
+        /// Where the wrong part starts, as the interface counts the letters.
+        from: u64,
+        /// Where it ends.
+        to: u64,
+        /// What is wrong.
+        why: FormulaFault,
     },
     /// The database cannot be saved.
     #[error("the database cannot be saved")]

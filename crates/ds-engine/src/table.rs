@@ -50,7 +50,8 @@ impl Plan<'_> {
     /// The program of a column with the first steps only.
     pub(crate) fn program(&self, column: ColumnId, steps: usize) -> Result<Program, Problem> {
         let steps = self.table.steps.get(..steps).unwrap_or(&self.table.steps);
-        Program::of(steps, column, self.private).map_err(|missing| Problem::NeedsValues(missing.0))
+        Program::of(steps, column, &self.states.found, self.private)
+            .map_err(|missing| Problem::NeedsValues(missing.0))
     }
 
     /// The columns after the first steps.

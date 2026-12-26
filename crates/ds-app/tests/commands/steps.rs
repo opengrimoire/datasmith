@@ -155,7 +155,7 @@ fn a_changed_cut_keeps_its_columns_and_what_a_person_chose_for_them() {
     let step = steps.iter().find(|step| step["action"]["type"] == "cut");
     let step = step.unwrap()["id"].clone();
     let place = json!({ "table": table, "step": step });
-    let mut written = call(&app, "step", place.clone());
+    let mut written = call(&app, "step", in_english(&place));
     assert_eq!(written, cut(&done, &["First", "Last"]));
 
     let first = id(&done, "First");
@@ -165,7 +165,10 @@ fn a_changed_cut_keeps_its_columns_and_what_a_person_chose_for_them() {
     assert_eq!(id(&done, "Given"), first);
     let all = json!({ "type": "all" });
     assert_eq!(texts(&app, &done, &all, "More"), ["-", "Paz", "-", "-"]);
-    assert_eq!(call(&app, "step", place)["names"], written["names"]);
+    assert_eq!(
+        call(&app, "step", in_english(&place))["names"],
+        written["names"]
+    );
 
     call(&app, "undo", json!({}));
     let back = settled(&app);
@@ -393,7 +396,7 @@ fn rows_that_a_condition_takes_are_seen_first() {
     assert_eq!(step["took"], 3);
     assert_eq!(step["names"].as_array().unwrap().len(), 2);
     let place = json!({ "table": done["tables"][0]["id"], "step": step["id"] });
-    let mut written = call(&app, "step", place);
+    let mut written = call(&app, "step", in_english(&place));
     assert_eq!(written["any"], true);
     assert_eq!(written["conditions"][1]["values"], json!(["3.5"]));
     written["conditions"].as_array_mut().unwrap().remove(0);
@@ -501,7 +504,7 @@ fn rows_that_say_the_same_are_seen_first() {
     assert_eq!(step["took"], 1);
     assert_eq!(step["names"], json!(["City", "Price"]));
     let place = json!({ "table": done["tables"][0]["id"], "step": step["id"] });
-    assert_eq!(call(&app, "step", place), to);
+    assert_eq!(call(&app, "step", in_english(&place)), to);
 
     // No column is not the same as every column.
     let none = json!({ "type": "duplicates", "all": false, "columns": [], "keep": first });
@@ -604,4 +607,11 @@ fn the_rows_of_one_table_go_below_another() {
     let project = settled(&app);
     assert_eq!(project["tables"].as_array().unwrap().len(), 2);
     assert_eq!(project["tables"][1]["count"]["saved"], 3);
+}
+
+/// The place of a step, with English words for a formula.
+pub(crate) fn in_english(place: &Value) -> Value {
+    let mut place = place.clone();
+    place["language"] = json!("en");
+    place
 }

@@ -139,6 +139,7 @@ impl Change {
             | Action::Remove { .. }
             | Action::Copy { .. }
             | Action::Join { .. }
+            | Action::Formula { .. }
             | Action::Cut { .. }
             | Action::Fill { .. }
             | Action::Filter { .. }
@@ -396,7 +397,13 @@ mod tests {
     fn program(actions: Vec<Action>, values: Vec<Value>) -> Program {
         let mut private = Private::default();
         private.values.extend((1..).map(ValueId).zip(values));
-        Program::of(&steps(actions), COLUMN, &private).unwrap()
+        Program::of(
+            &steps(actions),
+            COLUMN,
+            &crate::check::Found::new(),
+            &private,
+        )
+        .unwrap()
     }
 
     fn see(program: &Program, text: &str, stored: Stored) -> (Option<String>, State) {
@@ -563,7 +570,12 @@ mod tests {
             column: COLUMN,
             words: ValueId(1),
         };
-        let found = Program::of(&steps(vec![missing]), COLUMN, &Private::default());
+        let found = Program::of(
+            &steps(vec![missing]),
+            COLUMN,
+            &crate::check::Found::new(),
+            &Private::default(),
+        );
         assert_eq!(found, Err(super::NeedsValues(StepId(10))));
     }
 

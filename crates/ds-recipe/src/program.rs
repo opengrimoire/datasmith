@@ -4,7 +4,8 @@
 //! each part of it is calculated one time for each row, also when several later parts use it.
 
 use crate::cells::{Change, Outcome, State};
-use crate::check::limits;
+use crate::check::{Found, limits};
+use crate::formula::run::Calculation;
 use crate::ids::{ColumnId, StepId};
 use crate::private::Private;
 use crate::reading::{Reading, Stored};
@@ -73,6 +74,11 @@ enum Origin {
     Join {
         nodes: Vec<usize>,
         between: Separator,
+    },
+    /// The result of a formula. The nodes are its columns.
+    Formula {
+        nodes: Vec<usize>,
+        calculation: Box<Calculation>,
     },
     /// One of the parts of a node.
     Part {
@@ -201,6 +207,13 @@ fn needed(steps: &[Step], column: ColumnId) -> Vec<(usize, Vec<ColumnId>)> {
                 }
                 needs
             }
+            Action::Formula { formula, to } => {
+                let needs = columns.remove(&to.id);
+                if needs {
+                    columns.extend(formula.columns());
+                }
+                needs
+            }
             Action::Cut { column, to, .. } => {
                 let before = columns.len();
                 columns.retain(|known| to.iter().all(|new| new.id != *known));
@@ -239,12 +252,17 @@ fn needed(steps: &[Step], column: ColumnId) -> Vec<(usize, Vec<ColumnId>)> {
 }
 
 impl Program {
-    /// Collects what some steps do to give a column.
+    /// Collects what some steps do to give a column. A formula needs the types that the check found.
     ///
     /// # Errors
     ///
     /// When the values of a step are not there. A step never does nothing in silence.
-    pub fn of(steps: &[Step], column: ColumnId, private: &Private) -> Result<Self, NeedsValues> {
+    pub fn of(
+        steps: &[Step],
+        column: ColumnId,
+        found: &Found,
+        private: &Private,
+    ) -> Result<Self, NeedsValues> {
         let mut builder = Builder::default();
         for (place, counts) in needed(steps, column) {
             let Some(step) = steps.get(place) else {
@@ -283,6 +301,14 @@ impl Program {
                     let between = *between;
                     builder.start(to.id, Origin::Join { nodes, between });
                 }
+                Action::Formula { formula, to } => {
+                    let kind = |column| found.get(&column).copied();
+                    let calculation = Calculation::new(formula, &kind, private);
+                    let calculation = Box::new(calculation.map_err(|_| NeedsValues(step.id))?);
+                    let columns = formula.columns().into_iter();
+                    let nodes = columns.map(|column| builder.node(column)).collect();
+                    builder.start(to.id, Origin::Formula { nodes, calculation });
+                }
                 Action::Cut {
                     column,
                     at,
@@ -310,7 +336,7 @@ impl Program {
                 Action::Fill { .. } => {
                     let before = steps.get(..place).unwrap_or_default();
                     for column in counts {
-                        let program = Box::new(Self::of(before, column, private)?);
+                        let program = Box::new(Self::of(before, column, found, private)?);
                         let origin = input(&mut builder.inputs, Input::Filled(program));
                         builder.start(column, origin);
                     }
@@ -366,13 +392,15 @@ impl Program {
         })
     }
 
-    /// True when a step puts several cells together, which can give more text than a cell can have.
+    /// True when a step can fail for a row: together, several cells can have more text than a cell can have, and a
+    /// formula can have no result.
     #[must_use]
-    pub fn joins(&self) -> bool {
-        let mut nodes = self.nodes.iter();
+    pub fn can_fail(&self) -> bool {
+        let fails =
+            |origin: &Origin| matches!(origin, Origin::Join { .. } | Origin::Formula { .. });
         let mut inputs = self.inputs.iter();
-        nodes.any(|node| matches!(node.origin, Origin::Join { .. }))
-            || inputs.any(|input| matches!(input, Input::Filled(program) if program.joins()))
+        self.nodes.iter().any(|node| fails(&node.origin))
+            || inputs.any(|input| matches!(input, Input::Filled(program) if program.can_fail()))
     }
 
     /// True when the result is its only input.
@@ -409,6 +437,10 @@ impl Program {
                 Origin::Join { nodes, between } => {
                     let parts = nodes.iter().filter_map(|&place| done.get(place));
                     Some(join(parts, *between))
+                }
+                Origin::Formula { nodes, calculation } => {
+                    let parts = nodes.iter().map(|&place| done.get(place));
+                    Some(calculate(parts, calculation))
                 }
                 Origin::Part {
                     node,
@@ -548,6 +580,36 @@ where
     }
 }
 
+/// The result of a formula. Without a value that fits, or without a result, it does not fit.
+fn calculate<'a, 'b>(
+    parts: impl Iterator<Item = Option<&'b Outcome<'a>>>,
+    calculation: &Calculation,
+) -> Outcome<'a>
+where
+    'a: 'b,
+{
+    let mut row = Vec::new();
+    for part in parts {
+        let Some(part) = part else {
+            return absent(State::Misfit);
+        };
+        row.push(match part.state {
+            State::Value => part.text.as_deref(),
+            State::Blank | State::Emptied | State::MisfitEmptied => None,
+            State::Misfit => return absent(State::Misfit),
+        });
+    }
+    match calculation.run(&row) {
+        Ok(Some(text)) => Outcome {
+            text: Some(Cow::Owned(text)),
+            stored: Stored::Text,
+            state: State::Value,
+        },
+        Ok(None) => absent(State::Emptied),
+        Err(_) => absent(State::Misfit),
+    }
+}
+
 /// One of the parts of a cell.
 fn part<'a>(
     whole: &Outcome<'a>,
@@ -671,7 +733,9 @@ impl Separator {
 mod tests {
     use super::{Cell, Input, Program};
     use crate::cells::State;
-    use crate::check::limits;
+    use crate::check::{ColumnType, Found, limits};
+    use crate::formula::run::Calculation;
+    use crate::formula::{Formula, Function, Literal};
     use crate::ids::{ColumnId, StepId, ValueId};
     use crate::private::{Private, Value};
     use crate::reading::Stored;
@@ -731,7 +795,7 @@ mod tests {
         let mut private = Private::default();
         let words = Value::Texts(vec!["-".to_owned()]);
         private.values.insert(ValueId(1), words);
-        Program::of(&steps, ColumnId(column), &private).unwrap()
+        Program::of(&steps, ColumnId(column), &Found::new(), &private).unwrap()
     }
 
     fn see(program: &Program, cells: &[&str]) -> (Option<String>, State) {
@@ -913,5 +977,106 @@ mod tests {
     fn a_program_never_shows_its_values() {
         let found = program(&[missing(1)], 1);
         assert_eq!(format!("{found:?}"), "Program(1 inputs, 1 changes)");
+        let secret = "PLANTED-7";
+        let (formula, private) = above(1, secret);
+        let calculation =
+            Calculation::new(&formula, &|_| Some(ColumnType::Text), &private).unwrap();
+        assert!(!format!("{calculation:?} {:?}", Some(&calculation)).contains(secret));
+    }
+
+    /// Text and a private text after it.
+    fn above(column: u32, text: &str) -> (Formula, Private) {
+        let mut private = Private::default();
+        private
+            .values
+            .insert(ValueId(9), Value::Text(text.to_owned()));
+        let of = vec![
+            Formula::Column {
+                column: ColumnId(column),
+            },
+            Formula::Value {
+                value: ValueId(9),
+                kind: Literal::Text,
+            },
+        ];
+        let function = Function::Join;
+        (Formula::Call { function, of }, private)
+    }
+
+    fn calculated(function: Function, columns: &[u32], to: u32) -> Action {
+        let of = columns.iter().map(|&column| Formula::Column {
+            column: ColumnId(column),
+        });
+        let of = of.collect();
+        Action::Formula {
+            formula: Formula::Call { function, of },
+            to: new(to),
+        }
+    }
+
+    fn step(action: Action) -> Step {
+        Step {
+            id: StepId(10),
+            off: false,
+            open: false,
+            action,
+        }
+    }
+
+    fn with_formulas(actions: &[Action], column: u32) -> Program {
+        let steps: Vec<Step> = actions.iter().map(|action| step(action.clone())).collect();
+        let found = (1..9)
+            .map(|id| (ColumnId(id), ColumnType::Integer))
+            .collect();
+        let private = Private::default();
+        Program::of(&steps, ColumnId(column), &found, &private).unwrap()
+    }
+
+    #[test]
+    fn a_formula_needs_values_that_fit() {
+        let actions = [
+            whole(1, Misfits::SetAside),
+            whole(2, Misfits::Empty),
+            calculated(Function::Divide, &[1, 2], 3),
+        ];
+        let program = with_formulas(&actions, 3);
+        assert!(program.can_fail());
+        assert_eq!(see(&program, &["6", "3"]), value("2"));
+        for (cells, state) in [
+            (["6", ""], State::Emptied),
+            (["6", "x"], State::Emptied),
+            (["x", "3"], State::Misfit),
+            (["6", "0"], State::Misfit),
+        ] {
+            assert_eq!(see(&program, &cells).1, state, "{cells:?}");
+        }
+    }
+
+    #[test]
+    fn a_formula_can_use_the_result_of_another_one() {
+        let actions = [
+            whole(1, Misfits::SetAside),
+            calculated(Function::Multiply, &[1, 1], 2),
+            calculated(Function::Add, &[1, 2], 3),
+        ];
+        assert_eq!(see(&with_formulas(&actions, 3), &["4"]), value("20"));
+        // The second formula says nothing about the first one.
+        assert_eq!(with_formulas(&actions, 2), with_formulas(&actions[..2], 2));
+    }
+
+    #[test]
+    fn another_private_value_makes_another_program() {
+        let made = |text: &str| {
+            let (formula, private) = above(1, text);
+            let steps = [step(Action::Formula {
+                formula,
+                to: new(2),
+            })];
+            let found = Found::from([(ColumnId(1), ColumnType::Text)]);
+            let program = Program::of(&steps, ColumnId(2), &found, &private).unwrap();
+            serde_json::to_string(&program).unwrap()
+        };
+        assert_eq!(made("a"), made("a"));
+        assert_ne!(made("a"), made("b"));
     }
 }

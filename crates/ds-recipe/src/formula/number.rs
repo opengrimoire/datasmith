@@ -1,10 +1,11 @@
 //! Exact numbers. A number is a fraction, so one third has no rounding until a person asks for decimals.
 
 use super::run::Trouble;
+use serde::Serialize;
 use std::cmp::Ordering;
 
 /// An exact number.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Number {
     above: i128,
     /// Always more than zero.

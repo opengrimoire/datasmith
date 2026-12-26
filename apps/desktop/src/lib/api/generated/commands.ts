@@ -1044,6 +1044,36 @@ encoding: Encoding,
 separator: string | null, } | { "type": "book", };
 
 /**
+ * What is wrong with a formula.
+ */
+export type FormulaFault = { "type": "empty" } | { "type": "sign" } | { "type": "unfinished" } | { "type": "missing" } | { "type": "open" } | { "type": "unexpected" } | { "type": "comma" } | { "type": "unknownFunction" } | { "type": "unknownColumn" } | { "type": "unclear" } | { "type": "parts", 
+/**
+ * The least.
+ */
+least: number, 
+/**
+ * The most.
+ */
+most: number, } | { "type": "type", 
+/**
+ * What it must be.
+ */
+needs: FormulaNeed, 
+/**
+ * What it is, or nothing for a missing value.
+ */
+has: ColumnKind | null, } | { "type": "digits" } | { "type": "tooLarge" };
+
+/**
+ * What a part of a formula must be.
+ */
+export type FormulaNeed = { "type": "number" } | { "type": "whole" } | { "type": "text" } | { "type": "day" } | { "type": "truth" } | { "type": "order" } | { "type": "written" } | { "type": "same", 
+/**
+ * The type.
+ */
+kind: ColumnKind, };
+
+/**
  * Rows that a tried step takes.
  */
 export type GoneRows = { 
@@ -1109,7 +1139,7 @@ text: string,
 name: string, };
 
 /**
- * The language of the example.
+ * The language of the interface.
  */
 export type Language = "en" | "es";
 
@@ -1178,6 +1208,23 @@ words: Array<string> | null, };
  * A command without an input.
  */
 export type Nothing = Record<symbol, never>;
+
+/**
+ * A step that a person opens to change it.
+ */
+export type OpenStepInput = { 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The step.
+ */
+step: string, 
+/**
+ * The language for the words of a formula.
+ */
+language: Language, };
 
 /**
  * The complete cell that a person changes.
@@ -1288,7 +1335,19 @@ export type Problem = { "code": "request" } | { "code": "nothing_open" } | { "co
 /**
  * Which one.
  */
-why: FileProblem, } | { "code": "destination", 
+why: FileProblem, } | { "code": "formula", 
+/**
+ * Where the wrong part starts, as the interface counts the letters.
+ */
+from: number, 
+/**
+ * Where it ends.
+ */
+to: number, 
+/**
+ * What is wrong.
+ */
+why: FormulaFault, } | { "code": "destination", 
 /**
  * Why.
  */
@@ -1893,6 +1952,10 @@ between: Separator,
 /**
  * The name of the new column.
  */
+name: string, } | { "type": "formula", 
+/**
+ * The name of the new column.
+ */
 name: string, } | { "type": "cut", 
 /**
  * What stands between the parts.
@@ -2023,6 +2086,18 @@ between: Separator,
 /**
  * The name of the new column.
  */
+name: string, } | { "type": "formula", 
+/**
+ * The formula, with the words of the language and the names of the columns before the step.
+ */
+text: string, 
+/**
+ * The language of its words.
+ */
+language: Language, 
+/**
+ * The name of the new column.
+ */
 name: string, } | { "type": "cut", 
 /**
  * The column.
@@ -2132,19 +2207,6 @@ to: Array<LabelInput>,
  * What a new cell says when more than one row has a value for it. Without this, such rows are a question.
  */
 several: Summary | null, };
-
-/**
- * A step of a table.
- */
-export type StepPlace = { 
-/**
- * The table.
- */
-table: string, 
-/**
- * The step.
- */
-step: string, };
 
 /**
  * A step of a table.
@@ -2672,6 +2734,38 @@ done: number,
  */
 all: number, };
 
+/** The functions of a formula, with their word in each language. */
+export const FUNCTIONS = {
+  if: { en: "IF", es: "SI" },
+  and: { en: "AND", es: "Y" },
+  or: { en: "OR", es: "O" },
+  not: { en: "NOT", es: "NO" },
+  isBlank: { en: "ISBLANK", es: "ESBLANCO" },
+  ifBlank: { en: "IFBLANK", es: "SI.BLANCO" },
+  round: { en: "ROUND", es: "REDONDEAR" },
+  abs: { en: "ABS", es: "ABS" },
+  mod: { en: "MOD", es: "RESIDUO" },
+  sum: { en: "SUM", es: "SUMA" },
+  average: { en: "AVERAGE", es: "PROMEDIO" },
+  min: { en: "MIN", es: "MIN" },
+  max: { en: "MAX", es: "MAX" },
+  left: { en: "LEFT", es: "IZQUIERDA" },
+  right: { en: "RIGHT", es: "DERECHA" },
+  middle: { en: "MID", es: "EXTRAE" },
+  length: { en: "LEN", es: "LARGO" },
+  upper: { en: "UPPER", es: "MAYUSC" },
+  lower: { en: "LOWER", es: "MINUSC" },
+  proper: { en: "PROPER", es: "NOMPROPIO" },
+  trim: { en: "TRIM", es: "ESPACIOS" },
+  substitute: { en: "SUBSTITUTE", es: "SUSTITUIR" },
+  contains: { en: "CONTAINS", es: "CONTIENE" },
+  year: { en: "YEAR", es: "AÑO" },
+  month: { en: "MONTH", es: "MES" },
+  day: { en: "DAY", es: "DIA" },
+  weekday: { en: "WEEKDAY", es: "DIASEM" },
+  date: { en: "DATE", es: "FECHA" },
+} as const;
+
 /** Every command, with its input and its output. */
 export interface Commands {
   /** Lists the projects of this computer. */
@@ -2721,7 +2815,7 @@ export interface Commands {
   /** Says what a text becomes in a column, before it replaces a cell. */
   try_text: { input: TryTextInput; output: PageCell };
   /** Gives a step as a person writes it, to change it. */
-  step: { input: StepPlace; output: StepInput };
+  step: { input: OpenStepInput; output: StepInput };
   /** Shows what a step would do, before it is a decision. */
   try_step: { input: TryStepInput; output: ProjectView };
   /** Forgets the step that a person tries. */

@@ -219,7 +219,8 @@
       return;
     }
     const known = columns.filter((column) => table.columns.some((one) => one.id === column));
-    place.write(table.id, null, startInput(t, kind, known, table.columns, others), kind);
+    const input = startInput(t, kind, known, table.columns, others, preferences.shownLanguage);
+    place.write(table.id, null, input, kind);
   }
 
   /** A condition that only the rows with the same value fit, or `null` for a cell that has no clear one. */
@@ -241,7 +242,9 @@
   /** Opens a column. While a person writes a step, a column goes into the step instead. */
   function open(column: string): void {
     if (form === null) place.column = column;
-    else if (form.columns?.some((head) => head.id === column) !== false) {
+    else if (form.columns?.some((head) => head.id === column) === false) return;
+    else if (form.insert !== null) form.insert(column);
+    else {
       form.change(withPicked(t, form.input, column, form.columns ?? table.columns, others, form.kind));
     }
   }
@@ -326,7 +329,7 @@
           {columns}
           {files}
           open={place.column}
-          chosen={form === null ? [] : columnsOf(form.input)}
+          chosen={form === null ? [] : columnsOf(form.input, form.columns ?? table.columns)}
           empty={view.type === "all" ? t.clean.noRows : t.clean.empty}
           onopen={open}
           onheader={(column: string, anchor: Anchor) => {

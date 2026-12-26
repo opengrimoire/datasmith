@@ -3,6 +3,7 @@
 //! A value that a step compares or writes is a [`ValueId`]. Its content is in [`crate::private::Private`].
 
 use crate::check::limits;
+use crate::formula::Formula;
 use crate::ids::{AreaId, ColumnId, ProjectId, RelationId, SourceId, StepId, TableId, ValueId};
 use crate::reading::date::{DateFormat, ShortYears};
 use crate::reading::number::{Mark, Unit};
@@ -387,6 +388,13 @@ pub enum Action {
         columns: Vec<ColumnId>,
         /// What goes between two values.
         between: Separator,
+        /// The new column.
+        to: NewColumn,
+    },
+    /// Calculates a new column from others. A row without a result does not fit, and waits for a person.
+    Formula {
+        /// What to calculate. Its columns stay.
+        formula: Formula,
         /// The new column.
         to: NewColumn,
     },

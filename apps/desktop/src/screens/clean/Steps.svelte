@@ -122,7 +122,14 @@
       return;
     }
     const columns = place.column === null ? [] : [place.column];
-    const input = startInput(t, kind, columns, table.columns, readable(table, tables));
+    const input = startInput(
+      t,
+      kind,
+      columns,
+      table.columns,
+      readable(table, tables),
+      preferences.shownLanguage,
+    );
     place.write(table.id, null, input, kind);
   }
 

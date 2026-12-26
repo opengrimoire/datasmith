@@ -565,6 +565,7 @@ fn ask_again(
         let uses = |step: &Step| match &step.action {
             Action::Copy { .. }
             | Action::Join { .. }
+            | Action::Formula { .. }
             | Action::Cut { .. }
             | Action::Lookup { .. }
             | Action::Fill { .. } => columns_of(&step.action).contains(&column),
@@ -587,6 +588,7 @@ const fn own_column(action: &Action) -> Option<ColumnId> {
         | Action::Clean { .. }
         | Action::Copy { .. }
         | Action::Join { .. }
+        | Action::Formula { .. }
         | Action::Cut { .. }
         | Action::Fill { .. }
         | Action::Filter { .. }

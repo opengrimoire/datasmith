@@ -8,6 +8,7 @@ mod column;
 mod commands;
 mod drafts;
 mod example;
+mod formula;
 mod overview;
 mod problem;
 mod projects;
@@ -21,6 +22,7 @@ mod view;
 mod worker;
 
 pub use ds_run::run::hide_messages;
+pub use formula::{FormulaFault, FormulaNeed};
 pub use problem::{DestinationProblem, FileProblem, Problem};
 
 use ds_engine::Resources;

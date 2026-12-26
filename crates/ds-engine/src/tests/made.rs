@@ -309,7 +309,7 @@ fn the_different_results_of_a_new_column_are_counted_without_its_rows() {
     ];
     let test = Test::new(&[cells], steps, Vec::new());
     let table = &test.recipe.tables[0];
-    let program = Program::of(&table.steps, FIRST, &test.private).unwrap();
+    let program = Program::of(&table.steps, FIRST, &Default::default(), &test.private).unwrap();
     let place = |column| [NAME, AMOUNT].iter().position(|known| *known == column);
     let shape = Shape {
         columns: 2,

@@ -7,7 +7,7 @@ use crate::table::{Found, PageCell, find, steps_of, table_of};
 use crate::view::{AreaDoubt, KeyChoice, Misfits, ProjectView, Reading, RowChoice, View};
 use crate::{App, Problem, overview};
 use ds_engine::{Work, preview};
-use ds_recipe::check::{Column, check};
+use ds_recipe::check::{Column, Found as Types, check};
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
 use ds_recipe::names::Names;
 use ds_recipe::private::{Pair, Value};
@@ -362,11 +362,22 @@ fn around_repairs(
     Ok((place, after))
 }
 
+/// The types that the steps of a table bring from other columns.
+fn types_of(state: &State, table: TableId) -> Result<&Types, Problem> {
+    let states = state.snapshot.checked.tables.get(&table);
+    states.map(|states| &states.found).ok_or(Problem::NotThere)
+}
+
 /// What a text becomes when it replaces a cell. The steps after the repairs read it like a text of the file.
 fn try_text(state: &State, input: &TryTextInput) -> Result<PageCell, Problem> {
     let (_, after) = around_repairs(state, input.table, input.column)?;
-    let program = Program::of(&after, input.column, &state.snapshot.private)
-        .map_err(|_| Problem::NeedsValues)?;
+    let program = Program::of(
+        &after,
+        input.column,
+        types_of(state, input.table)?,
+        &state.snapshot.private,
+    )
+    .map_err(|_| Problem::NeedsValues)?;
     let outcome = program.run_one(&input.text, Stored::Text);
     Ok(PageCell {
         text: outcome.text.map(Into::into),
@@ -435,8 +446,13 @@ fn open_cell(session: &Session, input: &CellInput) -> Result<OpenedCell, Problem
     let place = (input.table, input.view, input.row);
     let (from, stored) = opened(&mut state, &desk, place, input.column)?;
     let (_, after) = around_repairs(&state, input.table, input.column)?;
-    let program = Program::of(&after, input.column, &state.snapshot.private)
-        .map_err(|_| Problem::NeedsValues)?;
+    let program = Program::of(
+        &after,
+        input.column,
+        types_of(&state, input.table)?,
+        &state.snapshot.private,
+    )
+    .map_err(|_| Problem::NeedsValues)?;
     Ok(OpenedCell {
         text: program.write(&from, stored).into_owned(),
         from,

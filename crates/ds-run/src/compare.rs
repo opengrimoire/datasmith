@@ -170,7 +170,8 @@ pub(crate) fn other_way(
             };
             let mut steps = table.steps[..=at].to_vec();
             let program = |steps: &[_]| {
-                Program::of(steps, *column, private).map_err(|error| RunError::NeedsValues(error.0))
+                Program::of(steps, *column, &plan.states.found, private)
+                    .map_err(|error| RunError::NeedsValues(error.0))
             };
             let now = program(&steps)?;
             if let Some(Action::SetType { to, .. }) = steps.last_mut().map(|step| &mut step.action)
