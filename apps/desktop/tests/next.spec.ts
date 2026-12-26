@@ -15,8 +15,19 @@ function month(header: string, day: (row: number) => string): string {
   return `${[header, ...lines].join("\n")}\n`;
 }
 
+/** Thirty sales with a state and a day with a short year. */
+function states(change: { words?: string[]; size?: number; day?: (row: number) => string }): string {
+  const { words = ["Paid", "Open"], size = 1, day = inShortYears } = change;
+  const lines = Array.from({ length: 30 }, (_, row) => {
+    const amount = ((row % 23) + 10) * size;
+    return `V-${String(row + 1).padStart(3, "0")};${day(row)};${String(amount)}.50;${words[row % 2] ?? ""}`;
+  });
+  return `${["Order;Day;Amount;State", ...lines].join("\n")}\n`;
+}
+
 const HEADER = "Order;Day;Amount";
 const inDays = (row: number): string => `${String(13 + (row % 15))}/01/2026`;
+const inShortYears = (row: number): string => inDays(row).replace("2026", "26");
 const inWords = (row: number): string => (row < 9 ? `week ${String(row + 1)}` : inDays(row));
 const inTwoWays = (row: number): string => `${String(1 + (row % 12)).padStart(2, "0")}/03/2026`;
 const inMonths = (row: number): string => `02/${String(13 + (row % 15))}/2026`;
@@ -119,6 +130,58 @@ for (const [language, theme] of [
   ["en", "light"],
   ["es", "dark"],
 ] as const) {
+  test(`values that fit and changed all at once are a question (${language}, ${theme})`, async ({ page }) => {
+    const t = texts[language];
+    const problems = problemsOf(page);
+    await prefer(page, language, theme);
+    const buffer = Buffer.from(states({}));
+    await open(page, t.files.choose, { name: "sales.csv", mimeType: "text/csv", buffer });
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+    await expect(page.getByRole("grid")).toHaveAttribute("aria-rowcount", "31");
+    await page.getByRole("tab", { name: t.project.files }).click();
+    const place = await page.getByText(/^\/.*sales\.csv$/).textContent();
+    if (place === null) throw new Error("the file has no place");
+    await page.getByRole("tab", { name: t.project.run }).click();
+    const save = page.getByRole("button", { name: t.run.save, exact: true });
+    const saved = page.getByText(t.run.outcomes.saved, { exact: true });
+    await save.click();
+    await expect(saved).toHaveCount(1);
+
+    const file = "sales";
+    const changes = [
+      ["words", states({ words: ["PAID", "OPEN"] }), t.run.newWords(file, "State", "OPEN")],
+      ["size", states({ size: 1000 }), t.run.larger(file, "Amount", "32000.5")],
+      [
+        "years",
+        states({ day: (row) => `26/01/${inDays(row).slice(0, 2)}` }),
+        /(from|de) 20\d\d (to|a) 20\d\d/,
+      ],
+    ] as const;
+    let count = 1;
+    for (const [name, content, sentence] of changes) {
+      writeFileSync(place, content);
+      await save.click();
+      const anyway = page.getByRole("button", { name: t.run.treatAsBefore });
+      await expect(anyway).toBeVisible();
+      await expect(page.getByText(sentence)).toBeVisible();
+      await look(page, `next-${name}-${language}-${theme}`);
+      await page.setViewportSize({ width: 1440, height: 860 });
+      await anyway.click();
+      count += 1;
+      await expect(saved).toHaveCount(count);
+      // Back to the usual values, which are a question too.
+      if (name !== "years") {
+        writeFileSync(place, states({}));
+        await save.click();
+        await expect(anyway).toBeVisible();
+        await anyway.click();
+        count += 1;
+        await expect(saved).toHaveCount(count);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
   test(`a new column waits until a person decides (${language}, ${theme})`, async ({ page }) => {
     const t = texts[language];
     const problems = problemsOf(page);

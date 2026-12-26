@@ -15,7 +15,8 @@ const n = (value: number): string => numbers.format(value);
 /** A number with its word. */
 const some = (value: number, one: string, more: string): string => `${n(value)} ${value === 1 ? one : more}`;
 /** One year, or the first and the last one. */
-const years = (all: readonly number[], to: string): string => [...new Set(all)].join(` ${to} `);
+const years = ([first = 0, last = first]: readonly number[]): string =>
+  first === last ? `de ${String(first)}` : `de ${String(first)} a ${String(last)}`;
 const rows = (value: number): string => some(value, "fila", "filas");
 /** The first names of a list, and how many more there are. */
 const list = (names: readonly string[], format = lists): string => {
@@ -853,7 +854,7 @@ export const es: Catalog = {
     twoOrders: (name, column, now, turned) =>
       `Todas las fechas de ${column} en ${name} se pueden leer de dos formas. Leídas como hasta ahora, son de ${some(now, "mes", "meses")}. Con el día y el mes al revés, son de ${some(turned, "mes", "meses")}.`,
     farYears: (name, column, before, now) =>
-      `Hasta ahora, las fechas de ${column} eran de ${years(before, "a")}. En ${name} son de ${years(now, "a")}.`,
+      `Hasta ahora, las fechas de ${column} eran ${years(before)}. En ${name} son ${years(now)}.`,
     larger: (name, column, example) =>
       `Los números de ${column} son al menos diez veces más grandes en ${name} que hasta ahora, por ejemplo ${example}.`,
     smaller: (name, column, example) =>
