@@ -63,6 +63,15 @@ test("a person who only uses the keyboard completes a project", async ({ page })
     await page.keyboard.press("Enter");
   }
   await page.keyboard.press("Control+Enter");
+  await reach(page, page.getByTitle(t.run.choosePlace));
+  await page.keyboard.press("Enter");
+  const path = page.getByRole("textbox", { name: "Path" });
+  await expect(path).toBeFocused();
+  // Other tests save the same example, each in its own place.
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type((await path.inputValue()).replace(/[^/]+$/, "keyboard.sqlite"));
+  await page.keyboard.press("Enter");
+  await expect(title).toContainText("keyboard.sqlite");
   await expect(page.getByRole("button", { name: t.run.save, exact: true })).toBeEnabled();
   await page.keyboard.press("Control+Enter");
   await expect(page.getByText(t.run.outcomes.saved, { exact: true })).toBeVisible();
