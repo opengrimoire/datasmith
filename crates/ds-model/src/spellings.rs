@@ -12,6 +12,8 @@ const ONE_MISTAKE: usize = 6;
 const TWO_MISTAKES: usize = 12;
 /// Groups of letters that are counted together.
 const COUNTS: usize = 32;
+/// The most letters that can be mistakes.
+const MOST_MISTAKES: usize = 2;
 /// Longer values are sentences and not names.
 const LONGEST: usize = 200;
 
@@ -110,7 +112,7 @@ impl Key {
         let mistakes = match shortest {
             0..ONE_MISTAKE => return false,
             ONE_MISTAKE..TWO_MISTAKES => 1,
-            _ => 2,
+            _ => MOST_MISTAKES,
         };
         // Another number is another thing: `Calle 5` and `Calle 6`.
         self.letters.len().abs_diff(other.letters.len()) <= mistakes
@@ -177,6 +179,11 @@ pub fn groups(values: &[(&str, u64)]) -> Vec<Group> {
     let mut keys: Vec<Key> = keys.into_values().collect();
     // The most common way to write is the center of a group, so a chain of small mistakes never joins two names.
     keys.sort_by_key(|key| Reverse(key.cells));
+    let mut alike: BTreeMap<(&str, usize), Vec<usize>> = BTreeMap::new();
+    for (place, key) in keys.iter().enumerate() {
+        let same = alike.entry((&key.digits, key.letters.len()));
+        same.or_default().push(place);
+    }
     let mut taken = BTreeSet::new();
     let mut found = Vec::new();
     for (place, key) in keys.iter().enumerate() {
@@ -185,9 +192,17 @@ pub fn groups(values: &[(&str, u64)]) -> Vec<Group> {
         }
         let mut members = key.values.clone();
         let mut cells = key.cells;
-        for (other_place, other) in keys.iter().enumerate().skip(place + 1) {
-            if !taken.contains(&other_place) && key.is_near(other) {
-                taken.insert(other_place);
+        let length = key.letters.len();
+        let lengths = length.saturating_sub(MOST_MISTAKES)..=length + MOST_MISTAKES;
+        for other_place in lengths
+            .filter_map(|length| alike.get(&(&key.digits, length)))
+            .flatten()
+        {
+            let Some(other) = keys.get(*other_place) else {
+                continue;
+            };
+            if *other_place > place && !taken.contains(other_place) && key.is_near(other) {
+                taken.insert(*other_place);
                 members.extend(&other.values);
                 cells += other.cells;
             }
@@ -324,6 +339,24 @@ mod tests {
     fn letters_that_changed_places_are_one_mistake() {
         assert_eq!(see(&[("Monterrey", 8), ("Monterery", 1)]).len(), 1);
         assert_eq!(see(&[("Monterrey", 8), ("Mnterery", 1)]).len(), 0);
+    }
+
+    #[test]
+    fn letters_that_are_missing_or_too_many_are_mistakes_too() {
+        for other in [
+            "Distribuidor",
+            "Distribuido",
+            "Distribuidorass",
+            "Distribuidorssss",
+        ] {
+            let near = other.len().abs_diff("Distribuidora".len()) <= 2;
+            let found = see(&[("Distribuidora", 8), (other, 1)]);
+            assert_eq!(
+                found.len(),
+                usize::from(near && other.len() >= 12),
+                "{other}"
+            );
+        }
     }
 
     #[test]
