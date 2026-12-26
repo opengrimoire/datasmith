@@ -32,6 +32,7 @@
   import Lookup from "./Lookup.svelte";
   import Pivots from "./Pivots.svelte";
   import Repeated from "./Repeated.svelte";
+  import Rules from "./Rules.svelte";
   import Spellings from "./Spellings.svelte";
 
   interface Props {
@@ -88,7 +89,12 @@
       : undefined,
   );
   /** True for the steps that change cells and make no columns. The app counts these cells at the end. */
-  const isInPlace = $derived(input.type === "clean" || input.type === "replace" || input.type === "fill");
+  const isInPlace = $derived(
+    input.type === "clean" ||
+      input.type === "replace" ||
+      input.type === "fill" ||
+      (input.type === "rule" && input.otherwise === "empty"),
+  );
   /** The name of the table where the step looks. */
   const from = $derived(
     input.type === "lookup" ? (others.find((one) => one.id === input.table)?.name ?? "") : "",
@@ -140,9 +146,9 @@
   });
 
   function isFinished(trial: TrialView): boolean {
-    if (["filter", "duplicates", "formula"].includes(input.type)) return trial.gone !== null;
-    if (input.type === "lookup") return trial.alone !== null;
-    return isInPlace ? trial.changed !== null : trial.count !== null;
+    if (isInPlace) return trial.changed !== null;
+    if (["filter", "duplicates", "formula", "rule"].includes(input.type)) return trial.gone !== null;
+    return input.type === "lookup" ? trial.alone !== null : trial.count !== null;
   }
 
   async function decide(): Promise<void> {
@@ -245,6 +251,15 @@
         label={t.forms.newName}
         value={input.name}
         oninput={(event: Typed) => form.change({ ...input, name: event.currentTarget.value })}
+      />
+    {:else if input.type === "rule"}
+      <Rules
+        {input}
+        table={table.id}
+        step={form.step}
+        {heads}
+        {others}
+        onchange={(next: StepInput) => form.change(next)}
       />
     {:else if input.type === "clean"}
       <div class="-mx-1">
@@ -425,6 +440,13 @@
       {#if gone !== null && input.type === "formula"}
         {#if gone.setAside > 0}<p class="text-problem">{t.formula.aside(gone.setAside)}</p>{/if}
         {@render onlyTouched(gone.setAside > 0, t.formula.onlyAside)}
+      {:else if gone !== null && input.type === "rule"}
+        {#if gone.setAside > 0}
+          <p class="text-problem">{t.rules.fails(gone.setAside)}</p>
+        {:else}
+          <p>{t.rules.allPass}</p>
+        {/if}
+        {@render onlyTouched(gone.setAside > 0, t.rules.onlyFailing)}
       {:else if gone !== null}
         {#if gone.removed > 0 || gone.setAside === 0}
           <p>{gone.removed === 0 ? t.forms.nothingGoes : t.forms.goes(gone.removed)}</p>

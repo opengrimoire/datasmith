@@ -561,15 +561,11 @@ fn ask_again(
         guess.reading = Reading::Text;
         guess.questions.retain(is_word);
         let steps = steps_of(target.recipe, target.keep, column, &guess)?;
-        // A step that makes another column from it must not see the words either.
+        // No step that reads the column must see the words. Only the cleaning comes before, because it can show them.
         let uses = |step: &Step| match &step.action {
-            Action::Copy { .. }
-            | Action::Join { .. }
-            | Action::Formula { .. }
-            | Action::Cut { .. }
-            | Action::Lookup { .. }
-            | Action::Fill { .. } => columns_of(&step.action).contains(&column),
-            action => own_column(action) == Some(column),
+            Action::Clean { .. } => false,
+            Action::Duplicates { columns, .. } if columns.is_empty() => true,
+            action => columns_of(action).contains(&column),
         };
         let place = table.steps.iter().position(uses).unwrap_or(0);
         table.steps.splice(place..place, steps);
@@ -597,6 +593,7 @@ const fn own_column(action: &Action) -> Option<ColumnId> {
         | Action::Unpivot { .. }
         | Action::Group { .. }
         | Action::Pivot { .. }
+        | Action::Rule { .. }
         | Action::Split { .. } => None,
     }
 }

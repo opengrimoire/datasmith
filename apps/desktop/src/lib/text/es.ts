@@ -245,8 +245,8 @@ export const es: Catalog = {
     noRows: "La tabla no tiene filas.",
     of: (name, kind) =>
       ({
-        fits: `Valores de ${name} que coinciden con el tipo`,
-        doesNotFit: `Valores de ${name} que no coinciden con el tipo`,
+        fits: `Valores de ${name} que coinciden`,
+        doesNotFit: `Valores de ${name} que no coinciden`,
         missing: `Valores que faltan en ${name}`,
       })[kind],
     until: (step) => `La tabla después de: ${step}`,
@@ -263,8 +263,8 @@ export const es: Catalog = {
   table: {
     question: "Esta columna tiene una pregunta abierta",
     place: (file, line) => `${file}, fila ${n(line)}`,
-    fits: (count) => some(count, "coincide con el tipo", "coinciden con el tipo"),
-    doesNotFit: (count) => some(count, "no coincide con el tipo", "no coinciden con el tipo"),
+    fits: (count) => some(count, "coincide", "coinciden"),
+    doesNotFit: (count) => some(count, "no coincide", "no coinciden"),
     missing: (count) => some(count, "falta", "faltan"),
     goes: { removed: "Este paso la quita", setAside: "Este paso la aparta" },
   },
@@ -386,6 +386,52 @@ export const es: Catalog = {
     repeated: (table, count) =>
       `${table} tiene ${rows(count)} con un valor que debe estar solo una vez, así que no está claro qué fila cuenta.`,
     chooseOne: "Elegir la fila que se queda",
+  },
+  rules: {
+    what: "Qué debe cumplirse",
+    kinds: {
+      notEmpty: "Tiene un valor",
+      unique: "No se repite",
+      range: "Está entre dos límites",
+      list: "Está en una lista",
+      like: "Está escrito como un ejemplo",
+      email: "Es un correo electrónico",
+      exists: "Está en otra tabla",
+    },
+    together: "Solo se repiten las filas con el mismo valor en todas estas columnas.",
+    least: "Al menos",
+    most: "Como máximo",
+    values: "Valores correctos",
+    takeValues: (count) => `Agregar ${some(count, "valor", "valores")} de la columna`,
+    takeOthers: (count) => `Agregar ${some(count, "valor más", "valores más")} de la columna`,
+    tooMany: (count) =>
+      `Esta columna tiene más de ${n(count)} valores distintos. Para una lista tan larga, usa otra tabla.`,
+    shapes: "Ejemplos correctos",
+    moreShapes: "Aquí solo están las formas de escribir más comunes.",
+    example: "Otro ejemplo",
+    exampleNote: "Las letras y las cifras pueden ser otras: Ab-12 también permite Xy-90.",
+    otherwise: "Cuando no se cumple",
+    fails: (count) => `${rows(count)} no ${count === 1 ? "cumple" : "cumplen"}.`,
+    allPass: "Todas las filas cumplen.",
+    onlyFailing: "Mostrar solo las filas que no cumplen",
+    stopped: (table, count, rule) =>
+      `${rows(count)} de ${table} no ${count === 1 ? "cumple" : "cumplen"} esta regla: ${rule}.`,
+    texts: {
+      notEmpty: (column) => `Cada ${column} tiene un valor`,
+      unique: (columns) => `Cada ${columns} está una sola vez`,
+      range: (column, least, most) => {
+        if (least !== null && most !== null) return `Cada ${column} está entre ${least} y ${most}`;
+        if (least !== null) return `Cada ${column} es al menos ${least}`;
+        return most === null
+          ? `Cada ${column} está entre sus límites`
+          : `Cada ${column} es como máximo ${most}`;
+      },
+      list: (column) => `Cada ${column} está en su lista`,
+      values: (column, values) => `Cada ${column} es ${values}`,
+      like: (column) => `Cada ${column} está escrito como sus ejemplos`,
+      email: (column) => `Cada ${column} es un correo electrónico`,
+      exists: (column, table) => `Cada ${column} está en ${table}`,
+    },
   },
   spellings: {
     groups: "Grupos de formas de escribir",
@@ -540,6 +586,7 @@ export const es: Catalog = {
       pivot: "Convertir filas en columnas",
       group: "Resumir filas por grupos",
       formula: "Calcular una columna",
+      rule: "Revisar los valores",
       remove: "Quitar columnas",
       clean: "Limpiar texto",
       spellings: "Unir formas de escribir parecidas",
@@ -558,6 +605,7 @@ export const es: Catalog = {
       pivot: "Una tabla con una fila por mes pasa a tener una columna por mes",
       group: "Totales y promedios de cada cliente o mes",
       formula: "Una fórmula con otras columnas, como precio por piezas, o con SI",
+      rule: "Un código no se repite, un monto tiene límites, una ciudad está en una lista",
       remove: "Deja fuera las columnas que nadie necesita",
       clean: "Espacios de más, acentos, mayúsculas",
       spellings: "Nombres y lugares escritos de varias maneras",
@@ -654,8 +702,8 @@ export const es: Catalog = {
   column: {
     name: "Nombre",
     type: "Tipo",
-    fits: "coinciden con el tipo",
-    doesNotFit: "no coinciden con el tipo",
+    fits: "coinciden",
+    doesNotFit: "no coinciden",
     missing: "faltan",
     order: "Orden de la fecha",
     mark: "Escrito como",
@@ -748,6 +796,7 @@ export const es: Catalog = {
       file: "No se pudo leer un archivo.",
       shape: "Un archivo era diferente de la última vez.",
       misfits: "Algunos valores no coincidían.",
+      rule: "Algunas filas no cumplían una regla.",
       key: "Algunas filas no se podían distinguir.",
       destination: "En ese lugar había otra base de datos.",
       write: "No se pudo escribir la base de datos.",

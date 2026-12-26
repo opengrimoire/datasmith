@@ -349,7 +349,7 @@ pub(crate) fn filter(keep: bool, any: bool, conditions: &Value) -> Value {
 }
 
 /// What a trial does with each row of the table.
-fn ends(app: &App, project: &Value) -> Vec<Value> {
+pub(crate) fn ends(app: &App, project: &Value) -> Vec<Value> {
     let page = page(app, project, &project["tables"][0], &view(project, false));
     let rows = page["rows"].as_array().unwrap().iter();
     rows.map(|row| row["goes"].clone()).collect()

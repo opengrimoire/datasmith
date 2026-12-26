@@ -10,9 +10,10 @@ use crate::names::is_good;
 use crate::private::{Private, Value, ValueKind};
 use crate::reading::date::ShortYears;
 use crate::recipe::{
-    Action, Condition, FORMAT, Figure, Input, Key, NewColumn, Question, Recipe, Relation,
-    Separator, Step, Summary, Table, Taken, TypeChoice,
+    Action, Condition, FORMAT, Figure, Input, Key, Misfits, NewColumn, Question, Recipe, Relation,
+    Rule, Separator, Step, Summary, Table, Taken, TypeChoice,
 };
+use crate::rules;
 use crate::stages::{Stage, stages};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -443,7 +444,8 @@ pub(crate) fn apply(action: &Action, columns: &mut Vec<Column>, found: &Found) {
         | Action::Replace { .. }
         | Action::Fill { .. }
         | Action::Filter { .. }
-        | Action::Duplicates { .. } => {}
+        | Action::Duplicates { .. }
+        | Action::Rule { .. } => {}
     }
 }
 
@@ -487,7 +489,21 @@ pub fn made_by(action: &Action) -> Vec<&NewColumn> {
         | Action::Fill { .. }
         | Action::Filter { .. }
         | Action::Duplicates { .. }
+        | Action::Rule { .. }
         | Action::Split { .. } => Vec::new(),
+    }
+}
+
+/// The table whose rows an action reads.
+#[must_use]
+pub const fn table_there(action: &Action) -> Option<TableId> {
+    match action {
+        Action::Lookup { table, .. }
+        | Action::Rule {
+            rule: Rule::Exists { table, .. },
+            ..
+        } => Some(*table),
+        _ => None,
     }
 }
 
@@ -495,11 +511,7 @@ pub fn made_by(action: &Action) -> Vec<&NewColumn> {
 #[must_use]
 pub fn read_by(table: &Table) -> BTreeSet<TableId> {
     let steps = table.steps.iter().filter(|step| !step.off);
-    let read = steps.filter_map(|step| match &step.action {
-        Action::Lookup { table, .. } => Some(*table),
-        _ => None,
-    });
-    read.collect()
+    steps.filter_map(|step| table_there(&step.action)).collect()
 }
 
 /// The tables that must be known before a table.
@@ -1108,20 +1120,17 @@ impl<'a> Checker<'a> {
 
     /// Checks that some part of the other table has the columns that a step reads there.
     fn partner(&mut self, action: &Action, place: Place) {
-        let (Action::Lookup { table, .. }, read) = (action, read_there(action)) else {
+        let (Some(table), read) = (table_there(action), read_there(action)) else {
             return;
         };
-        let every = self.every.get(table);
+        let every = self.every.get(&table);
         let known = every.is_some_and(|every| read.iter().all(|column| every.contains(column)));
         self.need(known, place, Reason::Unknown);
     }
 
     /// Finds the types of the columns that a step brings from another table, or says why it cannot.
     fn bring(&self, action: &Action, live: &Live, found: &mut Found) -> Option<Reason> {
-        let Action::Lookup { table, pairs, take } = action else {
-            return None;
-        };
-        let states = self.done.tables.get(table);
+        let states = self.done.tables.get(&table_there(action)?);
         let there: HashMap<ColumnId, ColumnType> = states
             .into_iter()
             .flat_map(|states| &states.last)
@@ -1130,11 +1139,22 @@ impl<'a> Checker<'a> {
         if !read_there(action).iter().all(|id| there.contains_key(id)) {
             return Some(Reason::Unknown);
         }
-        let same = pairs.iter().all(|pair| {
-            let kinds = live.kinds.get(&pair.own).zip(there.get(&pair.other));
+        let same = |own: &ColumnId, other: &ColumnId| {
+            let kinds = live.kinds.get(own).zip(there.get(other));
             kinds.is_some_and(|(own, other)| own.says_as(*other))
-        });
-        if !same {
+        };
+        let (good, take) = match action {
+            Action::Lookup { pairs, take, .. } => {
+                let good = pairs.iter().all(|pair| same(&pair.own, &pair.other));
+                (good, take.as_slice())
+            }
+            Action::Rule {
+                rule: Rule::Exists { column, there, .. },
+                ..
+            } => (same(column, there), &[][..]),
+            _ => return None,
+        };
+        if !good {
             return Some(Reason::Type);
         }
         for Taken { from, to } in take {
@@ -1185,6 +1205,19 @@ impl<'a> Checker<'a> {
             Action::Duplicates { keep, .. } => keep
                 .column()
                 .is_none_or(|column| all(&[column], ColumnType::has_order)),
+            Action::Rule { rule, .. } => {
+                let good: fn(ColumnType) -> bool = match rule {
+                    Rule::NotEmpty { .. } | Rule::Unique { .. } => |_| true,
+                    Rule::Range { .. } => ColumnType::has_order,
+                    Rule::Like { .. } | Rule::Email { .. } => |kind| kind == ColumnType::Text,
+                    // How a value of a file is written is not known before it has a type.
+                    Rule::List { .. } | Rule::Exists { .. } => |kind| !kind.is_raw(),
+                };
+                // The type says how to compare the values.
+                let known = used.iter().filter_map(|id| Some((*id, *kinds.get(id)?)));
+                found.extend(known);
+                all(&used, good)
+            }
             Action::Unpivot { columns, .. } => {
                 together(columns.iter().filter_map(|id| kinds.get(id).copied())).is_some()
             }
@@ -1272,6 +1305,16 @@ impl<'a> Checker<'a> {
             Action::Duplicates { columns, keep } => {
                 let good = !columns.is_empty() || keep.column().is_none();
                 self.need(good, place, Reason::List);
+            }
+            Action::Rule { rule, otherwise } => {
+                let good = match rule {
+                    Rule::Unique { columns } => !columns.is_empty(),
+                    Rule::Range { least, most, .. } => least.is_some() || most.is_some(),
+                    _ => true,
+                };
+                // There is no value to take away from a row that has none, or that says the same as another one.
+                let can = rule.value_column().is_some() || *otherwise != Misfits::Empty;
+                self.need(good && can, place, Reason::List);
             }
             Action::Lookup { pairs, take, .. } => {
                 let others: Vec<ColumnId> = pairs.iter().map(|pair| pair.other).collect();
@@ -1397,6 +1440,10 @@ pub fn read_there(action: &Action) -> Vec<ColumnId> {
             let pairs = pairs.iter().map(|pair| pair.other);
             pairs.chain(take.iter().map(|taken| taken.from)).collect()
         }
+        Action::Rule {
+            rule: Rule::Exists { there, .. },
+            ..
+        } => vec![*there],
         _ => Vec::new(),
     }
 }
@@ -1433,6 +1480,7 @@ pub fn columns_of(action: &Action) -> Vec<ColumnId> {
         Action::Duplicates { columns, keep } => {
             columns.iter().copied().chain(keep.column()).collect()
         }
+        Action::Rule { rule, .. } => rule.columns(),
         Action::Lookup { pairs, .. } => pairs.iter().map(|pair| pair.own).collect(),
         Action::Formula { formula, .. } => formula.columns(),
         Action::Group { columns, figures } => {
@@ -1482,6 +1530,7 @@ pub fn values_of(action: &Action) -> Vec<(ValueId, ValueKind)> {
         Action::Missing { words, .. } => vec![(*words, ValueKind::Texts)],
         Action::Replace { pairs, .. } => vec![(*pairs, ValueKind::Pairs)],
         Action::Pivot { labels, .. } => vec![(*labels, ValueKind::Texts)],
+        Action::Rule { rule, .. } => rules::values_of(rule),
         Action::Formula { formula, .. } => {
             let values = formula.values().into_iter();
             values.map(|value| (value, ValueKind::Text)).collect()
@@ -1536,8 +1585,35 @@ fn bad_value(action: &Action, columns: &[Column], private: &Private) -> Option<R
             texts.all(|text| value_of(known.kind, text).as_ref() == Some(text))
         })
     };
+    let texts = |id: &ValueId| match private.values.get(id) {
+        Some(Value::Texts(texts)) => texts.as_slice(),
+        Some(Value::Text(text)) => std::slice::from_ref(text),
+        _ => &[],
+    };
     let condition = match action {
         Action::Filter { condition, .. } => condition,
+        Action::Rule { rule, .. } => {
+            let good = match rule {
+                Rule::Range {
+                    column,
+                    least,
+                    most,
+                } => {
+                    let mut limits = least.iter().chain(most);
+                    limits.all(|limit| fits(column, texts(limit)))
+                }
+                Rule::List { column, values } => {
+                    !texts(values).is_empty() && fits(column, texts(values))
+                }
+                Rule::Like { shapes, .. } => {
+                    let shapes = texts(shapes);
+                    let is_shape = |text: &String| *text == rules::shape(text);
+                    !shapes.is_empty() && shapes.iter().all(is_shape)
+                }
+                _ => true,
+            };
+            return (!good).then_some(Reason::Value);
+        }
         Action::Pivot {
             label, to, labels, ..
         } => {
@@ -1569,12 +1645,7 @@ fn bad_value(action: &Action, columns: &[Column], private: &Private) -> Option<R
             }
             _ => return,
         };
-        let texts = match private.values.get(values) {
-            Some(Value::Texts(texts)) => texts.as_slice(),
-            Some(Value::Text(text)) => std::slice::from_ref(text),
-            _ => &[],
-        };
-        if !fits(column, texts) {
+        if !fits(column, texts(values)) {
             wrong = Some(Reason::Value);
         }
     });
@@ -1605,7 +1676,7 @@ pub(crate) mod tests {
     use crate::reading::number::Mark;
     use crate::recipe::{
         Action, Area, AreaColumn, Clean, Condition, Conflicts, FORMAT, FileFormat, Input,
-        InputColumn, Key, Match, Misfits, NewColumn, Recipe, Relation, RowChoice, RowChoices,
+        InputColumn, Key, Match, Misfits, NewColumn, Recipe, Relation, RowChoice, RowChoices, Rule,
         Separator, Side, Source, Step, Table, Taken, TypeChoice, WithoutPartner,
     };
 
@@ -2059,6 +2130,177 @@ pub(crate) mod tests {
             });
             assert_eq!(found, at(reason));
         }
+    }
+
+    fn rule(rule: Rule, otherwise: Misfits) -> Action {
+        Action::Rule { rule, otherwise }
+    }
+
+    fn exists(column: u32, there: u32) -> Rule {
+        Rule::Exists {
+            column: ColumnId(column),
+            table: TableId(50),
+            there: ColumnId(there),
+        }
+    }
+
+    #[test]
+    fn a_rule_needs_a_column_whose_values_it_can_read() {
+        let limit = |column| Rule::Range {
+            column: ColumnId(column),
+            least: Some(ValueId(9)),
+            most: None,
+        };
+        let list = |column| Rule::List {
+            column: ColumnId(column),
+            values: ValueId(9),
+        };
+        let email = |column| Rule::Email {
+            column: ColumnId(column),
+        };
+        let filled = |column| Rule::NotEmpty {
+            column: ColumnId(column),
+        };
+        let once = |columns: &[u32]| Rule::Unique {
+            columns: columns.iter().copied().map(ColumnId).collect(),
+        };
+        // The column 14 has a type after the first step, and the column 13 never has one.
+        for (then, reason) in [
+            (limit(14), None),
+            (limit(13), Some(Reason::Type)),
+            (list(14), None),
+            (list(13), Some(Reason::Type)),
+            (email(14), Some(Reason::Type)),
+            (filled(13), None),
+            (once(&[13, 14]), None),
+        ] {
+            let found = broken(|recipe| {
+                let step = step(40, rule(then.clone(), Misfits::SetAside));
+                recipe.tables[1].steps.insert(1, step);
+            });
+            let wanted: Vec<_> = reason
+                .map(|reason| fault(Place::Step(StepId(40)), reason))
+                .into_iter()
+                .collect();
+            assert_eq!(found, wanted, "{then:?}");
+        }
+        let nobody = faults(|recipe| add(recipe, rule(filled(99), Misfits::SetAside)));
+        assert_eq!(nobody, [fault(Place::Step(StepId(40)), Reason::Unknown)]);
+    }
+
+    #[test]
+    fn a_rule_without_a_limit_or_a_column_is_refused() {
+        let nothing = Rule::Range {
+            column: ColumnId(14),
+            least: None,
+            most: None,
+        };
+        let filled = Rule::NotEmpty {
+            column: ColumnId(13),
+        };
+        let none = Rule::Unique {
+            columns: Vec::new(),
+        };
+        for (then, otherwise) in [
+            (nothing, Misfits::SetAside),
+            (none, Misfits::SetAside),
+            // A missing value cannot be made empty.
+            (filled, Misfits::Empty),
+        ] {
+            let found = faults(|recipe| add(recipe, rule(then.clone(), otherwise)));
+            let wanted = fault(Place::Step(StepId(40)), Reason::List);
+            assert!(found.contains(&wanted), "{then:?}");
+        }
+    }
+
+    #[test]
+    fn a_rule_can_look_in_another_table() {
+        let with = |then: Rule| {
+            let mut recipe = with_cities();
+            recipe.tables[1].steps[1].action = rule(then, Misfits::Empty);
+            recipe
+        };
+        let recipe = with(exists(13, 51));
+        let checked = check(&recipe).expect("the recipe has no faults");
+        // Texts of files are compared only after the person said that they are texts.
+        let at = |reason| [fault(Place::Step(StepId(40)), reason)];
+        assert_eq!(checked.broken, at(Reason::Type));
+        assert_eq!(readable(&recipe, TableId(10)), [TableId(50)]);
+        let typed = |id, column| {
+            let to = TypeChoice::Text {};
+            let misfits = Misfits::SetAside;
+            let column = ColumnId(column);
+            step(
+                id,
+                Action::SetType {
+                    column,
+                    to,
+                    misfits,
+                },
+            )
+        };
+        let mut good = recipe;
+        good.tables[1].steps.insert(1, typed(60, 13));
+        let checked = check(&good).expect("the recipe has no faults");
+        assert_eq!(checked.broken, []);
+        assert_eq!(checked.order[0], TableId(50));
+        let mut other = good.clone();
+        other.tables[1].steps[2].action = rule(exists(13, 52), Misfits::Empty);
+        let checked = check(&other).expect("the recipe has no faults");
+        assert_eq!(checked.broken, at(Reason::Type));
+        let columns = vec![ColumnId(51)];
+        let gone = step(61, Action::Remove { columns });
+        good.tables[2].steps.push(gone);
+        let checked = check(&good).expect("the recipe has no faults");
+        assert_eq!(checked.broken, at(Reason::Unknown));
+    }
+
+    #[test]
+    fn a_rule_has_values_that_can_be_right() {
+        let amount = super::Column {
+            id: ColumnId(14),
+            name: "amount".to_owned(),
+            kind: ColumnType::Decimal { scale: 2 },
+        };
+        let name = super::Column {
+            id: ColumnId(13),
+            name: "name".to_owned(),
+            kind: ColumnType::Text,
+        };
+        let good = |then: Rule, value: Value| {
+            let mut private = Private::default();
+            private.values.insert(ValueId(9), value);
+            let action = rule(then, Misfits::Stop);
+            let columns = [amount.clone(), name.clone()];
+            bad_value(&action, &columns, &private).is_none()
+        };
+        let text = |text: &str| Value::Text(text.to_owned());
+        let texts = |texts: &[&str]| Value::Texts(texts.iter().map(ToString::to_string).collect());
+        let most = || Rule::Range {
+            column: ColumnId(14),
+            least: None,
+            most: Some(ValueId(9)),
+        };
+        assert!(good(most(), text("12.5")));
+        assert!(!good(most(), text("twelve")));
+        let list = |column| Rule::List {
+            column: ColumnId(column),
+            values: ValueId(9),
+        };
+        assert!(good(list(14), texts(&["1", "2.5"])));
+        assert!(!good(list(14), texts(&["1", "a"])));
+        assert!(good(list(13), texts(&["1", "a"])));
+        assert!(!good(list(13), texts(&[])));
+        let like = || Rule::Like {
+            column: ColumnId(13),
+            shapes: ValueId(9),
+        };
+        assert!(good(like(), texts(&["A-0000"])));
+        assert!(
+            !good(like(), texts(&["B-1234"])),
+            "an example is not a shape"
+        );
+        assert!(!good(like(), texts(&[])));
     }
 
     #[test]

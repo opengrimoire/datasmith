@@ -3,13 +3,13 @@
 //! Most columns are one cell of the file and a list of changes. A column that a step makes from others is a small graph:
 //! each part of it is calculated one time for each row, also when several later parts use it.
 
-use crate::cells::{Change, Outcome, State};
+use crate::cells::{Change, Outcome, State, refused};
 use crate::check::{Found, limits};
 use crate::formula::run::Calculation;
 use crate::ids::{ColumnId, StepId};
 use crate::private::Private;
 use crate::reading::{Reading, Stored};
-use crate::recipe::{Action, Separator, Side, Step};
+use crate::recipe::{Action, Misfits, Rule, Separator, Side, Step};
 use crate::words::{is_blank, plain};
 use serde::Serialize;
 use std::borrow::Cow;
@@ -55,6 +55,9 @@ pub enum Input {
     /// The cell of the partner in another table, for a column that a step brings from there. Somebody finds the partners
     /// before this program runs.
     Found(ColumnId),
+    /// For a rule about another table, the text `true` when a row there has the value of this column, and `false` when
+    /// none has it. Somebody looks before this program runs.
+    Known(StepId),
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize)]
@@ -80,6 +83,8 @@ enum Origin {
         nodes: Vec<usize>,
         calculation: Box<Calculation>,
     },
+    /// A node, but its value is refused when an input says no.
+    Checked { node: usize, by: usize, empty: bool },
     /// One of the parts of a node.
     Part {
         node: usize,
@@ -137,12 +142,16 @@ struct Builder {
 }
 
 /// The number of an input. The same one is there one time.
-fn input(inputs: &mut Vec<Input>, input: Input) -> Origin {
+fn number_of(inputs: &mut Vec<Input>, input: Input) -> usize {
     let known = inputs.iter().position(|known| *known == input);
-    Origin::Input(known.unwrap_or_else(|| {
+    known.unwrap_or_else(|| {
         inputs.push(input);
         inputs.len() - 1
-    }))
+    })
+}
+
+fn input(inputs: &mut Vec<Input>, input: Input) -> Origin {
+    Origin::Input(number_of(inputs, input))
 }
 
 impl Builder {
@@ -191,6 +200,9 @@ fn needed(steps: &[Step], column: ColumnId) -> Vec<(usize, Vec<ColumnId>)> {
             Action::Missing { column, .. }
             | Action::Replace { column, .. }
             | Action::SetType { column, .. } => columns.contains(column),
+            Action::Rule { rule, .. } => rule
+                .value_column()
+                .is_some_and(|column| columns.contains(&column)),
             Action::Copy { column, to } => {
                 let needs = columns.remove(&to.id);
                 if needs {
@@ -271,7 +283,7 @@ impl Program {
             match &step.action {
                 Action::Clean { .. } => {
                     for column in counts {
-                        if let Some(change) = Change::of(step, private)? {
+                        if let Some(change) = Change::of(step, found, private)? {
                             builder.open(column).changes.push(change);
                         }
                     }
@@ -279,8 +291,23 @@ impl Program {
                 Action::Missing { column, .. }
                 | Action::Replace { column, .. }
                 | Action::SetType { column, .. } => {
-                    if let Some(change) = Change::of(step, private)? {
+                    if let Some(change) = Change::of(step, found, private)? {
                         builder.open(*column).changes.push(change);
+                    }
+                }
+                Action::Rule {
+                    rule: Rule::Exists { column, .. },
+                    otherwise,
+                } => {
+                    let node = builder.node(*column);
+                    let by = number_of(&mut builder.inputs, Input::Known(step.id));
+                    let empty = *otherwise == Misfits::Empty;
+                    builder.start(*column, Origin::Checked { node, by, empty });
+                }
+                Action::Rule { rule, .. } => {
+                    let change = Change::of(step, found, private)?;
+                    if let Some((column, change)) = rule.value_column().zip(change) {
+                        builder.open(column).changes.push(change);
                     }
                 }
                 Action::Copy { column, to } => {
@@ -442,6 +469,18 @@ impl Program {
                     let parts = nodes.iter().map(|&place| done.get(place));
                     Some(calculate(parts, calculation))
                 }
+                Origin::Checked { node, by, empty } => done.get(*node).map(|cell| {
+                    let known = input(*by);
+                    // Without an answer, nobody can say that it is wrong.
+                    let is_no =
+                        known.state == State::Value && known.text.as_deref() == Some("false");
+                    let mut cell = cell.clone();
+                    if is_no && cell.state == State::Value {
+                        cell.state = refused(*empty);
+                        cell.text = cell.text.filter(|_| !empty);
+                    }
+                    cell
+                }),
                 Origin::Part {
                     node,
                     at,
@@ -466,7 +505,7 @@ impl Program {
             match input {
                 Input::File(column) => files.push(*column),
                 Input::Filled(program) => files.extend(program.files()),
-                Input::Found(_) => {}
+                Input::Found(_) | Input::Known(_) => {}
             }
         }
         files
@@ -485,7 +524,7 @@ impl Program {
                 }
             }
             Input::Filled(program) => program.run_alone(cell),
-            Input::Found(_) => absent(State::Emptied),
+            Input::Found(_) | Input::Known(_) => absent(State::Emptied),
         };
         let inputs: Vec<Outcome<'a>> = self.inputs.iter().map(input).collect();
         self.run_over(|place| {
@@ -740,7 +779,7 @@ mod tests {
     use crate::private::{Private, Value};
     use crate::reading::Stored;
     use crate::reading::number::Mark;
-    use crate::recipe::{Action, Misfits, NewColumn, Separator, Side, Step, TypeChoice};
+    use crate::recipe::{Action, Misfits, NewColumn, Rule, Separator, Side, Step, TypeChoice};
 
     fn new(id: u32) -> NewColumn {
         NewColumn {
@@ -852,6 +891,95 @@ mod tests {
         assert_eq!(see(&empty, &["x", "a"]), value("a"));
         let long = "a".repeat(limits::CELL);
         assert_eq!(see(&aside, &["1", &long]).1, State::Misfit);
+    }
+
+    fn ruled(actions: &[Action], values: Vec<Value>, column: u32) -> Program {
+        let step = |(id, action): (u32, &Action)| Step {
+            id: StepId(id),
+            off: false,
+            open: false,
+            action: action.clone(),
+        };
+        let steps: Vec<Step> = (10..).zip(actions).map(step).collect();
+        let mut private = Private::default();
+        private.values.extend((1..).map(ValueId).zip(values));
+        let kinds = [(1, ColumnType::Integer), (2, ColumnType::Text)];
+        let found: Found = kinds.map(|(id, kind)| (ColumnId(id), kind)).into();
+        Program::of(&steps, ColumnId(column), &found, &private).unwrap()
+    }
+
+    fn at_most(value: u64, otherwise: Misfits) -> Action {
+        let rule = Rule::Range {
+            column: ColumnId(1),
+            least: None,
+            most: Some(ValueId(value)),
+        };
+        Action::Rule { rule, otherwise }
+    }
+
+    fn nine() -> Vec<Value> {
+        vec![Value::Text("9".to_owned())]
+    }
+
+    #[test]
+    fn a_rule_refuses_a_value_and_lets_a_missing_one_pass() {
+        let empty = |state| (None, state);
+        for (otherwise, refused) in [
+            (Misfits::SetAside, (Some("10".to_owned()), State::Misfit)),
+            (Misfits::Stop, (Some("10".to_owned()), State::Misfit)),
+            (Misfits::Empty, empty(State::MisfitEmptied)),
+        ] {
+            let actions = [whole(1, Misfits::SetAside), at_most(1, otherwise)];
+            let program = ruled(&actions, nine(), 1);
+            // As texts, "10" comes before "9".
+            assert_eq!(see(&program, &["9"]), value("9"));
+            assert_eq!(see(&program, &["10"]).1, refused.1);
+            assert_eq!(see(&program, &[""]), empty(State::Blank));
+            // The type decided about this one, not the rule.
+            assert_eq!(see(&program, &["x"]).1, State::Misfit);
+        }
+    }
+
+    #[test]
+    fn a_rule_holds_for_what_comes_after_it() {
+        let copy = |to| Action::Copy {
+            column: ColumnId(1),
+            to: new(to),
+        };
+        let actions = [
+            whole(1, Misfits::SetAside),
+            copy(3),
+            at_most(1, Misfits::Empty),
+            copy(4),
+        ];
+        assert_eq!(see(&ruled(&actions, nine(), 3), &["10"]), value("10"));
+        assert_eq!(see(&ruled(&actions, nine(), 4), &["10"]).0, None);
+    }
+
+    #[test]
+    fn a_rule_about_another_table_asks_for_its_answer() {
+        let program = |otherwise| {
+            let rule = Rule::Exists {
+                column: ColumnId(2),
+                table: crate::ids::TableId(7),
+                there: ColumnId(8),
+            };
+            ruled(&[Action::Rule { rule, otherwise }], Vec::new(), 2)
+        };
+        let aside = program(Misfits::SetAside);
+        let inputs = [Input::File(ColumnId(2)), Input::Known(StepId(10))];
+        assert_eq!(files(&aside), inputs);
+        assert_eq!(see(&aside, &["Lima", "true"]), value("Lima"));
+        assert_eq!(see(&aside, &["Lima", "false"]).1, State::Misfit);
+        assert_eq!(see(&aside, &["", "false"]), (None, State::Blank));
+        // Without an answer nothing is wrong.
+        let alone = [Cell::of("Lima", Stored::Text), Cell::ABSENT];
+        assert_eq!(aside.run(&alone).state, State::Value);
+        let empty = program(Misfits::Empty);
+        assert_eq!(
+            see(&empty, &["Lima", "false"]),
+            (None, State::MisfitEmptied)
+        );
     }
 
     #[test]

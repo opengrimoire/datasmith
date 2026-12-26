@@ -11,13 +11,14 @@
 
   interface Props {
     label: string;
+    showLabel?: boolean;
     kind: ColumnKind;
     /** The value as the app keeps it, or a text that is none. */
     value: string;
     onchange: (value: string) => void;
   }
 
-  const { label, kind, value, onchange }: Props = $props();
+  const { label, showLabel = false, kind, value, onchange }: Props = $props();
 
   const EXAMPLES: Partial<Record<ColumnKind["type"], string>> = {
     integer: "12500",
@@ -47,7 +48,7 @@
 
 <Field
   {label}
-  showLabel={false}
+  {showLabel}
   data
   value={text}
   problem={wrong !== null && !isHere ? t.forms.writeLike(example) : undefined}

@@ -22,7 +22,7 @@ export function canMatch(one: ColumnKind, other: ColumnKind): boolean {
 }
 
 /** The column of another table that has the name of this one and can say the same. */
-function partnerOf(head: Head | undefined, other: Other | undefined): Head | undefined {
+export function partnerOf(head: Head | undefined, other: Other | undefined): Head | undefined {
   if (head === undefined) return undefined;
   const isPartner = (one: Head): boolean =>
     plain(one.name.trim()) === plain(head.name.trim()) && canMatch(one.kind, head.kind);

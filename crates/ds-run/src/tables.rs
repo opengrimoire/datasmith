@@ -220,6 +220,7 @@ impl Count {
             match reason {
                 Reason::Read(RowChoice::SetAside)
                 | Reason::Misfit(..)
+                | Reason::Rule(..)
                 | Reason::Tie(_)
                 | Reason::NoColumn(_)
                 | Reason::Required(_) => {
@@ -350,12 +351,31 @@ fn end(
     }
 }
 
-/// The first step that says that the run must stop, because a value does not fit.
+/// Rows for which a step says that the run must stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stop {
+    /// The step.
+    pub step: StepId,
+    /// How many rows.
+    pub rows: u64,
+    /// True when a rule does not hold, and false when a value does not fit its type.
+    pub by_rule: bool,
+}
+
+/// The first step that says that the run must stop.
 #[must_use]
-pub fn stop(stages: &[Rows]) -> Option<(StepId, u64)> {
+pub fn stop(stages: &[Rows]) -> Option<Stop> {
     let mut reasons = stages.iter().flat_map(|rows| &rows.reasons);
-    reasons.find_map(|(reason, found)| match reason {
-        Reason::Misfit(step, Misfits::Stop) if *found > 0 => Some((*step, *found)),
-        _ => None,
+    reasons.find_map(|(reason, found)| {
+        let (step, by_rule) = match reason {
+            Reason::Misfit(step, Misfits::Stop) => (*step, false),
+            Reason::Rule(step, Misfits::Stop) => (*step, true),
+            _ => return None,
+        };
+        (*found > 0).then_some(Stop {
+            step,
+            rows: *found,
+            by_rule,
+        })
     })
 }

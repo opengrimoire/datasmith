@@ -14,5 +14,6 @@ pub mod program;
 pub mod reading;
 pub mod recipe;
 pub mod rows;
+pub mod rules;
 pub mod stages;
 pub mod words;

@@ -3,13 +3,14 @@
 //! The preview of a page, the complete run and the measurements all use this one function, so a person never sees
 //! another value than the one that is saved.
 
-use crate::check::ColumnType;
+use crate::check::{ColumnType, Found};
 use crate::private::{Private, Value};
 use crate::program::NeedsValues;
 use crate::reading::date::DateFormat;
 use crate::reading::number::Mark;
 use crate::reading::{Reading, Stored};
-use crate::recipe::{Action, Case, Clean, Misfits, Step};
+use crate::recipe::{Action, Case, Clean, Misfits, Rule, Step};
+use crate::rules::Test;
 use crate::words::{is_blank, is_hidden, plain, trimmed};
 use serde::Serialize;
 use std::borrow::Cow;
@@ -30,9 +31,9 @@ pub enum State {
     Emptied,
     /// It has a value.
     Value,
-    /// It does not fit the type, so its row cannot stay.
+    /// It does not fit the type or a rule, so its row cannot stay.
     Misfit,
-    /// It did not fit the type, and the person decided to leave it empty.
+    /// It did not fit the type or a rule, and the person decided to leave it empty.
     MisfitEmptied,
 }
 
@@ -95,17 +96,27 @@ pub(crate) enum Change {
         kind: ColumnType,
         empty: bool,
     },
+    /// Refuses a value for which a rule does not hold.
+    Rule {
+        test: Test,
+        empty: bool,
+    },
     /// Turns a text into yes or no, for a condition.
     Contains(String),
 }
 
 impl Change {
-    /// What a step does with each cell of its columns. `None` for a step that does something else.
+    /// What a step does with each cell of its columns. `None` for a step that does something else. A rule needs the
+    /// types that the check found.
     ///
     /// # Errors
     ///
     /// When its values are not in the private part.
-    pub(crate) fn of(step: &Step, private: &Private) -> Result<Option<Self>, NeedsValues> {
+    pub(crate) fn of(
+        step: &Step,
+        found: &Found,
+        private: &Private,
+    ) -> Result<Option<Self>, NeedsValues> {
         let missing = NeedsValues(step.id);
         Ok(Some(match &step.action {
             Action::Clean { how, .. } => Self::Clean(*how),
@@ -135,6 +146,15 @@ impl Change {
                 kind: to.into(),
                 empty: *misfits == Misfits::Empty,
             },
+            // These need other rows or another table.
+            Action::Rule {
+                rule: Rule::NotEmpty { .. } | Rule::Unique { .. } | Rule::Exists { .. },
+                ..
+            } => return Ok(None),
+            Action::Rule { rule, otherwise } => Self::Rule {
+                test: Test::of(rule, found, private).ok_or(missing)?,
+                empty: *otherwise == Misfits::Empty,
+            },
             Action::Rename { .. }
             | Action::Remove { .. }
             | Action::Copy { .. }
@@ -162,7 +182,7 @@ impl Change {
         let mut text = text.unwrap_or_default();
         for change in changes {
             if state == State::Misfit {
-                // It waits for the decision of the type about what does not fit.
+                // It waits for the decision of the type about what does not fit. A rule does not decide about it.
                 if matches!(change, Self::Type { empty: true, .. }) {
                     state = State::MisfitEmptied;
                 }
@@ -216,12 +236,16 @@ impl Change {
                                 text = Cow::Owned(value);
                                 stored = Stored::Text;
                             }
-                            _ if *empty => state = State::MisfitEmptied,
-                            _ => state = State::Misfit,
+                            _ => state = refused(*empty),
                         }
                     } else if state == State::Blank && blank_is_no(reading) {
                         text = Cow::Borrowed("false");
                         state = State::Value;
+                    }
+                }
+                Self::Rule { test, empty } if full => {
+                    if !test.holds(&text) {
+                        state = refused(*empty);
                     }
                 }
                 Self::Contains(part) => {
@@ -229,7 +253,7 @@ impl Change {
                     text = Cow::Borrowed(if found { "true" } else { "false" });
                     state = State::Value;
                 }
-                Self::Clean(_) | Self::Missing(_) => {}
+                Self::Clean(_) | Self::Missing(_) | Self::Rule { .. } => {}
             }
         }
         let text = matches!(state, State::Value | State::Misfit).then_some(text);
@@ -238,6 +262,15 @@ impl Change {
             state,
             stored,
         }
+    }
+}
+
+/// What a value that cannot stay becomes.
+pub(crate) const fn refused(empty: bool) -> State {
+    if empty {
+        State::MisfitEmptied
+    } else {
+        State::Misfit
     }
 }
 

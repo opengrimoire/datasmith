@@ -8,7 +8,7 @@ use crate::table::{Cell, Maker, Plan, prepare};
 use crate::work::Work;
 use ds_recipe::cells::State;
 use ds_recipe::ids::ColumnId;
-use ds_recipe::recipe::Kept;
+use ds_recipe::recipe::{Action, Kept, Rule};
 
 /// The column that says what happens to a row: 0 when it stays, or one of the numbers here.
 const FATE: &str = "fate";
@@ -23,13 +23,47 @@ pub(crate) fn conditions(beside: &str) -> [String; 2] {
     [REMOVED, TIED].map(|number| format!("({beside}.{FATE} = {number})"))
 }
 
+/// What a step compares, and what happens to rows that say the same.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Compare<'a> {
+    /// Without columns, the complete row counts.
+    columns: &'a [ColumnId],
+    /// The row that stays. Without it, all of them wait.
+    keep: Option<Kept>,
+}
+
+impl<'a> Compare<'a> {
+    /// What an action compares. `None` when it looks at one row at a time.
+    pub(crate) fn of(action: &'a Action) -> Option<Self> {
+        match action {
+            Action::Duplicates { columns, keep } => Some(Self {
+                columns,
+                keep: Some(*keep),
+            }),
+            Action::Rule {
+                rule: Rule::Unique { columns },
+                ..
+            } => Some(Self {
+                columns,
+                keep: None,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The column that decides which row stays.
+    fn column(self) -> Option<ColumnId> {
+        self.keep.as_ref().and_then(Kept::column)
+    }
+}
+
 /// Writes one table for each source table with what happens to each of its rows. `alive` says which rows are still there
 /// before the step, and only these count.
 pub(crate) fn duplicates(
     work: &Work,
     plan: &Plan<'_>,
     place: usize,
-    (columns, keep): (&[ColumnId], Kept),
+    compare: Compare<'_>,
     alive: &Rows,
 ) -> Result<Vec<String>, Problem> {
     let mut makers = Vec::with_capacity(plan.parts.len());
@@ -42,7 +76,7 @@ pub(crate) fn duplicates(
             rows.push(" UNION ALL ");
         }
         rows.push(&format!("SELECT s.{POSITION} + {before} AS {ORIGIN}, "));
-        let when = describe(plan, place, (columns, keep), &mut maker, &mut rows)?;
+        let when = describe(plan, place, compare, &mut maker, &mut rows)?;
         rows.push(&format!(
             " FROM {} POSITIONAL JOIN {} AS o WHERE o.{GONE} = 0{when}",
             maker.from(),
@@ -52,7 +86,11 @@ pub(crate) fn duplicates(
         makers.push(maker);
     }
     prepare(work, &makers)?;
-    let taken = create(work, "d", &losers(&rows, keep), None)?;
+    let taken = match compare.keep {
+        Some(keep) => losers(&rows, keep),
+        None => repeated(&rows),
+    };
+    let taken = create(work, "d", &taken, None)?;
     let mut tables = Vec::with_capacity(alive.parts.len());
     let mut before = 0;
     for (part, (_, count)) in plan.parts.iter().zip(&alive.parts) {
@@ -73,19 +111,19 @@ pub(crate) fn duplicates(
 fn describe(
     plan: &Plan<'_>,
     place: usize,
-    (columns, keep): (&[ColumnId], Kept),
+    compare: Compare<'_>,
     maker: &mut Maker<'_, '_>,
     sql: &mut Sql,
 ) -> Result<String, Problem> {
     let present = |cell: &Cell| format!("{} = {}", cell.state, State::Value.number());
     let mut content = Vec::new();
-    if columns.is_empty() || keep.column().is_some() {
+    if compare.columns.is_empty() || compare.column().is_some() {
         for known in plan.columns(place).iter() {
             content.push(maker.cell(known.id)?);
         }
     }
-    let mut key = Vec::with_capacity(columns.len());
-    for column in columns {
+    let mut key = Vec::with_capacity(compare.columns.len());
+    for column in compare.columns {
         key.push(maker.cell(*column)?);
     }
     let when = key.iter().map(|cell| format!(" AND {}", present(cell)));
@@ -93,7 +131,7 @@ fn describe(
     let same = if key.is_empty() { &content } else { &key };
     sql.add(&digest(same, present));
     sql.push(" AS same, ");
-    match keep.column() {
+    match compare.column() {
         None => sql.push("0 AS value, '' AS content"),
         Some(column) => {
             let cell = maker.cell(column)?;
@@ -122,6 +160,18 @@ fn digest(cells: &[Cell], present: impl Fn(&Cell) -> String) -> Sql {
         sql.push(") ELSE '-' END");
     }
     sql.push("))");
+    sql
+}
+
+/// Every row that says the same as another one.
+fn repeated(rows: &Sql) -> Sql {
+    let mut sql = Sql::from("WITH alive AS MATERIALIZED (".to_owned());
+    sql.add(rows);
+    sql.push(&format!(
+        "), repeated AS (SELECT same FROM alive GROUP BY same HAVING count(*) > 1) \
+         SELECT CAST(row_number() OVER (ORDER BY a.{ORIGIN}) - 1 AS UBIGINT) AS {POSITION}, a.{ORIGIN}, \
+         {TIED} AS {FATE} FROM alive AS a JOIN repeated AS r ON a.same = r.same ORDER BY {POSITION}"
+    ));
     sql
 }
 

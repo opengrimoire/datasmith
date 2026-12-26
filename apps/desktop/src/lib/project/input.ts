@@ -6,6 +6,7 @@ import { groupOf, isClearGroup, withKeys } from "./group.ts";
 import { type Other, isFinishedLookup, lookupOf, withOwnPicked } from "./lookup.ts";
 import { unused } from "./names.ts";
 import { isClearPivot, pivotOf, withPivotPicked } from "./pivot.ts";
+import { checkedColumns, finishedRule, ruleOf, withCheckPicked } from "./rule.ts";
 import { spellingsOf } from "./spellings.ts";
 
 /** The steps that have a form. */
@@ -23,6 +24,7 @@ export const STEP_KINDS: readonly StepKind[] = [
   "pivot",
   "group",
   "formula",
+  "rule",
   "remove",
   "clean",
   "replace",
@@ -91,6 +93,8 @@ export function startInput(
       const names = heads.filter((head) => columns.includes(head.id)).map((head) => columnText(head.name));
       return { type: kind, text: names.join(" "), language, name: unused(t.formula.start, heads) };
     }
+    case "rule":
+      return { type: kind, rule: ruleOf("notEmpty", columns, heads, others), otherwise: "setAside" };
     case "clean":
       return { type: kind, columns: all, spaces: true, accents: false, case: null };
     case "replace":
@@ -115,6 +119,7 @@ export function startInput(
  */
 export function columnsOf(input: StepInput, heads: Heads = []): readonly string[] {
   if (input.type === "formula") return usedIn(input.text, heads);
+  if (input.type === "rule") return checkedColumns(input.rule);
   if (input.type === "duplicates" && input.all) return [];
   // The columns that stay are most of the table, so they are not what the step is about.
   if (input.type === "pivot") return known([input.label, input.value]);
@@ -163,7 +168,7 @@ export function withColumns(
   heads: Heads,
 ): StepInput {
   if (input.type === "filter" || input.type === "lookup" || input.type === "pivot") return input;
-  if (input.type === "formula") return input;
+  if (input.type === "formula" || input.type === "rule") return input;
   if (input.type === "duplicates") return withSame(input, columns);
   if (input.type === "group") return withKeys(t, input, columns, heads);
   const next =
@@ -202,6 +207,7 @@ export function withPicked(
     return withOwnPicked(input, column, heads, other);
   }
   if (input.type === "pivot") return withPivotPicked(input, column, heads);
+  if (input.type === "rule") return withCheckPicked(input, column, heads, others);
   if (!("columns" in input)) return withColumns(t, input, [column], heads);
   const next = now.includes(column) ? now.filter((one) => one !== column) : [...now, column];
   return withColumns(t, input, next, heads);
@@ -254,6 +260,8 @@ export function finished(input: StepInput): StepInput | null {
       return isClearPivot(input) && input.to.every(({ name }) => name.trim() !== "") ? input : null;
     case "group":
       return isClearGroup(input) && input.figures.every(({ name }) => name.trim() !== "") ? input : null;
+    case "rule":
+      return finishedRule(input);
     case "clean":
       return input.columns.length > 0 && (input.spaces || input.accents || input.case !== null)
         ? input

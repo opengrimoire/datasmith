@@ -12,6 +12,7 @@ mod formula;
 mod overview;
 mod problem;
 mod projects;
+mod rules;
 mod saving;
 mod session;
 mod steps;

@@ -1,7 +1,7 @@
 //! What happens to each row of a table: it stays, or one step or decision takes it.
 
 use crate::borders::MADE;
-use crate::duplicates::{conditions, duplicates};
+use crate::duplicates::{Compare, conditions, duplicates};
 use crate::filter::{Sql, condition, sql_type};
 use crate::pages::{POSITION, column, count};
 use crate::source::{HIDDEN, KIND};
@@ -11,7 +11,7 @@ use crate::{EngineError, cache, quote};
 use ds_recipe::cells::State;
 use ds_recipe::check::{ColumnType, made_by};
 use ds_recipe::ids::{ColumnId, StepId};
-use ds_recipe::recipe::{Action, Condition, Misfits, NoValue, RowChoice, RowChoices};
+use ds_recipe::recipe::{Action, Condition, Misfits, NoValue, RowChoice, RowChoices, Rule};
 use ds_recipe::rows::RowKind;
 use duckdb::{params, params_from_iter};
 use std::ops::Range;
@@ -64,6 +64,8 @@ pub enum Reason {
     Tie(StepId),
     /// A value does not fit the type that this step gives. With [`Misfits::Stop`] the run must stop.
     Misfit(StepId, Misfits),
+    /// The rule of this step does not hold. With [`Misfits::Stop`] the run must stop.
+    Rule(StepId, Misfits),
     /// All its cells that would become rows are empty, and the step leaves these out.
     NoValue(StepId),
     /// The step makes no column for what it says.
@@ -82,7 +84,8 @@ impl Reason {
             | Self::Tie(step)
             | Self::NoValue(step)
             | Self::NoColumn(step)
-            | Self::Misfit(step, _) => Some(step),
+            | Self::Misfit(step, _)
+            | Self::Rule(step, _) => Some(step),
             Self::Read(_) | Self::Required(_) => None,
         }
     }
@@ -131,11 +134,11 @@ pub fn rows(work: &Work, plan: &Plan<'_>, steps: usize) -> Result<Rows, Problem>
     // A step that compares rows needs to know which ones are still there, so each one is a pass of its own.
     let mut compared = Vec::new();
     for (place, step) in plan.table.steps.iter().enumerate().take(steps) {
-        if let Action::Duplicates { columns, keep } = &step.action
+        if let Some(compare) = Compare::of(&step.action)
             && !step.off
         {
             let alive = pass(work, plan, place, &compared)?;
-            compared.push(duplicates(work, plan, place, (columns, *keep), &alive)?);
+            compared.push(duplicates(work, plan, place, compare, &alive)?);
         }
     }
     pass(work, plan, steps, &compared)
@@ -273,6 +276,31 @@ fn fates<'t>(
                 add(Reason::Duplicate(step.id), &removed.into());
                 add(Reason::Tie(step.id), &tied.into());
             }
+            Action::Rule {
+                rule: Rule::Unique { .. },
+                otherwise,
+            } => {
+                let table = compared.next().ok_or(EngineError::Query)?;
+                let [_, tied] = conditions(&maker.beside(table));
+                add(Reason::Rule(step.id, *otherwise), &tied.into());
+            }
+            Action::Rule {
+                rule: Rule::NotEmpty { column },
+                otherwise,
+            } => {
+                maker.steps = place;
+                let state = maker.cell(*column)?.state;
+                let when = format!("({state} <> {})", State::Value.number());
+                add(Reason::Rule(step.id, *otherwise), &when.into());
+            }
+            Action::Rule { rule, otherwise } if *otherwise != Misfits::Empty => {
+                if let Some(column) = rule.value_column() {
+                    maker.steps = place + 1;
+                    let state = maker.cell(column)?.state;
+                    let when = format!("({state} = {})", State::Misfit.number());
+                    add(Reason::Rule(step.id, *otherwise), &when.into());
+                }
+            }
             Action::Unpivot {
                 columns,
                 missing: NoValue::LeaveOut,
@@ -306,6 +334,7 @@ fn fates<'t>(
             | Action::Clean { .. }
             | Action::Missing { .. }
             | Action::Replace { .. }
+            | Action::Rule { .. }
             | Action::Split { .. } => {}
         }
     }
@@ -441,6 +470,7 @@ pub(crate) fn gone_after(plan: &Plan<'_>, rows: &Rows, steps: usize) -> usize {
         | Reason::Tie(step)
         | Reason::NoValue(step)
         | Reason::NoColumn(step)
+        | Reason::Rule(step, _)
         | Reason::Misfit(step, _) => plan.steps_until(*step).is_some_and(|place| place <= steps),
         Reason::Required(_) => false,
     });

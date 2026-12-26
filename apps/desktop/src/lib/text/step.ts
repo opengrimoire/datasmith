@@ -4,6 +4,7 @@ import type {
   ConditionInput,
   DateFormat,
   Reading,
+  RuleInput,
   StepAction,
   StepView,
   Summary,
@@ -54,15 +55,47 @@ export function testText(t: Catalog, test: Test, kind: ColumnKind): string {
   return t.tests[test];
 }
 
+/** The type of a column. A column that a later step takes away has none here, so its values stay as they are. */
+function kindOf(writing: Writing, column: string): ColumnKind {
+  return writing.columns.find((one) => one.id === column)?.kind ?? { type: "raw" };
+}
+
+/** A value inside a sentence. */
+function valueText(t: Catalog, value: string, kind: ColumnKind, writing: Writing): string {
+  const isText = kind.type === "raw" || kind.type === "text";
+  return isText ? t.common.quoted(value) : show(value, kind, writing.marks, t.values);
+}
+
 /** A condition as a part of a sentence. */
 function conditionText(t: Catalog, condition: ConditionInput, name: string, writing: Writing): string {
-  // A column that a later step takes away has no type here, so its values stay as they are.
-  const kind = writing.columns.find((column) => column.id === condition.column)?.kind ?? { type: "raw" };
-  const isText = kind.type === "raw" || kind.type === "text";
-  const values = valuesOf(condition).map((value) =>
-    isText ? t.common.quoted(value) : show(value, kind, writing.marks, t.values),
-  );
+  const kind = kindOf(writing, condition.column);
+  const values = valuesOf(condition).map((value) => valueText(t, value, kind, writing));
   return [name, testText(t, condition.type, kind), t.common.either(values)].join(" ").trimEnd();
+}
+
+/** Most values of a list that a sentence names. */
+const MOST_NAMED = 3;
+
+/** What must be true. The limits and a short list are in the sentence, when this computer has them. */
+function ruleText(
+  t: Catalog,
+  action: Extract<StepAction, { type: "rule" }>,
+  columns: string,
+  writing: Writing,
+): string {
+  const texts = t.rules.texts;
+  const write = (value: string, rule: Extract<RuleInput, { column: string }>): string =>
+    valueText(t, value, kindOf(writing, rule.column), writing);
+  const { rule } = action;
+  if (rule?.type === "range") {
+    const [least, most] = [rule.least, rule.most].map((one) => (one === null ? null : write(one, rule)));
+    return texts.range(columns, least ?? null, most ?? null);
+  }
+  if (rule?.type === "list" && rule.values.length <= MOST_NAMED) {
+    return texts.values(columns, t.common.either(rule.values.map((value) => write(value, rule))));
+  }
+  if (action.what === "exists") return texts.exists(columns, action.from ?? "");
+  return action.what === "range" ? texts.range(columns, null, null) : texts[action.what](columns);
 }
 
 /** What a step does, in a few words. */
@@ -108,11 +141,13 @@ export function stepText(
       // The column that decides is the last one.
       const same = t.common.list(names.slice(0, -1));
       const { column, type } = action.keep;
-      const kind = writing.columns.find((one) => one.id === column)?.kind ?? { type: "raw" };
+      const kind = kindOf(writing, column);
       return t.steps.duplicates[isDay(kind) ? DAY_RULES[type] : type](same, names.at(-1) ?? "");
     }
     case "formula":
       return t.steps.formula(action.name);
+    case "rule":
+      return ruleText(t, action, columns, writing);
     case "lookup":
       return t.steps.lookup(t.common.list(action.to), action.from);
     case "unpivot":

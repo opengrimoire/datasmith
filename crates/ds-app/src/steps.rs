@@ -1,10 +1,12 @@
 //! Steps that a person adds or changes. A step is tried first: the screen shows what it does, and only then it becomes
 //! a decision. The trial and the decision use the same function, so they give the same recipe.
 
+use crate::rules::RuleInput;
 use crate::session::{Listed, State, Subject};
 use crate::table::table_of;
 use crate::view::{
-    Case, Count, Language, ProjectView, Reading, Separator, Side, StepAction, Summary, columns_of,
+    Case, Count, Language, Misfits, ProjectView, Reading, Separator, Side, StepAction, Summary,
+    columns_of,
 };
 use crate::{App, Problem, formula, overview};
 use ds_engine::lookup::Alone;
@@ -174,6 +176,13 @@ pub enum StepInput {
         to: Vec<LabelInput>,
         /// What a new cell says when more than one row has a value for it. Without this, such rows are a question.
         several: Option<Summary>,
+    },
+    /// Something must be true.
+    Rule {
+        /// What.
+        rule: RuleInput,
+        /// What happens when it is not.
+        otherwise: Misfits,
     },
 }
 
@@ -469,7 +478,7 @@ pub struct TryStepInput {
 }
 
 /// Most values in the list of one condition.
-const MOST_VALUES: usize = 1000;
+pub(crate) const MOST_VALUES: usize = 1000;
 
 /// A step that a person opens to change it.
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -750,7 +759,13 @@ pub(crate) fn trial(state: &State) -> Option<TrialView> {
 /// The columns whose cells a step changes in place.
 pub(crate) fn changes_in_place(action: &Action) -> Vec<ColumnId> {
     match action {
-        Action::Clean { .. } | Action::Fill { .. } | Action::Replace { .. } => columns_of(action),
+        Action::Clean { .. }
+        | Action::Fill { .. }
+        | Action::Replace { .. }
+        | Action::Rule {
+            otherwise: recipe::Misfits::Empty,
+            ..
+        } => columns_of(action),
         _ => Vec::new(),
     }
 }
@@ -759,7 +774,13 @@ pub(crate) fn changes_in_place(action: &Action) -> Vec<ColumnId> {
 pub(crate) const fn takes_rows(action: &Action) -> bool {
     matches!(
         action,
-        Action::Filter { .. } | Action::Duplicates { .. } | Action::Formula { .. }
+        Action::Filter { .. }
+            | Action::Duplicates { .. }
+            | Action::Formula { .. }
+            | Action::Rule {
+                otherwise: recipe::Misfits::SetAside | recipe::Misfits::Stop,
+                ..
+            }
     )
 }
 
@@ -871,6 +892,20 @@ fn write(
                 } else {
                     Condition::All { of }
                 },
+            }
+        }
+        StepInput::Rule { rule, otherwise } => {
+            let kinds = kinds_at(recipe, *table, place)?;
+            let rule = rule.write(&kinds, keep)?;
+            // The other two look at any cell, and do not have to know how it is written.
+            if let Some(column) = rule.value_column() {
+                let is_raw = |known: &&Column| known.id == column && known.kind.is_raw();
+                let raw: Vec<ColumnId> = kinds.iter().filter(is_raw).map(|kind| kind.id).collect();
+                made::settle_text(recipe, *table, &raw)?;
+            }
+            Action::Rule {
+                rule,
+                otherwise: (*otherwise).into(),
             }
         }
         StepInput::Pivot {
@@ -1087,7 +1122,9 @@ fn action(
         }
         // Its values need the types of the columns, so `write` makes it.
         // They need to know the columns, so `write` makes them.
-        StepInput::Filter { .. } | StepInput::Formula { .. } => return Err(Problem::Request),
+        StepInput::Filter { .. } | StepInput::Rule { .. } | StepInput::Formula { .. } => {
+            return Err(Problem::Request);
+        }
     })
 }
 
@@ -1284,6 +1321,10 @@ fn opened(snapshot: &Snapshot, input: OpenStepInput) -> Result<StepInput, Proble
                 several: several.map(Into::into),
             }
         }
+        Action::Rule { rule, otherwise } => StepInput::Rule {
+            rule: RuleInput::read(rule, private)?,
+            otherwise: (*otherwise).into(),
+        },
         Action::Rename { .. }
         | Action::Missing { .. }
         | Action::SetType { .. }

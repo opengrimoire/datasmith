@@ -10,10 +10,10 @@ use crate::table::{Maker, Part, Plan};
 use crate::work::Work;
 use crate::{EngineError, cache};
 use ds_recipe::cells::{Outcome, State};
-use ds_recipe::ids::ColumnId;
+use ds_recipe::ids::{ColumnId, StepId};
 use ds_recipe::program::{Cell, Input, Program};
 use ds_recipe::reading::Stored;
-use ds_recipe::recipe::{Action, RowChoice, RowChoices};
+use ds_recipe::recipe::{Action, RowChoice, RowChoices, Rule};
 use ds_recipe::rows::RowKind;
 use std::collections::BTreeMap;
 use std::mem::swap;
@@ -218,6 +218,7 @@ impl<'a, 'p> Inputs<'a, 'p> {
                 self.place(program, Some(roles))
             }
             Input::Found(column) => self.found(*column),
+            Input::Known(step) => self.known(*step),
         };
         program.inputs().iter().map(one).collect()
     }
@@ -238,18 +239,54 @@ impl<'a, 'p> Inputs<'a, 'p> {
             return Err(EngineError::Query.into());
         };
         let other = self.plan.others.get(table).ok_or(Problem::Waits)?;
+        let partners = self.before(place, |maker| {
+            lookup::partners(maker, step.id, pairs, other)
+        })?;
+        self.need(Need::Partners(partners.clone()));
+        self.partners.insert(place, partners.clone());
+        Ok(partners)
+    }
+
+    /// Makes something from the cells before the step at a place, with the same collection of tables.
+    fn before<T>(
+        &mut self,
+        place: usize,
+        make: impl FnOnce(&mut Maker<'a, 'p>) -> Result<T, Problem>,
+    ) -> Result<T, Problem> {
         let mut before = Self::new(self.work, self.plan, self.part);
         swap(&mut before.needs, &mut self.needs);
         swap(&mut before.partners, &mut self.partners);
         let mut maker = Maker::of(before, place);
-        let partners = lookup::partners(&mut maker, step.id, pairs, other);
+        let made = make(&mut maker);
         let before = maker.inputs();
         self.needs = before.needs;
         self.partners = before.partners;
-        let partners = partners?;
-        self.need(Need::Partners(partners.clone()));
-        self.partners.insert(place, partners.clone());
-        Ok(partners)
+        made
+    }
+
+    /// The place of the answers for a rule about another table.
+    fn known(&mut self, step: StepId) -> Result<Place, Problem> {
+        let steps = &self.plan.table.steps;
+        let place = steps.iter().position(|known| known.id == step);
+        let place = place.ok_or(EngineError::Query)?;
+        let action = steps.get(place).map(|step| &step.action);
+        let Some(Action::Rule {
+            rule:
+                Rule::Exists {
+                    column,
+                    table,
+                    there,
+                },
+            ..
+        }) = action
+        else {
+            return Err(EngineError::Query.into());
+        };
+        let other = self.plan.others.get(table).ok_or(Problem::Waits)?;
+        let known = self.before(place, |maker| lookup::known(maker, *column, other, *there))?;
+        let table = known.table.clone();
+        self.need(Need::Taken(known));
+        Ok(Place::Table(table))
     }
 
     /// The place of a column that a step brings from another table.

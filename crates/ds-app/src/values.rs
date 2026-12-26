@@ -11,15 +11,20 @@ use ds_engine::values::{common, values};
 use ds_model::spellings::groups;
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{ColumnId, StepId, TableId};
+use ds_recipe::rules::shape;
 use ds_run::RunError;
 use ds_run::prepare::Snapshot;
 use ds_run::tables::{Areas, plan_after};
 use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
+use std::collections::HashMap;
 
 /// The most values that become columns. A person has to read all of them.
 const MOST: usize = 200;
 /// The most values that are compared with each other.
-const MOST_SPELLINGS: usize = 20_000;
+const MOST_COMPARED: usize = 20_000;
+/// The most shapes of a column. A person has to read all of them.
+const MOST_SHAPES: usize = 100;
 /// The most groups of spellings for one time. The next ones come after a person joined these.
 const MOST_GROUPS: usize = 200;
 
@@ -49,6 +54,30 @@ pub struct ValuesView {
     pub values: Vec<String>,
     /// True when there are too many. Then these are only the first ones.
     pub more: bool,
+}
+
+/// The shapes of the texts of a column.
+#[derive(Clone, Debug, Default, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ShapesView {
+    /// False while the program still reads the values.
+    pub ready: bool,
+    /// The shapes. Those with the most cells come first.
+    pub shapes: Vec<ShapeView>,
+    /// True when there are more shapes or values than the program looks at.
+    pub more: bool,
+}
+
+/// Texts that are written in the same way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ShapeView {
+    /// `A` for a capital letter, `a` for another letter and `0` for a digit. Other signs are themselves.
+    pub shape: String,
+    /// The most common text with it.
+    pub example: String,
+    /// The number of cells.
+    pub cells: u64,
 }
 
 /// A column whose spellings are compared.
@@ -108,6 +137,8 @@ pub struct OtherSpelling {
 pub(crate) enum Wanted {
     /// The different ones.
     Values(ValuesInput),
+    /// The ways in which they are written.
+    Shapes(ValuesInput),
     /// Those that look like the same thing.
     Spellings(SpellingsInput),
 }
@@ -116,6 +147,7 @@ pub(crate) enum Wanted {
 #[derive(Clone, Debug)]
 pub(crate) enum Found {
     Values(ValuesView),
+    Shapes(ShapesView),
     Spellings(SpellingsView),
 }
 
@@ -123,6 +155,7 @@ impl Wanted {
     pub(crate) const fn table(self) -> TableId {
         match self {
             Self::Values(ValuesInput { table, .. })
+            | Self::Shapes(ValuesInput { table, .. })
             | Self::Spellings(SpellingsInput { table, .. }) => table,
         }
     }
@@ -130,6 +163,7 @@ impl Wanted {
     const fn column(self) -> ColumnId {
         match self {
             Self::Values(ValuesInput { column, .. })
+            | Self::Shapes(ValuesInput { column, .. })
             | Self::Spellings(SpellingsInput { column, .. }) => column,
         }
     }
@@ -139,10 +173,12 @@ impl Wanted {
         let mut tables = snapshot.recipe.tables.iter();
         let table = tables.find(|table| table.id == self.table())?;
         match self {
-            Self::Values(ValuesInput {
-                step: Some(step), ..
-            }) => table.steps.iter().position(|known| known.id == step),
-            Self::Values(ValuesInput { step: None, .. }) => Some(table.steps.len()),
+            Self::Values(ValuesInput { step, .. }) | Self::Shapes(ValuesInput { step, .. }) => {
+                match step {
+                    Some(step) => table.steps.iter().position(|known| known.id == step),
+                    None => Some(table.steps.len()),
+                }
+            }
             Self::Spellings(SpellingsInput { table, column }) => {
                 snapshot.recipe.place_of_replace(table, column)
             }
@@ -214,6 +250,32 @@ fn compare(values: &[(String, u64)], left_out: bool) -> SpellingsView {
     }
 }
 
+/// Counts the shapes of values with their cells. The most common values come first.
+fn shapes_of(values: &[(String, u64)], left_out: bool) -> ShapesView {
+    let mut places: HashMap<String, usize> = HashMap::new();
+    let mut shapes: Vec<ShapeView> = Vec::new();
+    for (text, cells) in values {
+        let shape = shape(text);
+        let place = *places.entry(shape.clone()).or_insert(shapes.len());
+        match shapes.get_mut(place) {
+            Some(known) => known.cells += cells,
+            None => shapes.push(ShapeView {
+                shape,
+                example: text.clone(),
+                cells: *cells,
+            }),
+        }
+    }
+    shapes.sort_by_key(|shape| Reverse(shape.cells));
+    let more = left_out || shapes.len() > MOST_SHAPES;
+    shapes.truncate(MOST_SHAPES);
+    ShapesView {
+        ready: true,
+        shapes,
+        more,
+    }
+}
+
 /// Reads the values in the working data.
 pub(crate) fn read(
     work: &Work,
@@ -237,8 +299,12 @@ pub(crate) fn read(
                 more: found.more,
             })
         }
+        Wanted::Shapes(_) => {
+            let found = common(work, &plan, rows, steps, column, MOST_COMPARED)?;
+            Found::Shapes(shapes_of(&found.values, found.more))
+        }
         Wanted::Spellings(_) => {
-            let found = common(work, &plan, rows, steps, column, MOST_SPELLINGS)?;
+            let found = common(work, &plan, rows, steps, column, MOST_COMPARED)?;
             Found::Spellings(compare(&found.values, found.more))
         }
     })
@@ -260,6 +326,13 @@ impl App {
         Ok(match self.listed(Wanted::Values(input))? {
             Some(Found::Values(found)) => found,
             _ => ValuesView::default(),
+        })
+    }
+
+    pub(crate) fn shapes(&self, input: ValuesInput) -> Result<ShapesView, Problem> {
+        Ok(match self.listed(Wanted::Shapes(input))? {
+            Some(Found::Shapes(found)) => found,
+            _ => ShapesView::default(),
         })
     }
 

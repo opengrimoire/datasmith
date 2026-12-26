@@ -48,6 +48,8 @@ pub enum Cause {
     Shape,
     /// Values do not fit, and a step says that the run must stop then.
     Misfits,
+    /// A rule does not hold, and its step says that the run must stop then.
+    Rule,
     /// Rows have the same key.
     Key,
     /// The destination has something that this project did not write.

@@ -5,6 +5,7 @@ mod duplicates;
 mod formulas;
 mod lookup;
 mod made;
+mod rules;
 
 use crate::EngineError;
 use crate::export::texts;

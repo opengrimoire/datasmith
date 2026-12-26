@@ -475,6 +475,13 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         several: Option<Summary>,
     },
+    /// Says what must be true. It holds at its place in the list, for the rows that are there.
+    Rule {
+        /// What must be true.
+        rule: Rule,
+        /// What happens to a row where it is not.
+        otherwise: Misfits,
+    },
     /// Moves columns that repeat with a key to their own table, where each key is there one time.
     Split {
         /// The other table.
@@ -502,6 +509,92 @@ impl Action {
     #[must_use]
     pub const fn joins_rows(&self) -> bool {
         matches!(self, Self::Group { .. } | Self::Pivot { .. })
+    }
+}
+
+/// What a rule asks. Only the first two are about rows. The others are about a value, so a cell without one is good.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Rule {
+    /// The column has a value.
+    NotEmpty {
+        /// The column.
+        column: ColumnId,
+    },
+    /// No other row says the same. When rows say the same, all of them fail, because nobody knows which one is right. A
+    /// row without a value in one of the columns repeats nothing.
+    Unique {
+        /// The columns that together say something different in each row.
+        columns: Vec<ColumnId>,
+    },
+    /// The value is not less than a limit, and not more than another one. It has at least one of them.
+    Range {
+        /// The column.
+        column: ColumnId,
+        /// The smallest good value.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        least: Option<ValueId>,
+        /// The largest good value.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        most: Option<ValueId>,
+    },
+    /// The value is in a list.
+    List {
+        /// The column.
+        column: ColumnId,
+        /// The list, in canonical form.
+        values: ValueId,
+    },
+    /// The text has one of some shapes. See [`crate::rules::shape`].
+    Like {
+        /// The column.
+        column: ColumnId,
+        /// The shapes. A shape can say something about the values, so it is private too.
+        shapes: ValueId,
+    },
+    /// The text is written like an email address.
+    Email {
+        /// The column.
+        column: ColumnId,
+    },
+    /// Some row of another table has the same value.
+    Exists {
+        /// The column.
+        column: ColumnId,
+        /// The other table, as it is at its end.
+        table: TableId,
+        /// The column there.
+        there: ColumnId,
+    },
+}
+
+impl Rule {
+    /// The column of a rule about a value. `None` for a rule about rows.
+    #[must_use]
+    pub const fn value_column(&self) -> Option<ColumnId> {
+        match self {
+            Self::NotEmpty { .. } | Self::Unique { .. } => None,
+            Self::Range { column, .. }
+            | Self::List { column, .. }
+            | Self::Like { column, .. }
+            | Self::Email { column }
+            | Self::Exists { column, .. } => Some(*column),
+        }
+    }
+
+    /// The columns of its own table.
+    #[must_use]
+    pub fn columns(&self) -> Vec<ColumnId> {
+        match self {
+            Self::Unique { columns } => columns.clone(),
+            Self::NotEmpty { column } => vec![*column],
+            _ => self.value_column().into_iter().collect(),
+        }
     }
 }
 

@@ -9,18 +9,18 @@ use ds_recipe::cells::holds;
 use ds_recipe::reading::date::DateFormat;
 use ds_recipe::recipe::{Clean, Match, NewColumn, Taken};
 
-const OTHER: TableId = TableId(2);
+pub(super) const OTHER: TableId = TableId(2);
 /// The first column of the other table, and the first one that comes from there.
-const THERE: u32 = 600;
+pub(super) const THERE: u32 = 600;
 const HERE: u32 = 40;
 /// The first step that the tests give. The one before it gives the amount its type.
 const LOOKUP: StepId = StepId(301);
 
-fn text() -> TypeChoice {
+pub(super) fn text() -> TypeChoice {
     TypeChoice::Text {}
 }
 
-fn integer() -> TypeChoice {
+pub(super) fn integer() -> TypeChoice {
     TypeChoice::Integer {
         mark: Mark::Comma,
         unit: None,
@@ -60,7 +60,7 @@ fn lookup(pairs: &[(ColumnId, u32)], take: &[(u32, u32)]) -> Action {
 }
 
 /// A test with one more table that is finished. The amount has two decimals before the given steps.
-fn with_other(
+pub(super) fn with_other(
     files: &[Cells<'_>],
     kinds: &[TypeChoice],
     there: &[&[Option<&str>]],

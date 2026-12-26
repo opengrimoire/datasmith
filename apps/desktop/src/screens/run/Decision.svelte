@@ -11,6 +11,7 @@
   import { chooseOne, lookedIn } from "../../lib/project/repeated.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import { problemText } from "../../lib/text/problem.ts";
+  import { stepText } from "../../lib/text/step.ts";
   import Button from "../../lib/ui/Button.svelte";
 
   interface Props {
@@ -95,6 +96,8 @@
         return t.run.fewRows(file, decision.now, decision.before);
       case "misfits":
         return t.run.misfits(name, decision.rows);
+      case "rule":
+        return t.rules.stopped(name, decision.rows, ruleOf(decision.step));
       case "key":
         return t.run.repeatedRows(decision.rows, name);
       case "notUnique":
@@ -108,10 +111,23 @@
     }
   });
 
+  /** What a rule asks for, as the list of steps says it. */
+  function ruleOf(id: string): string {
+    const step = table?.steps.find((step) => step.id === id);
+    if (table === undefined || step === undefined) return "";
+    return stepText(t, step, { columns: table.columns, marks: preferences.marks });
+  }
+
   function seeFile(): void {
     if (source === undefined) return;
     place.file = { type: "source", id: source.id };
     place.tab = "files";
+  }
+
+  /** Shows the rows that a step takes. */
+  function seeTaken(table: string, step: string): void {
+    place.open(table);
+    place.view = { type: "taken", by: { type: "step", step } };
   }
 
   /** Shows the values that a step cannot read. */
@@ -122,7 +138,7 @@
     // A later step can take the column away. Then only the rows that the step takes can be shown.
     const isThere = table.columns.some((one) => one.id === column);
     if (column !== undefined && isThere) place.view = { type: "cells", column, kind: "doesNotFit" };
-    else place.view = { type: "taken", by: { type: "step", step } };
+    else seeTaken(table.id, step);
   }
 
   function chooseFile(): void {
@@ -153,6 +169,10 @@
     {:else if decision.type === "misfits"}
       {const step = $derived(decision.step)}
       <Button onclick={() => seeRows(step)}>{t.run.seeRows}</Button>
+    {:else if decision.type === "rule"}
+      {const { table, step } = $derived(decision)}
+      <Button onclick={() => seeTaken(table, step)}>{t.run.seeRows}</Button>
+      <Button onclick={() => editStep(place, { table, step })}>{t.steps.change}</Button>
     {:else if decision.type === "notUnique"}
       {const step = $derived(decision.step)}
       <Button onclick={() => chooseOne(project, place, step)}>{t.lookup.chooseOne}</Button>

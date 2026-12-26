@@ -5,6 +5,7 @@ import type {
   DateFormat,
   Encoding,
   Evidence,
+  RuleKind,
   RunCause,
   RunOutcome,
 } from "../api/generated/commands.ts";
@@ -248,8 +249,8 @@ export const en = {
     noRows: "The table has no rows.",
     of: (name: string, kind: "fits" | "doesNotFit" | "missing") =>
       ({
-        fits: `Values of ${name} that fit the type`,
-        doesNotFit: `Values of ${name} that do not fit the type`,
+        fits: `Values of ${name} that fit`,
+        doesNotFit: `Values of ${name} that do not fit`,
         missing: `Missing values of ${name}`,
       })[kind],
     until: (step: string) => `The table after: ${step}`,
@@ -266,8 +267,8 @@ export const en = {
   table: {
     question: "This column has an open question",
     place: (file: string, line: number) => `${file}, row ${n(line)}`,
-    fits: (count: number) => some(count, "fits the type", "fit the type"),
-    doesNotFit: (count: number) => some(count, "does not fit the type", "do not fit the type"),
+    fits: (count: number) => some(count, "fits", "fit"),
+    doesNotFit: (count: number) => some(count, "does not fit", "do not fit"),
     missing: (count: number) => `${n(count)} missing`,
     goes: { removed: "This step removes it", setAside: "This step sets it aside" },
   },
@@ -395,6 +396,50 @@ export const en = {
     repeated: (table: string, count: number) =>
       `${table} has ${rows(count)} with a value that must be there only once, so it is not clear which row counts.`,
     chooseOne: "Choose the row that stays",
+  },
+  rules: {
+    what: "What must be true",
+    kinds: {
+      notEmpty: "It has a value",
+      unique: "It is not repeated",
+      range: "It is between two limits",
+      list: "It is in a list",
+      like: "It is written like an example",
+      email: "It is an email address",
+      exists: "It is in another table",
+    } satisfies Record<RuleKind, string>,
+    together: "Only rows with the same value in all of these columns are repeated.",
+    least: "At least",
+    most: "At most",
+    values: "Good values",
+    takeValues: (count: number) => `Add ${some(count, "value", "values")} of the column`,
+    takeOthers: (count: number) => `Add ${some(count, "other value", "other values")} of the column`,
+    tooMany: (count: number) =>
+      `This column has more than ${n(count)} different values. For a list this long, use another table.`,
+    shapes: "Good examples",
+    moreShapes: "Only the most common ways to write are here.",
+    example: "Another example",
+    exampleNote: "The letters and digits can be others: Ab-12 also allows Xy-90.",
+    otherwise: "When it is not true",
+    fails: (count: number) => `${rows(count)} ${count === 1 ? "does" : "do"} not pass.`,
+    allPass: "Every row passes.",
+    onlyFailing: "Show only the rows that do not pass",
+    stopped: (table: string, count: number, rule: string) =>
+      `${rows(count)} of ${table} ${count === 1 ? "does" : "do"} not pass this rule: ${rule}.`,
+    texts: {
+      notEmpty: (column: string) => `Each ${column} has a value`,
+      unique: (columns: string) => `Each ${columns} is there only once`,
+      range: (column: string, least: string | null, most: string | null) => {
+        if (least !== null && most !== null) return `Each ${column} is between ${least} and ${most}`;
+        if (least !== null) return `Each ${column} is at least ${least}`;
+        return most === null ? `Each ${column} is between its limits` : `Each ${column} is at most ${most}`;
+      },
+      list: (column: string) => `Each ${column} is in its list`,
+      values: (column: string, values: string) => `Each ${column} is ${values}`,
+      like: (column: string) => `Each ${column} is written like its examples`,
+      email: (column: string) => `Each ${column} is an email address`,
+      exists: (column: string, table: string) => `Each ${column} is in ${table}`,
+    },
   },
   spellings: {
     groups: "Groups of spellings",
@@ -548,6 +593,7 @@ export const en = {
       pivot: "Turn rows into columns",
       group: "Summarize rows in groups",
       formula: "Calculate a column",
+      rule: "Check the values",
       remove: "Remove columns",
       clean: "Clean text",
       spellings: "Join similar spellings",
@@ -566,6 +612,7 @@ export const en = {
       pivot: "A table with one row for each month gets one column for each month",
       group: "Totals and averages for each customer or month",
       formula: "A formula with other columns, such as price by pieces, or with IF",
+      rule: "A code is never repeated, an amount has limits, a city is in a list",
       remove: "Leave out columns that nobody needs",
       clean: "Extra spaces, accents, capital letters",
       spellings: "Names and places that are written in several ways",
@@ -665,8 +712,8 @@ export const en = {
   column: {
     name: "Name",
     type: "Type",
-    fits: "fit the type",
-    doesNotFit: "do not fit the type",
+    fits: "fit",
+    doesNotFit: "do not fit",
     missing: "missing",
     order: "Order of the date",
     mark: "Written as",
@@ -760,6 +807,7 @@ export const en = {
       file: "A file could not be read.",
       shape: "A file was different from the last time.",
       misfits: "Some values did not fit.",
+      rule: "Some rows did not pass a rule.",
       key: "Some rows could not be told apart.",
       destination: "The place had another database.",
       write: "The database could not be written.",

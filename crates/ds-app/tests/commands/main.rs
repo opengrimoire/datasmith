@@ -9,6 +9,7 @@ mod cases;
 mod formulas;
 mod lookup;
 mod path;
+mod rules;
 mod saving;
 mod shape;
 mod spellings;

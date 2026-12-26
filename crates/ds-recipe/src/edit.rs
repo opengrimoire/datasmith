@@ -433,6 +433,7 @@ fn keep_without(action: &mut Action, gone: &HashSet<ColumnId>) -> bool {
             columns.iter().all(is_there) && !figures.is_empty()
         }
         // A condition without one of its parts would have another meaning, and with fewer columns more rows are the same.
+        // A rule would be stricter.
         Action::Rename { .. }
         | Action::Missing { .. }
         | Action::Replace { .. }
@@ -442,6 +443,7 @@ fn keep_without(action: &mut Action, gone: &HashSet<ColumnId>) -> bool {
         | Action::Formula { .. }
         | Action::Filter { .. }
         | Action::Duplicates { .. }
+        | Action::Rule { .. }
         | Action::Pivot { .. } => false,
     }
 }
@@ -469,7 +471,7 @@ mod tests {
     use super::*;
     use crate::ids::ProjectId;
     use crate::reading::number::Mark;
-    use crate::recipe::{Condition, Input, NewColumn, NoValue, Separator, Side};
+    use crate::recipe::{Condition, Input, NewColumn, NoValue, Rule, Separator, Side};
 
     const TABLE: TableId = TableId(1);
     const COLUMN: ColumnId = ColumnId(2);
@@ -769,6 +771,19 @@ mod tests {
         let removed = other.remove_step(TABLE, StepId(10));
         assert_eq!(removed, Ok(vec![StepId(11), StepId(13)]));
         assert_eq!(steps(&other)[0].2, remove(&[COLUMN]));
+    }
+
+    #[test]
+    fn a_rule_goes_with_any_of_its_columns() {
+        let rule = Action::Rule {
+            rule: Rule::Unique {
+                columns: vec![ColumnId(4), ColumnId(5)],
+            },
+            otherwise: Misfits::Stop,
+        };
+        let mut recipe = recipe(vec![cut(&[4, 5]), rule]);
+        let removed = recipe.remove_step(TABLE, StepId(10));
+        assert_eq!(removed, Ok(vec![StepId(11)]));
     }
 
     #[test]

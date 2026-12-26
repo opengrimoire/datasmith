@@ -8,13 +8,13 @@ use ds_app::{App, Problem};
 use serde_json::{Value, json};
 use std::path::Path;
 
-const CITIES: &str = "Town;Country;Founded\n\
+pub(crate) const CITIES: &str = "Town;Country;Founded\n\
     Lima;Peru;1535\n\
     Quito;Ecuador;1534\n\
     Bogota;Colombia;1538\n";
 
 /// The people, with a second table of cities.
-fn with_cities(home: &Path, cities: &str) -> (App, Value) {
+pub(crate) fn with_cities(home: &Path, cities: &str) -> (App, Value) {
     let (app, _) = people(home);
     let file = write(home, "cities.csv", cities);
     call(&app, "read_files", json!({ "paths": [file] }));
@@ -23,7 +23,7 @@ fn with_cities(home: &Path, cities: &str) -> (App, Value) {
     (app, project)
 }
 
-fn there(project: &Value, column: &str) -> Value {
+pub(crate) fn there(project: &Value, column: &str) -> Value {
     named(&project["tables"][1]["columns"], column)["id"].clone()
 }
 
@@ -39,7 +39,7 @@ fn lookup(project: &Value, take: &[(&str, &str)]) -> Value {
 }
 
 /// The last step of the first table.
-fn last_step(project: &Value) -> &Value {
+pub(crate) fn last_step(project: &Value) -> &Value {
     let steps = project["tables"][0]["steps"].as_array().unwrap();
     steps.last().unwrap()
 }

@@ -13,7 +13,7 @@ use crate::saving::{SaveInput, SavingView};
 use crate::steps::{OpenStepInput, StepInput, TrialNumber, TryStepInput};
 use crate::table::{ColumnHead, CopyCellsInput, PageCell, TablePage, TablePageInput, ViewInput};
 use crate::unions::{TableInput, UnionsView, UniteInput};
-use crate::values::{SpellingsInput, SpellingsView, ValuesInput, ValuesView};
+use crate::values::{ShapesView, SpellingsInput, SpellingsView, ValuesInput, ValuesView};
 use crate::view::{ProjectView, Status};
 use crate::{App, Problem};
 use serde_json::Value;
@@ -129,6 +129,8 @@ commands! {
     copy_cells(CopyCellsInput) -> String;
     /// Lists the different values of a column before a step.
     values(ValuesInput) -> ValuesView;
+    /// Lists the ways in which the texts of a column are written, before a step.
+    shapes(ValuesInput) -> ShapesView;
     /// Finds the values of a column that look like the same thing.
     spellings(SpellingsInput) -> SpellingsView;
     /// Says everything about a column.

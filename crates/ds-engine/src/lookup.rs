@@ -63,7 +63,7 @@ pub(crate) struct Partners {
     source: String,
 }
 
-/// A column of the other table with one row for each row of a source table, which can be made.
+/// A column of the other table, or an answer about it, with one row for each row of a source table, which can be made.
 #[derive(Clone, Debug)]
 pub(crate) struct Taken {
     pub(crate) table: String,
@@ -170,6 +170,40 @@ pub(crate) fn taken(
         table: cache::name("v", &sql.parts()),
         sql,
         source: partners.source.clone(),
+    })
+}
+
+/// Says for each row if the other table has the value of a column. The maker must be new, and its next cells are those
+/// before the rule. A row without a value has no answer.
+pub(crate) fn known(
+    maker: &mut Maker<'_, '_>,
+    own: ColumnId,
+    other: &Finished,
+    there: ColumnId,
+) -> Result<Taken, Problem> {
+    let cell = maker.cell(own)?;
+    let is_value = format!("{} = {}", cell.state, State::Value.number());
+    let (value, empty) = (State::Value.number(), State::Emptied.number());
+    let mut sql = Sql::from(format!(
+        "SELECT o.{POSITION}, CASE WHEN o.own IS NULL THEN NULL WHEN t.there IS NULL THEN 'false' ELSE 'true' END \
+         AS {VALUE}, CAST(CASE WHEN o.own IS NULL THEN {empty} ELSE {value} END AS UTINYINT) AS {STATE}, \
+         CAST({} AS UTINYINT) AS {STORED} FROM (SELECT s.{POSITION}, CASE WHEN {is_value} THEN ",
+        Stored::Text.number()
+    ));
+    sql.add(&cell.value);
+    // Each value of the other table counts one time, so a row never becomes two.
+    sql.push(&format!(
+        " END AS own FROM {}) AS o LEFT JOIN (SELECT DISTINCT {} AS there FROM {} AS t WHERE t.{} IS NOT NULL) AS t \
+         ON t.there = o.own ORDER BY o.{POSITION}",
+        maker.from(),
+        other.text(there)?,
+        quote::name(&other.table),
+        other.name(there)?,
+    ));
+    Ok(Taken {
+        table: cache::name("v", &sql.parts()),
+        sql,
+        source: maker.source().to_owned(),
     })
 }
 

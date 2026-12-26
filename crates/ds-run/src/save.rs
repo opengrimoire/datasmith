@@ -9,7 +9,7 @@ use crate::evidence::repeated;
 use crate::files::{FoundArea, Placed};
 use crate::prepare::{Context, Snapshot, open, wanted};
 use crate::run::{Run, State};
-use crate::tables::{self, Areas, Count, chain, finish_read, plan, stop};
+use crate::tables::{self, Areas, Count, Stop, chain, finish_read, plan, stop};
 use ds_engine::Work;
 use ds_engine::export::texts;
 use ds_engine::facts::digits;
@@ -140,6 +140,15 @@ pub enum Decision {
         /// Rows with such a value.
         rows: u64,
     },
+    /// A rule does not hold, and its step says that the run must stop then.
+    Rule {
+        /// The table.
+        table: TableId,
+        /// The step.
+        step: StepId,
+        /// Rows that do not pass.
+        rows: u64,
+    },
     /// Rows have the key of an earlier row.
     Key {
         /// The table.
@@ -202,6 +211,7 @@ impl Decision {
             | Self::Unclear(_)
             | Self::NoColumns { .. }
             | Self::Misfits { .. }
+            | Self::Rule { .. }
             | Self::Key { .. }
             | Self::NotUnique { .. }
             | Self::Several { .. }
@@ -223,6 +233,7 @@ impl Decision {
             | Self::MoreTables { .. }
             | Self::OtherWay { .. } => Cause::Shape,
             Self::Misfits { .. } => Cause::Misfits,
+            Self::Rule { .. } => Cause::Rule,
             Self::Key { .. } | Self::NotUnique { .. } => Cause::Key,
             Self::Several { .. } | Self::TooLarge { .. } => Cause::Step,
             Self::Destination { .. } => Cause::Destination,
@@ -540,8 +551,13 @@ fn prepare(
     let mut stops = counted
         .iter()
         .filter_map(|(id, stages, _)| Some((*id, stop(stages)?)));
-    if let Some((table, (step, rows))) = stops.next() {
-        return Ok(Err(Decision::Misfits { table, step, rows }));
+    if let Some((table, stop)) = stops.next() {
+        let Stop { step, rows, .. } = stop;
+        return Ok(Err(if stop.by_rule {
+            Decision::Rule { table, step, rows }
+        } else {
+            Decision::Misfits { table, step, rows }
+        }));
     }
     run.go(State::Checking);
     let mut finished = BTreeMap::new();

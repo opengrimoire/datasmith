@@ -664,6 +664,18 @@ step: string,
 /**
  * Rows with such a value.
  */
+rows: number, } | { "type": "rule", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The step.
+ */
+step: string, 
+/**
+ * Rows that do not pass.
+ */
 rows: number, } | { "type": "key", 
 /**
  * The table.
@@ -1609,9 +1621,71 @@ singleCells: RowChoice, };
 export type RowEnd = "removed" | "setAside";
 
 /**
+ * What must be true. Numbers have a point for the decimals and no other marks, and days start with the year.
+ */
+export type RuleInput = { "type": "notEmpty", 
+/**
+ * The column.
+ */
+column: string, } | { "type": "unique", 
+/**
+ * The columns.
+ */
+columns: Array<string>, } | { "type": "range", 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The smallest good value.
+ */
+least: string | null, 
+/**
+ * The largest good value.
+ */
+most: string | null, } | { "type": "list", 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The values.
+ */
+values: Array<string>, } | { "type": "like", 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The examples. Only their shapes stay: `Ab-12` and `Xy-90` are the same example.
+ */
+shapes: Array<string>, } | { "type": "email", 
+/**
+ * The column.
+ */
+column: string, } | { "type": "exists", 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The other table.
+ */
+table: string, 
+/**
+ * Its column.
+ */
+there: string, };
+
+/**
+ * What a rule looks at.
+ */
+export type RuleKind = "notEmpty" | "unique" | "range" | "list" | "like" | "email" | "exists";
+
+/**
  * What a run needed, or what was wrong.
  */
-export type RunCause = "questions" | "file" | "shape" | "misfits" | "key" | "destination" | "write" | "step" | "program";
+export type RunCause = "questions" | "file" | "shape" | "misfits" | "rule" | "key" | "destination" | "write" | "step" | "program";
 
 /**
  * How a run ended.
@@ -1718,6 +1792,40 @@ runs: Array<RunView>, };
  * What stands between two parts of a text.
  */
 export type Separator = "nothing" | "space" | "comma" | "semicolon" | "dash" | "slash" | "point" | "colon" | "underscore" | "bar" | "line";
+
+/**
+ * Texts that are written in the same way.
+ */
+export type ShapeView = { 
+/**
+ * `A` for a capital letter, `a` for another letter and `0` for a digit. Other signs are themselves.
+ */
+shape: string, 
+/**
+ * The most common text with it.
+ */
+example: string, 
+/**
+ * The number of cells.
+ */
+cells: number, };
+
+/**
+ * The shapes of the texts of a column.
+ */
+export type ShapesView = { 
+/**
+ * False while the program still reads the values.
+ */
+ready: boolean, 
+/**
+ * The shapes. Those with the most cells come first.
+ */
+shapes: Array<ShapeView>, 
+/**
+ * True when there are more shapes or values than the program looks at.
+ */
+more: boolean, };
 
 /**
  * A sheet of a file.
@@ -2032,7 +2140,23 @@ to: Array<string>, } | { "type": "pivot",
 /**
  * The names of the new columns.
  */
-to: Array<string>, } | { "type": "split", 
+to: Array<string>, } | { "type": "rule", 
+/**
+ * What the rule looks at.
+ */
+what: RuleKind, 
+/**
+ * The rule, or nothing when its values are not on this computer.
+ */
+rule: RuleInput | null, 
+/**
+ * The name of the other table, for a rule that looks there.
+ */
+from: string | null, 
+/**
+ * What happens when it is not true.
+ */
+otherwise: Misfits, } | { "type": "split", 
 /**
  * The table.
  */
@@ -2206,7 +2330,15 @@ to: Array<LabelInput>,
 /**
  * What a new cell says when more than one row has a value for it. Without this, such rows are a question.
  */
-several: Summary | null, };
+several: Summary | null, } | { "type": "rule", 
+/**
+ * What.
+ */
+rule: RuleInput, 
+/**
+ * What happens when it is not.
+ */
+otherwise: Misfits, };
 
 /**
  * A step of a table.
@@ -2850,6 +2982,8 @@ export interface Commands {
   copy_cells: { input: CopyCellsInput; output: string };
   /** Lists the different values of a column before a step. */
   values: { input: ValuesInput; output: ValuesView };
+  /** Lists the ways in which the texts of a column are written, before a step. */
+  shapes: { input: ValuesInput; output: ShapesView };
   /** Finds the values of a column that look like the same thing. */
   spellings: { input: SpellingsInput; output: SpellingsView };
   /** Says everything about a column. */

@@ -847,3 +847,121 @@ for (const [language, theme] of [
     expect(problems).toEqual([]);
   });
 }
+
+const VISITS = file("orders.csv", [
+  ["Order", "City", "Amount"],
+  ["A-101", "Lima", "120.50"],
+  ["A-102", "Cusco", "80.00"],
+  ["A-103", "Limma", "95.25"],
+  ["B7", "Cusco", "9000.00"],
+  ["A-105", "Lima", "310.75"],
+  ["A-106", "Cusco", "44.10"],
+]);
+const PLACES = file("cities.csv", [
+  ["City", "People"],
+  ["Lima", "10092000"],
+  ["Cusco", "428450"],
+  ["Tacna", "286240"],
+]);
+
+for (const [language, theme] of [
+  ["en", "light"],
+  ["es", "dark"],
+] as const) {
+  test(`a rule says which rows do not pass, and can stop a run (${language}, ${theme})`, async ({ page }) => {
+    const t = texts[language];
+    const problems = problemsOf(page);
+    const see = async (screen: string): Promise<void> => {
+      await look(page, `rule-${screen}-${language}-${theme}`);
+      await page.setViewportSize({ width: 1440, height: 860 });
+    };
+    await prefer(page, language, theme);
+    await open(page, t.files.choose, VISITS, PLACES);
+    const grid = page.getByRole("grid");
+    const panel = page.getByRole("complementary");
+    const header = (column: string): Locator => grid.getByRole("columnheader").filter({ hasText: column });
+    const accept = page.getByRole("button", { name: t.forms.accept, exact: true });
+    const choose = async (label: string, option: string): Promise<void> => {
+      await panel.getByRole("combobox", { name: new RegExp(`^${label} `, "u") }).click();
+      await page.getByRole("option", { name: option, exact: true }).click();
+    };
+    const fails = panel.getByText(t.rules.fails(1), { exact: true });
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+    await expect(grid).toHaveAttribute("aria-rowcount", "4");
+    await page.getByRole("button", { name: "orders", exact: true }).click();
+    await expect(grid).toHaveAttribute("aria-rowcount", "7");
+
+    // Limits. The value that is too high becomes empty, and the row stays.
+    await addStep(page, t, t.forms.names.rule);
+    await header("Amount").click();
+    await expect(panel.getByText(t.rules.allPass)).toBeVisible();
+    await choose(t.rules.what, t.rules.kinds.range);
+    await expect(accept).toBeDisabled();
+    await panel.getByRole("textbox", { name: t.rules.most }).fill("1000");
+    await expect(fails).toBeVisible();
+    await see("range");
+    await choose(t.rules.otherwise, t.column.misfitChoices.empty);
+    await expect(grid.locator("del")).toHaveText("9,000.00");
+    await expect(accept).toBeEnabled();
+    await accept.click();
+    await expect(panel).toHaveCount(0);
+    await expect(grid).toHaveAttribute("aria-rowcount", "7");
+    const range = t.rules.texts.range("Amount", null, "1,000.00");
+    await expect(page.getByRole("button", { name: range, exact: true })).toBeVisible();
+
+    // Another table. The app starts with the column that has the same name.
+    await addStep(page, t, t.forms.names.rule);
+    await header("City").click();
+    await choose(t.rules.what, t.rules.kinds.exists);
+    await expect(fails).toBeVisible();
+    await expect(panel.getByRole("combobox", { name: t.lookup.there("cities") })).toContainText("City");
+    await see("exists");
+    await panel.getByRole("checkbox", { name: t.rules.onlyFailing }).click();
+    await expect(grid).toHaveAttribute("aria-rowcount", "2");
+    await expect(grid.getByRole("gridcell", { name: "Limma" })).toBeVisible();
+
+    // A list starts from the values of the column.
+    await choose(t.rules.what, t.rules.kinds.list);
+    await panel.getByRole("button", { name: t.rules.takeValues(3) }).click();
+    await expect(panel.getByText(t.rules.allPass)).toBeVisible();
+    await panel.getByRole("button", { name: t.forms.dropPair(3), exact: true }).click();
+    await expect(panel.getByText(t.rules.allPass)).toHaveCount(0);
+    await see("list");
+
+    // The way to write an order comes from the column. This rule stops the run.
+    await header("Order").click();
+    await choose(t.rules.what, t.rules.kinds.like);
+    await panel.getByRole("checkbox", { name: "A-101" }).click();
+    await expect(fails).toBeVisible();
+    await choose(t.rules.otherwise, t.column.misfitChoices.stop);
+    await expect(fails).toBeVisible();
+    await see("like");
+    await expect(accept).toBeEnabled();
+    await accept.click();
+    await expect(panel).toHaveCount(0);
+    const like = t.rules.texts.like("Order");
+    await page.getByRole("tab", { name: t.project.run }).click();
+    const save = page.getByRole("button", { name: t.run.save, exact: true });
+    await save.click();
+    await expect(page.getByText(t.rules.stopped("orders", 1, like))).toBeVisible();
+    await see("stopped");
+    await page.getByRole("button", { name: t.run.seeRows }).click();
+    await expect(grid).toHaveAttribute("aria-rowcount", "2");
+    await expect(grid.getByRole("gridcell", { name: "B7" })).toBeVisible();
+
+    // The person changes what happens, and the next run saves.
+    await page.getByRole("button", { name: like, exact: true }).click();
+    await expect(panel.getByRole("checkbox", { name: "A-101" })).toBeChecked();
+    await choose(t.rules.otherwise, t.column.misfitChoices.setAside);
+    const change = page.getByRole("button", { name: t.forms.change, exact: true });
+    await expect(change).toBeEnabled();
+    await change.click();
+    await expect(panel).toHaveCount(0);
+    await page.getByRole("tab", { name: t.project.run }).click();
+    await save.click();
+    await expect(page.getByText(t.run.outcomes.saved, { exact: true })).toHaveCount(1);
+    await expect(page.getByRole("main")).toContainText(t.run.counts.setAside(1));
+    expect(problems).toEqual([]);
+  });
+}

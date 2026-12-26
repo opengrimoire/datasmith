@@ -1,5 +1,6 @@
 //! What the interface sees. These types are its contract, so a change inside of a recipe does not change a screen.
 
+use crate::rules::{RuleInput, RuleKind};
 use crate::steps::{AloneRows, ConditionInput, Kept, conditions_of};
 use ds_engine::rows::Reason;
 use ds_import::layout::Start;
@@ -215,6 +216,8 @@ mirror! {
         Shape,
         /// Values do not fit.
         Misfits,
+        /// A rule does not hold.
+        Rule,
         /// Rows have the same key.
         Key,
         /// The place has another database.
@@ -748,6 +751,7 @@ impl From<Reason> for Taker {
             | Reason::Duplicate(step)
             | Reason::NoValue(step)
             | Reason::NoColumn(step)
+            | Reason::Rule(step, _)
             | Reason::Misfit(step, _) => Self::Step { step },
             Reason::Tie(step) => Self::Tie { step },
             Reason::Required(column) => Self::Required { column },
@@ -926,6 +930,17 @@ pub enum StepAction {
         /// The names of the new columns.
         to: Vec<String>,
     },
+    /// Something that must be true.
+    Rule {
+        /// What the rule looks at.
+        what: RuleKind,
+        /// The rule, or nothing when its values are not on this computer.
+        rule: Option<RuleInput>,
+        /// The name of the other table, for a rule that looks there.
+        from: Option<String>,
+        /// What happens when it is not true.
+        otherwise: Misfits,
+    },
     /// Columns that become another table.
     Split {
         /// The table.
@@ -937,6 +952,11 @@ pub enum StepAction {
 impl StepAction {
     pub(crate) fn of(action: &Action, snapshot: &Snapshot) -> Self {
         let private = snapshot.private.as_ref();
+        let name_of = |table: TableId| {
+            let mut tables = snapshot.recipe.tables.iter();
+            let table = tables.find(|other| other.id == table);
+            table.map(|table| table.name.clone())
+        };
         match action {
             Action::Rename { name, .. } => Self::Rename { name: name.clone() },
             Action::Remove { .. } => Self::Remove {},
@@ -989,15 +1009,11 @@ impl StepAction {
                 all: columns.is_empty(),
                 keep: (*keep).into(),
             },
-            Action::Lookup { table, take, .. } => {
-                let mut tables = snapshot.recipe.tables.iter();
-                let other = tables.find(|other| other.id == *table);
-                Self::Lookup {
-                    table: *table,
-                    from: other.map(|other| other.name.clone()).unwrap_or_default(),
-                    to: take.iter().map(|taken| taken.to.name.clone()).collect(),
-                }
-            }
+            Action::Lookup { table, take, .. } => Self::Lookup {
+                table: *table,
+                from: name_of(*table).unwrap_or_default(),
+                to: take.iter().map(|taken| taken.to.name.clone()).collect(),
+            },
             Action::Unpivot { label, value, .. } => Self::Unpivot {
                 label: label.name.clone(),
                 value: value.name.clone(),
@@ -1010,6 +1026,12 @@ impl StepAction {
             },
             Action::Pivot { to, .. } => Self::Pivot {
                 to: to.iter().map(|new| new.name.clone()).collect(),
+            },
+            Action::Rule { rule, otherwise } => Self::Rule {
+                what: rule.into(),
+                rule: RuleInput::read(rule, private).ok(),
+                from: check::table_there(action).and_then(name_of),
+                otherwise: (*otherwise).into(),
             },
             Action::Split { into, .. } => Self::Split { into: *into },
         }
@@ -1036,6 +1058,7 @@ pub(crate) fn columns_of(action: &Action) -> Vec<ColumnId> {
         | Action::Formula { .. }
         | Action::Duplicates { .. }
         | Action::Lookup { .. }
+        | Action::Rule { .. }
         | Action::Pivot { .. } => check::columns_of(action),
     }
 }

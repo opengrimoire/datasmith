@@ -179,6 +179,17 @@ pub enum DecisionView {
         /// Rows with such a value.
         rows: u64,
     },
+    /// A rule does not hold, and its step says that the run must stop then.
+    Rule {
+        /// The table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The step.
+        #[cfg_attr(test, ts(as = "String"))]
+        step: StepId,
+        /// Rows that do not pass.
+        rows: u64,
+    },
     /// Rows have the key of an earlier row.
     Key {
         /// The table.
@@ -322,6 +333,11 @@ fn decision_view(recipe: &Recipe, decision: &Decision) -> DecisionView {
             step: *step,
         },
         Decision::Misfits { table, step, rows } => DecisionView::Misfits {
+            table: *table,
+            step: *step,
+            rows: *rows,
+        },
+        Decision::Rule { table, step, rows } => DecisionView::Rule {
             table: *table,
             step: *step,
             rows: *rows,
