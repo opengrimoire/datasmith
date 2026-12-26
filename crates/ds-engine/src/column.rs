@@ -70,7 +70,10 @@ pub fn convert(work: &Work, made: &Made) -> Result<(), EngineError> {
     ))?;
     let (sql, ranges) = query(made);
     let mut read = connection.prepare(&sql)?;
-    let mut above = Above::Nothing;
+    let mut last = Last {
+        file: None,
+        above: Above::Nothing,
+    };
     let mut appender = connection.appender(&new)?;
     let mut start = 0;
     while start < rows {
@@ -86,7 +89,7 @@ pub fn convert(work: &Work, made: &Made) -> Result<(), EngineError> {
             let converted = convert_batches(&some, made, work.threads())?;
             for (batch, mut converted) in some.iter().zip(converted) {
                 if let Some(roles) = &made.fill {
-                    converted = fill(batch, &converted, roles, &mut above)?;
+                    converted = fill((batch, made.file), &converted, roles, &mut last)?;
                 }
                 appender.append_record_batch(converted)?;
             }
@@ -102,7 +105,7 @@ pub fn convert(work: &Work, made: &Made) -> Result<(), EngineError> {
 /// The query for the inputs of a range of rows, and how many times it needs the range.
 ///
 /// After the position there are two columns for an input of the file, three for one of a table, and the kind of the row
-/// for a fill.
+/// for a fill, with the name of its file when there are several.
 fn query(made: &Made) -> (String, usize) {
     let mut wanted = format!("s.{POSITION}");
     let mut from = format!("{} AS s", quote::name(&made.source));
@@ -138,6 +141,9 @@ fn query(made: &Made) -> (String, usize) {
     }
     if made.fill.is_some() {
         wanted.push_str(&format!(", s.{KIND}"));
+        if let Some(file) = made.file {
+            wanted.push_str(&format!(", s.{}", quote::name(&column(file))));
+        }
     }
     // The engine reads with several threads, so only this order is the order of the file.
     let sql = format!("SELECT {wanted} FROM {from} WHERE {within} ORDER BY s.{POSITION}");
@@ -299,6 +305,12 @@ impl Converted {
     }
 }
 
+/// Where the last row was.
+struct Last {
+    file: Option<String>,
+    above: Above,
+}
+
 /// What the empty cells of the next rows get.
 enum Above {
     Nothing,
@@ -309,14 +321,18 @@ enum Above {
     },
 }
 
-/// Gives the empty cells of a converted batch the last value above them. The batches come in the order of the file.
+/// Gives the empty cells of a converted batch the last value above them in their file. The batches come in the order of
+/// the rows.
 fn fill(
-    batch: &RecordBatch,
+    (batch, file): (&RecordBatch, Option<usize>),
     converted: &RecordBatch,
     roles: &Roles,
-    above: &mut Above,
+    last: &mut Last,
 ) -> Result<RecordBatch, EngineError> {
-    let kinds: &UInt8Array = array(batch, batch.num_columns().saturating_sub(1))?;
+    let place = |from_end: usize| batch.num_columns().saturating_sub(from_end);
+    let has_file = file.is_some();
+    let kinds: &UInt8Array = array(batch, place(1 + usize::from(has_file)))?;
+    let files: Option<&StringArray> = has_file.then(|| array(batch, place(1))).transpose()?;
     let positions: &UInt64Array = array(converted, 0)?;
     let own = Cells::Table {
         texts: array(converted, 1)?,
@@ -324,7 +340,14 @@ fn fill(
         stored: array(converted, 3)?,
     };
     let mut result = Converted::new(positions.len(), own.size());
+    let Last { file, above } = last;
     for row in 0..positions.len() {
+        if let Some(files) = files
+            && file.as_deref() != Some(files.value(row))
+        {
+            *file = Some(files.value(row).to_owned());
+            *above = Above::Nothing;
+        }
         let cell = own.cell(row)?;
         let role = roles.get(usize::from(kinds.value(row)));
         let role = *role.ok_or(EngineError::Storage)?;

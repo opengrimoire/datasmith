@@ -301,6 +301,56 @@ fn a_typed_column_keeps_its_type_and_a_text_of_a_file_can_get_one_later() {
     assert_eq!(test.chain().unwrap().result, ["2|1.50|again|1.50"]);
 }
 
+/// Amounts with a decimal comma, for a column that a step made.
+fn with_comma(column: ColumnId) -> Action {
+    Action::SetType {
+        column,
+        to: TypeChoice::Decimal {
+            mark: ds_recipe::reading::number::Mark::Comma,
+            scale: 3,
+            unit: None,
+        },
+        misfits: Misfits::Empty,
+    }
+}
+
+/// The same characters are a stored number, a text with a mark for thousands, and an error of the program.
+const STORED: Cells<'static> = &[
+    (DATA, false, "Ana", "1.234", Stored::Number),
+    (DATA, false, "Eva", "1.234", Stored::Text),
+    (DATA, false, "Luis", "#N/A", Stored::Error),
+];
+
+#[test]
+fn a_cell_keeps_how_the_file_stored_it_until_it_has_a_type() {
+    let columns = unpivot(&[AMOUNT], (LABEL, VALUE), NoValue::Keep);
+    let test = Test::new(&[STORED], vec![columns.clone(), with_comma(VALUE)], vec![]);
+    assert_eq!(
+        test.chain().unwrap().result,
+        ["Ana|amount|1.234", "Eva|amount|1234.000", "Luis|amount|-"]
+    );
+
+    // An error of the program is not a text.
+    let text = Action::SetType {
+        column: VALUE,
+        to: TypeChoice::Text {},
+        misfits: Misfits::Empty,
+    };
+    let test = Test::new(&[STORED], vec![columns, text], vec![]);
+    assert_eq!(
+        test.chain().unwrap().result,
+        ["Ana|amount|1.234", "Eva|amount|1.234", "Luis|amount|-"]
+    );
+
+    let last = figure(Summary::Last, Some(AMOUNT), 32);
+    let steps = vec![group(&[NAME], vec![last]), with_comma(VALUE)];
+    let test = Test::new(&[STORED], steps, vec![]);
+    assert_eq!(
+        test.chain().unwrap().result,
+        ["Ana|1.234", "Eva|1234.000", "Luis|-"]
+    );
+}
+
 #[test]
 fn a_type_after_the_step_sets_aside_only_its_own_row() {
     let number = TypeChoice::Integer {

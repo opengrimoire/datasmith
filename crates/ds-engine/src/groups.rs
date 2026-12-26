@@ -10,7 +10,8 @@ use crate::filter::{Sql, sql_type};
 use crate::pages::{POSITION, column};
 use crate::quote;
 use crate::rows::{ORIGIN, PART, Problem, Rows, create, write};
-use crate::table::{Maker, Plan};
+use crate::source::stored;
+use crate::table::{Cell, Maker, Plan, stored_text};
 use crate::work::Work;
 use ds_recipe::check::{Column, ColumnType, one_of};
 use ds_recipe::ids::{ColumnId, StepId};
@@ -47,10 +48,11 @@ pub(crate) fn group(
         (used.len(), keys.len()),
         |maker, index| {
             let id = used.get(index).ok_or(EngineError::Query)?;
-            Ok(maker.cell(*id)?.value)
+            Ok(written(maker.cell(*id)?))
         },
     )?;
     let mut new = Vec::with_capacity(figures.len());
+    let mut kinds = Vec::new();
     let mut sums = Vec::new();
     for figure in figures {
         let from = match figure.column {
@@ -58,15 +60,17 @@ pub(crate) fn group(
             Some(id) => {
                 let place = used.iter().position(|known| *known == id);
                 let place = place.ok_or(EngineError::Query)?;
+                kinds.push(kept_kind(figure.what, &column(place), &stored(place)));
                 Some((format!("g.{}", column(place)), kind_of(plan, id)?))
             }
         };
+        kinds.resize_with(new.len() + 1, stored_text);
         if let Some((cell, kind)) = &from {
             sums.push((figure.what, cell.clone(), *kind));
         }
         new.push(calculate(figure.what, from).ok_or(EngineError::Query)?);
     }
-    grouped.border(work, columns, &new, |made| {
+    grouped.border(work, columns, (&new, &kinds), |made| {
         let good = fits(work, &grouped, made, &sums)?;
         Ok((!good).then_some(Problem::TooLarge(step)))
     })
@@ -102,30 +106,37 @@ pub(crate) fn pivot(
     }
     let grouped = Grouped::new(work, plan, rows, (value + 1, label), |maker, index| {
         if index == value {
-            return Ok(maker.cell(pivot.value)?.value);
+            return Ok(written(maker.cell(pivot.value)?));
         }
         if index != label {
             let id = keys.get(index).ok_or(EngineError::Query)?;
-            return Ok(maker.cell(*id)?.value);
+            return Ok(written(maker.cell(*id)?));
         }
-        // The number of the new column, from 1.
+        // The number of the new column, from 1. Values are compared, as in the filter that takes out rows without a
+        // column, because the recipe of another person can write `01` for the number 1.
+        let cell = maker.cell(pivot.label)?;
+        let kind = sql_type(cell.kind);
         let mut sql = Sql::from("CAST(list_position([".to_owned());
         for (place, label) in pivot.labels.iter().enumerate() {
-            sql.push(if place > 0 { ", ?" } else { "?" });
+            sql.push(if place > 0 { ", " } else { "" });
+            sql.push(&format!("TRY_CAST(? AS {kind})"));
             sql.values.push(label.clone());
         }
-        sql.push("], ");
-        sql.add(&maker.cell(pivot.label)?.value);
-        sql.push(") AS VARCHAR)");
-        Ok(sql)
+        sql.push("], TRY_CAST(");
+        sql.add(&cell.value);
+        sql.push(&format!(" AS {kind})) AS VARCHAR)"));
+        Ok((sql, stored_text()))
     })?;
     let what = one_of(pivot.several);
     let kind = kind_of(plan, pivot.value)?;
-    let (label, value) = (column(label), column(value));
+    let (label, value, stored) = (column(label), column(value), stored(value));
     let mut new = Vec::with_capacity(pivot.labels.len());
+    let mut kinds = Vec::with_capacity(pivot.labels.len());
     for number in 1..=pivot.labels.len() {
         let cell = format!("CASE WHEN g.{label} = '{number}' THEN g.{value} END");
         let one = format!("count({cell}) <= 1");
+        let of_label = format!("{value} IS NOT NULL AND g.{label} = '{number}'");
+        kinds.push(kept_kind(what, &of_label, &stored));
         let found = calculate(what, Some((cell, kind))).ok_or(EngineError::Query)?;
         // Without a rule, no cell can say one of several values. The table also gets another name than the one with the
         // rule, so that a table which is there already never answers for it.
@@ -135,7 +146,7 @@ pub(crate) fn pivot(
             found
         });
     }
-    grouped.border(work, columns, &new, |made| {
+    grouped.border(work, columns, (&new, &kinds), |made| {
         if pivot.several.is_none() {
             let rows = grouped.several(work, &label, &value)?;
             return Ok((rows > 0).then_some(Problem::Several(pivot.step, rows)));
@@ -145,6 +156,10 @@ pub(crate) fn pivot(
     })
 }
 
+/// What a query writes of a cell.
+fn written(cell: Cell) -> (Sql, String) {
+    (cell.value, cell.stored)
+}
 /// The type of a column after all steps of a plan.
 fn kind_of(plan: &Plan<'_>, id: ColumnId) -> Result<ColumnType, EngineError> {
     let columns = plan.columns(plan.table.steps.len());
@@ -162,6 +177,8 @@ struct Grouped {
     write_cells: Sql,
     write_lineage: Sql,
     rows: u64,
+    /// True when the cells have how the file stored them.
+    with_stored: bool,
 }
 
 /// What is known about the groups.
@@ -174,21 +191,34 @@ struct Made {
 
 impl Grouped {
     /// `columns` is the number of cells that count, and `cell` gives each one with its place. The first ones, as many
-    /// as `keys`, must say the same in a group.
+    /// as `keys`, must say the same in a group. A cell is its text and how the file stored it.
     fn new(
         work: &Work,
         plan: &Plan<'_>,
         rows: &Rows,
         (columns, keys): (usize, usize),
-        mut cell: impl FnMut(&mut Maker<'_, '_>, usize) -> Result<Sql, Problem>,
+        mut cell: impl FnMut(&mut Maker<'_, '_>, usize) -> Result<(Sql, String), Problem>,
     ) -> Result<Self, Problem> {
-        let all = kept(work, plan, rows, columns, |maker, index, sql| {
-            sql.add(&cell(maker, index)?);
+        let with_stored = plan.needs_stored(&plan.columns(plan.table.steps.len()));
+        let width = columns * if with_stored { 2 } else { 1 };
+        let all = kept(work, plan, rows, width, |maker, index, sql| {
+            match index.checked_sub(columns) {
+                Some(index) => sql.push(&cell(maker, index)?.1),
+                None => sql.add(&cell(maker, index)?.0),
+            }
             Ok(())
         })?;
         let mut write_cells = Sql::from(format!(
-            "SELECT CAST(row_number() OVER () - 1 AS UBIGINT) AS {POSITION}, * FROM ("
+            "SELECT CAST(row_number() OVER () - 1 AS UBIGINT) AS {POSITION}, {PART}, {ORIGIN}"
         ));
+        for index in 0..columns {
+            write_cells.push(&format!(", {}", column(index)));
+        }
+        for index in 0..width - columns {
+            let from = column(columns + index);
+            write_cells.push(&format!(", {from} AS {}", stored(index)));
+        }
+        write_cells.push(" FROM (");
         write_cells.add(&all);
         write_cells.push(")");
         let cells = cache::name(MADE, &write_cells.parts());
@@ -213,16 +243,17 @@ impl Grouped {
             write_cells,
             write_lineage,
             rows: rows.kept,
+            with_stored,
         })
     }
 
-    /// Writes the table with one row for each group. `new` has the calculations of the columns after the first ones,
-    /// and `wrong` says why nobody can do them.
+    /// Writes the table with one row for each group. `new` has the calculations of the columns after the first ones, and
+    /// `kinds` how the file stored them. `wrong` says why nobody can do them.
     fn border(
         &self,
         work: &Work,
         columns: &[Column],
-        new: &[String],
+        (new, kinds): (&[String], &[String]),
         wrong: impl FnOnce(Made) -> Result<Option<Problem>, EngineError>,
     ) -> Result<Border, Problem> {
         let mut sql = fixed(&format!("l.{GROUP}"));
@@ -232,6 +263,14 @@ impl Grouped {
         }
         for (index, calculation) in new.iter().enumerate() {
             sql.push(&format!(", {calculation} AS {}", column(self.keys + index)));
+        }
+        if self.with_stored {
+            for index in 0..self.keys {
+                sql.push(&format!(", first(g.{0}) AS {0}", stored(index)));
+            }
+            for (index, kind) in kinds.iter().enumerate() {
+                sql.push(&format!(", {kind} AS {}", stored(self.keys + index)));
+            }
         }
         sql.push(&format!(
             " FROM {} AS g POSITIONAL JOIN {} AS l GROUP BY l.{GROUP} ORDER BY l.{GROUP}",
@@ -253,6 +292,7 @@ impl Grouped {
             lineage: self.lineage.clone(),
             made: GROUP,
             columns: columns.iter().map(|column| column.id).collect(),
+            with_stored: self.with_stored,
         })
     }
 
@@ -287,6 +327,17 @@ impl Grouped {
         };
         Ok(work.connection().query_row(&sql, [], read)?)
     }
+}
+
+/// How the file stored the value that [`calculate`] takes from the rows where a cell is there. A calculated value is text.
+fn kept_kind(what: Summary, cell: &str, stored: &str) -> String {
+    let by = match what {
+        Summary::First => "arg_min",
+        Summary::Last => "arg_max",
+        _ => return stored_text(),
+    };
+    let text = stored_text();
+    format!("coalesce({by}(g.{stored}, g.{POSITION}) FILTER (WHERE g.{cell} IS NOT NULL), {text})")
 }
 
 /// The calculation of a figure over the rows of a group. `None` when it does not work with the type.

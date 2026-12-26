@@ -6,7 +6,7 @@ use crate::inputs::{Inputs, Need, Place, always};
 use crate::lookup::Finished;
 use crate::pages::{column as data_column, count};
 use crate::rows::Problem;
-use crate::source::{ABSENT, Shape, numbers};
+use crate::source::{ABSENT, Shape, numbers, stored as data_stored};
 use crate::work::Work;
 use crate::{EngineError, quote};
 use ds_recipe::cells::State;
@@ -14,6 +14,7 @@ use ds_recipe::check::{Column, ColumnType, States};
 use ds_recipe::ids::{ColumnId, StepId, TableId};
 use ds_recipe::private::Private;
 use ds_recipe::program::Program;
+use ds_recipe::reading::Stored;
 use ds_recipe::recipe::{Area, Input, Table};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -60,6 +61,12 @@ impl Plan<'_> {
         self.states.after(self.table, steps)
     }
 
+    /// True when the values of some columns need the kind that the file gave them, because they have no type yet.
+    pub(crate) fn needs_stored(&self, columns: &[Column]) -> bool {
+        self.parts.iter().any(|part| part.shape.with_stored)
+            && columns.iter().any(|column| column.kind == ColumnType::Raw)
+    }
+
     /// The place of a column in a source table. `None` when that file does not have it.
     #[must_use]
     pub fn place(&self, part: &Part<'_>, column: ColumnId) -> Option<usize> {
@@ -88,8 +95,15 @@ pub(crate) struct Cell {
     pub(crate) value: Sql,
     /// The number of its [`State`].
     pub(crate) state: String,
+    /// How the file stored it. It is text for a column that has a type.
+    pub(crate) stored: String,
     /// The type of its column.
     pub(crate) kind: ColumnType,
+}
+
+/// The kind of a cell that is only text, in SQL.
+pub(crate) fn stored_text() -> String {
+    format!("CAST({} AS UTINYINT)", Stored::Text.number())
 }
 
 /// Collects the columns that a query over one part needs. It writes them only in [`prepare`], so that the complete work
@@ -211,6 +225,8 @@ impl<'a, 'p> Maker<'a, 'p> {
         let kind = known.iter().find(|known| known.id == column);
         let kind = kind.map(|known| known.kind).ok_or(EngineError::Query)?;
         let places = self.inputs.places(program)?;
+        let with_stored = self.inputs.part.shape.with_stored && kind == ColumnType::Raw;
+        let stored = |of: String| if with_stored { of } else { stored_text() };
         if let Some(always) = always(program, &places) {
             let cell = always.cell();
             let is_empty = !matches!(cell.state, State::Value | State::Misfit);
@@ -223,7 +239,12 @@ impl<'a, 'p> Maker<'a, 'p> {
                 }
             };
             let state = cell.state.number().to_string();
-            return Ok(Cell { value, state, kind });
+            return Ok(Cell {
+                value,
+                state,
+                stored: stored(format!("CAST({} AS UTINYINT)", cell.stored.number())),
+                kind,
+            });
         }
         if let [Place::Column(place)] = places.as_slice()
             && program.keeps_all(!self.inputs.part.shape.with_stored)
@@ -231,8 +252,12 @@ impl<'a, 'p> Maker<'a, 'p> {
             let value = format!("s.{}", quote::name(&data_column(*place)));
             let (blank, full) = (State::Blank.number(), State::Value.number());
             let state = format!("(CASE WHEN {value} IS NULL THEN {blank} ELSE {full} END)");
-            let value = value.into();
-            return Ok(Cell { value, state, kind });
+            return Ok(Cell {
+                value: value.into(),
+                state,
+                stored: stored(format!("s.{}", quote::name(&data_stored(*place)))),
+                kind,
+            });
         }
         let Place::Table(table) = self.inputs.place(program, None)? else {
             return Err(EngineError::Query.into());
@@ -245,6 +270,7 @@ impl<'a, 'p> Maker<'a, 'p> {
         Ok(Cell {
             value: format!("v{index}.value").into(),
             state: format!("v{index}.state"),
+            stored: stored(format!("v{index}.stored")),
             kind,
         })
     }

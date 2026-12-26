@@ -104,6 +104,8 @@ pub struct Made {
     pub(crate) program: Program,
     /// Set when its empty cells get the value from above.
     pub(crate) fill: Option<Roles>,
+    /// The column with the name of the file, when several files are below each other. No value goes to the next file.
+    pub(crate) file: Option<usize>,
     /// Its name, which says its content.
     pub(crate) table: String,
 }
@@ -128,11 +130,14 @@ impl Made {
                 Place::Table(table) => [&[2], table.as_bytes()].concat(),
             });
         }
+        let file = part.area.file.filter(|_| fill.is_some());
+        let file = file.and_then(|file| part.places.get(&file).copied());
         // It is after the places, and a place is never this long and starts with 3.
         says.extend(fill.map(|roles| {
             let roles = roles.map(|role| role as u8);
             [&[3], roles.as_slice()].concat()
         }));
+        says.extend(file.map(|index| [&[4], index.to_le_bytes().as_slice()].concat()));
         let says: Vec<&[u8]> = says.iter().map(Vec::as_slice).collect();
         Ok(Self {
             source: part.source.clone(),
@@ -140,6 +145,7 @@ impl Made {
             places,
             program: program.clone(),
             fill,
+            file,
             table: cache::name("v", &says),
         })
     }
@@ -157,6 +163,7 @@ impl Made {
             places: vec![Place::Column(source.index)],
             program,
             fill: None,
+            file: None,
             table: table.to_owned(),
         }
     }

@@ -10,8 +10,8 @@ use crate::groups::{Pivot, group, pivot};
 use crate::pages::{POSITION, column, count};
 use crate::quote;
 use crate::rows::{GONE, ORIGIN, PART, Problem, Rows, create};
-use crate::source::{EXTRA, HIDDEN, KIND, LINE, Shape};
-use crate::table::{Maker, Part, Plan, prepare};
+use crate::source::{EXTRA, HIDDEN, KIND, LINE, Shape, stored};
+use crate::table::{Maker, Part, Plan, prepare, stored_text};
 use crate::work::Work;
 use ds_recipe::check::Column;
 use ds_recipe::ids::{ColumnId, StepId};
@@ -34,6 +34,8 @@ pub struct Border {
     pub made: &'static str,
     /// Its columns, in their order.
     pub columns: Vec<ColumnId>,
+    /// True when it keeps how the file stored the values that have no type yet.
+    pub with_stored: bool,
 }
 
 impl Border {
@@ -44,7 +46,7 @@ impl Border {
             source: self.base.clone(),
             shape: Shape {
                 columns: self.columns.len(),
-                with_stored: false,
+                with_stored: self.with_stored,
             },
             area,
             places: self.columns.iter().copied().zip(0..).collect(),
@@ -216,8 +218,11 @@ impl Unpivot<'_> {
         let mut has_all = true;
         let mut parts = plan.parts.iter();
         let is_folder = missing == NoValue::Keep && parts.any(|part| part.area.file.is_some());
-        let (there, nothing) = (columns.len(), columns.len() + 1);
-        let width = columns.len() + if is_folder { 2 } else { 0 };
+        let with_stored = plan.needs_stored(columns);
+        // The cells of all columns, then how the file stored them, and then what is there in a folder.
+        let cells = columns.len() * if with_stored { 2 } else { 1 };
+        let (there, nothing) = (cells, cells + 1);
+        let width = cells + if is_folder { 2 } else { 0 };
         let all = kept(work, plan, rows, width, |maker, index, all| {
             if index == there {
                 return each(&self.there(maker)?, all, |known, sql| {
@@ -230,6 +235,21 @@ impl Unpivot<'_> {
             }
             if index == nothing {
                 return self.nothing(maker, all);
+            }
+            if let Some(index) = index.checked_sub(columns.len()) {
+                let known = columns.get(index).ok_or(EngineError::Query)?;
+                if known.id == self.label.id {
+                    all.push(&stored_text());
+                    return Ok(());
+                }
+                if known.id == self.value.id {
+                    return each(&self.there(maker)?, all, |known, sql| {
+                        sql.push(&maker.cell(known.id)?.stored);
+                        Ok(())
+                    });
+                }
+                all.push(&maker.cell(known.id)?.stored);
+                return Ok(());
             }
             let known = columns.get(index).ok_or(EngineError::Query)?;
             if known.id == self.label.id {
@@ -256,6 +276,10 @@ impl Unpivot<'_> {
         for index in 0..columns.len() {
             sql.push(&format!(", {}", column(index)));
         }
+        for index in 0..cells - columns.len() {
+            let from = column(columns.len() + index);
+            sql.push(&format!(", {from} AS {}", stored(index)));
+        }
         sql.push(&format!(", {PART}, {ORIGIN} FROM ("));
         sql.add(&all);
         sql.push(")");
@@ -278,6 +302,7 @@ impl Unpivot<'_> {
             made: POSITION,
             base,
             columns: columns.iter().map(|column| column.id).collect(),
+            with_stored,
         })
     }
 

@@ -169,6 +169,28 @@ fn labels_have_the_type_of_their_column() {
 }
 
 #[test]
+fn a_label_in_another_writing_still_finds_its_values() {
+    let sales: Cells<'_> = &[
+        (DATA, false, "Ana/1", "1", Stored::Text),
+        (DATA, false, "Ana/2", "2", Stored::Text),
+    ];
+    let numbers = Action::SetType {
+        column: MONTH,
+        to: TypeChoice::Integer {
+            mark: ds_recipe::reading::number::Mark::Point,
+            unit: None,
+        },
+        misfits: Misfits::SetAside,
+    };
+    let test = Test::new(
+        &[sales],
+        vec![amounts(Misfits::SetAside), cut(), numbers, pivot(2, None)],
+        labels(&["01", "2"]),
+    );
+    assert_eq!(test.chain().unwrap().result, ["Ana|1.00|2.00"]);
+}
+
+#[test]
 fn steps_after_new_columns_work_as_always() {
     let test = Test::new(
         &[SALES],
