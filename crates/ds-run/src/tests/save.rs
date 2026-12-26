@@ -6,7 +6,7 @@ use crate::compare::Accepted;
 use crate::run::{Run, State};
 use crate::save::{Decision, End, Target, save, tidy};
 use ds_import::ReadError;
-use ds_output::sqlite::{Found, look};
+use ds_output::sqlite::{Found, look, resolve};
 use ds_project::runs::{Cause, Outcome, Record, Runs};
 use ds_recipe::ids::ColumnId;
 use ds_recipe::recipe::{Key, NewColumn};
@@ -327,13 +327,15 @@ fn a_crash_leaves_a_record_that_the_next_start_completes() {
     let Ok(Found::Database(mark)) = look(&saving.place) else {
         panic!("no database")
     };
+    // A run writes the real place, which can have another text than the one that a person gave.
+    let place = resolve(&saving.place).unwrap();
     // One run ended before the new database had its place, and one just after it.
     let orphan = saving
         .place
         .with_file_name(".datasmith-00000000000000aa.unfinished");
     fs::write(&orphan, "half").unwrap();
     for (temporary, mark) in [(Some(orphan), None), (None, Some(mark.as_str().to_owned()))] {
-        let mut record = Record::new(Timestamp::now(), saving.place.clone());
+        let mut record = Record::new(Timestamp::now(), place.clone());
         record.temporary = temporary;
         record.mark = mark;
         saving.runs.start(&record).unwrap();
