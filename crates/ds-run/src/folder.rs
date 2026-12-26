@@ -21,7 +21,7 @@ use ds_engine::{Work, cache};
 use ds_import::source::hash_of;
 use ds_import::{Limits, ReadError};
 use ds_recipe::ids::{AreaId, ColumnId, SourceId};
-use ds_recipe::private::{self, FolderFile, Twin};
+use ds_recipe::private::{self, FolderFile, Looks, Twin};
 use ds_recipe::recipe::{Area, AreaColumn, AreaDoubt, Recipe, Source};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -322,6 +322,8 @@ pub(crate) struct Needs<'a> {
     pub areas: &'a BTreeSet<AreaId>,
     /// Their columns that a table takes.
     pub columns: &'a BTreeSet<ColumnId>,
+    /// How the values of the tables were written the last time.
+    pub looks: &'a BTreeMap<AreaId, Looks>,
     /// What a person accepted.
     pub accepted: &'a Accepted,
 }
@@ -594,6 +596,7 @@ impl Compare<'_> {
             let (work, recipe, context) = (self.work, self.recipe, self.context);
             let missing = Missing {
                 needed: self.needs.columns,
+                looks: self.needs.looks.get(&area.id),
                 hash,
                 accepted,
             };

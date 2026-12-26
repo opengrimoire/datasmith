@@ -8,6 +8,7 @@ use crate::compare::{Accepted, Asked, has_other_form, letters, other_way, sheets
 use crate::evidence::repeated;
 use crate::files::{FoundArea, Placed};
 use crate::folder::Needs;
+use crate::looks::{Unlike, other_look};
 use crate::prepare::{Context, Snapshot, open, wanted};
 use crate::renamed::{Missing, Same, becomes_rows, needed, no_columns};
 use crate::run::{Run, State};
@@ -25,7 +26,7 @@ use ds_output::table::tables;
 use ds_project::runs::{Cause, Outcome, Record, RunId, Runs, TableCount};
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
-use ds_recipe::private::{FolderFile, Portion, Private, Shape, Share};
+use ds_recipe::private::{FolderFile, Looks, Portion, Private, Shape, Share};
 use ds_recipe::recipe::{Area, AreaColumn, AreaDoubt, Input, Key, Recipe, TypeChoice};
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,6 +53,7 @@ pub fn remember(private: &mut Private, recipe: &Recipe, learned: Learned) {
         files,
         folders,
         shares,
+        looks,
     } = learned;
     for file in &files {
         let mut sources = recipe.sources.iter();
@@ -73,6 +75,7 @@ pub fn remember(private: &mut Private, recipe: &Recipe, learned: Learned) {
     private.tables = shares;
     let is_there = |id: TableId| recipe.tables.iter().any(|table| table.id == id);
     private.tables.retain(|id, _| is_there(*id));
+    private.looks = looks;
 }
 
 /// How a run ends when nothing fails.
@@ -105,6 +108,8 @@ pub struct Learned {
     pub folders: Vec<(SourceId, Vec<FolderFile>)>,
     /// How much of its rows each table could use.
     pub shares: BTreeMap<TableId, Share>,
+    /// How the values of each table of files are written.
+    pub looks: BTreeMap<AreaId, Looks>,
 }
 
 /// A table of a file or of a folder, as a run read it.
@@ -303,6 +308,19 @@ pub enum Decision {
         /// The hash of the file, or of all of them, to accept it.
         hash: String,
     },
+    /// Values are written in another way than the last time, although the steps can read them.
+    OtherLook {
+        /// The table of the file.
+        area: AreaId,
+        /// The table that takes the columns.
+        table: TableId,
+        /// The columns with the same change.
+        columns: Vec<ColumnId>,
+        /// What is different.
+        unlike: Unlike,
+        /// The hash of the file, to accept it.
+        hash: String,
+    },
     /// A far smaller part of the rows arrives in a table than the last time.
     FewSaved {
         /// The table of the file. `None` when the rows of several files are in question.
@@ -415,6 +433,10 @@ impl Decision {
             } => Some((Asked::NoColumns(*area), hash)),
             Self::NoFit { step, hash, .. } => Some((Asked::NoFit(*step), hash)),
             Self::FewSaved { table, hash, .. } => Some((Asked::FewSaved(*table), hash)),
+            Self::OtherLook { columns, hash, .. } => {
+                let first = columns.first()?;
+                Some((Asked::OtherLook(*first), hash))
+            }
             Self::Rows { area, hash, .. } => Some((Asked::Rows(*area), hash)),
             Self::FilesGone { source, hash, .. } => Some((Asked::FilesGone(*source), hash)),
             Self::InFolder { why, .. } => why.asked(),
@@ -450,6 +472,7 @@ impl Decision {
             | Self::OtherWay { .. }
             | Self::NoFit { .. }
             | Self::FewSaved { .. }
+            | Self::OtherLook { .. }
             | Self::Rows { .. }
             | Self::FilesGone { .. } => Cause::Shape,
             Self::InFolder { why, .. } => why.cause(),
@@ -600,8 +623,9 @@ fn job(
         ..Areas::default()
     };
     let accepted = (target.accepted, &mut *book);
-    let finished = match prepare(run, work, snapshot, (&mut areas, &read.files), accepted)? {
-        Ok(finished) => finished,
+    let prepared = prepare(run, work, snapshot, (&mut areas, &read.files), accepted)?;
+    let (finished, looks) = match prepared {
+        Ok(prepared) => prepared,
         Err(decision) => return Ok(End::Waits(decision)),
     };
     let names = finished.values().map(|table| table.name.clone());
@@ -634,6 +658,7 @@ fn job(
             files,
             folders,
             shares,
+            looks,
         },
     }))
 }
@@ -721,6 +746,7 @@ impl Files {
             files,
             folders,
             shares: private.tables.clone(),
+            looks: private.looks.clone(),
         })
     }
 
@@ -787,6 +813,7 @@ fn read(
             let needs = Needs {
                 areas: &used,
                 columns: &needed,
+                looks: &snapshot.private.looks,
                 accepted,
             };
             match folder::read(run, work, (snapshot, source), context, needs)? {
@@ -832,6 +859,7 @@ fn read(
             let (recipe, of_file) = (&snapshot.recipe, (area, &found));
             let missing = Missing {
                 needed: &needed,
+                looks: snapshot.private.looks.get(&area.id),
                 hash: &hash,
                 accepted,
             };
@@ -875,6 +903,9 @@ fn read(
     Ok(Ok(Files { files, folders }))
 }
 
+/// The finished tables, and how the values of the files are written.
+type Prepared = (BTreeMap<TableId, Finished>, BTreeMap<AreaId, Looks>);
+
 /// A table with its final types in the working data.
 struct Finished {
     /// The working table.
@@ -892,7 +923,7 @@ fn prepare(
     snapshot: &Snapshot,
     (areas, files): (&mut Areas, &[ReadArea]),
     (accepted, book): (&Accepted, &mut Book<'_>),
-) -> Result<Result<BTreeMap<TableId, Finished>, Decision>, RunError> {
+) -> Result<Result<Prepared, Decision>, RunError> {
     run.go(State::Preparing);
     let Snapshot {
         recipe,
@@ -935,6 +966,7 @@ fn prepare(
         counted.push((*id, stages, count));
     }
     let mut shares = BTreeMap::new();
+    let mut looks = BTreeMap::new();
     for (id, stages, count) in &counted {
         let plans = (0..stages.len()).map(|stage| plan(decisions, areas, *id, stage));
         let plans = plans.collect::<Result<Vec<_>, _>>()?;
@@ -949,6 +981,12 @@ fn prepare(
         };
         if let Some(decision) = less_fits(work, decisions, table, files, accepted)? {
             return Ok(Err(decision));
+        }
+        if let Some(first) = plans.first() {
+            let decision = other_look(work, (recipe, first), files, accepted, &mut looks)?;
+            if let Some(decision) = decision {
+                return Ok(Err(decision));
+            }
         }
         shares.insert(*id, measured);
     }
@@ -992,7 +1030,7 @@ fn prepare(
         };
         finished.insert(id, table);
     }
-    Ok(Ok(finished))
+    Ok(Ok((finished, looks)))
 }
 
 fn write(

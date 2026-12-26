@@ -1,7 +1,7 @@
 //! The part of a project that never leaves this computer with the recipe: the values of its steps, the paths of its
 //! files and what the files looked like the last time.
 
-use crate::ids::{AreaId, SourceId, StepId, TableId, ValueId};
+use crate::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
 use crate::reading::Stored;
 use crate::reading::text::Encoding;
 use crate::recipe::AreaDoubt;
@@ -29,6 +29,10 @@ pub struct Private {
     /// How much of its rows each table could use in the last run that saved it.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub tables: BTreeMap<TableId, Share>,
+    /// How the values of each table of files were written in the last run that saved them, for each column that takes
+    /// them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub looks: BTreeMap<AreaId, Looks>,
     /// Where the tables go.
     pub destination: Option<PathBuf>,
 }
@@ -43,6 +47,7 @@ impl Debug for Private {
             .field("shapes", &self.shapes.len())
             .field("folders", &self.folders.len())
             .field("tables", &self.tables.len())
+            .field("looks", &self.looks.len())
             .field("destination", &self.destination.is_some())
             .finish()
     }
@@ -190,6 +195,69 @@ impl Share {
             of: self.rows,
         }
     }
+}
+
+/// How the values of some columns are written.
+pub type Looks = BTreeMap<ColumnId, Look>;
+
+/// How the values of a column are written, to notice that another file writes them in another way. It has no value.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Look {
+    /// Says the steps that prepared the values. After other steps, two looks cannot be compared.
+    pub steps: String,
+    /// Rows with a value.
+    pub values: u64,
+    /// The most common forms of a text, the first one with most rows. Empty when there are too many.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forms: Vec<Form>,
+    /// The digits in the first number of a text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digits: Option<Digits>,
+    /// Rows of a number column with a decimal mark in the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with_mark: Option<Portion>,
+    /// The months of a date column in which each date can be read in two ways.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub months: Option<Months>,
+    /// A small number for each common value. Different values can have the same one, so nobody can read a value here,
+    /// but two columns with the same values have the same numbers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<u16>,
+}
+
+/// A way to write a value, without its letters and digits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Form {
+    /// One sign for some letters or digits together, so `N-00012` is `A-0`.
+    pub form: String,
+    /// One of the values with a sign for each letter and digit, such as `A-00000`.
+    pub shape: String,
+    /// Its rows.
+    pub rows: u64,
+}
+
+/// How long the numbers in a text are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Digits {
+    /// The digits of the shortest one.
+    pub least: usize,
+    /// The digits of the longest one.
+    pub most: usize,
+    /// Rows where it starts with a zero before another digit.
+    pub with_zeros: u64,
+}
+
+/// The different months of some dates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Months {
+    /// As the column reads them.
+    pub now: usize,
+    /// With the day and the month in the other order.
+    pub turned: usize,
 }
 
 /// A file of a folder.

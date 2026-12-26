@@ -6,16 +6,17 @@
 use crate::compare::Accepted;
 use crate::files::FoundArea;
 use crate::join::{own_column, type_of};
+use crate::looks;
 use crate::propose::{ColumnStudy, study};
 use crate::save::Decision;
 use crate::{RunError, prepare::Context};
 use ds_engine::Work;
 use ds_recipe::check::{columns_of, limits};
 use ds_recipe::ids::ColumnId;
-use ds_recipe::private::Shape;
+use ds_recipe::private::{Looks, Shape};
 use ds_recipe::reading::Reading;
 use ds_recipe::recipe::{Action, Area, AreaColumn, Input, Recipe, Table, TypeChoice};
-use ds_recipe::words::{is_blank, plain};
+use ds_recipe::words::{is_blank, plain, words};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Formatter};
 
@@ -39,6 +40,8 @@ pub struct Same {
 pub(crate) struct Missing<'a> {
     /// The columns that the tables use.
     pub needed: &'a BTreeSet<ColumnId>,
+    /// How the values of the table were written the last time.
+    pub looks: Option<&'a Looks>,
     /// The hash of the file.
     pub hash: &'a str,
     /// What a person accepted.
@@ -93,6 +96,7 @@ pub(crate) fn no_columns(
     (area, found): (&Area, &FoundArea),
     Missing {
         needed,
+        looks,
         hash,
         accepted,
     }: Missing<'_>,
@@ -104,7 +108,7 @@ pub(crate) fn no_columns(
     if missing.is_empty() {
         return Ok(None);
     }
-    let mut same = pair(work, recipe, context, (area, found), &missing)?;
+    let mut same = pair(work, recipe, context, (area, found), (&missing, looks))?;
     if let Some(same) = &mut same {
         let mut missing = missing.iter();
         same.can_miss = missing.any(|column| column.id == same.column && is_no_news(column));
@@ -176,14 +180,14 @@ pub(crate) fn examples(study: &ColumnStudy) -> Vec<String> {
     values.take(MOST_EXAMPLES).collect()
 }
 
-/// The one missing column and the one new column that can be the same: they have the same kind of values, and nothing
-/// else fits, or only these two are at the same place between their neighbors.
+/// The missing column and the new column that can be the same: they have the same kind of values, and nothing else fits
+/// as well.
 fn pair(
     work: &Work,
     recipe: &Recipe,
     context: Context,
     (area, found): (&Area, &FoundArea),
-    missing: &[&AreaColumn],
+    (missing, looks): (&[&AreaColumn], Option<&Looks>),
 ) -> Result<Option<Same>, RunError> {
     let new = new_places(area, found);
     // The columns of an unpivot change their names on purpose: another month is not the same month.
@@ -207,21 +211,7 @@ fn pair(
             }
         }
     }
-    let only = |pairs: &[(ColumnId, usize)]| {
-        let is_alone = |(column, place): &&(ColumnId, usize)| {
-            let same = pairs.iter();
-            same.filter(|(one, other)| one == column || other == place)
-                .count()
-                == 1
-        };
-        pairs.iter().find(is_alone).copied()
-    };
-    let beside: Vec<(ColumnId, usize)> = fits
-        .iter()
-        .filter(|(column, place)| is_same_place(area, found, *column, *place))
-        .copied()
-        .collect();
-    let Some((column, place)) = only(&beside).or_else(|| only(&fits)) else {
+    let Some((column, place)) = likeliest(work, recipe, (area, found), looks, &fits)? else {
         return Ok(None);
     };
     Ok(Some(Same {
@@ -230,6 +220,71 @@ fn pair(
         examples: examples(&studies[place]),
         can_miss: false,
     }))
+}
+
+/// The pair that is more alike than every other one with its column or with its place.
+fn likeliest(
+    work: &Work,
+    recipe: &Recipe,
+    (area, found): (&Area, &FoundArea),
+    looks: Option<&Looks>,
+    pairs: &[(ColumnId, usize)],
+) -> Result<Option<(ColumnId, usize)>, RunError> {
+    if let [one] = pairs {
+        return Ok(Some(*one));
+    }
+    let mut now = BTreeMap::new();
+    for (_, place) in pairs {
+        if !now.contains_key(place) {
+            let look = looks::of_file(work, &found.loaded, area.rows, *place)?;
+            now.insert(*place, look);
+        }
+    }
+    let likeness = |column: ColumnId, place: usize| {
+        let mut before = takers(recipe, column).filter_map(|(_, taken)| looks?.get(&taken));
+        let (values, code) = match (before.next(), now.get(&place)) {
+            (Some(before), Some(now)) => (
+                looks::has_same_values(before, now),
+                looks::is_same_code(before, now),
+            ),
+            _ => (false, false),
+        };
+        let mut columns = area.columns.iter();
+        let headers = columns.find(|known| known.id == column);
+        let header = headers.is_some_and(|known| {
+            let mut headers = known.headers();
+            headers.any(|header| has_same_words(header, &found.loaded.columns[place]))
+        });
+        // The values say most about a column, and its place says least.
+        (
+            values,
+            header,
+            code,
+            is_same_place(area, found, column, place),
+        )
+    };
+    let mut best: Vec<_> = pairs
+        .iter()
+        .map(|(column, place)| (likeness(*column, *place), *column, *place))
+        .collect();
+    best.sort_by_key(|one| std::cmp::Reverse(one.0));
+    let is_best = |(own, column, place): &&(_, ColumnId, usize)| {
+        let mut others = best.iter().filter(|(_, one, other)| {
+            (one == column || other == place) && (one, other) != (column, place)
+        });
+        others.all(|(other, ..)| other < own)
+    };
+    let found = best.iter().find(is_best);
+    Ok(found.map(|(_, column, place)| (*column, *place)))
+}
+
+/// True when one header has all words of the other, such as `City` and `City of the client`.
+fn has_same_words(one: &str, other: &str) -> bool {
+    let (one, other) = (words(one), words(other));
+    let is_in = |some: &[String], all: &[String]| {
+        !some.is_empty() && some.iter().all(|word| all.contains(word))
+    };
+    is_in(&one, &other) || is_in(&other, &one)
 }
 
 /// The columns of the tables that take a column of a file.

@@ -10,7 +10,7 @@ use ds_engine::Work;
 use ds_engine::column::results;
 use ds_engine::table::{Part, Plan};
 use ds_recipe::cells::{Outcome, State};
-use ds_recipe::ids::{AreaId, SourceId, StepId, TableId};
+use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
 use ds_recipe::private::{Private, Shape};
 use ds_recipe::program::Program;
 use ds_recipe::reading::date::month_number;
@@ -38,6 +38,8 @@ pub enum Asked {
     NoFit(StepId),
     /// Far fewer rows that arrive in a table.
     FewSaved(TableId),
+    /// Values of some columns that are written in another way. It has the first one.
+    OtherLook(ColumnId),
     /// Values of a step that only fit the other order of a date or the other decimal mark.
     OtherWay(StepId),
     /// Rows of a kind that nobody saw in the file before.
@@ -366,6 +368,6 @@ fn with_digits(other: TypeChoice, now: &TypeChoice, seen: usize) -> TypeChoice {
     }
 }
 
-const fn is_misfit(state: State) -> bool {
+pub(crate) const fn is_misfit(state: State) -> bool {
     matches!(state, State::Misfit | State::MisfitEmptied)
 }

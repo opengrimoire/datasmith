@@ -839,6 +839,16 @@ export const es: Catalog = {
     neverReadThem: "No, nunca leerlas",
     withoutColumns: (count) => (count === 1 ? "Continuar sin ella" : "Continuar sin ellas"),
     readOtherWay: "Leer la columna al revés desde ahora",
+    newForm: (name, column, before, example) =>
+      `Hasta ahora, ${column} se escribía como ${before}. En ${name} se escribe como ${example}.`,
+    zerosGone: (name, columns, example) =>
+      `Hasta ahora, los valores de ${columns} tenían ceros al inicio. En ${name} no los tienen, por ejemplo ${example}.`,
+    zerosNew: (name, columns, example) =>
+      `Hasta ahora, los valores de ${columns} no tenían ceros al inicio. En ${name} sí los tienen, por ejemplo ${example}.`,
+    noMark: (name, columns, example) =>
+      `Hasta ahora, los números de ${columns} tenían decimales. En ${name} ninguno los tiene, por ejemplo ${example}.`,
+    twoOrders: (name, column, now, turned) =>
+      `Todas las fechas de ${column} en ${name} se pueden leer de dos formas. Leídas como hasta ahora, son de ${some(now, "mes", "meses")}. Con el día y el mes al revés, son de ${some(turned, "mes", "meses")}.`,
     fewRows: (name, now, before) => `${name} solo tiene ${rows(now)}. La última vez tenía ${n(before)}.`,
     misfitValues: (name, column, now, of, examples) =>
       `En ${name}, ${n(now)} de ${rows(of)} tienen un valor de ${column} que no coincide, como ${examples}.`,

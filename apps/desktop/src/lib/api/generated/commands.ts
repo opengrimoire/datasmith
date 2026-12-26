@@ -787,6 +787,26 @@ step: string,
 /**
  * True when the column can be read the other way from now on.
  */
+canTurn: boolean, } | { "type": "otherLook", 
+/**
+ * The table of the file.
+ */
+area: string, 
+/**
+ * The table of the project.
+ */
+table: string, 
+/**
+ * The names of the columns.
+ */
+columns: Array<string>, 
+/**
+ * What is different.
+ */
+why: LookView, 
+/**
+ * True when the column can be read the other way from now on.
+ */
 canTurn: boolean, } | { "type": "rows", 
 /**
  * The table of the file.
@@ -1441,6 +1461,39 @@ name: string, };
  * The language of the interface.
  */
 export type Language = "en" | "es";
+
+/**
+ * How the values of a column are written now, and were not before.
+ */
+export type LookView = { "type": "written", 
+/**
+ * The form of the last time, for example `A00000`.
+ */
+before: string, 
+/**
+ * A value of the file.
+ */
+example: string, } | { "type": "zeros", 
+/**
+ * True when they had zeros before.
+ */
+areGone: boolean, 
+/**
+ * A value of the file.
+ */
+example: string, } | { "type": "noMark", 
+/**
+ * A value of the file.
+ */
+example: string, } | { "type": "dates", 
+/**
+ * In how many months the dates are now.
+ */
+now: number, 
+/**
+ * In how many months they are with the day and the month the other way round.
+ */
+turned: number, };
 
 /**
  * A column that a tried step makes.

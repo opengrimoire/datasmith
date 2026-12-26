@@ -95,7 +95,7 @@ fn a_filter_that_takes_nearly_everything_is_a_question() {
     accepted(&app, &project);
     assert!(is_saved(&save(&app)));
 
-    write(home.path(), "sales.csv", &sales("NORTH", plain));
+    write(home.path(), "sales.csv", &sales("South", plain));
     let after = save(&app);
     assert_eq!(after["decision"]["type"], "fewSaved", "{after}");
     let decision = &after["decision"];

@@ -482,6 +482,7 @@ impl State {
             mut files,
             mut folders,
             shares,
+            mut looks,
         } = learned;
         let is_current = |id: AreaId| {
             let now = reading(&self.snapshot.recipe, id);
@@ -490,6 +491,7 @@ impl State {
                 && place(&self.snapshot, id) == place(before, id)
         };
         files.retain(|file| is_current(file.area));
+        looks.retain(|area, _| is_current(*area));
         let recipe = Arc::clone(&self.snapshot.recipe);
         folders.retain(|(id, _)| {
             let source = recipe.sources.iter().find(|source| source.id == *id);
@@ -499,6 +501,7 @@ impl State {
             files: files.clone(),
             folders,
             shares,
+            looks,
         };
         self.project
             .change_private(|private| remember(private, &recipe, learned))?;

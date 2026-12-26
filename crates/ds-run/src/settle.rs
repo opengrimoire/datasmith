@@ -2,6 +2,7 @@
 
 use crate::RunError;
 use crate::added::add_to_rows;
+use crate::looks::Unlike;
 use crate::save::Decision;
 use ds_recipe::recipe::{Action, Recipe};
 
@@ -15,7 +16,11 @@ impl Decision {
                 same: Some(same), ..
             } => yes || same.can_miss,
             Self::NewColumns { .. } => true,
-            Self::OtherWay { turned, .. } => yes && turned.is_some(),
+            Self::OtherWay { turned, .. }
+            | Self::OtherLook {
+                unlike: Unlike::Dates { turned, .. },
+                ..
+            } => yes && turned.is_some(),
             _ => false,
         }
     }
@@ -65,6 +70,16 @@ pub fn settle(recipe: &mut Recipe, decision: &Decision, yes: bool) -> Result<(),
             table,
             step,
             turned: Some(turned),
+            ..
+        }
+        | Decision::OtherLook {
+            table,
+            unlike:
+                Unlike::Dates {
+                    step,
+                    turned: Some(turned),
+                    ..
+                },
             ..
         } => {
             let mut tables = recipe.tables.iter_mut();

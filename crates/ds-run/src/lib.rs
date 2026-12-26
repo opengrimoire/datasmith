@@ -7,6 +7,7 @@ pub mod evidence;
 pub mod files;
 pub mod folder;
 pub mod join;
+mod looks;
 pub mod made;
 pub mod prepare;
 pub mod propose;
@@ -20,6 +21,7 @@ pub mod tables;
 
 pub use added::NewColumn;
 pub use error::RunError;
+pub use looks::Unlike;
 pub use renamed::{Same, new_headers};
 
 #[cfg(test)]

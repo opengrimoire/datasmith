@@ -18,6 +18,7 @@ function month(header: string, day: (row: number) => string): string {
 const HEADER = "Order;Day;Amount";
 const inDays = (row: number): string => `${String(13 + (row % 15))}/01/2026`;
 const inWords = (row: number): string => (row < 9 ? `week ${String(row + 1)}` : inDays(row));
+const inTwoWays = (row: number): string => `${String(1 + (row % 12)).padStart(2, "0")}/03/2026`;
 const inMonths = (row: number): string => `02/${String(13 + (row % 15))}/2026`;
 
 for (const [language, theme] of [
@@ -84,6 +85,22 @@ for (const [language, theme] of [
     await expect(page.getByText(t.run.nothingNew)).toBeVisible();
     await expect(saved).toHaveCount(4);
     await see("nothing");
+
+    // Every date can be read in two ways. The column is read with the month first now.
+    writeFileSync(place, month(HEADER, inTwoWays));
+    await save.click();
+    await expect(other).toBeVisible();
+    await see("two-ways");
+    await other.click();
+    await expect(saved).toHaveCount(5);
+
+    // Codes in another form.
+    writeFileSync(place, month(HEADER, inTwoWays).replaceAll("V-", "V/"));
+    await save.click();
+    await expect(page.getByText(/V\/001/)).toBeVisible();
+    await see("codes");
+    await anyway.click();
+    await expect(saved).toHaveCount(6);
     expect(problems).toEqual([]);
   });
 }

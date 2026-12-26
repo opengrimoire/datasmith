@@ -8,11 +8,11 @@ use crate::{App, Folders, Problem, view};
 use ds_output::names::names;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
 use ds_recipe::private::{Portion, Private};
-use ds_recipe::recipe::{Destination, Key, Recipe, Way};
+use ds_recipe::recipe::{Action, Destination, Input, Key, Recipe, Way};
 use ds_run::evidence::KeyFacts;
 use ds_run::save::Decision;
 use ds_run::settle::settle;
-use ds_run::{RunError, Same};
+use ds_run::{RunError, Same, Unlike};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -229,6 +229,22 @@ pub enum DecisionView {
         #[serde(rename = "canTurn")]
         can_turn: bool,
     },
+    /// Values of a new file are written in another way, although the steps can read them. A person can accept it.
+    OtherLook {
+        /// The table of the file.
+        #[cfg_attr(test, ts(as = "String"))]
+        area: AreaId,
+        /// The table of the project.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The names of the columns.
+        columns: Vec<String>,
+        /// What is different.
+        why: LookView,
+        /// True when the column can be read the other way from now on.
+        #[serde(rename = "canTurn")]
+        can_turn: bool,
+    },
     /// A file has rows of a kind that it did not have before. A person can accept it.
     Rows {
         /// The table of the file.
@@ -382,6 +398,65 @@ impl From<&Portion> for PortionView {
     }
 }
 
+/// How the values of a column are written now, and were not before.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum LookView {
+    /// The values have another form.
+    Written {
+        /// The form of the last time, for example `A00000`.
+        before: String,
+        /// A value of the file.
+        example: String,
+    },
+    /// The values have zeros at the start and had none, or the other way round.
+    Zeros {
+        /// True when they had zeros before.
+        are_gone: bool,
+        /// A value of the file.
+        example: String,
+    },
+    /// The numbers had a decimal part, and now none has one.
+    NoMark {
+        /// A value of the file.
+        example: String,
+    },
+    /// Every date can be read in two ways, and the other one is far less spread.
+    Dates {
+        /// In how many months the dates are now.
+        now: usize,
+        /// In how many months they are with the day and the month the other way round.
+        turned: usize,
+    },
+}
+
+impl From<&Unlike> for LookView {
+    fn from(unlike: &Unlike) -> Self {
+        match unlike {
+            Unlike::Written { before, example } => Self::Written {
+                before: before.clone(),
+                example: example.clone(),
+            },
+            Unlike::Zeros { are_gone, example } => Self::Zeros {
+                are_gone: *are_gone,
+                example: example.clone(),
+            },
+            Unlike::NoMark { example } => Self::NoMark {
+                example: example.clone(),
+            },
+            Unlike::Dates { months, .. } => Self::Dates {
+                now: months.now,
+                turned: months.turned,
+            },
+        }
+    }
+}
+
 /// A column that is missing, and a new one that has the same kind of values.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -530,6 +605,19 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             step: *step,
             can_turn: decision.can_be_settled(true),
         },
+        Decision::OtherLook {
+            area,
+            table,
+            columns,
+            unlike,
+            ..
+        } => DecisionView::OtherLook {
+            area: *area,
+            table: *table,
+            columns: columns.iter().map(|id| name_of(recipe, *id)).collect(),
+            why: unlike.into(),
+            can_turn: decision.can_be_settled(true),
+        },
         Decision::NoFit {
             area,
             table,
@@ -611,6 +699,24 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
         },
         Decision::Destination { changed, .. } => DecisionView::Destination { changed: *changed },
     }
+}
+
+/// The name of a column that a table takes from a file.
+fn name_of(recipe: &Recipe, id: ColumnId) -> String {
+    let steps = recipe.tables.iter().flat_map(|table| &table.steps).rev();
+    let mut renamed = steps
+        .filter(|step| !step.off)
+        .filter_map(|step| match &step.action {
+            Action::Rename { column, name } if *column == id => Some(name),
+            _ => None,
+        });
+    let mut taken = recipe.tables.iter().flat_map(|table| match &table.input {
+        Input::Areas { columns, .. } => columns.as_slice(),
+        Input::Split { .. } => &[],
+    });
+    let name = renamed.next();
+    let name = name.or_else(|| Some(&taken.find(|column| column.id == id)?.name));
+    name.cloned().unwrap_or_default()
 }
 
 /// What the rows say about the key of a table, when they are counted.

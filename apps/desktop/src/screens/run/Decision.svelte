@@ -54,7 +54,9 @@
   const same = $derived(cause.type === "noColumns" && canAnswer && refused !== decision ? cause.same : null);
   /** New columns that can become rows, like the ones beside them. */
   const added = $derived(cause.type === "newColumns" && canAnswer ? cause : null);
-  const canTurn = $derived(cause.type === "otherWay" && canAnswer && cause.canTurn);
+  const canTurn = $derived(
+    (cause.type === "otherWay" || cause.type === "otherLook") && canAnswer && cause.canTurn,
+  );
 
   /** The file that a decision is about. */
   function sourceOf(decision: DecisionView): ProjectView["sources"][number] | undefined {
@@ -85,6 +87,8 @@
         return cause.canMiss ? t.run.withoutColumns(cause.columns.length) : null;
       case "filesGone":
         return t.run.withoutGone;
+      case "otherLook":
+        return cause.why.type === "dates" ? t.run.readAsBefore : t.run.treatAsBefore;
       default:
         return null;
     }
@@ -97,6 +101,23 @@
     const isDate = type === "date" || type === "dateTime";
     const column = step?.names[0] ?? "";
     return isDate ? t.run.otherOrder(file, column) : t.run.otherMark(file, column);
+  }
+
+  /** Values that are written in another way than before. */
+  function otherLook(file: string, { columns, why }: Extract<DecisionView, { type: "otherLook" }>): string {
+    const names = t.common.list(columns);
+    switch (why.type) {
+      case "written":
+        return t.run.newForm(file, names, why.before, why.example);
+      case "zeros":
+        return why.areGone
+          ? t.run.zerosGone(file, names, why.example)
+          : t.run.zerosNew(file, names, why.example);
+      case "noMark":
+        return t.run.noMark(file, names, why.example);
+      case "dates":
+        return t.run.twoOrders(file, names, why.now, why.turned);
+    }
   }
 
   /** A sentence, and what was normal until now. */
@@ -163,6 +184,8 @@
         return t.run.moreSheets(file, t.common.list(cause.names), cause.names.length);
       case "otherWay":
         return otherWay(file, cause.step);
+      case "otherLook":
+        return otherLook(file, cause);
       case "noTable":
         return t.run.noTable(file);
       case "noColumns":
@@ -292,6 +315,9 @@
       <Button onclick={() => onsave("accept")}>{t.run.readAsBefore}</Button>
       <Button onclick={() => seeRows(step)}>{t.run.seeRows}</Button>
     {:else if accept !== null}
+      {#if canTurn}
+        <Button onclick={() => onsave("yes")}>{t.run.readOtherWay}</Button>
+      {/if}
       <Button onclick={() => onsave("accept")}>{accept}</Button>
       {#if source !== undefined}
         <Button onclick={seeFile}>{seeSource}</Button>

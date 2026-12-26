@@ -853,6 +853,16 @@ export const en = {
     neverReadThem: "No, never read them",
     withoutColumns: (count: number): string => (count === 1 ? "Go on without it" : "Go on without them"),
     readOtherWay: "Read the column the other way from now on",
+    newForm: (name: string, column: string, before: string, example: string) =>
+      `Until now, ${column} was written like ${before}. In ${name} it is written like ${example}.`,
+    zerosGone: (name: string, columns: string, example: string) =>
+      `Until now, the values of ${columns} had zeros at the start. In ${name} they have none, for example ${example}.`,
+    zerosNew: (name: string, columns: string, example: string) =>
+      `Until now, the values of ${columns} had no zeros at the start. In ${name} they have them, for example ${example}.`,
+    noMark: (name: string, columns: string, example: string) =>
+      `Until now, the numbers of ${columns} had decimals. In ${name} none has them, for example ${example}.`,
+    twoOrders: (name: string, column: string, now: number, turned: number) =>
+      `Every date of ${column} in ${name} can be read in two ways. Read as until now, they are in ${some(now, "month", "months")}. With the day and the month the other way round, they are in ${some(turned, "month", "months")}.`,
     fewRows: (name: string, now: number, before: number) =>
       `${name} has only ${rows(now)}. The last time it had ${n(before)}.`,
     misfitValues: (name: string, column: string, now: number, of: number, examples: string) =>
