@@ -144,6 +144,9 @@ pub struct Shape {
     /// Tables of the sheet, also the ones that are not in the project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tables: Option<usize>,
+    /// The visible sheets of the file that are not empty. `None` when nobody noted them, and for a text file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheets: Option<Vec<String>>,
     /// Which of the tables with these columns it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub twin: Option<Twin>,

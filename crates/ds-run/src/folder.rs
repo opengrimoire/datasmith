@@ -9,7 +9,7 @@ pub use draft::{DraftFile, DraftFolder, FileState, Unfit, Wanted, draft};
 
 use crate::RunError;
 use crate::added::new_columns;
-use crate::compare::{Accepted, letters, size};
+use crate::compare::{Accepted, letters, sheets, size};
 use crate::files::{FoundArea, KindCount, Letters, Loaded, Opened, Placed, known, note_area};
 use crate::prepare::{Context, Snapshot, opened_as};
 use crate::renamed::{Missing, no_columns};
@@ -157,6 +157,7 @@ fn merge(
             .map(|(_, found)| found.tables)
             .max()
             .unwrap_or(0),
+        sheets: Vec::new(),
         twin: None,
     })
 }
@@ -559,6 +560,7 @@ impl Compare<'_> {
             .and_then(|file| file.shapes.values().next())
             .unwrap_or(&nothing);
         let is_first = self.earlier.iter().all(|file| file.out);
+        let mut all = Vec::with_capacity(placed.len());
         if let Some(decision) = letters(self.source.id, Some(before), (shown, hash), accepted) {
             return Ok(Some(decision));
         }
@@ -585,6 +587,7 @@ impl Compare<'_> {
                 shapes.any(|shape| !shape.headers.iter().any(|header| column.is(header)))
             };
             let found = found.as_ref();
+            all.push(found);
             let (work, recipe, context) = (self.work, self.recipe, self.context);
             let missing = Missing {
                 needed: self.needs.columns,
@@ -607,7 +610,24 @@ impl Compare<'_> {
                 return Ok(asked);
             }
         }
-        Ok(None)
+        // Each table of a file remembers the same sheets.
+        let before: Vec<&private::Shape> = match same_name {
+            Some(file) => file.shapes.values().take(1).collect(),
+            None => {
+                let files = self.earlier.iter().filter(|file| !file.out);
+                files
+                    .filter_map(|file| file.shapes.values().next())
+                    .collect()
+            }
+        };
+        let found = (&all[..], hash);
+        Ok(sheets(
+            self.source.id,
+            found,
+            &before,
+            same_name.is_some(),
+            accepted,
+        ))
     }
 }
 

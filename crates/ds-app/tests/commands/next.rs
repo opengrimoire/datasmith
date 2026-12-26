@@ -1,11 +1,13 @@
 //! The next run, when a file has the same columns and says something else.
 
+use crate::folder::{book, sheet};
 use crate::lookup::{CITIES, last_step, with_cities};
 use crate::steps::{accepted, filter, id, tried};
 use crate::{
     add_all, app, call, has_nothing_new, named, number, saving, say, settled, start, write,
 };
 use ds_app::App;
+use ds_lab::write::sheet::{Cell, Sheet};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -336,4 +338,73 @@ fn a_column_that_nobody_wants_stays_outside_until_a_person_asks_for_it() {
     let project = read_with(&app, &project, &["Email"]);
     assert_eq!(columns(&project)[4].1, "Email");
     assert_eq!(area(&project)["ignored"], json!([]));
+}
+
+#[test]
+fn a_new_sheet_is_a_question_one_time_and_its_table_can_enter() {
+    let home = tempfile::tempdir().unwrap();
+    let rows = [("Ana", 1.5), ("Luis", 2.25), ("Eva", 3.0), ("Olga", 4.0)];
+    let hidden = |rows: &[(&str, f64)]| Sheet {
+        hidden: true,
+        ..sheet("Old", rows)
+    };
+    let write = |sheets: Vec<Sheet>| book(home.path(), "sales.xlsx", sheets);
+    write(vec![sheet("Orders", &rows), Sheet::new("Sheet2", vec![])]);
+    let app = app(home.path());
+    call(&app, "create_project", json!({ "name": "Sales" }));
+    let file = home.path().join("sales.xlsx");
+    call(&app, "read_files", json!({ "paths": [file] }));
+    add_all(&app);
+    assert!(is_saved(&save(&app)));
+
+    // Nobody sees something in an empty sheet, and a hidden one says that nobody has to.
+    write(vec![
+        sheet("Orders", &rows[1..]),
+        Sheet::new("Sheet2", vec![]),
+        Sheet::new("Sheet3", vec![vec![Cell::text(" ")]]),
+        hidden(&rows),
+    ]);
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+
+    let notes = Sheet::new("Notes", vec![vec![Cell::text("Closed")]]);
+    write(vec![sheet("Orders", &rows), notes.clone()]);
+    let asked = save(&app);
+    assert_eq!(asked["decision"]["type"], "moreSheets", "{asked}");
+    assert_eq!(asked["decision"]["names"], json!(["Notes"]));
+    let after = say(&app, &asked, "accept");
+    assert!(is_saved(&after), "{after}");
+
+    write(vec![sheet("Orders", &rows[..3]), notes.clone()]);
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+
+    write(vec![
+        sheet("Orders", &rows),
+        notes,
+        sheet("Payments", &rows),
+    ]);
+    let asked = save(&app);
+    assert_eq!(asked["decision"]["names"], json!(["Payments"]), "{asked}");
+    let source = &settled(&app)["sources"][0]["id"];
+    call(
+        &app,
+        "read_again",
+        json!({ "source": source, "wanted": null }),
+    );
+    let draft = &settled(&app)["drafts"][0]["id"];
+    let view = call(&app, "draft", json!({ "draft": draft }));
+    // What the project does not have only enters when a person takes it.
+    let mut tables = view["proposed"].as_array().unwrap().clone();
+    assert_eq!(tables.len(), 1, "{view}");
+    tables.push(json!({ "table": 1, "name": "Payments", "into": null }));
+    call(
+        &app,
+        "add_draft",
+        json!({ "draft": draft, "tables": tables }),
+    );
+    let project = settled(&app);
+    assert_eq!(project["tables"].as_array().unwrap().len(), 2, "{project}");
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
 }

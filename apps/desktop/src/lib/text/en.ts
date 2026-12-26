@@ -829,6 +829,10 @@ export const en = {
       `${name} has ${rows(now)} outside its tables, and the last time it had ${n(before)}. They are not saved.`,
     moreTables: (name: string, now: number, before: number) =>
       `${name} has ${some(now, "table", "tables")}, and the last time it had ${n(before)}. The new ones are not saved.`,
+    moreSheets: (name: string, sheets: string, count: number) =>
+      count === 1
+        ? `${name} has a new sheet: ${sheets}. It is not saved.`
+        : `${name} has new sheets: ${sheets}. They are not saved.`,
     otherOrder: (name: string, column: string) =>
       `In ${name}, some dates of ${column} only make sense with the day and the month the other way round, so the rest can be wrong too.`,
     otherMark: (name: string, column: string) =>
@@ -895,6 +899,10 @@ export const en = {
         `${name} is new in the folder and has ${rows(now)} outside its tables. They are not saved.`,
       moreTables: (name: string, now: number) =>
         `${name} is new in the folder and has ${some(now, "table", "tables")}, more than the other files. The others are not saved.`,
+      moreSheets: (name: string, sheets: string, count: number) =>
+        count === 1
+          ? `${name} is new in the folder and has a sheet that the other files do not have: ${sheets}. It is not saved.`
+          : `${name} is new in the folder and has sheets that the other files do not have: ${sheets}. They are not saved.`,
       noColumns: (name: string, columns: string) =>
         `${name} is new in the folder and does not have these columns: ${columns}.`,
       rows: (name: string, kinds: string) =>
@@ -906,6 +914,8 @@ export const en = {
     readAsBefore: "Read it as before",
     withoutRows: "Save without those rows",
     withoutTables: "Save without the new ones",
+    withoutSheets: (count: number): string =>
+      count === 1 ? "Save without the new sheet" : "Save without the new sheets",
     replace: "Replace it",
     otherPlace: "Choose another place",
     last: "Saved before",

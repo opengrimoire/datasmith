@@ -455,7 +455,7 @@ fn a_folder_without_tables_says_so() {
 }
 
 /// A sheet with text and numbers.
-fn sheet(name: &str, rows: &[(&str, f64)]) -> Sheet {
+pub(crate) fn sheet(name: &str, rows: &[(&str, f64)]) -> Sheet {
     let head = vec![Cell::text("Client"), Cell::text(name_of_values(name))];
     let rows = rows
         .iter()
@@ -472,7 +472,7 @@ fn name_of_values(sheet: &str) -> &str {
     }
 }
 
-fn book(folder: &Path, name: &str, sheets: Vec<Sheet>) {
+pub(crate) fn book(folder: &Path, name: &str, sheets: Vec<Sheet>) {
     let mut book = Workbook::one(sheets[0].clone());
     book.sheets = sheets;
     std::fs::write(folder.join(name), xlsx::write(&book)).unwrap();
@@ -515,6 +515,44 @@ fn two_sheets_in_each_workbook_are_two_tables() {
     let project = add(&app, &draft);
     assert_eq!(project["tables"].as_array().unwrap().len(), 2);
     assert!(is_saved(&save(&app)));
+}
+
+#[test]
+fn a_new_sheet_in_a_file_of_a_folder_is_a_question_and_a_month_in_its_name_is_not() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = folder(home.path(), &[]);
+    let rows = [("Ana", 1.5), ("Luis", 2.25), ("Eva", 3.0)];
+    let notes = |name: &str| Sheet::new(name, vec![vec![Cell::text("Closed")]]);
+    let january = vec![sheet("Enero", &rows), notes("Notas enero")];
+    book(&folder, "1.xlsx", january);
+    let february = vec![sheet("Febrero", &rows[..2]), notes("Notas febrero")];
+    book(&folder, "2.xlsx", february);
+    let app = app(home.path());
+    let draft = read(&app, &folder);
+    assert_eq!(draft["tables"].as_array().unwrap().len(), 1, "{draft}");
+    add(&app, &draft);
+    let march = vec![sheet("Marzo", &rows[1..]), notes("Notas marzo")];
+    book(&folder, "3.xlsx", march);
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+
+    let april = vec![
+        sheet("Abril", &rows[..1]),
+        notes("Notas abril"),
+        notes("Devoluciones"),
+    ];
+    book(&folder, "4.xlsx", april);
+    let asked = save(&app);
+    let decision = &asked["decision"];
+    assert_eq!(decision["type"], "inFolder", "{asked}");
+    assert_eq!(decision["name"], "4.xlsx");
+    assert_eq!(decision["why"]["type"], "moreSheets");
+    assert_eq!(decision["why"]["names"], json!(["Devoluciones"]));
+    assert_eq!(decision["canLeaveOut"], true);
+    accept(&app);
+    let after = saving(&app);
+    assert!(is_saved(&after), "{after}");
+    assert_eq!(settled(&app)["tables"][0]["count"]["read"], 8);
 }
 
 #[test]

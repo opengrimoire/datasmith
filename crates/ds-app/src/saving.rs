@@ -175,6 +175,14 @@ pub enum DecisionView {
         /// The tables now.
         now: usize,
     },
+    /// The file has sheets that nobody saw before. A person can accept it.
+    MoreSheets {
+        /// The file, or the folder.
+        #[cfg_attr(test, ts(as = "String"))]
+        source: SourceId,
+        /// Their names.
+        names: Vec<String>,
+    },
     /// A step cannot use clearly more rows than the last time. A person can accept it.
     NoFit {
         /// The table of the file. `null` when the rows of several files are in question.
@@ -506,6 +514,10 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             area: *area,
             before: *before,
             now: *now,
+        },
+        Decision::MoreSheets { source, names, .. } => DecisionView::MoreSheets {
+            source: *source,
+            names: names.clone(),
         },
         Decision::OtherWay {
             area, table, step, ..

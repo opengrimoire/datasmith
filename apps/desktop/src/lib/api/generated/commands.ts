@@ -723,7 +723,15 @@ before: number,
 /**
  * The tables now.
  */
-now: number, } | { "type": "noFit", 
+now: number, } | { "type": "moreSheets", 
+/**
+ * The file, or the folder.
+ */
+source: string, 
+/**
+ * Their names.
+ */
+names: Array<string>, } | { "type": "noFit", 
 /**
  * The table of the file. `null` when the rows of several files are in question.
  */

@@ -76,6 +76,8 @@
         return t.run.withoutRows;
       case "moreTables":
         return t.run.withoutTables;
+      case "moreSheets":
+        return t.run.withoutSheets(cause.names.length);
       case "rows":
       case "noFit":
         return t.run.treatAsBefore;
@@ -135,6 +137,8 @@
           return t.run.newFile.rowsOutside(file, cause.now);
         case "moreTables":
           return t.run.newFile.moreTables(file, cause.now);
+        case "moreSheets":
+          return t.run.newFile.moreSheets(file, t.common.list(cause.names), cause.names.length);
         case "noColumns":
           return t.run.newFile.noColumns(file, t.common.list(cause.columns));
         case "rows":
@@ -155,6 +159,8 @@
         return t.run.rowsOutside(file, cause.now, cause.before);
       case "moreTables":
         return t.run.moreTables(file, cause.now, cause.before);
+      case "moreSheets":
+        return t.run.moreSheets(file, t.common.list(cause.names), cause.names.length);
       case "otherWay":
         return otherWay(file, cause.step);
       case "noTable":

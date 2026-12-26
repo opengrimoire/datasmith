@@ -13,8 +13,10 @@ use ds_recipe::cells::{Outcome, State};
 use ds_recipe::ids::{AreaId, SourceId, StepId, TableId};
 use ds_recipe::private::{Private, Shape};
 use ds_recipe::program::Program;
+use ds_recipe::reading::date::month_number;
 use ds_recipe::reading::text::Encoding;
 use ds_recipe::recipe::{Action, AreaDoubt, Input, TypeChoice};
+use ds_recipe::words::{plain, words};
 use std::collections::BTreeSet;
 
 /// What a person can accept about a file that changed.
@@ -28,6 +30,8 @@ pub enum Asked {
     RowsOutside(AreaId),
     /// More tables in the sheet.
     MoreTables(AreaId),
+    /// New sheets.
+    MoreSheets(SourceId),
     /// Columns that a step turns into rows, and that the file does not have.
     NoColumns(AreaId),
     /// More rows that a step cannot use.
@@ -106,6 +110,63 @@ pub(crate) fn letters(
         damaged: letters.damaged,
         hash: hash.to_owned(),
     })
+}
+
+/// A sheet without the part of its name that changes with the month: `Notes March` and `Notes April` are the same.
+fn kind_of_sheet(name: &str) -> String {
+    let words = words(name).into_iter().map(|word| {
+        let is_number = word.starts_with(|letter: char| letter.is_ascii_digit());
+        if is_number || month_number(&word).is_some() {
+            "#".to_owned()
+        } else {
+            word
+        }
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
+/// Asks when a file has sheets that no accepted file had. The sheet of a table of the project is never new, also when
+/// it has another name in each file. A new file of a folder is compared with all the others, so there a month in a name
+/// does not matter.
+pub(crate) fn sheets(
+    source: SourceId,
+    (found, hash): (&[&FoundArea], &str),
+    before: &[&Shape],
+    is_same_file: bool,
+    accepted: &Accepted,
+) -> Option<Decision> {
+    let now = &found.first()?.sheets;
+    if before.is_empty() || before.iter().any(|shape| shape.hash == hash) {
+        return None;
+    }
+    let kind = |name: &String| {
+        if is_same_file {
+            plain(name)
+        } else {
+            kind_of_sheet(name)
+        }
+    };
+    let count = |names: &[String], wanted: &String| {
+        let kinds = names.iter().map(&kind);
+        kinds.filter(|kind| kind == wanted).count()
+    };
+    let before: Option<Vec<&Vec<String>>> =
+        before.iter().map(|shape| shape.sheets.as_ref()).collect();
+    let before = before?;
+    let is_new = |name: &&String| {
+        let kind = kind(name);
+        let most = before.iter().map(|names| count(names, &kind)).max();
+        let is_read = |found: &&FoundArea| found.loaded.sheet.as_ref() == Some(name);
+        !found.iter().any(is_read) && most.is_some_and(|most| count(now, &kind) > most)
+    };
+    let names: Vec<String> = now.iter().filter(is_new).cloned().collect();
+    let decision = Decision::MoreSheets {
+        source,
+        names,
+        hash: hash.to_owned(),
+    };
+    let is_one = matches!(&decision, Decision::MoreSheets { names, .. } if !names.is_empty());
+    accepted.open(decision).filter(|_| is_one)
 }
 
 /// Asks when a table of a file lost most of its rows, or when it has something that no person saw before: more tables,

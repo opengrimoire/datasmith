@@ -4,7 +4,7 @@
 //! must take, or with an error. Its record says which.
 
 use crate::added::{NewColumn, new_columns};
-use crate::compare::{Accepted, Asked, letters, other_way, size};
+use crate::compare::{Accepted, Asked, letters, other_way, sheets, size};
 use crate::evidence::repeated;
 use crate::files::{FoundArea, Placed};
 use crate::folder::Needs;
@@ -233,6 +233,15 @@ pub enum Decision {
         /// The hash of the file, to accept it.
         hash: String,
     },
+    /// The file has sheets that nobody saw before.
+    MoreSheets {
+        /// The file, or the folder.
+        source: SourceId,
+        /// Their names.
+        names: Vec<String>,
+        /// The hash of the file, to accept it.
+        hash: String,
+    },
     /// Values of a new file only fit the other order of the date, or the other decimal mark.
     OtherWay {
         /// The table of the file.
@@ -394,6 +403,7 @@ impl Decision {
             Self::FewRows { area, hash, .. } => Some((Asked::FewRows(*area), hash)),
             Self::RowsOutside { area, hash, .. } => Some((Asked::RowsOutside(*area), hash)),
             Self::MoreTables { area, hash, .. } => Some((Asked::MoreTables(*area), hash)),
+            Self::MoreSheets { source, hash, .. } => Some((Asked::MoreSheets(*source), hash)),
             Self::OtherWay { step, hash, .. } => Some((Asked::OtherWay(*step), hash)),
             Self::NoColumns {
                 area,
@@ -434,6 +444,7 @@ impl Decision {
             | Self::FewRows { .. }
             | Self::RowsOutside { .. }
             | Self::MoreTables { .. }
+            | Self::MoreSheets { .. }
             | Self::OtherWay { .. }
             | Self::NoFit { .. }
             | Self::FewSaved { .. }
@@ -792,6 +803,7 @@ fn read(
             Ok(placed) => placed,
             Err(error) => return failed(error),
         };
+        let first_new = files.len();
         for (area, placed) in source.areas.iter().zip(placed) {
             if !used.contains(&area.id) {
                 continue;
@@ -836,6 +848,11 @@ fn read(
                 hash: hash.clone(),
                 changed: changed.into_iter().collect(),
             });
+        }
+        let found: Vec<&FoundArea> = files[first_new..].iter().map(|file| &file.found).collect();
+        let before: Vec<&Shape> = shape(first).into_iter().collect();
+        if let Some(decision) = sheets(source.id, (&found, &hash), &before, true, accepted) {
+            return Ok(Err(decision));
         }
     }
     Ok(Ok(Files { files, folders }))

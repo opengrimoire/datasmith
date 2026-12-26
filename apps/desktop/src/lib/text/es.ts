@@ -815,6 +815,10 @@ export const es: Catalog = {
       `${name} tiene ${rows(now)} fuera de sus tablas y la última vez tenía ${n(before)}. No se guardan.`,
     moreTables: (name, now, before) =>
       `${name} tiene ${some(now, "tabla", "tablas")} y la última vez tenía ${n(before)}. Las nuevas no se guardan.`,
+    moreSheets: (name, sheets, count) =>
+      count === 1
+        ? `${name} tiene una hoja nueva: ${sheets}. No se guarda.`
+        : `${name} tiene hojas nuevas: ${sheets}. No se guardan.`,
     otherOrder: (name, column) =>
       `En ${name}, algunas fechas de ${column} solo tienen sentido con el día y el mes al revés, así que las demás también pueden estar mal.`,
     otherMark: (name, column) =>
@@ -877,6 +881,10 @@ export const es: Catalog = {
         `${name} es nuevo en la carpeta y tiene ${rows(now)} fuera de sus tablas. No se guardan.`,
       moreTables: (name, now) =>
         `${name} es nuevo en la carpeta y tiene ${some(now, "tabla", "tablas")}, más que los demás archivos. Las otras no se guardan.`,
+      moreSheets: (name, sheets, count) =>
+        count === 1
+          ? `${name} es nuevo en la carpeta y tiene una hoja que los demás archivos no tienen: ${sheets}. No se guarda.`
+          : `${name} es nuevo en la carpeta y tiene hojas que los demás archivos no tienen: ${sheets}. No se guardan.`,
       noColumns: (name, columns) => `${name} es nuevo en la carpeta y no tiene estas columnas: ${columns}.`,
       rows: (name, kinds) =>
         `${name} es nuevo en la carpeta y tiene filas de un tipo que los demás archivos no tienen: ${kinds}.`,
@@ -887,6 +895,7 @@ export const es: Catalog = {
     readAsBefore: "Leerlo como antes",
     withoutRows: "Guardar sin esas filas",
     withoutTables: "Guardar sin las nuevas",
+    withoutSheets: (count) => (count === 1 ? "Guardar sin la hoja nueva" : "Guardar sin las hojas nuevas"),
     replace: "Reemplazarla",
     otherPlace: "Elegir otro lugar",
     last: "Guardados anteriores",

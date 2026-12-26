@@ -150,6 +150,13 @@ pub struct SheetInfo {
     pub guessed: Vec<Sketch>,
 }
 
+impl SheetInfo {
+    /// True when a person sees something in it.
+    const fn is_filled(&self) -> bool {
+        !self.hidden && (!self.guessed.is_empty() || self.outside.rows > 0)
+    }
+}
+
 /// What the letters of a file show, whatever a person chose. A spreadsheet and a file with only plain letters show
 /// nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,6 +203,8 @@ pub struct Opened {
     is_doubtful: bool,
     /// True when it is one of the files of a folder, where the same sheet can have another name in each one.
     in_folder: bool,
+    /// The visible sheets that are not empty, when somebody asked for them.
+    filled: Option<Vec<String>>,
     limits: Limits,
 }
 
@@ -243,6 +252,7 @@ impl Opened {
             source,
             format,
             in_folder: false,
+            filled: None,
             limits,
         })
     }
@@ -466,6 +476,7 @@ impl Opened {
             return Ok(());
         }
         let stored = self.store(work, sheet, &tables, &found.others)?;
+        let sheets = self.filled()?;
         for ((at, places, twin), loaded) in new.into_iter().zip(stored.tables) {
             if all[at].is_some() {
                 continue;
@@ -476,6 +487,7 @@ impl Opened {
                 letters: self.letters,
                 outside: stored.outside.rows,
                 tables: found.guessed.len(),
+                sheets: sheets.clone(),
                 twin,
             };
             let note = area_note(&self.hash, &self.format, wanted[at].0)?;
@@ -483,6 +495,42 @@ impl Opened {
             all[at] = Some(Placed::Found(Box::new(one)));
         }
         Ok(())
+    }
+
+    /// The visible sheets that are not empty. A text file has none.
+    fn filled(&mut self) -> Result<Vec<String>, RunError> {
+        if matches!(self.format, FileFormat::Text { .. }) {
+            return Ok(Vec::new());
+        }
+        if let Some(filled) = &self.filled {
+            return Ok(filled.clone());
+        }
+        let mut filled = Vec::new();
+        for sheet in self.source.sheets() {
+            if sheet.hidden {
+                continue;
+            }
+            let mut has_value = false;
+            let read = self.source.read_rows(&sheet.name, &self.limits, |row| {
+                has_value = !row.is_blank();
+                if has_value {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            });
+            match read {
+                Ok(()) => {}
+                Err(error @ (ReadError::Stopped | ReadError::Changed)) => return Err(error.into()),
+                // A damaged sheet that no table reads does not stop a run, but it is there.
+                Err(_) => has_value = true,
+            }
+            if has_value {
+                filled.push(sheet.name);
+            }
+        }
+        self.filled = Some(filled.clone());
+        Ok(filled)
     }
 
     /// The name of something that the content of the file and `more` decide.
@@ -671,6 +719,12 @@ pub(crate) fn found_in(draft: &Draft, area: &Area, loaded: &Loaded) -> Result<Fo
         letters: draft.letters,
         outside: sheet.outside.rows,
         tables: sheet.guessed.len(),
+        sheets: draft
+            .sheets
+            .iter()
+            .filter(|sheet| sheet.is_filled())
+            .filter_map(|sheet| sheet.name.clone())
+            .collect(),
         twin: area::twin(area, &sheet.guessed, row, place),
     })
 }
@@ -688,6 +742,8 @@ pub struct FoundArea {
     pub outside: u64,
     /// Tables of the sheet, also the ones that nobody wants.
     pub tables: usize,
+    /// The visible sheets of the file that are not empty. A text file has none.
+    pub sheets: Vec<String>,
     /// Which of the tables with the same columns it is.
     pub twin: Option<Twin>,
 }
@@ -740,6 +796,7 @@ impl FoundArea {
             letters: self.letters.found,
             outside: Some(self.outside),
             tables: Some(self.tables),
+            sheets: (!self.sheets.is_empty()).then(|| self.sheets.clone()),
             twin: self.twin,
             doubts: Some(self.loaded.doubts.clone()),
             shares: BTreeMap::new(),
@@ -821,7 +878,7 @@ fn all_there(work: &Work, tables: &[Loaded]) -> Result<bool, RunError> {
 
 /// A number that changes when the same file gives other notes, for example after a fix of a guess. Notes of another
 /// version are not found, so they are written again.
-const NOTES: u8 = 4;
+const NOTES: u8 = 5;
 
 fn note_name(name: &str) -> String {
     format!("{NOTES} {name}")
