@@ -56,6 +56,15 @@ mirror! {
         /// A text with a letter that English does not have.
         Accented,
     }
+    /// What happens with rows that say something else than the table that a step makes.
+    ConflictChoice = recipe::Conflicts {
+        /// The most common values count.
+        MostCommon,
+        /// The last values count.
+        Last,
+        /// They wait for a person.
+        SetAside,
+    }
     /// What happens with rows that are perhaps not data.
     RowChoice = recipe::RowChoice {
         /// They are data.
@@ -746,6 +755,12 @@ pub enum Taker {
         #[cfg_attr(test, ts(as = "String"))]
         step: StepId,
     },
+    /// A step that moves columns to another table, for rows that have no key to find their values there.
+    NoKey {
+        /// The step.
+        #[cfg_attr(test, ts(as = "String"))]
+        step: StepId,
+    },
     /// A column that needs a value.
     Required {
         /// The column.
@@ -764,9 +779,11 @@ impl From<Reason> for Taker {
             | Reason::Duplicate(step)
             | Reason::NoValue(step)
             | Reason::NoColumn(step)
+            | Reason::Conflict(step)
             | Reason::Rule(step, _)
             | Reason::Misfit(step, _) => Self::Step { step },
             Reason::Tie(step) => Self::Tie { step },
+            Reason::NoKey(step) => Self::NoKey { step },
             Reason::Required(column) => Self::Required { column },
         }
     }

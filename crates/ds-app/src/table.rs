@@ -10,7 +10,7 @@ use ds_engine::rows::{Reason, Rows, reasons};
 use ds_engine::table::Plan;
 use ds_recipe::check::Column;
 use ds_recipe::ids::{ColumnId, StepId, TableId};
-use ds_recipe::recipe::Table;
+use ds_recipe::recipe::{Action, Table};
 use ds_run::RunError;
 use ds_run::prepare::Snapshot;
 use ds_run::tables::{Areas, plan_after};
@@ -165,12 +165,14 @@ pub(crate) fn steps_of(table: &Table, view: View) -> Result<usize, Problem> {
     match view {
         View::After { step } | View::Alone { step } => until(step),
         View::Taken {
-            by: Taker::Step { step } | Taker::Tie { step },
+            by: Taker::Step { step } | Taker::Tie { step } | Taker::NoKey { step },
         } => {
             let after = until(step)?;
-            // Rows that never became other rows are still in the table before the step.
-            let gives_others = table.steps[after - 1].action.changes_shape();
-            Ok(after - usize::from(gives_others))
+            // Rows that never became other rows are still in the table before the step, and so are the values that
+            // would move to another table.
+            let action = &table.steps[after - 1].action;
+            let is_before = action.changes_shape() || matches!(action, Action::Split { .. });
+            Ok(after - usize::from(is_before))
         }
         View::Taken {
             by: Taker::Reading { .. },

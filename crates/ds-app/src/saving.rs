@@ -334,6 +334,22 @@ pub enum DecisionView {
         /// How many.
         rows: u64,
     },
+    /// Rows do not repeat what the table of a step says about their key, and nobody said yet what happens then.
+    Conflicts {
+        /// The table of the step.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The step.
+        #[cfg_attr(test, ts(as = "String"))]
+        step: StepId,
+        /// The columns of the key, in the table of the step.
+        #[cfg_attr(test, ts(as = "Vec<String>"))]
+        key: Vec<ColumnId>,
+        /// Rows that say something else.
+        rows: u64,
+        /// Rows without a value that another row of the key has.
+        filled: u64,
+    },
     /// The result of a step would have too many rows, or a sum with too many digits.
     ResultTooLarge {
         /// The table of the step.
@@ -782,11 +798,33 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             step: *step,
             rows: *rows,
         },
+        Decision::Conflicts {
+            table,
+            step,
+            rows,
+            filled,
+        } => DecisionView::Conflicts {
+            table: *table,
+            step: *step,
+            key: key_of(recipe, *step),
+            rows: *rows,
+            filled: *filled,
+        },
         Decision::TooLarge { table, step } => DecisionView::ResultTooLarge {
             table: *table,
             step: *step,
         },
         Decision::Destination { changed, .. } => DecisionView::Destination { changed: *changed },
+    }
+}
+
+/// The columns that name each row of the table that a step takes out of another one.
+fn key_of(recipe: &Recipe, id: StepId) -> Vec<ColumnId> {
+    let mut steps = recipe.tables.iter().flat_map(|table| &table.steps);
+    let action = steps.find(|step| step.id == id).map(|step| &step.action);
+    match action {
+        Some(Action::Split { key, .. }) => key.clone(),
+        _ => Vec::new(),
     }
 }
 

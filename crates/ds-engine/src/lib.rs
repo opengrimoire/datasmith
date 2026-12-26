@@ -20,6 +20,7 @@ pub mod quote;
 pub mod rows;
 pub mod share;
 pub mod source;
+pub mod splits;
 pub mod table;
 #[cfg(test)]
 mod tests;

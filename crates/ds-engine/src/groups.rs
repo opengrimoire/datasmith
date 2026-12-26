@@ -199,9 +199,10 @@ impl Grouped {
         (columns, keys): (usize, usize),
         mut cell: impl FnMut(&mut Maker<'_, '_>, usize) -> Result<(Sql, String), Problem>,
     ) -> Result<Self, Problem> {
-        let with_stored = plan.needs_stored(&plan.columns(plan.table.steps.len()));
+        let steps = plan.table.steps.len();
+        let with_stored = plan.needs_stored(&plan.columns(steps));
         let width = columns * if with_stored { 2 } else { 1 };
-        let all = kept(work, plan, rows, width, |maker, index, sql| {
+        let all = kept(work, plan, rows, (steps, width), |maker, index, sql| {
             match index.checked_sub(columns) {
                 Some(index) => sql.push(&cell(maker, index)?.1),
                 None => sql.add(&cell(maker, index)?.0),

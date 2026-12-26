@@ -16,7 +16,8 @@ use ds_import::{Limits, ReadError};
 use ds_recipe::check::Checked;
 use ds_recipe::ids::{AreaId, ColumnId, StepId, TableId};
 use ds_recipe::private::{Private, Twin};
-use ds_recipe::recipe::{Action, Area, FileFormat, Recipe, Source};
+use ds_recipe::recipe::{Action, Area, FileFormat, Input, Recipe, Source};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -111,7 +112,15 @@ pub fn prepare(
     run.go(State::Preparing);
     let decisions = snapshot.decisions();
     let mut there = Vec::with_capacity(snapshot.checked.order.len());
+    let parts = snapshot.checked.usable(&snapshot.recipe).tables.iter();
+    let parts = parts.filter(|table| matches!(table.input, Input::Split { .. }));
+    let parts: BTreeSet<TableId> = parts.map(|table| table.id).collect();
     for table in &snapshot.checked.order {
+        // Its rows come from all rows of another table, so there is no first part to show.
+        if parts.contains(table) {
+            there.push(*table);
+            continue;
+        }
         match plan(decisions, &areas, *table, 0) {
             Ok(plan) => {
                 let first = order(work, &plan, &rows(work, &plan, 0)?, 0)?;

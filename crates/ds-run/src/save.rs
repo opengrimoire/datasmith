@@ -27,7 +27,7 @@ use ds_project::runs::{Cause, Outcome, Record, RunId, Runs, TableCount};
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
 use ds_recipe::private::{FolderFile, Looks, Portion, Private, Shape, Share};
-use ds_recipe::recipe::{Area, AreaColumn, AreaDoubt, Input, Key, Recipe, TypeChoice};
+use ds_recipe::recipe::{Action, Area, AreaColumn, AreaDoubt, Input, Key, Recipe, TypeChoice};
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -416,6 +416,17 @@ pub enum Decision {
         /// How many.
         rows: u64,
     },
+    /// Rows do not repeat what the table of a step says about their key, and nobody said yet what happens then.
+    Conflicts {
+        /// The table of the step.
+        table: TableId,
+        /// The step.
+        step: StepId,
+        /// Rows that say something else.
+        rows: u64,
+        /// Rows without a value that another row of the key has.
+        filled: u64,
+    },
     /// A step would make more rows than the program can work with.
     TooLarge {
         /// The table of the step.
@@ -495,6 +506,7 @@ impl Decision {
             | Self::Key { .. }
             | Self::NotUnique { .. }
             | Self::Several { .. }
+            | Self::Conflicts { .. }
             | Self::TooLarge { .. }
             | Self::Destination { .. } => None,
         }
@@ -523,7 +535,7 @@ impl Decision {
             Self::Misfits { .. } => Cause::Misfits,
             Self::Rule { .. } => Cause::Rule,
             Self::Key { .. } | Self::NotUnique { .. } => Cause::Key,
-            Self::Several { .. } | Self::TooLarge { .. } => Cause::Step,
+            Self::Several { .. } | Self::Conflicts { .. } | Self::TooLarge { .. } => Cause::Step,
             Self::Destination { .. } => Cause::Destination,
         }
     }
@@ -962,6 +974,38 @@ struct Finished {
     measured: Measured,
 }
 
+/// Asks when rows do not repeat what the table of a split says, and nobody said yet what happens then.
+fn conflicts(
+    work: &Work,
+    decisions: tables::Decisions<'_>,
+    areas: &Areas,
+    id: TableId,
+) -> Result<Option<Decision>, RunError> {
+    let Some((table, step, found)) = tables::exceptions(work, decisions, areas, id)? else {
+        return Ok(None);
+    };
+    let mut steps = decisions.0.tables.iter().flat_map(|table| &table.steps);
+    let is_open = steps.any(|known| {
+        known.id == step
+            && matches!(
+                known.action,
+                Action::Split {
+                    conflicts: None,
+                    ..
+                }
+            )
+    });
+    let (rows, filled) = (found.conflicts, found.filled);
+    Ok(
+        (is_open && rows + filled > 0).then_some(Decision::Conflicts {
+            table,
+            step,
+            rows,
+            filled,
+        }),
+    )
+}
+
 fn prepare(
     run: &Run,
     work: &Work,
@@ -998,6 +1042,9 @@ fn prepare(
             }
             Err(error) => return Err(error),
         };
+        if let Some(decision) = conflicts(work, decisions, areas, *id)? {
+            return Ok(Err(decision));
+        }
         book.record.tables.push(TableCount {
             table: *id,
             name: known(*id)?.name.clone(),

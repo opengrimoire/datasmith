@@ -517,7 +517,8 @@ pub fn read_by(table: &Table) -> BTreeSet<TableId> {
 }
 
 /// The tables that must be known before a table.
-fn needed_by(table: &Table) -> BTreeSet<TableId> {
+#[must_use]
+pub fn needed_by(table: &Table) -> BTreeSet<TableId> {
     let mut needed = read_by(table);
     if let Input::Split { table: other, .. } = &table.input {
         needed.insert(*other);

@@ -142,20 +142,20 @@ fn some(
     }
 }
 
-/// A query with the rows that are there after all steps of a plan, in their order: `part`, `origin` and one column for
-/// each of `columns` cells. `write` adds a cell, with its place.
+/// A query with the rows that are there after the first steps of a plan, in their order: `part`, `origin` and one column
+/// for each of `columns` cells. `rows` are the ones after the same steps. `write` adds a cell, with its place.
 pub(crate) fn kept(
     work: &Work,
     plan: &Plan<'_>,
     rows: &Rows,
-    columns: usize,
+    (steps, columns): (usize, usize),
     mut write: impl FnMut(&mut Maker<'_, '_>, usize, &mut Sql) -> Result<(), Problem>,
 ) -> Result<Sql, Problem> {
     let mut all = Sql::default();
     let mut makers = Vec::with_capacity(plan.parts.len());
     for (place, (part, (fates, _))) in plan.parts.iter().zip(&rows.parts).enumerate() {
         let mut maker = Maker::new(work, plan, part);
-        maker.steps = plan.table.steps.len();
+        maker.steps = steps;
         if place > 0 {
             all.push(" UNION ALL ");
         }
@@ -223,7 +223,8 @@ impl Unpivot<'_> {
         let cells = columns.len() * if with_stored { 2 } else { 1 };
         let (there, nothing) = (cells, cells + 1);
         let width = cells + if is_folder { 2 } else { 0 };
-        let all = kept(work, plan, rows, width, |maker, index, all| {
+        let steps = plan.table.steps.len();
+        let all = kept(work, plan, rows, (steps, width), |maker, index, all| {
             if index == there {
                 return each(&self.there(maker)?, all, |known, sql| {
                     let absence = maker.absence(known.id)?;

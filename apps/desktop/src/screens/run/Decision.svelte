@@ -5,6 +5,7 @@
 <script lang="ts">
   import type {
     AreaDoubt,
+    ConflictChoice,
     DecisionView,
     MoreView,
     PortionView,
@@ -247,6 +248,8 @@
         return t.lookup.repeated(lookedIn(project, cause.step), cause.rows);
       case "several":
         return t.run.several(name, cause.rows);
+      case "conflicts":
+        return conflicts(name, cause);
       case "resultTooLarge":
         return t.run.tooLarge(name);
       case "destination":
@@ -256,6 +259,25 @@
         return file;
     }
   });
+
+  /** Rows that do not repeat what the new table of a step says about them. */
+  function conflicts(name: string, found: Extract<DecisionView, { type: "conflicts" }>): string {
+    const action = table?.steps.find((step) => step.id === found.step)?.action;
+    const into = action?.type === "split" ? action.into : null;
+    const part = project.tables.find((table) => table.id === into)?.name ?? "";
+    const names = found.key.map((id) => table?.columns.find((column) => column.id === id)?.name ?? "");
+    const key = t.common.list(names);
+    const parts = [
+      ...(found.rows > 0 ? [t.run.conflicts(name, found.rows, key, part)] : []),
+      ...(found.filled > 0 ? [t.run.filled(name, found.filled, key, part)] : []),
+    ];
+    return parts.join(" ");
+  }
+
+  /** Says what happens from now on with the rows that say something else. */
+  function decide(table: string, step: string, choice: ConflictChoice): void {
+    void workbench.change({ type: "setConflicts", table, step, choice });
+  }
 
   /** A step, as the list of steps says it. */
   function nameOf(id: string): string {
@@ -372,6 +394,16 @@
     {:else if decision.type === "resultTooLarge" || decision.type === "several"}
       {const { table, step } = $derived(decision)}
       <Button onclick={() => editStep(place, { table, step })}>{t.steps.change}</Button>
+    {:else if decision.type === "conflicts"}
+      {const { table, step, rows } = $derived(decision)}
+      {#if rows > 0}
+        <Button onclick={() => decide(table, step, "mostCommon")}>{t.run.keepCommon}</Button>
+        <Button onclick={() => decide(table, step, "last")}>{t.run.keepLast}</Button>
+        <Button onclick={() => decide(table, step, "setAside")}>{t.run.setThemAside}</Button>
+        <Button onclick={() => seeTaken(table, step)}>{t.run.seeRows}</Button>
+      {:else}
+        <Button onclick={() => decide(table, step, "setAside")}>{t.run.isRight}</Button>
+      {/if}
     {:else if decision.type === "key"}
       {const id = $derived(decision.table)}
       <Button onclick={() => onnumber(id)}>{t.run.useNumber}</Button>

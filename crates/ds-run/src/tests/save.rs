@@ -4,7 +4,7 @@ use super::{SALES, Test, context};
 use crate::RunError;
 use crate::compare::Accepted;
 use crate::run::{Run, State};
-use crate::save::{Decision, End, Target, save, tidy};
+use crate::save::{Decision, End, Target, remember, save, tidy};
 use ds_import::ReadError;
 use ds_output::sqlite::{Found, look, resolve};
 use ds_project::runs::{Cause, Outcome, Record, Runs};
@@ -20,6 +20,7 @@ mod later;
 mod lookup;
 mod renamed;
 mod shape;
+mod split;
 
 const PLAIN: &str =
     "Folio;Cliente;Importe\nA-1;Ana;1,50\nA-2;Luis;2,00\nA-3;Eva;3,25\nA-4;Ana;4,00\n";
@@ -87,6 +88,15 @@ impl Saving {
         assert_eq!(state, State::Finished);
         assert_eq!(self.last().outcome, Outcome::Saved);
         self.is_clean();
+    }
+
+    /// Saves, and keeps what the run learned about the files, as the app does.
+    fn learns(&mut self) {
+        let (_, result) = self.save();
+        let Ok(End::Saved(saved)) = result else {
+            panic!("{result:?}")
+        };
+        remember(&mut self.test.private, &self.test.recipe, saved.learned);
     }
 
     fn last(&self) -> Record {

@@ -187,6 +187,7 @@ function exists(table: TableView, view: View): boolean {
           return true;
         case "step":
         case "tie":
+        case "noKey":
           return hasStep(view.by.step);
         case "required":
           return hasColumn(view.by.column);

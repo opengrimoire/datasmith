@@ -72,12 +72,12 @@ pub(crate) fn measure(
         },
         ..Measured::default()
     };
-    for (stage, (plan, rows)) in plans.iter().zip(stages).enumerate() {
+    for (plan, rows) in plans.iter().zip(stages) {
         let columns: Vec<ColumnId> = plan.states.last.iter().map(|column| column.id).collect();
         // A step counts among all rows of its stage, also those of files where it found nothing.
         let mut seen = 0;
         for (place, part) in plan.parts.iter().enumerate() {
-            let sizes: Vec<u64> = if stage == 0 {
+            let sizes: Vec<u64> = if has_files(plan) {
                 let area = read.iter().find(|read| read.area == part.area.id);
                 let area = area.ok_or(RunError::Unknown)?;
                 area.files.iter().map(|file| file.rows).collect()
@@ -94,7 +94,7 @@ pub(crate) fn measure(
                 for (step, rows) in &one.taken {
                     *all.taken.entry(*step).or_default() += rows;
                 }
-                if stage == 0 {
+                if has_files(plan) {
                     all.files.push((part.area.id, file, one));
                 }
             }
@@ -109,13 +109,20 @@ pub(crate) fn measure(
     Ok(all)
 }
 
+/// True when the rows of a stage are rows of files, and not the ones that a step made. A made stage has no areas.
+fn has_files(plan: &Plan<'_>) -> bool {
+    matches!(&plan.table.input, Input::Areas { areas, .. } if !areas.is_empty())
+}
+
 /// Puts the counts of a file at the steps that decide about them.
 fn one(plan: &Plan<'_>, found: &share::Share) -> One {
     let mut taken = BTreeMap::new();
     for (reason, rows) in &found.taken {
         if let Reason::Misfit(step, Misfits::SetAside)
         | Reason::Rule(step, Misfits::SetAside)
-        | Reason::NoColumn(step) = reason
+        | Reason::NoColumn(step)
+        | Reason::Conflict(step)
+        | Reason::NoKey(step) = reason
         {
             *taken.entry(*step).or_default() += rows;
         }
@@ -127,7 +134,9 @@ fn one(plan: &Plan<'_>, found: &share::Share) -> One {
             *known = (*known).max(*cells);
         }
     }
-    steps.extend(found.alone.iter().copied());
+    for (step, rows) in &found.alone {
+        *steps.entry(*step).or_default() += rows;
+    }
     let portion = |rows| Portion {
         rows,
         of: found.seen,
@@ -296,7 +305,8 @@ pub(crate) fn less_fits(
     }
     let hashes = own.iter().chain(&others).map(|area| area.hash.as_bytes());
     let hash = cache::name("", &hashes.collect::<Vec<_>>());
-    let first = table.plans.first().map(|plan| &plan.table.steps);
+    let first = table.plans.first().filter(|plan| has_files(plan));
+    let first = first.map(|plan| &plan.table.steps);
     let is_first = |id: &StepId| {
         let mut steps = first.into_iter().flatten();
         steps.find(|step| step.id == *id).map(|step| &step.action)

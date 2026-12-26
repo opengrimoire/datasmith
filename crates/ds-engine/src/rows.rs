@@ -5,6 +5,7 @@ use crate::duplicates::{Compare, conditions, duplicates};
 use crate::filter::{Sql, condition, sql_type};
 use crate::pages::{POSITION, column, count};
 use crate::source::{HIDDEN, KIND};
+use crate::splits::{self, Moved};
 use crate::table::{Maker, Plan, prepare};
 use crate::work::{Work, unfinished};
 use crate::{EngineError, cache, quote};
@@ -70,6 +71,10 @@ pub enum Reason {
     NoValue(StepId),
     /// The step makes no column for what it says.
     NoColumn(StepId),
+    /// It says something else about its key than the table that the step makes.
+    Conflict(StepId),
+    /// It has values that the step moves to another table, but no key to find them there.
+    NoKey(StepId),
     /// A column that needs a value has none.
     Required(ColumnId),
 }
@@ -84,6 +89,8 @@ impl Reason {
             | Self::Tie(step)
             | Self::NoValue(step)
             | Self::NoColumn(step)
+            | Self::Conflict(step)
+            | Self::NoKey(step)
             | Self::Misfit(step, _)
             | Self::Rule(step, _) => Some(step),
             Self::Read(_) | Self::Required(_) => None,
@@ -134,11 +141,15 @@ pub fn rows(work: &Work, plan: &Plan<'_>, steps: usize) -> Result<Rows, Problem>
     // A step that compares rows needs to know which ones are still there, so each one is a pass of its own.
     let mut compared = Vec::new();
     for (place, step) in plan.table.steps.iter().enumerate().take(steps) {
-        if let Some(compare) = Compare::of(&step.action)
-            && !step.off
-        {
+        if step.off {
+            continue;
+        }
+        if let Some(compare) = Compare::of(&step.action) {
             let alive = pass(work, plan, place, &compared)?;
             compared.push(duplicates(work, plan, place, compare, &alive)?);
+        } else if let Some(moved) = Moved::of(&step.action) {
+            let alive = pass(work, plan, place, &compared)?;
+            compared.push(splits::fates(work, plan, place, moved, &alive)?);
         }
     }
     pass(work, plan, steps, &compared)
@@ -326,6 +337,14 @@ fn fates<'t>(
                     &condition(&unknown, step.id, maker)?,
                 );
             }
+            Action::Split { conflicts, .. } => {
+                let table = compared.next().ok_or(EngineError::Query)?;
+                let [other, no_key] = splits::conditions(&maker.beside(table));
+                if splits::sets_aside(*conflicts) {
+                    add(Reason::Conflict(step.id), &other.into());
+                }
+                add(Reason::NoKey(step.id), &no_key.into());
+            }
             Action::Group { .. }
             | Action::Unpivot { .. }
             | Action::SetType { .. }
@@ -334,8 +353,7 @@ fn fates<'t>(
             | Action::Clean { .. }
             | Action::Missing { .. }
             | Action::Replace { .. }
-            | Action::Rule { .. }
-            | Action::Split { .. } => {}
+            | Action::Rule { .. } => {}
         }
     }
     maker.steps = plan.table.steps.len();
@@ -470,6 +488,8 @@ pub(crate) fn gone_after(plan: &Plan<'_>, rows: &Rows, steps: usize) -> usize {
         | Reason::Tie(step)
         | Reason::NoValue(step)
         | Reason::NoColumn(step)
+        | Reason::Conflict(step)
+        | Reason::NoKey(step)
         | Reason::Rule(step, _)
         | Reason::Misfit(step, _) => plan.steps_until(*step).is_some_and(|place| place <= steps),
         Reason::Required(_) => false,

@@ -1338,13 +1338,14 @@ fn opened(snapshot: &Snapshot, input: OpenStepInput) -> Result<StepInput, Proble
 }
 
 impl State {
-    /// True when the tables of the files of a table are in the working data.
+    /// True when the tables of the files of a table are in the working data. A part of another table needs the ones of
+    /// that table.
     pub(crate) fn has_files(&self, table: TableId) -> bool {
         table_of(self, table).is_ok_and(|table| match &table.input {
             ds_recipe::recipe::Input::Areas { areas, .. } => {
                 areas.iter().all(|area| self.areas.files.contains_key(area))
             }
-            ds_recipe::recipe::Input::Split { .. } => false,
+            ds_recipe::recipe::Input::Split { table, .. } => self.has_files(*table),
         })
     }
 

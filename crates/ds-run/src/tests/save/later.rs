@@ -21,7 +21,7 @@ impl Saving {
     }
 
     /// The person says yes, and the run saves.
-    fn accepts(&mut self, decision: &Decision) {
+    pub(super) fn accepts(&mut self, decision: &Decision) {
         assert!(self.accepted.accept(decision), "{decision:?}");
         self.saves();
     }

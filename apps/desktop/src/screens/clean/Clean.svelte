@@ -167,6 +167,7 @@
     if (by.type === "reading") return t.steps.byReading[by.choice];
     if (by.type === "step") return stepOf(by.step);
     if (by.type === "tie") return t.steps.ties;
+    if (by.type === "noKey") return t.steps.noKey;
     return t.steps.required(table.columns.find((one) => one.id === by.column)?.name ?? "");
   });
 

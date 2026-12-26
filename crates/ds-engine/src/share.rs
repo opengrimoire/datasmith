@@ -3,7 +3,8 @@
 use crate::fit::{beside, counts_here};
 use crate::lookup::PARTNER;
 use crate::pages::POSITION;
-use crate::rows::{GONE, Problem, Reason, Rows, gone_after};
+use crate::rows::{GONE, Problem, Reason, Rows, gone_after, rows as before};
+use crate::splits::{self, Moved};
 use crate::table::{Maker, Plan, prepare};
 use crate::work::Work;
 use crate::{EngineError, quote};
@@ -27,7 +28,8 @@ pub struct Share {
     pub taken: Vec<(Reason, u64)>,
     /// Cells of a column that do not fit.
     pub misfits: Vec<(ColumnId, u64)>,
-    /// Rows that found nothing in the other table of a step.
+    /// Rows that found nothing in the other table of a step, or that say something else than the table that a step
+    /// makes, when they stay.
     pub alone: Vec<(StepId, u64)>,
 }
 
@@ -41,11 +43,11 @@ pub fn shares(
     work: &Work,
     plan: &Plan<'_>,
     rows: &Rows,
-    (part, files): (usize, &[u64]),
+    (index, files): (usize, &[u64]),
     columns: &[ColumnId],
 ) -> Result<Vec<Share>, Problem> {
-    let (fates, all) = rows.parts.get(part).ok_or(EngineError::Query)?;
-    let part = plan.parts.get(part).ok_or(EngineError::Query)?;
+    let (fates, all) = rows.parts.get(index).ok_or(EngineError::Query)?;
+    let part = plan.parts.get(index).ok_or(EngineError::Query)?;
     if files.iter().sum::<u64>() != *all {
         return Err(EngineError::Query.into());
     }
@@ -128,6 +130,26 @@ pub fn shares(
         files.count(work, &rows, "count(*)", "GROUP BY file", |file, row| {
             if let Some(share) = shares.get_mut(file) {
                 share.alone.push((step, row.get(1)?));
+            }
+            Ok(())
+        })?;
+    }
+    for (place, step) in plan.table.steps.iter().enumerate() {
+        let moved = Moved::of(&step.action).filter(|moved| !step.off && !moved.sets_aside());
+        let Some(moved) = moved else {
+            continue;
+        };
+        let alive = before(work, plan, place)?;
+        let tables = splits::fates(work, plan, place, moved, &alive)?;
+        let table = tables.get(index).ok_or(EngineError::Query)?;
+        let [other, _] = splits::conditions("m");
+        let rows = format!(
+            "SELECT m.{POSITION} AS place FROM {} AS m WHERE {other}",
+            quote::name(table)
+        );
+        files.count(work, &rows, "count(*)", "GROUP BY file", |file, row| {
+            if let Some(share) = shares.get_mut(file) {
+                share.alone.push((step.id, row.get(1)?));
             }
             Ok(())
         })?;

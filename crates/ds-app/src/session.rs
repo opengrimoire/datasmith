@@ -732,7 +732,8 @@ fn is_same(before: &Recipe, now: &Recipe, id: TableId) -> bool {
                 let mut areas = areas.iter();
                 areas.all(|id| area(before, id) == area(now, id))
             }
-            Input::Split { .. } => false,
+            // The table that it was a part of is compared on its own.
+            Input::Split { .. } => true,
         }
 }
 

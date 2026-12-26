@@ -46,7 +46,8 @@
       (step) =>
         step.took === 0 &&
         !makesRows(step) &&
-        tiesOf(step) === 0 &&
+        unclearIn(step, "tie") === 0 &&
+        unclearIn(step, "noKey") === 0 &&
         aloneOf(step) === 0 &&
         !step.open &&
         !step.off &&
@@ -91,10 +92,10 @@
     return table.taken.some((taken) => taken.by.type === "step" && taken.by.step === step.id && taken.waits);
   }
 
-  /** The rows that wait, because nobody can know which one of them stays. */
-  function tiesOf(step: StepView): number {
-    const ties = table.taken.find((taken) => taken.by.type === "tie" && taken.by.step === step.id);
-    return ties?.rows ?? 0;
+  /** The rows that wait, because nobody can know which one of them stays, or where their values belong. */
+  function unclearIn(step: StepView, type: "tie" | "noKey"): number {
+    const unclear = table.taken.find((taken) => taken.by.type === type && taken.by.step === step.id);
+    return unclear?.rows ?? 0;
   }
 
   /** The rows that found nothing in the other table. */
@@ -253,9 +254,11 @@
         {#if step.took > 0}
           {@render taken({ type: "step", step: step.id }, step.took, waits(step))}
         {/if}
-        {#if tiesOf(step) > 0}
-          {@render taken({ type: "tie", step: step.id }, tiesOf(step), true)}
-        {/if}
+        {#each ["tie", "noKey"] as const as type (type)}
+          {#if unclearIn(step, type) > 0}
+            {@render taken({ type, step: step.id }, unclearIn(step, type), true)}
+          {/if}
+        {/each}
         {#if aloneOf(step) > 0}
           {const isShown = $derived(place.view.type === "alone" && place.view.step === step.id)}
           <p class="mb-1.5 basis-full text-[0.78125rem]">

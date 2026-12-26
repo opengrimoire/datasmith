@@ -6,7 +6,8 @@ use crate::steps::{kinds_at, works};
 use crate::suggestions::refusals;
 use crate::table::{Found, PageCell, find, steps_of, table_of};
 use crate::view::{
-    AreaDoubt, KeyChoice, Misfits, ProjectView, Reading, RowChoice, SuggestionKind, View,
+    AreaDoubt, ConflictChoice, KeyChoice, Misfits, ProjectView, Reading, RowChoice, SuggestionKind,
+    View,
 };
 use crate::{App, Problem, overview};
 use ds_engine::{Work, preview};
@@ -131,6 +132,31 @@ pub enum Change {
         /// Its columns. Equal rows have none.
         #[cfg_attr(test, ts(as = "Vec<String>"))]
         columns: Vec<ColumnId>,
+    },
+    /// Moves columns to a table of their own, with one row for each value of the key.
+    Split {
+        /// The table that has the columns.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The name of the new table.
+        name: String,
+        /// The columns that name each row of the new table. They stay in the first table too.
+        #[cfg_attr(test, ts(as = "Vec<String>"))]
+        key: Vec<ColumnId>,
+        /// The columns that move.
+        #[cfg_attr(test, ts(as = "Vec<String>"))]
+        columns: Vec<ColumnId>,
+    },
+    /// What happens with rows that say something else than the table that a step makes.
+    SetConflicts {
+        /// The table of the step.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The step.
+        #[cfg_attr(test, ts(as = "String"))]
+        step: StepId,
+        /// The choice.
+        choice: ConflictChoice,
     },
     /// Lets a step rest, or uses it again.
     SetOff {
@@ -326,6 +352,24 @@ fn apply(change: Change, recipe: &mut Recipe, keep: &mut Keep<'_>) -> Result<(),
             suggestion,
             columns,
         } => recipe.refuse(table, &refusals(suggestion, &columns))?,
+        Change::Split {
+            table,
+            name,
+            key,
+            columns,
+        } => {
+            let mut names = Names::default();
+            recipe
+                .tables
+                .iter()
+                .for_each(|known| names.take(&known.name));
+            recipe.split(table, names.make(&name), key, columns)?;
+        }
+        Change::SetConflicts {
+            table,
+            step,
+            choice,
+        } => recipe.set_conflicts(table, step, choice.into())?,
         Change::SetOff { table, step, off } => recipe.set_off(table, step, off)?,
         Change::RemoveStep { table, step } => {
             recipe.remove_step(table, step)?;

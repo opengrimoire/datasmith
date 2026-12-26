@@ -6,8 +6,9 @@ use ds_engine::Work;
 use ds_engine::borders::{self, Border, border, ends};
 use ds_engine::lookup::Finished;
 use ds_engine::rows::{Reason, Rows, finish, rows};
+use ds_engine::splits::{Exceptions, split};
 use ds_engine::table::{Part, Plan};
-use ds_recipe::check::{Checked, read_by};
+use ds_recipe::check::{Checked, needed_by, read_by};
 use ds_recipe::ids::{AreaId, StepId, TableId};
 use ds_recipe::private::Private;
 use ds_recipe::recipe::{Input, Misfits, Recipe, RowChoice};
@@ -40,7 +41,8 @@ impl Areas {
 /// The recipe, its columns and its values.
 pub type Decisions<'a> = (&'a Recipe, &'a Checked, &'a Private);
 
-/// The tables that a table reads, also through others, in an order in which they can be prepared.
+/// The tables that a table needs, also through others, in an order in which they can be prepared: those that it reads,
+/// and the one that it was a part of.
 #[must_use]
 pub fn reads(recipe: &Recipe, checked: &Checked, table: TableId) -> Vec<TableId> {
     let recipe = checked.usable(recipe);
@@ -51,7 +53,7 @@ pub fn reads(recipe: &Recipe, checked: &Checked, table: TableId) -> Vec<TableId>
             continue;
         }
         if let Some(known) = recipe.tables.iter().find(|known| known.id == *id) {
-            needed.extend(read_by(known));
+            needed.extend(needed_by(known));
         }
         if *id != table {
             found.push(*id);
@@ -61,7 +63,8 @@ pub fn reads(recipe: &Recipe, checked: &Checked, table: TableId) -> Vec<TableId>
     found
 }
 
-/// Finishes the tables that a table reads, and gives those that were not ready.
+/// Finishes the tables that a table reads, and gives those that were not ready. The table that it was a part of can stay
+/// as it is, because only its rows count, but not the ones that this other table reads.
 ///
 /// # Errors
 ///
@@ -73,7 +76,11 @@ pub fn finish_read(
     table: TableId,
 ) -> Result<Vec<(TableId, String)>, RunError> {
     let mut new = Vec::new();
-    for id in reads(decisions.0, decisions.1, table) {
+    let needed = reads(decisions.0, decisions.1, table);
+    let tables = decisions.1.usable(decisions.0).tables.iter();
+    let tables = tables.filter(|known| known.id == table || needed.contains(&known.id));
+    let read: BTreeSet<TableId> = tables.flat_map(read_by).collect();
+    for id in needed.into_iter().filter(|id| read.contains(id)) {
         // Another job can have removed it already.
         if let Some(name) = areas.finished.get(&id)
             && work.has(name)?
@@ -242,6 +249,8 @@ impl Count {
                 | Reason::Rule(..)
                 | Reason::Tie(_)
                 | Reason::NoColumn(_)
+                | Reason::Conflict(_)
+                | Reason::NoKey(_)
                 | Reason::Required(_) => {
                     count.set_aside += found;
                 }
@@ -304,7 +313,8 @@ pub fn chain(
 }
 
 /// Makes the tables that the steps before a stage give, so that the stage has a plan. The rows of the stages before it,
-/// and of itself when it is the last one, go into `stages`.
+/// and of itself when it is the last one, go into `stages`. A table that was a part of another one also needs the rows
+/// of that one.
 ///
 /// # Errors
 ///
@@ -316,6 +326,12 @@ pub fn reach(
     (table, until): (TableId, usize),
     stages: &mut Vec<Rows>,
 ) -> Result<(), RunError> {
+    if let Some((from, step)) = split_from(decisions, table) {
+        let (stage, _) = decisions.1.stage_of(from, step);
+        reach(work, decisions, areas, (from, stage), &mut Vec::new())?;
+        let (_, made, _) = part(work, decisions, areas, (from, step))?;
+        areas.borders.insert((table, 0), made);
+    }
     for stage in 0..until {
         let plan = plan(decisions, areas, table, stage)?;
         let found = rows(work, &plan, plan.table.steps.len())?;
@@ -327,6 +343,51 @@ pub fn reach(
         areas.borders.insert((table, stage + 1), made);
     }
     Ok(())
+}
+
+/// The step at a place of a table, with the part of the table that it makes and the rows that do not repeat it.
+fn part(
+    work: &Work,
+    decisions: Decisions<'_>,
+    areas: &Areas,
+    (from, place): (TableId, usize),
+) -> Result<(StepId, Border, Exceptions), RunError> {
+    let (stage, own) = decisions.1.stage_of(from, place);
+    let plan = plan(decisions, areas, from, stage)?;
+    let step = plan.table.steps.get(own).ok_or(RunError::Unknown)?.id;
+    let (made, exceptions) = split(work, &plan, step)?;
+    Ok((step, made, exceptions))
+}
+
+/// The rows that do not repeat a table that was a part of another one, with that other table and its step. `areas` has
+/// the rows of the table already. Nothing when the table comes from files.
+///
+/// # Errors
+///
+/// When the engine fails or the work was stopped.
+pub fn exceptions(
+    work: &Work,
+    decisions: Decisions<'_>,
+    areas: &Areas,
+    table: TableId,
+) -> Result<Option<(TableId, StepId, Exceptions)>, RunError> {
+    let Some((from, place)) = split_from(decisions, table) else {
+        return Ok(None);
+    };
+    let (step, _, exceptions) = part(work, decisions, areas, (from, place))?;
+    Ok(Some((from, step, exceptions)))
+}
+
+/// The table that a table was a part of, and the place of the step that made it.
+fn split_from((recipe, checked, _): Decisions<'_>, table: TableId) -> Option<(TableId, usize)> {
+    let tables = &checked.usable(recipe).tables;
+    let known = tables.iter().find(|known| known.id == table)?;
+    let Input::Split { table: from, step } = &known.input else {
+        return None;
+    };
+    let other = tables.iter().find(|known| known.id == *from)?;
+    let place = other.steps.iter().position(|known| known.id == *step)?;
+    Some((*from, place))
 }
 
 /// The tables to read the first rows that a stage gets from the step before it, without waiting for all of them.

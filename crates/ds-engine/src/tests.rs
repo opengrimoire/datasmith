@@ -7,6 +7,7 @@ mod lookup;
 mod made;
 mod rules;
 mod shares;
+mod splits;
 
 use crate::EngineError;
 use crate::export::texts;

@@ -393,6 +393,7 @@ export const es: Catalog = {
     newRows: "Filas nuevas",
     change: "Cambiar el paso",
     ties: "No está claro cuál se queda",
+    noKey: "Sin clave para la otra tabla",
     split: "Una tabla propia",
   },
   unite: {
@@ -973,6 +974,14 @@ export const es: Catalog = {
     of: (count) => `de ${rows(count)}`,
     several: (table, count) =>
       `En ${table}, ${rows(count)} llenarían las mismas celdas de las columnas nuevas, y cada celda tiene un valor.`,
+    conflicts: (table, count, key, part) =>
+      `En ${table}, ${some(count, "fila dice", "filas dicen")} algo distinto que otras filas con el mismo valor en ${key}. ${part} tiene una fila por cada ${key}.`,
+    filled: (table, count, key, part) =>
+      `En ${table}, ${some(count, "fila no tiene", "filas no tienen")} nada donde otras filas con el mismo valor en ${key} tienen un valor. ${part} conserva ese valor.`,
+    keepCommon: "Conservar los valores más comunes",
+    keepLast: "Conservar los últimos valores",
+    setThemAside: "Apartar estas filas",
+    isRight: "Es correcto",
     tooLarge: (table) =>
       `El resultado de un paso de ${table} sería demasiado grande. Tiene demasiadas filas, o una suma tiene demasiadas cifras.`,
     became: (count) => `${rows(count)} en la base de datos`,

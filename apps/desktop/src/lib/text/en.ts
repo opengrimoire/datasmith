@@ -402,6 +402,7 @@ export const en = {
     newRows: "New rows",
     change: "Change the step",
     ties: "Unclear which one stays",
+    noKey: "Without a key for the other table",
     split: "A table of its own",
   },
   unite: {
@@ -993,6 +994,14 @@ export const en = {
     of: (count: number) => `of ${rows(count)}`,
     several: (table: string, count: number) =>
       `In ${table}, ${rows(count)} would fill the same cells of the new columns, and each cell has one value.`,
+    conflicts: (table: string, count: number, key: string, part: string) =>
+      `In ${table}, ${some(count, "row says", "rows say")} something else than other rows with the same ${key}. ${part} has one row for each ${key}.`,
+    filled: (table: string, count: number, key: string, part: string) =>
+      `In ${table}, ${some(count, "row has", "rows have")} nothing where other rows with the same ${key} have a value. ${part} keeps that value.`,
+    keepCommon: "Keep the most common values",
+    keepLast: "Keep the last values",
+    setThemAside: "Set these rows aside",
+    isRight: "That is right",
     tooLarge: (table: string) =>
       `The result of a step of ${table} would be too large. It has too many rows, or a sum has too many digits.`,
     became: (count: number) => `${rows(count)} in the database`,

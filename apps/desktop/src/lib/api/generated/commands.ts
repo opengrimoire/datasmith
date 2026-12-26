@@ -243,7 +243,35 @@ suggestion: SuggestionKind,
 /**
  * Its columns. Equal rows have none.
  */
-columns: Array<string>, } | { "type": "setOff", 
+columns: Array<string>, } | { "type": "split", 
+/**
+ * The table that has the columns.
+ */
+table: string, 
+/**
+ * The name of the new table.
+ */
+name: string, 
+/**
+ * The columns that name each row of the new table. They stay in the first table too.
+ */
+key: Array<string>, 
+/**
+ * The columns that move.
+ */
+columns: Array<string>, } | { "type": "setConflicts", 
+/**
+ * The table of the step.
+ */
+table: string, 
+/**
+ * The step.
+ */
+step: string, 
+/**
+ * The choice.
+ */
+choice: ConflictChoice, } | { "type": "setOff", 
 /**
  * The table.
  */
@@ -563,6 +591,11 @@ column: string,
  * The limit.
  */
 limit: string, };
+
+/**
+ * What happens with rows that say something else than the table that a step makes.
+ */
+export type ConflictChoice = "mostCommon" | "last" | "setAside";
 
 /**
  * Cells for another program.
@@ -907,7 +940,27 @@ step: string,
 /**
  * How many.
  */
-rows: number, } | { "type": "resultTooLarge", 
+rows: number, } | { "type": "conflicts", 
+/**
+ * The table of the step.
+ */
+table: string, 
+/**
+ * The step.
+ */
+step: string, 
+/**
+ * The columns of the key, in the table of the step.
+ */
+key: Array<string>, 
+/**
+ * Rows that say something else.
+ */
+rows: number, 
+/**
+ * Rows without a value that another row of the key has.
+ */
+filled: number, } | { "type": "resultTooLarge", 
 /**
  * The table of the step.
  */
@@ -3090,6 +3143,10 @@ choice: RowChoice, } | { "type": "step",
  * The step.
  */
 step: string, } | { "type": "tie", 
+/**
+ * The step.
+ */
+step: string, } | { "type": "noKey", 
 /**
  * The step.
  */

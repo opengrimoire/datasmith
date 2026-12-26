@@ -11,7 +11,7 @@ use ds_recipe::ids::ColumnId;
 use ds_recipe::recipe::{Action, Kept, Rule};
 
 /// The column that says what happens to a row: 0 when it stays, or one of the numbers here.
-const FATE: &str = "fate";
+pub(crate) const FATE: &str = "fate";
 /// Another row stays in its place.
 const REMOVED: u8 = 1;
 /// Nobody can know if it is the right one, so it waits.
