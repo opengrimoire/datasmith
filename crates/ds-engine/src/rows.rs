@@ -1,5 +1,6 @@
 //! What happens to each row of a table: it stays, or one step or decision takes it.
 
+use crate::duplicates::{conditions, duplicates};
 use crate::filter::{Sql, condition, sql_type};
 use crate::pages::{POSITION, column, count};
 use crate::source::{HIDDEN, KIND};
@@ -47,6 +48,10 @@ pub enum Reason {
     Read(RowChoice),
     /// A filter removed it.
     Filter(StepId),
+    /// It says the same as another row that stays.
+    Duplicate(StepId),
+    /// It says the same as other rows, and nobody can know which one is right.
+    Tie(StepId),
     /// A value does not fit the type that this step gives. With [`Misfits::Stop`] the run must stop.
     Misfit(StepId, Misfits),
     /// A column that needs a value has none.
@@ -58,7 +63,10 @@ impl Reason {
     #[must_use]
     pub const fn step(self) -> Option<StepId> {
         match self {
-            Self::Filter(step) | Self::Misfit(step, _) => Some(step),
+            Self::Filter(step)
+            | Self::Duplicate(step)
+            | Self::Tie(step)
+            | Self::Misfit(step, _) => Some(step),
             Self::Read(_) | Self::Required(_) => None,
         }
     }
@@ -68,7 +76,7 @@ impl Reason {
     pub const fn waits(self) -> bool {
         !matches!(
             self,
-            Self::Filter(_) | Self::Read(RowChoice::Remove | RowChoice::Keep)
+            Self::Filter(_) | Self::Duplicate(_) | Self::Read(RowChoice::Remove | RowChoice::Keep)
         )
     }
 }
@@ -101,11 +109,32 @@ impl Rows {
 ///
 /// When a step has no values, the work was stopped, the engine fails, or the count does not balance.
 pub fn rows(work: &Work, plan: &Plan<'_>, steps: usize) -> Result<Rows, Problem> {
+    // A step that compares rows needs to know which ones are still there, so each one is a pass of its own.
+    let mut compared = Vec::new();
+    for (place, step) in plan.table.steps.iter().enumerate().take(steps) {
+        if let Action::Duplicates { columns, keep } = &step.action
+            && !step.off
+        {
+            let alive = pass(work, plan, place, &compared)?;
+            compared.push(duplicates(work, plan, place, (columns, *keep), &alive)?);
+        }
+    }
+    pass(work, plan, steps, &compared)
+}
+
+/// Finds out what happens to each row. `compared` has the tables of each step that compares rows, in order.
+fn pass(
+    work: &Work,
+    plan: &Plan<'_>,
+    steps: usize,
+    compared: &[Vec<String>],
+) -> Result<Rows, Problem> {
     let mut queries = Vec::with_capacity(plan.parts.len());
     let mut makers = Vec::with_capacity(plan.parts.len());
-    for part in &plan.parts {
+    for (place, part) in plan.parts.iter().enumerate() {
         let mut maker = Maker::new(work, plan, part);
-        queries.push(fates(plan, steps, &mut maker)?);
+        let own = compared.iter().filter_map(|tables| tables.get(place));
+        queries.push(fates(plan, steps, &mut maker, own)?);
         makers.push(maker);
     }
     prepare(work, &makers)?;
@@ -152,10 +181,11 @@ fn counts(work: &Work, table: &str) -> Result<Vec<(usize, u64)>, EngineError> {
 }
 
 /// The query with the first reason that takes each row of a part. The list of reasons is the same for every part.
-fn fates(
+fn fates<'t>(
     plan: &Plan<'_>,
     steps: usize,
     maker: &mut Maker<'_, '_>,
+    mut compared: impl Iterator<Item = &'t String>,
 ) -> Result<(Sql, Vec<Reason>), Problem> {
     let mut reasons = Vec::new();
     let mut cases = Sql::default();
@@ -204,6 +234,12 @@ fn fates(
                 sql.add(&condition(when, step.id, maker)?);
                 sql.push(")");
                 add(Reason::Filter(step.id), &sql);
+            }
+            Action::Duplicates { .. } => {
+                let table = compared.next().ok_or(EngineError::Query)?;
+                let [removed, tied] = conditions(&maker.beside(table));
+                add(Reason::Duplicate(step.id), &removed.into());
+                add(Reason::Tie(step.id), &tied.into());
             }
             Action::SetType { .. }
             | Action::Rename { .. }
@@ -285,7 +321,22 @@ pub(crate) fn read(choices: RowChoices, choice: RowChoice) -> String {
 }
 
 /// Writes the result of a query as a table whose name says its content.
-fn write(work: &Work, prefix: &str, sql: &Sql, rows: u64) -> Result<String, EngineError> {
+pub(crate) fn write(
+    work: &Work,
+    prefix: &str,
+    sql: &Sql,
+    rows: u64,
+) -> Result<String, EngineError> {
+    create(work, prefix, sql, Some(rows))
+}
+
+/// Writes the result of a query as a table. Without a number of rows, nobody can know it before the query ran.
+pub(crate) fn create(
+    work: &Work,
+    prefix: &str,
+    sql: &Sql,
+    rows: Option<u64>,
+) -> Result<String, EngineError> {
     let mut parts = vec![sql.text.as_bytes()];
     parts.extend(sql.values.iter().map(String::as_bytes));
     let name = cache::name(prefix, &parts);
@@ -299,6 +350,10 @@ fn write(work: &Work, prefix: &str, sql: &Sql, rows: u64) -> Result<String, Engi
         &format!("CREATE TABLE {new} AS {}", sql.text),
         params_from_iter(&sql.values),
     )?;
+    let rows = match rows {
+        Some(rows) => rows,
+        None => count(work.connection(), &unfinished(&name))?,
+    };
     work.keep(&name, rows)?;
     Ok(name)
 }
@@ -324,9 +379,10 @@ pub fn order(work: &Work, plan: &Plan<'_>, rows: &Rows, steps: usize) -> Result<
 pub(crate) fn gone_after(plan: &Plan<'_>, rows: &Rows, steps: usize) -> usize {
     let last = rows.reasons.iter().rposition(|(reason, _)| match reason {
         Reason::Read(_) => true,
-        Reason::Filter(step) | Reason::Misfit(step, _) => {
-            plan.steps_until(*step).is_some_and(|place| place <= steps)
-        }
+        Reason::Filter(step)
+        | Reason::Duplicate(step)
+        | Reason::Tie(step)
+        | Reason::Misfit(step, _) => plan.steps_until(*step).is_some_and(|place| place <= steps),
         Reason::Required(_) => false,
     });
     last.map_or(0, |place| place + 1)

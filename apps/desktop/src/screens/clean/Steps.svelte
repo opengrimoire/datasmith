@@ -26,7 +26,9 @@
 
   const t = $derived(preferences.t);
   const quiet = $derived(
-    table.steps.filter((step) => step.took === 0 && !step.open && !step.off && step.broken === null),
+    table.steps.filter(
+      (step) => step.took === 0 && tiesOf(step) === 0 && !step.open && !step.off && step.broken === null,
+    ),
   );
   let showsQuiet = $state(false);
   const isShort = $derived(quiet.length > MOST_QUIET && !showsQuiet);
@@ -46,6 +48,12 @@
 
   function waits(step: StepView): boolean {
     return table.taken.some((taken) => taken.by.type === "step" && taken.by.step === step.id && taken.waits);
+  }
+
+  /** The rows that wait, because nobody can know which one of them stays. */
+  function tiesOf(step: StepView): number {
+    const ties = table.taken.find((taken) => taken.by.type === "tie" && taken.by.step === step.id);
+    return ties?.rows ?? 0;
   }
 
   /** What a person sees in the panel of a column. */
@@ -186,6 +194,9 @@
         </span>
         {#if step.took > 0}
           {@render taken({ type: "step", step: step.id }, step.took, waits(step))}
+        {/if}
+        {#if tiesOf(step) > 0}
+          {@render taken({ type: "tie", step: step.id }, tiesOf(step), true)}
         {/if}
         {#if step.broken !== null}
           <p class="mb-1.5 basis-full text-[0.78125rem] text-problem">{t.steps.broken[step.broken]}</p>

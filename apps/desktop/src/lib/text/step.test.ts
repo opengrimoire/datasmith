@@ -42,3 +42,12 @@ test("a condition whose values are on another computer still says what it does",
   const action = { type: "filter", keep: false, any: false, conditions: null } as const;
   expect(stepText(en, { action, columns: ["c1"], names: ["Price"] }, writing)).toBe(en.steps.filterRemove);
 });
+
+test("the row that stays has the words of its type", () => {
+  const text = (column: string, name: string): string => {
+    const action = { type: "duplicates", all: false, keep: { type: "largest", column } } as const;
+    return stepText(en, { action, columns: ["c2", column], names: ["City", name] }, writing);
+  };
+  expect(text("c1", "Price")).toBe("One row for each City, with the largest Price");
+  expect(text("c3", "Day")).toBe("One row for each City, with the latest Day");
+});

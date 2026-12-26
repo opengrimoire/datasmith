@@ -1,6 +1,15 @@
 import { expect, test } from "vitest";
 import { en } from "../text/en.ts";
-import { STEP_KINDS, columnsOf, finished, startInput, withColumns, withPair, withPicked } from "./input.ts";
+import {
+  STEP_KINDS,
+  columnsOf,
+  decidersOf,
+  finished,
+  startInput,
+  withColumns,
+  withPair,
+  withPicked,
+} from "./input.ts";
 
 const HEADS = [
   { id: "c1", name: "First", kind: { type: "text" } },
@@ -31,7 +40,8 @@ test("a click takes a chosen column out, and a single column changes", () => {
 });
 
 test("a step without what it needs is not finished", () => {
-  for (const kind of STEP_KINDS) {
+  // Equal rows need no choice of a person.
+  for (const kind of STEP_KINDS.filter((one) => one !== "duplicates")) {
     expect(finished(startInput(en, kind, [], HEADS))).toBeNull();
   }
   expect(finished(startInput(en, "join", ["c1"], HEADS))).toBeNull();
@@ -62,4 +72,19 @@ test("a click on a column starts a condition only when it has none", () => {
   const two = withPicked(en, one, "c3", HEADS);
   expect(columnsOf(two)).toEqual(["c1", "c3"]);
   expect(finished(two)).toBeNull();
+});
+
+test("a click on a column makes it one that must be the same", () => {
+  const start = startInput(en, "duplicates", [], HEADS);
+  expect(finished(start)).toEqual({ type: "duplicates", all: true, columns: [], keep: { type: "first" } });
+  if (start.type !== "duplicates") throw new Error("another step");
+  expect(finished({ ...start, all: false })).toBeNull();
+  const one = withPicked(en, start, "c1", HEADS);
+  expect(one).toMatchObject({ all: false, columns: ["c1"] });
+  if (one.type !== "duplicates") throw new Error("another step");
+  expect(decidersOf(one, HEADS).map((head) => head.id)).toEqual(["c3"]);
+  // A column that is the same in all rows cannot decide.
+  const byPrice = { ...one, keep: { type: "largest", column: "c3" } } as const;
+  expect(withPicked(en, byPrice, "c2", HEADS)).toMatchObject({ keep: byPrice.keep });
+  expect(withPicked(en, byPrice, "c3", HEADS)).toMatchObject({ keep: { type: "first" } });
 });

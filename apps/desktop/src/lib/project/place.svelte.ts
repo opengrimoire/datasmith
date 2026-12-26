@@ -166,6 +166,7 @@ function exists(table: TableView, view: View): boolean {
         case "reading":
           return true;
         case "step":
+        case "tie":
           return hasStep(view.by.step);
         case "required":
           return hasColumn(view.by.column);

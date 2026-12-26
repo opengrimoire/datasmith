@@ -12,7 +12,7 @@ use ds_recipe::ids::{ColumnId, StepId, TableId, ValueId};
 use ds_recipe::names::Names;
 use ds_recipe::private::{Pair, Private, Value};
 use ds_recipe::reading::Stored;
-use ds_recipe::recipe::{Action, Clean, Condition, NewColumn, Recipe, Step, Table};
+use ds_recipe::recipe::{self, Action, Clean, Condition, NewColumn, Recipe, Step, Table};
 use ds_run::made::{self, new_columns, place_of};
 use ds_run::prepare::Snapshot;
 use ds_run::propose::{ColumnStudy, Keep};
@@ -101,6 +101,61 @@ pub enum StepInput {
         /// The conditions.
         conditions: Vec<ConditionInput>,
     },
+    /// One of the rows that say the same stays.
+    Duplicates {
+        /// True when every column must be the same.
+        all: bool,
+        /// The columns that must be the same, when not all of them count.
+        #[cfg_attr(test, ts(as = "Vec<String>"))]
+        columns: Vec<ColumnId>,
+        /// The row that stays.
+        keep: Kept,
+    },
+}
+
+/// The row that stays when more than one says the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Kept {
+    /// The first one, in the order of the files.
+    First {},
+    /// The last one.
+    Last {},
+    /// The one with the largest value.
+    Largest {
+        /// The column of the value.
+        #[cfg_attr(test, ts(as = "String"))]
+        column: ColumnId,
+    },
+    /// The one with the smallest value.
+    Smallest {
+        /// The column of the value.
+        #[cfg_attr(test, ts(as = "String"))]
+        column: ColumnId,
+    },
+}
+
+impl From<recipe::Kept> for Kept {
+    fn from(keep: recipe::Kept) -> Self {
+        match keep {
+            recipe::Kept::First {} => Self::First {},
+            recipe::Kept::Last {} => Self::Last {},
+            recipe::Kept::Largest { column } => Self::Largest { column },
+            recipe::Kept::Smallest { column } => Self::Smallest { column },
+        }
+    }
+}
+
+impl From<Kept> for recipe::Kept {
+    fn from(keep: Kept) -> Self {
+        match keep {
+            Kept::First {} => Self::First {},
+            Kept::Last {} => Self::Last {},
+            Kept::Largest { column } => Self::Largest { column },
+            Kept::Smallest { column } => Self::Smallest { column },
+        }
+    }
 }
 
 /// A condition about one column. Numbers have a point for the decimals and no other marks, and days start with the
@@ -536,7 +591,7 @@ pub(crate) fn changes_in_place(action: &Action) -> Vec<ColumnId> {
 
 /// True for a step that takes rows because of what is in them.
 pub(crate) const fn takes_rows(action: &Action) -> bool {
-    matches!(action, Action::Filter { .. })
+    matches!(action, Action::Filter { .. } | Action::Duplicates { .. })
 }
 
 /// The decisions with the tried step, and the step. Nothing of it goes to the disk.
@@ -723,6 +778,16 @@ fn action(
             column: *column,
             pairs: keep(Value::Pairs(pairs.iter().flat_map(pairs_of).collect()))?,
         },
+        // An empty list would mean every column, which nobody chose here.
+        StepInput::Duplicates {
+            all: false,
+            columns,
+            ..
+        } if columns.is_empty() => return Err(Problem::BadValue),
+        StepInput::Duplicates { all, columns, keep } => Action::Duplicates {
+            columns: if *all { Vec::new() } else { columns.clone() },
+            keep: (*keep).into(),
+        },
         // Its values need the types of the columns, so `write` makes it.
         StepInput::Filter { .. } => return Err(Problem::Request),
     })
@@ -820,6 +885,11 @@ fn opened(action: &Action, private: &Private) -> Result<StepInput, Problem> {
                 conditions,
             }
         }
+        Action::Duplicates { columns, keep } => StepInput::Duplicates {
+            all: columns.is_empty(),
+            columns: columns.clone(),
+            keep: (*keep).into(),
+        },
         Action::Rename { .. }
         | Action::Missing { .. }
         | Action::SetType { .. }

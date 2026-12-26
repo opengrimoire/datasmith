@@ -97,6 +97,8 @@ pub(crate) struct Maker<'a, 'p> {
     pub(crate) steps: usize,
     /// The names of the tables of the columns that the query reads.
     wanted: Vec<String>,
+    /// Other tables with one row for each row of the source table.
+    others: Vec<String>,
 }
 
 impl<'a, 'p> Maker<'a, 'p> {
@@ -106,7 +108,14 @@ impl<'a, 'p> Maker<'a, 'p> {
             inputs: Inputs::new(plan, part),
             steps: 0,
             wanted: Vec::new(),
+            others: Vec::new(),
         }
+    }
+
+    /// Puts a table with one row for each row of the source table in the query, and gives its name there.
+    pub(crate) fn beside(&mut self, table: &str) -> String {
+        self.others.push(table.to_owned());
+        format!("d{}", self.others.len() - 1)
     }
 
     pub(crate) const fn work(&self) -> &'a Work {
@@ -188,11 +197,13 @@ impl<'a, 'p> Maker<'a, 'p> {
     /// All of them have the position as the place on the disk, which [`Work::keep`] proved, so this needs no search.
     pub(crate) fn from(&self) -> String {
         let mut from = format!("{} AS s", quote::name(&self.inputs.part.source));
-        for (index, table) in self.wanted.iter().enumerate() {
-            from.push_str(&format!(
-                " POSITIONAL JOIN {} AS v{index}",
-                quote::name(table)
-            ));
+        for (letter, tables) in [("v", &self.wanted), ("d", &self.others)] {
+            for (index, table) in tables.iter().enumerate() {
+                from.push_str(&format!(
+                    " POSITIONAL JOIN {} AS {letter}{index}",
+                    quote::name(table)
+                ));
+            }
         }
         from
     }

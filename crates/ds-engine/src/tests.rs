@@ -1,5 +1,6 @@
 //! Steps over source tables, from the raw cells to the final rows.
 
+mod duplicates;
 mod made;
 
 use crate::EngineError;

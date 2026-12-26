@@ -37,11 +37,18 @@ function cleanText(t: Catalog, action: Extract<StepAction, { type: "clean" }>): 
   return t.common.list(changes);
 }
 
+/** The largest day has another word than the largest number. */
+const DAY_RULES = { largest: "latest", smallest: "earliest" } as const;
+
+/** True for days and hours, which come before and after. */
+export function isDay(kind: ColumnKind): boolean {
+  return kind.type === "date" || kind.type === "dateTime" || kind.type === "time";
+}
+
 /** What a condition asks. Days come before and after, and numbers are more and less. */
 export function testText(t: Catalog, test: Test, kind: ColumnKind): string {
-  const isDay = kind.type === "date" || kind.type === "dateTime" || kind.type === "time";
-  if (isDay && test === "atLeast") return t.tests.from;
-  if (isDay && test === "atMost") return t.tests.until;
+  if (isDay(kind) && test === "atLeast") return t.tests.from;
+  if (isDay(kind) && test === "atMost") return t.tests.until;
   return t.tests[test];
 }
 
@@ -92,6 +99,15 @@ export function stepText(
         conditionText(t, condition, names[ids.indexOf(condition.column)] ?? "", writing),
       );
       return t.steps.filter(action.keep, action.any ? t.common.either(parts) : t.common.list(parts));
+    }
+    case "duplicates": {
+      if (action.all) return t.steps.sameRows;
+      if (!("column" in action.keep)) return t.steps.duplicates[action.keep.type](columns);
+      // The column that decides is the last one.
+      const same = t.common.list(names.slice(0, -1));
+      const { column, type } = action.keep;
+      const kind = writing.columns.find((one) => one.id === column)?.kind ?? { type: "raw" };
+      return t.steps.duplicates[isDay(kind) ? DAY_RULES[type] : type](same, names.at(-1) ?? "");
     }
     case "split":
       return t.steps.split;

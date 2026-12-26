@@ -335,6 +335,16 @@ export const es: Catalog = {
     filter: (keep, conditions) => `${keep ? "Conservar" : "Quitar"} las filas donde ${conditions}`,
     filterKeep: "Conservar solo algunas filas",
     filterRemove: "Quitar algunas filas",
+    sameRows: "Las filas iguales, una sola vez",
+    duplicates: {
+      first: (columns) => `Una fila por cada ${columns}, la primera`,
+      last: (columns) => `Una fila por cada ${columns}, la última`,
+      largest: (columns, by) => `Una fila por cada ${columns}, con el valor más grande de ${by}`,
+      smallest: (columns, by) => `Una fila por cada ${columns}, con el valor más pequeño de ${by}`,
+      latest: (columns, by) => `Una fila por cada ${columns}, con lo más reciente de ${by}`,
+      earliest: (columns, by) => `Una fila por cada ${columns}, con lo más antiguo de ${by}`,
+    },
+    ties: "No está claro cuál se queda",
     split: "Una tabla propia",
   },
   forms: {
@@ -342,6 +352,7 @@ export const es: Catalog = {
     searchSteps: "Buscar en los pasos",
     names: {
       filter: "Conservar o quitar filas",
+      duplicates: "Quitar filas duplicadas",
       remove: "Quitar columnas",
       clean: "Limpiar texto",
       replace: "Reemplazar valores",
@@ -352,6 +363,7 @@ export const es: Catalog = {
     },
     notes: {
       filter: "Solo las filas que cumplen una condición, un filtro",
+      duplicates: "Filas que están dos veces, o solo la más reciente de cada cliente",
       remove: "Deja fuera las columnas que nadie necesita",
       clean: "Espacios de más, acentos, mayúsculas",
       replace: "Cambia un valor en toda la columna",
@@ -389,6 +401,19 @@ export const es: Catalog = {
     goes: (count) => `${count === 1 ? "Se va" : "Se van"} ${rows(count)}.`,
     nothingGoes: "No se va ninguna fila.",
     onlyGoing: "Mostrar solo las filas que se van",
+    ties: (count) =>
+      `${count === 1 ? "Se aparta" : "Se apartan"} ${rows(count)}, porque no está claro cuál se queda.`,
+    same: "Las filas son duplicadas cuando",
+    sames: { all: "todas las columnas son iguales", some: "estas columnas son iguales" },
+    sameNote: "Una fila donde falta una de estas columnas nunca es duplicada.",
+    stays: "La fila que se queda",
+    keepsOne: {
+      first: "La primera",
+      last: "La última",
+      largest: "La más grande o reciente",
+      smallest: "La más pequeña o antigua",
+    },
+    by: "Según esta columna",
     fillNote:
       "Cada celda vacía toma el último valor de arriba en el mismo archivo. También pasa de un grupo a otro, así que revisa el resultado.",
     between: "Entre los valores",

@@ -384,14 +384,15 @@ fn keep_without(action: &mut Action, gone: &HashSet<ColumnId>) -> bool {
             columns.retain(|column| !gone.contains(column));
             true
         }
-        // A condition without one of its parts would have another meaning.
+        // A condition without one of its parts would have another meaning, and with fewer columns more rows are the same.
         Action::Rename { .. }
         | Action::Missing { .. }
         | Action::Replace { .. }
         | Action::SetType { .. }
         | Action::Copy { .. }
         | Action::Cut { .. }
-        | Action::Filter { .. } => false,
+        | Action::Filter { .. }
+        | Action::Duplicates { .. } => false,
     }
 }
 
@@ -614,6 +615,16 @@ mod tests {
             condition: Condition::Empty { column: parts[0] },
         };
         let actions = vec![cut(&[50, 51]), copy, remove(&[COLUMN, ColumnId(60)]), empty];
+        // With one column less, more rows would be the same, so the step goes.
+        let mut compared = recipe(vec![
+            cut(&[50, 51]),
+            Action::Duplicates {
+                columns: vec![COLUMN, parts[1]],
+                keep: crate::recipe::Kept::First {},
+            },
+        ]);
+        let removed = compared.remove_step(TABLE, StepId(10));
+        assert_eq!(removed, Ok(vec![StepId(11)]));
         let mut recipe = recipe(actions);
         recipe.tables[0].required = vec![COLUMN, parts[1]];
         let mut other = recipe.clone();

@@ -152,6 +152,7 @@
     const by = view.by;
     if (by.type === "reading") return t.steps.byReading[by.choice];
     if (by.type === "step") return stepOf(by.step);
+    if (by.type === "tie") return t.steps.ties;
     return t.steps.required(table.columns.find((one) => one.id === by.column)?.name ?? "");
   });
 

@@ -142,6 +142,7 @@ impl Change {
             | Action::Cut { .. }
             | Action::Fill { .. }
             | Action::Filter { .. }
+            | Action::Duplicates { .. }
             | Action::Split { .. } => return Ok(None),
         }))
     }

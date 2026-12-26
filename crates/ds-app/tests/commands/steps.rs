@@ -467,3 +467,85 @@ fn a_page_is_complete_only_when_it_says_which_rows_go() {
         assert_eq!(ends(&app, &seen), vec![json!("removed"); 4]);
     }
 }
+
+fn duplicates(columns: &[Value], keep: &Value) -> Value {
+    json!({ "type": "duplicates", "all": columns.is_empty(), "columns": columns, "keep": keep })
+}
+
+#[test]
+fn rows_that_say_the_same_are_seen_first() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = people(home.path());
+    let (city, price) = (id(&project, "City"), id(&project, "Price"));
+    let (stays, removed) = (Value::Null, json!("removed"));
+    let first = json!({ "type": "first" });
+
+    // Nothing is equal in every column.
+    let seen = tried(&app, &project, &Value::Null, &duplicates(&[], &first));
+    assert_eq!(
+        seen["trial"]["gone"],
+        json!({ "removed": 0, "setAside": 0 })
+    );
+
+    let largest = json!({ "type": "largest", "column": price });
+    let to = duplicates(std::slice::from_ref(&city), &largest);
+    let seen = tried(&app, &seen, &Value::Null, &to);
+    assert_eq!(
+        ends(&app, &seen),
+        [stays.clone(), stays.clone(), removed, stays]
+    );
+    assert_eq!(texts(&app, &seen, &view(&seen, true), "Order"), ["P-0003"]);
+    let done = accepted(&app, &seen);
+    let steps = done["tables"][0]["steps"].as_array().unwrap();
+    let step = steps.last().unwrap();
+    assert_eq!(step["took"], 1);
+    assert_eq!(step["names"], json!(["City", "Price"]));
+    let place = json!({ "table": done["tables"][0]["id"], "step": step["id"] });
+    assert_eq!(call(&app, "step", place), to);
+
+    // No column is not the same as every column.
+    let none = json!({ "type": "duplicates", "all": false, "columns": [], "keep": first });
+    assert_eq!(refused(&app, &done, &none), Problem::BadValue);
+    let by_itself = duplicates(&[price], &largest);
+    assert_eq!(refused(&app, &done, &by_itself), Problem::DoesNotFit);
+}
+
+#[test]
+fn rows_without_a_clear_winner_wait_and_can_be_seen() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = people(home.path());
+    let price = id(&project, "Price");
+    let region = id(&project, "Region");
+    // Two rows of the same region with the same price, and other people.
+    let fill = json!({ "type": "fill", "columns": [region] });
+    let seen = tried(&app, &project, &Value::Null, &fill);
+    let filled = accepted(&app, &seen);
+    let pairs = json!([{ "from": "2,50", "stored": null, "to": "1,50" }]);
+    let replace = json!({ "type": "replace", "column": price, "pairs": pairs });
+    let seen = tried(&app, &filled, &Value::Null, &replace);
+    let same = accepted(&app, &seen);
+    let smallest = json!({ "type": "smallest", "column": price });
+    let to = duplicates(&[region], &smallest);
+    let seen = tried(&app, &same, &Value::Null, &to);
+    assert_eq!(
+        ends(&app, &seen),
+        [
+            json!("setAside"),
+            json!("setAside"),
+            Value::Null,
+            json!("removed")
+        ]
+    );
+    let done = accepted(&app, &seen);
+    let count = &done["tables"][0]["count"];
+    assert_eq!(
+        (&count["removed"], &count["setAside"]),
+        (&json!(1), &json!(2))
+    );
+    let steps = done["tables"][0]["steps"].as_array().unwrap();
+    let step = steps.last().unwrap();
+    assert_eq!(step["took"], 1);
+    let by = json!({ "type": "tie", "step": step["id"] });
+    let view = json!({ "type": "taken", "by": by });
+    assert_eq!(texts(&app, &done, &view, "Order"), ["P-0001", "P-0002"]);
+}

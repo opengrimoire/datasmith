@@ -1,12 +1,13 @@
 import type { ColumnHead, PairInput, StepInput } from "../api/generated/commands.ts";
 import type { Catalog } from "../text/en.ts";
-import { aboutColumn, conditionOf, finishedCondition } from "./condition.ts";
+import { aboutColumn, conditionOf, finishedCondition, hasOrder } from "./condition.ts";
 
 /** The steps that have a form. */
 export type StepKind = StepInput["type"];
 /** The steps in the order in which a person sees them. */
 export const STEP_KINDS: readonly StepKind[] = [
   "filter",
+  "duplicates",
   "remove",
   "clean",
   "replace",
@@ -20,6 +21,7 @@ export const MOST_PARTS = 20;
 
 type Head = Pick<ColumnHead, "id" | "name" | "kind">;
 type FilterInput = Extract<StepInput, { type: "filter" }>;
+export type DuplicatesInput = Extract<StepInput, { type: "duplicates" }>;
 /** The columns before the step, which give the new ones their first names. */
 type Heads = readonly Head[];
 
@@ -41,6 +43,8 @@ export function startInput(t: Catalog, kind: StepKind, columns: readonly string[
       return { type: kind, columns: all };
     case "filter":
       return { type: kind, keep: true, any: false, conditions: [conditionOf(column, "oneOf")] };
+    case "duplicates":
+      return { type: kind, all: all.length === 0, columns: all, keep: { type: "first" } };
     case "clean":
       return { type: kind, columns: all, spaces: true, accents: false, case: null };
     case "replace":
@@ -58,12 +62,24 @@ export function startInput(t: Catalog, kind: StepKind, columns: readonly string[
 
 /** The columns that a step is about, in the order of the person. */
 export function columnsOf(input: StepInput): readonly string[] {
+  if (input.type === "duplicates" && input.all) return [];
   if ("columns" in input) return input.columns;
   if (input.type === "filter") {
     const columns = input.conditions.map((condition) => condition.column);
     return columns.filter((column, place) => column !== "" && columns.indexOf(column) === place);
   }
   return input.column === "" ? [] : [input.column];
+}
+
+/** The columns whose value can decide which of the equal rows stays. A column that is the same in all cannot. */
+export function decidersOf(input: DuplicatesInput, heads: Heads): Head[] {
+  return heads.filter((head) => hasOrder(head.kind) && !input.columns.includes(head.id));
+}
+
+/** The step with other columns that must be the same. A rule about one of them goes back to the first row. */
+export function withSame(input: DuplicatesInput, columns: readonly string[]): DuplicatesInput {
+  const isSame = "column" in input.keep && columns.includes(input.keep.column);
+  return { ...input, all: false, columns: [...columns], keep: isSame ? { type: "first" } : input.keep };
 }
 
 /** The condition at one place with another column. A place after the last one is a new condition. */
@@ -89,6 +105,7 @@ export function withColumns(
   heads: Heads,
 ): StepInput {
   if (input.type === "filter") return input;
+  if (input.type === "duplicates") return withSame(input, columns);
   const next =
     "columns" in input ? { ...input, columns: [...columns] } : { ...input, column: columns.at(-1) ?? "" };
   if (JSON.stringify(named(t, input, heads)) !== JSON.stringify(input)) return next;
@@ -152,6 +169,10 @@ export function finished(input: StepInput): StepInput | null {
       const isReady = conditions.length > 0 && conditions.length === input.conditions.length;
       return isReady ? { ...input, conditions } : null;
     }
+    case "duplicates":
+      // With every column the rows are equal, so it does not matter which one stays.
+      if (input.all) return { ...input, columns: [], keep: { type: "first" } };
+      return input.columns.length > 0 ? input : null;
     case "clean":
       return input.columns.length > 0 && (input.spaces || input.accents || input.case !== null)
         ? input

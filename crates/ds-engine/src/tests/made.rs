@@ -45,7 +45,7 @@ fn fill() -> Action {
 
 impl Test {
     /// The final table, with `-` for an empty cell.
-    fn result(&self) -> Vec<String> {
+    pub(super) fn result(&self) -> Vec<String> {
         let (plan, rows) = (self.plan(), self.rows());
         let table = finish(self.data.get(), &plan, &rows).unwrap();
         let kinds: Vec<_> = plan.states.last.iter().map(|column| column.kind).collect();

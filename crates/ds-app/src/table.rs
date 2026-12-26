@@ -161,7 +161,7 @@ pub(crate) fn steps_of(table: &Table, view: View) -> Result<usize, Problem> {
     match view {
         View::After { step }
         | View::Taken {
-            by: Taker::Step { step },
+            by: Taker::Step { step } | Taker::Tie { step },
         } => until(step),
         View::Taken {
             by: Taker::Reading { .. },

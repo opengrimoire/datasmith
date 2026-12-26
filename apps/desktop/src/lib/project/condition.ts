@@ -16,6 +16,11 @@ export function unreadableText(value: string): string | null {
   return value.startsWith(UNREADABLE) ? value.slice(UNREADABLE.length) : null;
 }
 
+/** True when one value of this type can be more or less than another one. */
+export function hasOrder(kind: ColumnKind): boolean {
+  return kind.type !== "raw" && kind.type !== "text" && kind.type !== "boolean";
+}
+
 /** What a person can ask about a column of this type. */
 export function testsOf(kind: ColumnKind): readonly Test[] {
   switch (kind.type) {

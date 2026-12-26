@@ -990,6 +990,19 @@ removed: number,
 setAside: number, };
 
 /**
+ * The row that stays when more than one says the same.
+ */
+export type Kept = { "type": "first", } | { "type": "last", } | { "type": "largest", 
+/**
+ * The column of the value.
+ */
+column: string, } | { "type": "smallest", 
+/**
+ * The column of the value.
+ */
+column: string, };
+
+/**
  * What names each row of a table.
  */
 export type KeyChoice = { "type": "columns", 
@@ -1743,7 +1756,15 @@ any: boolean,
 /**
  * The conditions, or nothing when they are not on this computer or have lists inside of lists.
  */
-conditions: Array<ConditionInput> | null, } | { "type": "split", 
+conditions: Array<ConditionInput> | null, } | { "type": "duplicates", 
+/**
+ * True when every column must be the same.
+ */
+all: boolean, 
+/**
+ * The row that stays. Its column is the last one of the step.
+ */
+keep: Kept, } | { "type": "split", 
 /**
  * The table.
  */
@@ -1837,7 +1858,19 @@ any: boolean,
 /**
  * The conditions.
  */
-conditions: Array<ConditionInput>, };
+conditions: Array<ConditionInput>, } | { "type": "duplicates", 
+/**
+ * True when every column must be the same.
+ */
+all: boolean, 
+/**
+ * The columns that must be the same, when not all of them count.
+ */
+columns: Array<string>, 
+/**
+ * The row that stays.
+ */
+keep: Kept, };
 
 /**
  * A step of a table.
@@ -2056,6 +2089,10 @@ export type Taker = { "type": "reading",
  * Removed or set aside.
  */
 choice: RowChoice, } | { "type": "step", 
+/**
+ * The step.
+ */
+step: string, } | { "type": "tie", 
 /**
  * The step.
  */

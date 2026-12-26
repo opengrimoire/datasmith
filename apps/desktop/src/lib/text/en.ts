@@ -340,6 +340,16 @@ export const en = {
     filter: (keep: boolean, conditions: string) => `${keep ? "Keep" : "Remove"} the rows where ${conditions}`,
     filterKeep: "Keep only some rows",
     filterRemove: "Remove some rows",
+    sameRows: "Equal rows only once",
+    duplicates: {
+      first: (columns: string) => `One row for each ${columns}, the first`,
+      last: (columns: string) => `One row for each ${columns}, the last`,
+      largest: (columns: string, by: string) => `One row for each ${columns}, with the largest ${by}`,
+      smallest: (columns: string, by: string) => `One row for each ${columns}, with the smallest ${by}`,
+      latest: (columns: string, by: string) => `One row for each ${columns}, with the latest ${by}`,
+      earliest: (columns: string, by: string) => `One row for each ${columns}, with the earliest ${by}`,
+    },
+    ties: "Unclear which one stays",
     split: "A table of its own",
   },
   forms: {
@@ -347,6 +357,7 @@ export const en = {
     searchSteps: "Search the steps",
     names: {
       filter: "Keep or remove rows",
+      duplicates: "Remove duplicate rows",
       remove: "Remove columns",
       clean: "Clean text",
       replace: "Replace values",
@@ -357,6 +368,7 @@ export const en = {
     },
     notes: {
       filter: "Only the rows that fit a condition, a filter",
+      duplicates: "Rows that are there twice, or only the latest of each customer",
       remove: "Leave out columns that nobody needs",
       clean: "Extra spaces, accents, capital letters",
       replace: "Change a value everywhere in a column",
@@ -394,6 +406,19 @@ export const en = {
     goes: (count: number) => `${rows(count)} ${count === 1 ? "goes" : "go"}.`,
     nothingGoes: "No row goes.",
     onlyGoing: "Show only the rows that go",
+    ties: (count: number) =>
+      `${rows(count)} ${count === 1 ? "is" : "are"} set aside, because it is not clear which one stays.`,
+    same: "Rows are duplicates when",
+    sames: { all: "every column is the same", some: "these columns are the same" },
+    sameNote: "A row where one of these columns is missing is never a duplicate.",
+    stays: "The row that stays",
+    keepsOne: {
+      first: "The first one",
+      last: "The last one",
+      largest: "The largest or latest",
+      smallest: "The smallest or earliest",
+    },
+    by: "By this column",
     fillNote:
       "Each empty cell takes the last value above it in the same file. This also crosses the border of a group, so look at the result.",
     between: "Between the values",

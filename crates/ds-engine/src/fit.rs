@@ -251,7 +251,12 @@ fn beside(maker: &Maker<'_, '_>, fates: &str) -> String {
 
 /// The condition for the rows whose cells count.
 fn counts_here(rows: &Rows) -> String {
-    let is_removed = |reason: &Reason| matches!(reason, Reason::Read(_) | Reason::Filter(_));
+    let is_removed = |reason: &Reason| {
+        matches!(
+            reason,
+            Reason::Read(_) | Reason::Filter(_) | Reason::Duplicate(_)
+        )
+    };
     let removed = rows.reasons.iter().enumerate();
     let removed = removed
         .filter(|(_, (reason, _))| is_removed(reason))

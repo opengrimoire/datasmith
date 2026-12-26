@@ -254,3 +254,71 @@ for (const [language, theme] of [
     expect(problems).toEqual([]);
   });
 }
+
+/** Orders of some customers. One row is there twice, and Rosa has two rows of the same last day. */
+const ORDERS = file("orders.csv", [
+  ["Order", "Customer", "Day", "Amount"],
+  ["A-1", "Ana Mora", "2026-03-02", "120.50"],
+  ["A-2", "Luis Gil", "2026-03-05", "80.00"],
+  ["A-1", "Ana Mora", "2026-03-02", "120.50"],
+  ["A-3", "Ana Mora", "2026-04-21", "95.25"],
+  ["A-4", "Rosa Luna", "2026-04-17", "40.00"],
+  ["A-5", "Rosa Luna", "2026-04-17", "310.75"],
+  ["A-6", "Luis Gil", "2026-05-30", "12.00"],
+]);
+
+for (const [language, theme] of [
+  ["en", "light"],
+  ["es", "dark"],
+] as const) {
+  test(`a person removes rows that say the same (${language}, ${theme})`, async ({ page }) => {
+    const t = texts[language];
+    const problems = problemsOf(page);
+    const see = async (screen: string): Promise<void> => {
+      await look(page, `same-${screen}-${language}-${theme}`);
+      await page.setViewportSize({ width: 1440, height: 860 });
+    };
+    await prefer(page, language, theme);
+    await open(page, t.files.choose, ORDERS);
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+    const steps = page.getByRole("list", { name: t.steps.label });
+    const grid = page.getByRole("grid");
+    const panel = page.getByRole("complementary");
+    const header = (column: string): Locator =>
+      grid.getByRole("columnheader").filter({ has: page.getByText(column, { exact: true }) });
+    const choose = async (label: string, option: string): Promise<void> => {
+      await panel.getByRole("combobox", { name: label }).click();
+      await page.getByRole("option", { name: option }).click();
+    };
+    await expect(header("Day")).toBeVisible();
+
+    // Equal rows need no choice.
+    await addStep(page, t, t.forms.names.duplicates);
+    await expect(panel.getByText(t.forms.goes(1))).toBeVisible();
+    await see("equal");
+    await page.getByRole("button", { name: t.forms.accept, exact: true }).click();
+    await expect(grid).toHaveAttribute("aria-rowcount", "7");
+
+    // The latest row of each customer. Two rows of one day are not clear, so they wait.
+    await addStep(page, t, t.forms.names.duplicates);
+    await header("Customer").click();
+    await expect(panel.getByRole("checkbox", { name: "Customer" })).toBeChecked();
+    await choose(t.forms.stays, t.forms.keepsOne.largest);
+    await expect(panel.getByRole("combobox", { name: t.forms.by })).toContainText("Day");
+    await expect(panel.getByText(t.forms.ties(2))).toBeVisible();
+    await expect(panel.getByText(t.forms.goes(2))).toBeVisible();
+    await expect(grid.getByText(t.table.goes.setAside)).toHaveCount(2);
+    await see("latest");
+    await page.getByRole("button", { name: t.forms.accept, exact: true }).click();
+    await expect(grid).toHaveAttribute("aria-rowcount", "3");
+    const step = steps
+      .getByRole("listitem")
+      .filter({ hasText: t.steps.duplicates.latest("Customer", "Day") });
+    await step.getByTitle(t.steps.setAside).click();
+    await expect(grid).toHaveAttribute("aria-rowcount", "3");
+    await expect(page.getByText(t.steps.ties)).toBeVisible();
+    await expect(grid.getByRole("gridcell", { name: "A-5" })).toBeVisible();
+    await see("ties");
+    expect(problems).toEqual([]);
+  });
+}

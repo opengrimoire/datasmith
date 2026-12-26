@@ -4,6 +4,7 @@ mod batch;
 pub mod cache;
 pub mod column;
 mod connection;
+mod duplicates;
 mod error;
 pub mod export;
 pub mod facts;

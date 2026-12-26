@@ -413,6 +413,14 @@ pub enum Action {
         /// The condition.
         condition: Condition,
     },
+    /// Keeps one of the rows that say the same, and removes the others.
+    Duplicates {
+        /// The columns that must be the same. An empty list means every column. A row without a value in one of them is
+        /// never a duplicate, because nobody knows what it says. With every column, two missing values are the same.
+        columns: Vec<ColumnId>,
+        /// The row that stays.
+        keep: Kept,
+    },
     /// Moves columns that repeat with a key to their own table, where each key is there one time.
     Split {
         /// The other table.
@@ -612,6 +620,42 @@ impl TypeChoice {
                 short_years: *short_years,
             }),
             Self::Text {} | Self::Time {} | Self::Boolean { .. } => None,
+        }
+    }
+}
+
+/// The row that stays when more than one says the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Kept {
+    /// The first one, in the order of the files.
+    First {},
+    /// The last one.
+    Last {},
+    /// The one with the largest value. Rows with the same largest value and other differences are set aside.
+    Largest {
+        /// The column of the value.
+        column: ColumnId,
+    },
+    /// The one with the smallest value. Rows with the same smallest value and other differences are set aside.
+    Smallest {
+        /// The column of the value.
+        column: ColumnId,
+    },
+}
+
+impl Kept {
+    /// The column that decides, if there is one.
+    #[must_use]
+    pub const fn column(&self) -> Option<ColumnId> {
+        match self {
+            Self::First {} | Self::Last {} => None,
+            Self::Largest { column } | Self::Smallest { column } => Some(*column),
         }
     }
 }

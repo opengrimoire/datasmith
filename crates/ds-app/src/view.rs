@@ -1,6 +1,6 @@
 //! What the interface sees. These types are its contract, so a change inside of a recipe does not change a screen.
 
-use crate::steps::{ConditionInput, conditions_of};
+use crate::steps::{ConditionInput, Kept, conditions_of};
 use ds_engine::rows::Reason;
 use ds_import::layout::Start;
 use ds_model::{ColumnQuestion, ColumnWarning};
@@ -680,6 +680,12 @@ pub enum Taker {
         #[cfg_attr(test, ts(as = "String"))]
         step: StepId,
     },
+    /// A step that found rows that say the same, where nobody can know which one is right.
+    Tie {
+        /// The step.
+        #[cfg_attr(test, ts(as = "String"))]
+        step: StepId,
+    },
     /// A column that needs a value.
     Required {
         /// The column.
@@ -694,7 +700,10 @@ impl From<Reason> for Taker {
             Reason::Read(choice) => Self::Reading {
                 choice: choice.into(),
             },
-            Reason::Filter(step) | Reason::Misfit(step, _) => Self::Step { step },
+            Reason::Filter(step) | Reason::Duplicate(step) | Reason::Misfit(step, _) => {
+                Self::Step { step }
+            }
+            Reason::Tie(step) => Self::Tie { step },
             Reason::Required(column) => Self::Required { column },
         }
     }
@@ -831,6 +840,13 @@ pub enum StepAction {
         /// The conditions, or nothing when they are not on this computer or have lists inside of lists.
         conditions: Option<Vec<ConditionInput>>,
     },
+    /// Rows that say the same as another one.
+    Duplicates {
+        /// True when every column must be the same.
+        all: bool,
+        /// The row that stays. Its column is the last one of the step.
+        keep: Kept,
+    },
     /// Columns that become another table.
     Split {
         /// The table.
@@ -886,6 +902,10 @@ impl StepAction {
                     conditions: conditions.map(|(_, conditions)| conditions),
                 }
             }
+            Action::Duplicates { columns, keep } => Self::Duplicates {
+                all: columns.is_empty(),
+                keep: (*keep).into(),
+            },
             Action::Split { into, .. } => Self::Split { into: *into },
         }
     }
@@ -905,7 +925,7 @@ pub(crate) fn columns_of(action: &Action) -> Vec<ColumnId> {
         | Action::Join { columns, .. }
         | Action::Clean { columns, .. }
         | Action::Split { columns, .. } => columns.clone(),
-        Action::Filter { .. } => check::columns_of(action),
+        Action::Filter { .. } | Action::Duplicates { .. } => check::columns_of(action),
     }
 }
 

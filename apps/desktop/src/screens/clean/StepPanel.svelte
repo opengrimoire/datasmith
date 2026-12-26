@@ -25,6 +25,7 @@
   import Trouble from "../../lib/ui/Trouble.svelte";
   import ColumnPicker from "./ColumnPicker.svelte";
   import Conditions from "./Conditions.svelte";
+  import Duplicates from "./Duplicates.svelte";
 
   const { form, table, onclose }: { form: StepForm; table: TableView; onclose: () => void } = $props();
 
@@ -64,7 +65,7 @@
   /** True for the steps that change cells and make no columns. The app counts these cells at the end. */
   const isInPlace = $derived(input.type === "clean" || input.type === "replace" || input.type === "fill");
   /** The rows that the step takes. */
-  const gone = $derived(last?.gone == null ? null : last.gone.removed + last.gone.setAside);
+  const gone = $derived(last?.gone ?? null);
   const cells = $derived(last?.changed?.filter((column) => column.cells > 0) ?? null);
   const saved = $derived.by(() => {
     const [before, after] = [table.count?.saved, last?.count?.saved];
@@ -84,7 +85,7 @@
   });
 
   function isFinished(trial: TrialView): boolean {
-    if (input.type === "filter") return trial.gone !== null;
+    if (input.type === "filter" || input.type === "duplicates") return trial.gone !== null;
     return isInPlace ? trial.changed !== null : trial.count !== null;
   }
 
@@ -151,6 +152,8 @@
 
     {#if input.type === "filter"}
       <Conditions {input} {heads} onchange={(next: StepInput) => form.change(next)} />
+    {:else if input.type === "duplicates"}
+      <Duplicates {input} {heads} onpick={pick} onchange={(next: StepInput) => form.change(next)} />
     {:else if input.type === "clean"}
       <div class="-mx-1">
         <Check checked={input.spaces} onchange={(spaces: boolean) => form.change({ ...input, spaces })}>
@@ -318,8 +321,11 @@
         {@render onlyTouched(cells.length > 0, t.forms.onlyTouched)}
       {/if}
       {#if gone !== null}
-        <p>{gone === 0 ? t.forms.nothingGoes : t.forms.goes(gone)}</p>
-        {@render onlyTouched(gone > 0, t.forms.onlyGoing)}
+        {#if gone.removed > 0 || gone.setAside === 0}
+          <p>{gone.removed === 0 ? t.forms.nothingGoes : t.forms.goes(gone.removed)}</p>
+        {/if}
+        {#if gone.setAside > 0}<p class="text-problem">{t.forms.ties(gone.setAside)}</p>{/if}
+        {@render onlyTouched(gone.removed + gone.setAside > 0, t.forms.onlyGoing)}
       {/if}
       {#if saved !== null}<p>{t.forms.saved(saved.before, saved.after)}</p>{/if}
       {#if breaks.length > 0}

@@ -89,10 +89,15 @@ impl Count {
         };
         for (reason, found) in &rows.reasons {
             match reason {
-                Reason::Read(RowChoice::SetAside) | Reason::Misfit(..) | Reason::Required(_) => {
+                Reason::Read(RowChoice::SetAside)
+                | Reason::Misfit(..)
+                | Reason::Tie(_)
+                | Reason::Required(_) => {
                     count.set_aside += found;
                 }
-                Reason::Read(RowChoice::Remove | RowChoice::Keep) | Reason::Filter(_) => {
+                Reason::Read(RowChoice::Remove | RowChoice::Keep)
+                | Reason::Filter(_)
+                | Reason::Duplicate(_) => {
                     count.removed += found;
                 }
             }

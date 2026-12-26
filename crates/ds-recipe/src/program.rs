@@ -215,6 +215,7 @@ fn needed(steps: &[Step], column: ColumnId) -> Vec<(usize, Vec<ColumnId>)> {
             Action::Rename { .. }
             | Action::Remove { .. }
             | Action::Filter { .. }
+            | Action::Duplicates { .. }
             | Action::Split { .. } => false,
         };
         if needs {
@@ -299,6 +300,7 @@ impl Program {
                 Action::Rename { .. }
                 | Action::Remove { .. }
                 | Action::Filter { .. }
+                | Action::Duplicates { .. }
                 | Action::Split { .. } => {}
             }
         }

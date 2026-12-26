@@ -265,7 +265,8 @@ fn apply(action: &Action, columns: &mut Vec<Column>) {
         | Action::Missing { .. }
         | Action::Replace { .. }
         | Action::Fill { .. }
-        | Action::Filter { .. } => {}
+        | Action::Filter { .. }
+        | Action::Duplicates { .. } => {}
     }
 }
 
@@ -290,6 +291,7 @@ pub fn made_by(action: &Action) -> &[NewColumn] {
         | Action::SetType { .. }
         | Action::Fill { .. }
         | Action::Filter { .. }
+        | Action::Duplicates { .. }
         | Action::Split { .. } => &[],
     }
 }
@@ -831,6 +833,9 @@ impl<'a> Checker<'a> {
             // A number of a spreadsheet does not say how a person writes it until it has a type.
             Action::Join { columns, .. } => all(columns, |kind| !kind.is_raw()),
             Action::Filter { condition, .. } => fits(condition, kinds, 0),
+            Action::Duplicates { keep, .. } => keep
+                .column()
+                .is_none_or(|column| all(&[column], ColumnType::has_order)),
             Action::Rename { .. }
             | Action::Remove { .. }
             | Action::Copy { .. }
@@ -896,6 +901,11 @@ impl<'a> Checker<'a> {
                 self.need(good, place, Reason::Type);
             }
             Action::Filter { condition, .. } => self.condition(condition, place, 0),
+            // Rows that say the same in every column have no largest value.
+            Action::Duplicates { columns, keep } => {
+                let good = !columns.is_empty() || keep.column().is_none();
+                self.need(good, place, Reason::List);
+            }
             Action::Split {
                 into,
                 key,
@@ -1019,6 +1029,9 @@ pub fn columns_of(action: &Action) -> Vec<ColumnId> {
             });
             found.into_iter().collect()
         }
+        Action::Duplicates { columns, keep } => {
+            columns.iter().copied().chain(keep.column()).collect()
+        }
         Action::Split { key, columns, .. } => key.iter().chain(columns).copied().collect(),
     }
 }
@@ -1077,6 +1090,7 @@ pub fn values_of(action: &Action) -> Vec<(ValueId, ValueKind)> {
         | Action::Join { .. }
         | Action::Cut { .. }
         | Action::Fill { .. }
+        | Action::Duplicates { .. }
         | Action::Split { .. } => Vec::new(),
     }
 }
@@ -1632,6 +1646,20 @@ pub(crate) mod tests {
         };
         assert_eq!(broken(|recipe| add(recipe, limit(11))), [at(Reason::Type)]);
         assert_eq!(broken(|recipe| add(recipe, limit(14))), []);
+        let duplicates = |columns: &[u32], column| Action::Duplicates {
+            columns: columns.iter().copied().map(ColumnId).collect(),
+            keep: crate::recipe::Kept::Largest {
+                column: ColumnId(column),
+            },
+        };
+        let text = broken(|recipe| add(recipe, duplicates(&[11], 13)));
+        assert_eq!(text, [at(Reason::Type)]);
+        // Equal rows have the same value, so it cannot decide.
+        for columns in [&[][..], &[14]] {
+            let found = faults(|recipe| add(recipe, duplicates(columns, 14)));
+            assert_eq!(found, [at(Reason::List)], "{columns:?}");
+        }
+        assert_eq!(broken(|recipe| add(recipe, duplicates(&[11, 12], 14))), []);
         let mut deep = Condition::Empty {
             column: ColumnId(11),
         };

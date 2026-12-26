@@ -415,6 +415,7 @@ const fn own_column(action: &Action) -> Option<ColumnId> {
         | Action::Cut { .. }
         | Action::Fill { .. }
         | Action::Filter { .. }
+        | Action::Duplicates { .. }
         | Action::Split { .. } => None,
     }
 }
