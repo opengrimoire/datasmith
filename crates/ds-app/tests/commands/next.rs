@@ -408,3 +408,40 @@ fn a_new_sheet_is_a_question_one_time_and_its_table_can_enter() {
     let after = save(&app);
     assert!(is_saved(&after), "{after}");
 }
+
+#[test]
+fn a_run_says_when_the_columns_came_in_another_order_or_writing() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, _, database) = project(home.path(), &sales("North", plain));
+    let said = |after: &Value| after["runs"][0]["otherForm"].clone();
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+    assert_eq!(said(&after), json!([]));
+
+    let swap = |text: &str| -> String {
+        let lines = text.lines().map(|line| {
+            let cells: Vec<&str> = line.split(';').collect();
+            format!("{};{};{};{}\n", cells[3], cells[0], cells[1], cells[2])
+        });
+        lines.collect()
+    };
+    let moved = swap(&sales("South", plain));
+    write(home.path(), "sales.csv", &moved);
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+    assert_eq!(said(&after), json!(["sales"]));
+    let south = "SELECT count(*) FROM sales WHERE region = 'South' AND amount > 0";
+    assert_eq!(number(&database, south), 10);
+
+    // It is the known form now, also with one more column.
+    let more = moved.replace('\n', ";x\n").replacen(";x", ";Notes", 1);
+    write(home.path(), "sales.csv", &more);
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+    assert_eq!(said(&after), json!([]));
+
+    write(home.path(), "sales.csv", &more.replace("Region", "REGION "));
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+    assert_eq!(said(&after), json!(["sales"]));
+}

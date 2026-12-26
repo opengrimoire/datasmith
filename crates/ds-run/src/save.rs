@@ -4,7 +4,7 @@
 //! must take, or with an error. Its record says which.
 
 use crate::added::{NewColumn, new_columns};
-use crate::compare::{Accepted, Asked, letters, other_way, sheets, size};
+use crate::compare::{Accepted, Asked, has_other_form, letters, other_way, sheets, size};
 use crate::evidence::repeated;
 use crate::files::{FoundArea, Placed};
 use crate::folder::Needs;
@@ -151,6 +151,8 @@ pub(crate) struct Changed {
     pub found: FoundArea,
     /// How much each table could use the last time. A new file of a folder has the worst of the other ones.
     pub before: BTreeMap<TableId, Share>,
+    /// The known columns have another order, or another writing, than in the file with this name before.
+    pub has_other_form: bool,
 }
 
 /// Something that only a person can decide.
@@ -615,6 +617,7 @@ fn job(
     book.write()?;
     write(work, snapshot, &finished, &mut writer)?;
     let ready = writer.finish()?;
+    book.record.other_form = read.with_other_form(&snapshot.recipe);
     book.record.mark = Some(ready.mark().as_str().to_owned());
     book.write()?;
     let shares = read.measured(&finished);
@@ -719,6 +722,19 @@ impl Files {
             folders,
             shares: private.tables.clone(),
         })
+    }
+
+    /// The sources that have a file with the known columns in another order, or written in another way.
+    fn with_other_form(&self, recipe: &Recipe) -> Vec<SourceId> {
+        let has_other_form = |area: AreaId| {
+            let mut read = self.files.iter().filter(|read| read.area == area);
+            read.any(|read| read.changed.iter().any(|file| file.has_other_form))
+        };
+        let sources = recipe.sources.iter();
+        sources
+            .filter(|source| source.areas.iter().any(|area| has_other_form(area.id)))
+            .map(|source| source.id)
+            .collect()
     }
 
     /// Writes down how much of each file the tables could use, and gives the same for the tables.
@@ -840,6 +856,7 @@ fn read(
                 hash: hash.clone(),
                 found: found.clone(),
                 before: shape(area).map_or_else(BTreeMap::new, |shape| shape.shares.clone()),
+                has_other_form: shape(area).is_some_and(|shape| has_other_form(shape, &found)),
             });
             files.push(ReadArea {
                 area: area.id,

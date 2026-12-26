@@ -242,6 +242,9 @@
                   {#each run.tables as table (table.name)}
                     <p class="text-text-2">{table.name}: {countText(table)}</p>
                   {/each}
+                  {#if run.otherForm.length > 0}
+                    <p class="text-text-2">{t.run.otherForm(t.common.list(run.otherForm))}</p>
+                  {/if}
                 {/if}
               </div>
             </li>

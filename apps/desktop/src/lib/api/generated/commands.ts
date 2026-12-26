@@ -2047,6 +2047,10 @@ cause: RunCause | null,
  */
 destination: string, 
 /**
+ * The names of the sources whose columns came in another order, or with another writing, than before.
+ */
+otherForm: Array<string>, 
+/**
  * The tables, when they were counted.
  */
 tables: Array<RunTableView>, };

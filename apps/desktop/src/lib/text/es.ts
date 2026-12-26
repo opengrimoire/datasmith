@@ -900,6 +900,8 @@ export const es: Catalog = {
     otherPlace: "Elegir otro lugar",
     last: "Guardados anteriores",
     nothingNew: "La base de datos ya está al día con estos archivos y pasos.",
+    otherForm: (names) =>
+      `Las columnas de ${names} llegaron en otro orden o escritas de otra forma. Cada una quedó en su lugar.`,
     outcomes: {
       started: "En proceso",
       saved: "Guardado",

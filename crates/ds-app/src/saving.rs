@@ -334,6 +334,7 @@ pub enum DecisionView {
 /// One run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct RunView {
     /// When it started, as `2026-01-31T08:00:00Z`.
     pub started: String,
@@ -345,6 +346,8 @@ pub struct RunView {
     pub cause: Option<RunCause>,
     /// The file of the database.
     pub destination: String,
+    /// The names of the sources whose columns came in another order, or with another writing, than before.
+    pub other_form: Vec<String>,
     /// The tables, when they were counted.
     pub tables: Vec<RunTableView>,
 }
@@ -737,6 +740,12 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
                 outcome: record.outcome.into(),
                 cause: record.cause.map(Into::into),
                 destination: written(&record.destination),
+                other_form: record
+                    .other_form
+                    .iter()
+                    .filter_map(|id| recipe.sources.iter().find(|source| source.id == *id))
+                    .map(|source| source.name.clone())
+                    .collect(),
                 tables: record
                     .tables
                     .into_iter()

@@ -9,7 +9,7 @@ pub use draft::{DraftFile, DraftFolder, FileState, Unfit, Wanted, draft};
 
 use crate::RunError;
 use crate::added::new_columns;
-use crate::compare::{Accepted, letters, sheets, size};
+use crate::compare::{Accepted, has_other_form, letters, sheets, size};
 use crate::files::{FoundArea, KindCount, Letters, Loaded, Opened, Placed, known, note_area};
 use crate::prepare::{Context, Snapshot, opened_as};
 use crate::renamed::{Missing, no_columns};
@@ -437,7 +437,9 @@ pub(crate) fn read(
             if known.is_none() {
                 let shape = |file: &'_ FolderFile| file.shapes.get(&area.id).cloned();
                 let own = earlier.iter().find(|file| !file.out && file.name == name);
-                let own = own.and_then(shape).map(|shape| shape.shares);
+                let own = own.and_then(shape);
+                let is_other = own.as_ref().is_some_and(|own| has_other_form(own, found));
+                let own = own.map(|shape| shape.shares);
                 let before = own.filter(|shares| !shares.is_empty()).unwrap_or_else(|| {
                     let others = earlier.iter().filter(|file| !file.out);
                     worst(&others.filter_map(shape).collect::<Vec<_>>())
@@ -447,6 +449,7 @@ pub(crate) fn read(
                     hash: hash.to_owned(),
                     found: found.clone(),
                     before,
+                    has_other_form: is_other,
                 });
             }
         }

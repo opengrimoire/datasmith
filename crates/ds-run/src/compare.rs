@@ -112,6 +112,18 @@ pub(crate) fn letters(
     })
 }
 
+/// True when the columns that both files have are in another order, or have another writing. It changes nothing, so a
+/// run only says it.
+pub(crate) fn has_other_form(before: &Shape, now: &FoundArea) -> bool {
+    let now = &now.loaded.columns;
+    let shared = |own: &[String], others: &[String]| {
+        let others: BTreeSet<String> = others.iter().map(|header| plain(header)).collect();
+        let own = own.iter().filter(|header| others.contains(&plain(header)));
+        own.cloned().collect::<Vec<_>>()
+    };
+    shared(&before.headers, now) != shared(now, &before.headers)
+}
+
 /// A sheet without the part of its name that changes with the month: `Notes March` and `Notes April` are the same.
 fn kind_of_sheet(name: &str) -> String {
     let words = words(name).into_iter().map(|word| {

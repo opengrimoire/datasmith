@@ -920,6 +920,8 @@ export const en = {
     otherPlace: "Choose another place",
     last: "Saved before",
     nothingNew: "The database is already up to date with these files and steps.",
+    otherForm: (names: string) =>
+      `The columns of ${names} came in another order or with another writing. Each one went to its place.`,
     outcomes: {
       started: "In progress",
       saved: "Saved",

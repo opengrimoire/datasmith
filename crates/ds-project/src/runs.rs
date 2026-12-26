@@ -6,7 +6,7 @@
 use crate::files::{self, Readers};
 use crate::project::ProjectError;
 use crate::store::storage;
-use ds_recipe::ids::TableId;
+use ds_recipe::ids::{SourceId, TableId};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -115,6 +115,9 @@ pub struct Record {
     /// A hash of everything that decides the content of the tables.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
+    /// The sources whose columns came in another order, or with another writing, than before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_form: Vec<SourceId>,
     /// The tables, when they were counted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tables: Vec<TableCount>,
@@ -135,6 +138,7 @@ impl Record {
             temporary: None,
             mark: None,
             content: None,
+            other_form: Vec::new(),
             tables: Vec::new(),
         }
     }
