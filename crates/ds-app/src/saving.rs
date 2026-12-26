@@ -7,7 +7,7 @@ use crate::view::{AreaDoubt, KeyChoice, RunCause, RunOutcome};
 use crate::{App, Folders, Problem, view};
 use ds_output::names::names;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
-use ds_recipe::private::Private;
+use ds_recipe::private::{Portion, Private};
 use ds_recipe::recipe::{Destination, Key, Recipe, Way};
 use ds_run::evidence::KeyFacts;
 use ds_run::save::Decision;
@@ -160,6 +160,37 @@ pub enum DecisionView {
         /// The tables now.
         now: usize,
     },
+    /// A step cannot use clearly more rows than the last time. A person can accept it.
+    NoFit {
+        /// The table of the file. `null` when the rows of several files are in question.
+        #[cfg_attr(test, ts(as = "Option<String>"))]
+        area: Option<AreaId>,
+        /// The table of the project.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The step.
+        #[cfg_attr(test, ts(as = "String"))]
+        step: StepId,
+        /// The rows of the last time.
+        before: PortionView,
+        /// The rows now.
+        now: PortionView,
+        /// Some of the values, when the step is about one value.
+        examples: Vec<String>,
+    },
+    /// A far smaller part of the rows arrives in a table than the last time. A person can accept it.
+    FewSaved {
+        /// The table of the file. `null` when the rows of several files are in question.
+        #[cfg_attr(test, ts(as = "Option<String>"))]
+        area: Option<AreaId>,
+        /// The table of the project.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// What arrived the last time.
+        before: PortionView,
+        /// What arrives now.
+        now: PortionView,
+    },
     /// Values of a new file only fit the other order of the date, or the other decimal mark. A person can accept it.
     OtherWay {
         /// The table of the file.
@@ -305,6 +336,26 @@ pub struct RunTableView {
     pub count: view::Count,
 }
 
+/// A part of some rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct PortionView {
+    /// The rows of the part.
+    pub rows: u64,
+    /// All rows.
+    pub of: u64,
+}
+
+impl From<&Portion> for PortionView {
+    fn from(portion: &Portion) -> Self {
+        Self {
+            rows: portion.rows,
+            of: portion.of,
+        }
+    }
+}
+
 /// A column that is missing, and a new one that has the same kind of values.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -430,6 +481,34 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             table: *table,
             step: *step,
             can_turn: decision.can_be_settled(true),
+        },
+        Decision::NoFit {
+            area,
+            table,
+            step,
+            before,
+            now,
+            examples,
+            ..
+        } => DecisionView::NoFit {
+            area: *area,
+            table: *table,
+            step: *step,
+            before: before.into(),
+            now: now.into(),
+            examples: examples.clone(),
+        },
+        Decision::FewSaved {
+            area,
+            table,
+            before,
+            now,
+            ..
+        } => DecisionView::FewSaved {
+            area: *area,
+            table: *table,
+            before: before.into(),
+            now: now.into(),
         },
         Decision::Rows { area, doubts, .. } => DecisionView::Rows {
             area: *area,

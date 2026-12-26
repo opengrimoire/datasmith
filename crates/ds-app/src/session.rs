@@ -490,8 +490,9 @@ impl State {
             let source = recipe.sources.iter().find(|source| source.id == *id);
             source.is_some_and(|source| source.areas.iter().all(|area| is_current(area.id)))
         });
+        let shares = saved.shares;
         self.project
-            .change_private(|private| remember(private, &recipe, &files, folders))?;
+            .change_private(|private| remember(private, &recipe, &files, folders, shares))?;
         self.refresh_private();
         files.retain(|file| self.areas.files.get(&file.area) != Some(&file.found));
         if !files.is_empty() {

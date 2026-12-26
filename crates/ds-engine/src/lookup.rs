@@ -14,7 +14,7 @@ use ds_recipe::reading::Stored;
 use ds_recipe::recipe::{Action, Match};
 
 /// The position of the row in the other table. It is empty when there is none.
-const PARTNER: &str = "partner";
+pub(crate) const PARTNER: &str = "partner";
 /// Says if the row has every value that the search needs.
 const COMPLETE: &str = "complete";
 

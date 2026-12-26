@@ -241,7 +241,7 @@ pub fn changed(
 }
 
 /// The rows of a part with their cells and their fate, side by side.
-fn beside(maker: &Maker<'_, '_>, fates: &str) -> String {
+pub(crate) fn beside(maker: &Maker<'_, '_>, fates: &str) -> String {
     format!(
         "{} POSITIONAL JOIN {} AS o",
         maker.from(),
@@ -250,7 +250,7 @@ fn beside(maker: &Maker<'_, '_>, fates: &str) -> String {
 }
 
 /// The condition for the rows whose cells count.
-fn counts_here(rows: &Rows) -> String {
+pub(crate) fn counts_here(rows: &Rows) -> String {
     let is_removed = |reason: &Reason| {
         matches!(
             reason,

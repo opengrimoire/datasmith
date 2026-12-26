@@ -1,7 +1,7 @@
 //! The part of a project that never leaves this computer with the recipe: the values of its steps, the paths of its
 //! files and what the files looked like the last time.
 
-use crate::ids::{AreaId, SourceId, ValueId};
+use crate::ids::{AreaId, SourceId, StepId, TableId, ValueId};
 use crate::reading::Stored;
 use crate::reading::text::Encoding;
 use crate::recipe::AreaDoubt;
@@ -26,6 +26,9 @@ pub struct Private {
     /// The files of each folder when a person accepted them or a run saved them, in the order of their rows.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub folders: BTreeMap<SourceId, Vec<FolderFile>>,
+    /// How much of its rows each table could use in the last run that saved it.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub tables: BTreeMap<TableId, Share>,
     /// Where the tables go.
     pub destination: Option<PathBuf>,
 }
@@ -39,6 +42,7 @@ impl Debug for Private {
             .field("places", &self.places.len())
             .field("shapes", &self.shapes.len())
             .field("folders", &self.folders.len())
+            .field("tables", &self.tables.len())
             .field("destination", &self.destination.is_some())
             .finish()
     }
@@ -146,6 +150,43 @@ pub struct Shape {
     /// What the reading was not sure about. `None` when nobody wrote it down.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doubts: Option<Vec<AreaDoubt>>,
+    /// How much of it each table could use. Empty until a run saved it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shares: BTreeMap<TableId, Share>,
+}
+
+/// A part of some rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Portion {
+    /// The rows of the part.
+    pub rows: u64,
+    /// All rows.
+    pub of: u64,
+}
+
+/// How much of a file, or of a table, the steps could use.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Share {
+    /// The rows of data.
+    pub rows: u64,
+    /// Rows that arrived in the table, also inside of a row that says the same.
+    pub arrived: u64,
+    /// Rows that a step could not use, among the ones that no filter took. A step that is not here could use all.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub steps: BTreeMap<StepId, Portion>,
+}
+
+impl Share {
+    /// The part of the rows that arrived.
+    #[must_use]
+    pub const fn whole(&self) -> Portion {
+        Portion {
+            rows: self.arrived,
+            of: self.rows,
+        }
+    }
 }
 
 /// A file of a folder.
@@ -203,7 +244,7 @@ impl Private {
 #[cfg(test)]
 mod tests {
     use super::{Pair, Private, Value};
-    use crate::ids::{SourceId, ValueId};
+    use crate::ids::{AreaId, SourceId, ValueId};
     use crate::reading::Stored;
 
     #[test]
@@ -222,5 +263,17 @@ mod tests {
         let values: Vec<&Value> = private.values.values().collect();
         let text = format!("{private:?} {values:?} {:?}", Value::Text("planted".into()));
         assert!(!text.contains("planted"), "{text}");
+    }
+
+    #[test]
+    fn a_file_without_later_fields_is_read_and_written_the_same() {
+        let shape = r#"{"headers":["Order"],"rows":3,"hash":"00"}"#;
+        let old = format!(
+            r#"{{"values":{{}},"places":{{}},"contents":{{}},"shapes":{{"a2":{shape}}},"destination":null}}"#
+        );
+        let private: Private = serde_json::from_str(&old).unwrap();
+        assert!(private.tables.is_empty());
+        assert!(private.shapes[&AreaId(2)].shares.is_empty());
+        assert_eq!(serde_json::to_string(&private).unwrap(), old);
     }
 }

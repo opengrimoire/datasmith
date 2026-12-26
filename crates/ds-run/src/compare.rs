@@ -5,12 +5,12 @@
 
 use crate::RunError;
 use crate::files::{FoundArea, Letters};
-use crate::save::{Decision, ReadArea};
+use crate::save::{Changed, Decision, ReadArea};
 use ds_engine::Work;
 use ds_engine::column::results;
 use ds_engine::table::{Part, Plan};
 use ds_recipe::cells::{Outcome, State};
-use ds_recipe::ids::{AreaId, SourceId, StepId};
+use ds_recipe::ids::{AreaId, SourceId, StepId, TableId};
 use ds_recipe::private::{Private, Shape};
 use ds_recipe::program::Program;
 use ds_recipe::reading::text::Encoding;
@@ -28,6 +28,10 @@ pub enum Asked {
     RowsOutside(AreaId),
     /// More tables in the sheet.
     MoreTables(AreaId),
+    /// More rows that a step cannot use.
+    NoFit(StepId),
+    /// Far fewer rows that arrive in a table.
+    FewSaved(TableId),
     /// Values of a step that only fit the other order of a date or the other decimal mark.
     OtherWay(StepId),
     /// Rows of a kind that nobody saw in the file before.
@@ -169,19 +173,9 @@ pub(crate) fn other_way(
         changed.map(|changed| (file.area, changed))
     });
     for (id, changed) in changed {
-        let mut parts = stages.iter().take(1).flat_map(|plan| &plan.parts);
-        let Some(all) = parts.find(|part| part.area.id == id) else {
+        let first = stages.first();
+        let Some(own) = first.and_then(|plan| own_part(plan, id, changed)) else {
             continue;
-        };
-        // The part of a folder has all its files together, and only the new one is in question.
-        let places = all.area.ids().zip(&changed.found.places);
-        let own = Part {
-            source: changed.found.loaded.source.clone(),
-            shape: changed.found.loaded.shape(),
-            area: all.area,
-            places: places
-                .filter_map(|(column, place)| Some((column, (*place)?)))
-                .collect(),
         };
         let steps = stages.iter().enumerate().flat_map(|(stage, plan)| {
             let part = if stage == 0 {
@@ -255,6 +249,20 @@ pub(crate) fn other_way(
         }
     }
     Ok(None)
+}
+
+/// A file that changed as the only one of its table. The part of a folder has all its files together.
+pub(crate) fn own_part<'a>(plan: &Plan<'a>, area: AreaId, changed: &Changed) -> Option<Part<'a>> {
+    let all = plan.parts.iter().find(|part| part.area.id == area)?;
+    let places = all.area.ids().zip(&changed.found.places);
+    Some(Part {
+        source: changed.found.loaded.source.clone(),
+        shape: changed.found.loaded.shape(),
+        area: all.area,
+        places: places
+            .filter_map(|(column, place)| Some((column, (*place)?)))
+            .collect(),
+    })
 }
 
 /// The digits after the decimal mark of a value.

@@ -3,11 +3,18 @@
   What the last run needs from the person, with its answers. The database did not change.
 -->
 <script lang="ts">
-  import type { AreaDoubt, DecisionView, ProjectView, Say } from "../../lib/api/generated/commands.ts";
+  import type {
+    AreaDoubt,
+    DecisionView,
+    PortionView,
+    ProjectView,
+    Say,
+  } from "../../lib/api/generated/commands.ts";
   import type { System } from "../../lib/api/system.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { editStep } from "../../lib/project/edit.ts";
+  import { isStepKind } from "../../lib/project/input.ts";
   import { chooseOne, lookedIn } from "../../lib/project/repeated.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import { problemText } from "../../lib/text/problem.ts";
@@ -61,12 +68,14 @@
       case "otherWay":
         return t.run.readAsBefore;
       case "fewRows":
+      case "fewSaved":
         return t.run.saveFewer;
       case "rowsOutside":
         return t.run.withoutRows;
       case "moreTables":
         return t.run.withoutTables;
       case "rows":
+      case "noFit":
         return t.run.treatAsBefore;
       case "filesGone":
         return t.run.withoutGone;
@@ -82,6 +91,22 @@
     const isDate = type === "date" || type === "dateTime";
     const column = step?.names[0] ?? "";
     return isDate ? t.run.otherOrder(file, column) : t.run.otherMark(file, column);
+  }
+
+  /** A sentence, and what was normal until now. */
+  function compared(sentence: string, before: PortionView): string {
+    if (before.rows === 0) return sentence;
+    const isNew = decision.type === "inFolder" && decision.isNew;
+    const said = isNew ? t.run.otherFiles : t.run.lastTime;
+    return `${sentence} ${said(before.rows, before.of)}`;
+  }
+
+  /** Rows that a step cannot use. */
+  function noFit(name: string, { step, now, examples }: Extract<DecisionView, { type: "noFit" }>): string {
+    const column = table?.steps.find((one) => one.id === step)?.names[0];
+    return column === undefined || examples.length === 0
+      ? t.run.misfitStep(name, nameOf(step), now.rows, now.of)
+      : t.run.misfitValues(name, column, now.rows, now.of, t.common.list(examples));
   }
 
   const rowKinds = (doubts: AreaDoubt[]): string =>
@@ -134,6 +159,12 @@
         return t.run.noColumns(file, t.common.list(cause.columns));
       case "fewRows":
         return t.run.fewRows(file, cause.now, cause.before);
+      case "noFit":
+        return compared(noFit(cause.area === null ? name : file, cause), cause.before);
+      case "fewSaved": {
+        const { area, now, before } = cause;
+        return compared(t.run.fewSaved(area === null ? name : file, now.rows, now.of), before);
+      }
       case "rows":
         return t.run.rows(file, rowKinds(cause.doubts));
       case "filesGone":
@@ -141,7 +172,7 @@
       case "misfits":
         return t.run.misfits(name, cause.rows);
       case "rule":
-        return t.rules.stopped(name, cause.rows, ruleOf(cause.step));
+        return t.rules.stopped(name, cause.rows, nameOf(cause.step));
       case "key":
         return t.run.repeatedRows(cause.rows, name);
       case "notUnique":
@@ -158,12 +189,19 @@
     }
   });
 
-  /** What a rule asks for, as the list of steps says it. */
-  function ruleOf(id: string): string {
+  /** A step, as the list of steps says it. */
+  function nameOf(id: string): string {
     const step = table?.steps.find((step) => step.id === id);
     if (table === undefined || step === undefined) return "";
     return stepText(t, step, { columns: table.columns, marks: preferences.marks });
   }
+
+  /** The step that a person can change when no file alone is in question. */
+  const changeable = $derived.by(() => {
+    if (decision.type !== "noFit" || source !== undefined) return null;
+    const step = table?.steps.find((one) => one.id === decision.step);
+    return step !== undefined && isStepKind(step.action.type) ? decision : null;
+  });
 
   function seeFile(): void {
     if (source === undefined) return;
@@ -235,7 +273,13 @@
       <Button onclick={() => seeRows(step)}>{t.run.seeRows}</Button>
     {:else if accept !== null}
       <Button onclick={() => onsave("accept")}>{accept}</Button>
-      <Button onclick={seeFile}>{seeSource}</Button>
+      {#if source !== undefined}
+        <Button onclick={seeFile}>{seeSource}</Button>
+      {/if}
+      {#if changeable !== null}
+        {const { table, step } = $derived(changeable)}
+        <Button onclick={() => editStep(place, { table, step })}>{t.steps.change}</Button>
+      {/if}
     {:else if decision.type === "misfits"}
       {const step = $derived(decision.step)}
       <Button onclick={() => seeRows(step)}>{t.run.seeRows}</Button>

@@ -9,6 +9,7 @@ mod cases;
 mod folder;
 mod formulas;
 mod lookup;
+mod next;
 mod path;
 mod rules;
 mod saving;

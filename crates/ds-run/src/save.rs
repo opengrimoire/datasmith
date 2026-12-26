@@ -10,6 +10,7 @@ use crate::folder::Needs;
 use crate::prepare::{Context, Snapshot, open, wanted};
 use crate::renamed::{Same, needed, no_columns};
 use crate::run::{Run, State};
+use crate::shares::{Compared, Measured, less_fits, measure};
 use crate::tables::{self, Areas, Count, Stop, chain, finish_read, plan, stop};
 use crate::{RunError, folder};
 use ds_engine::Work;
@@ -23,7 +24,7 @@ use ds_output::table::tables;
 use ds_project::runs::{Cause, Outcome, Record, RunId, Runs, TableCount};
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
-use ds_recipe::private::{FolderFile, Private};
+use ds_recipe::private::{FolderFile, Portion, Private, Share};
 use ds_recipe::recipe::{Area, AreaDoubt, Input, Key, Recipe, TypeChoice};
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,6 +48,7 @@ pub fn remember(
     recipe: &Recipe,
     files: &[ReadArea],
     folders: Vec<(SourceId, Vec<FolderFile>)>,
+    shares: BTreeMap<TableId, Share>,
 ) {
     for file in files {
         let mut sources = recipe.sources.iter();
@@ -57,11 +59,17 @@ pub fn remember(
         private.contents.insert(source.id, file.hash.clone());
         // Each file of a folder has its own shape.
         if !source.folder {
-            let shape = file.found.remembered(&file.hash);
+            let mut shape = file.found.remembered(&file.hash);
+            if let Some(read) = file.files.first() {
+                shape.shares.clone_from(&read.shares);
+            }
             private.shapes.insert(file.area, shape);
         }
     }
     private.folders.extend(folders);
+    private.tables = shares;
+    let is_there = |id: TableId| recipe.tables.iter().any(|table| table.id == id);
+    private.tables.retain(|id, _| is_there(*id));
 }
 
 /// How a run ends when nothing fails.
@@ -82,6 +90,8 @@ pub struct Saved {
     pub files: Vec<ReadArea>,
     /// The files of each folder.
     pub folders: Vec<(SourceId, Vec<FolderFile>)>,
+    /// How much of its rows each table could use.
+    pub shares: BTreeMap<TableId, Share>,
 }
 
 /// A table of a file or of a folder, as a run read it.
@@ -93,8 +103,30 @@ pub struct ReadArea {
     pub found: FoundArea,
     /// The hash of the file, or of all files of the folder.
     pub hash: String,
+    /// The files of the table, in the order of their rows.
+    pub(crate) files: Vec<ReadFile>,
     /// What is not the same as the last time.
     pub(crate) changed: Vec<Changed>,
+}
+
+/// The rows of one file in a table of files.
+#[derive(Clone, Debug)]
+pub(crate) struct ReadFile {
+    pub hash: String,
+    /// All of them, also the ones that are no data.
+    pub rows: u64,
+    /// How much of it each table could use, when the run calculated them.
+    pub shares: BTreeMap<TableId, Share>,
+}
+
+impl ReadFile {
+    pub fn new(hash: &str, found: &FoundArea) -> Self {
+        Self {
+            hash: hash.to_owned(),
+            rows: found.loaded.all_rows(),
+            shares: BTreeMap::new(),
+        }
+    }
 }
 
 /// A table of a file that no run saved yet.
@@ -104,6 +136,8 @@ pub(crate) struct Changed {
     pub file: Option<(SourceId, String)>,
     pub hash: String,
     pub found: FoundArea,
+    /// How much each table could use the last time. A new file of a folder has the worst of the other ones.
+    pub before: BTreeMap<TableId, Share>,
 }
 
 /// Something that only a person can decide.
@@ -215,6 +249,36 @@ pub enum Decision {
         /// The hash of the files that are there, to accept it.
         hash: String,
     },
+    /// A step cannot use clearly more rows than the last time.
+    NoFit {
+        /// The table of the file. `None` when the rows of several files are in question.
+        area: Option<AreaId>,
+        /// The table of the step.
+        table: TableId,
+        /// The step.
+        step: StepId,
+        /// What it could not use the last time.
+        before: Portion,
+        /// What it cannot use now.
+        now: Portion,
+        /// Some of the values.
+        examples: Vec<String>,
+        /// The hash of the file, or of all of them, to accept it.
+        hash: String,
+    },
+    /// A far smaller part of the rows arrives in a table than the last time.
+    FewSaved {
+        /// The table of the file. `None` when the rows of several files are in question.
+        area: Option<AreaId>,
+        /// The table.
+        table: TableId,
+        /// What arrived the last time. Nothing when no run saved the file before.
+        before: Portion,
+        /// What arrives now.
+        now: Portion,
+        /// The hash of the file, or of all of them, to accept it.
+        hash: String,
+    },
     /// Values do not fit, and the step says that the run must stop then.
     Misfits {
         /// The table.
@@ -305,6 +369,8 @@ impl Decision {
             Self::RowsOutside { area, hash, .. } => Some((Asked::RowsOutside(*area), hash)),
             Self::MoreTables { area, hash, .. } => Some((Asked::MoreTables(*area), hash)),
             Self::OtherWay { step, hash, .. } => Some((Asked::OtherWay(*step), hash)),
+            Self::NoFit { step, hash, .. } => Some((Asked::NoFit(*step), hash)),
+            Self::FewSaved { table, hash, .. } => Some((Asked::FewSaved(*table), hash)),
             Self::Rows { area, hash, .. } => Some((Asked::Rows(*area), hash)),
             Self::FilesGone { source, hash, .. } => Some((Asked::FilesGone(*source), hash)),
             Self::InFolder { why, .. } => why.asked(),
@@ -335,6 +401,8 @@ impl Decision {
             | Self::RowsOutside { .. }
             | Self::MoreTables { .. }
             | Self::OtherWay { .. }
+            | Self::NoFit { .. }
+            | Self::FewSaved { .. }
             | Self::Rows { .. }
             | Self::FilesGone { .. } => Cause::Shape,
             Self::InFolder { why, .. } => why.cause(),
@@ -460,17 +528,20 @@ fn job(
     if let Some(decision) = destination(&look(place)?, place, target)? {
         return Ok(End::Waits(decision));
     }
-    let Files { files, folders } = match read(run, work, snapshot, context, target.accepted)? {
-        Ok(files) => files,
+    let mut read = match read(run, work, snapshot, context, target.accepted)? {
+        Ok(read) => read,
         Err(decision) => return Ok(End::Waits(decision)),
     };
-    let areas = files.iter().map(|file| (file.area, file.found.clone()));
+    let areas = read
+        .files
+        .iter()
+        .map(|file| (file.area, file.found.clone()));
     let mut areas = Areas {
         files: areas.collect(),
         ..Areas::default()
     };
     let accepted = (target.accepted, &mut *book);
-    let finished = match prepare(run, work, snapshot, (&mut areas, &files), accepted)? {
+    let finished = match prepare(run, work, snapshot, (&mut areas, &read.files), accepted)? {
         Ok(finished) => finished,
         Err(decision) => return Ok(End::Waits(decision)),
     };
@@ -489,6 +560,8 @@ fn job(
     let ready = writer.finish()?;
     book.record.mark = Some(ready.mark().as_str().to_owned());
     book.write()?;
+    let shares = read.measured(&finished);
+    let Files { files, folders } = read;
     // After this moment the new database is there, so nothing can stop or fail anymore.
     work.check()?;
     ready.replace()?;
@@ -499,6 +572,7 @@ fn job(
             .collect(),
         files,
         folders,
+        shares,
     }))
 }
 
@@ -530,6 +604,32 @@ fn destination(
 struct Files {
     files: Vec<ReadArea>,
     folders: Vec<(SourceId, Vec<FolderFile>)>,
+}
+
+impl Files {
+    /// Writes down how much of each file the tables could use, and gives the same for the tables.
+    fn measured(&mut self, finished: &BTreeMap<TableId, Finished>) -> BTreeMap<TableId, Share> {
+        for (table, finished) in finished {
+            for (area, place, share) in finished.measured.files() {
+                let read = self.files.iter_mut().find(|read| read.area == area);
+                let Some(file) = read.and_then(|read| read.files.get_mut(place)) else {
+                    continue;
+                };
+                file.shares.insert(*table, share.clone());
+                let mut kept = self.folders.iter_mut().flat_map(|(_, files)| files);
+                let shape = kept
+                    .find(|kept| kept.hash == file.hash && kept.shapes.contains_key(&area))
+                    .and_then(|kept| kept.shapes.get_mut(&area));
+                if let Some(shape) = shape {
+                    shape.shares.insert(*table, share.clone());
+                }
+            }
+        }
+        let tables = finished.iter();
+        tables
+            .map(|(id, table)| (*id, table.measured.table.clone()))
+            .collect()
+    }
 }
 
 /// Opens every file that a table needs, and compares it with the last time.
@@ -611,9 +711,11 @@ fn read(
                 file: None,
                 hash: hash.clone(),
                 found: found.clone(),
+                before: shape(area).map_or_else(BTreeMap::new, |shape| shape.shares.clone()),
             });
             files.push(ReadArea {
                 area: area.id,
+                files: vec![ReadFile::new(&hash, &found)],
                 found,
                 hash: hash.clone(),
                 changed: changed.into_iter().collect(),
@@ -631,6 +733,7 @@ struct Finished {
     /// The digits of the longest number of each column.
     digits: Vec<u8>,
     count: Count,
+    measured: Measured,
 }
 
 fn prepare(
@@ -681,12 +784,23 @@ fn prepare(
         });
         counted.push((*id, stages, count));
     }
-    for (id, stages, _) in &counted {
+    let mut shares = BTreeMap::new();
+    for (id, stages, count) in &counted {
         let plans = (0..stages.len()).map(|stage| plan(decisions, areas, *id, stage));
         let plans = plans.collect::<Result<Vec<_>, _>>()?;
         if let Some(decision) = other_way(work, &plans, private, files, accepted)? {
             return Ok(Err(decision));
         }
+        let measured = measure(work, (&plans, stages), count, files)?;
+        let table = Compared {
+            id: *id,
+            plans: &plans,
+            measured: &measured,
+        };
+        if let Some(decision) = less_fits(work, decisions, table, files, accepted)? {
+            return Ok(Err(decision));
+        }
+        shares.insert(*id, measured);
     }
     let mut stops = counted
         .iter()
@@ -724,6 +838,7 @@ fn prepare(
             kinds,
             digits: all,
             count,
+            measured: shares.remove(&id).unwrap_or_default(),
         };
         finished.insert(id, table);
     }

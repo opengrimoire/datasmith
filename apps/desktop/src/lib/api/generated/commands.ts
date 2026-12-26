@@ -687,7 +687,47 @@ before: number,
 /**
  * The tables now.
  */
-now: number, } | { "type": "otherWay", 
+now: number, } | { "type": "noFit", 
+/**
+ * The table of the file. `null` when the rows of several files are in question.
+ */
+area: string | null, 
+/**
+ * The table of the project.
+ */
+table: string, 
+/**
+ * The step.
+ */
+step: string, 
+/**
+ * The rows of the last time.
+ */
+before: PortionView, 
+/**
+ * The rows now.
+ */
+now: PortionView, 
+/**
+ * Some of the values, when the step is about one value.
+ */
+examples: Array<string>, } | { "type": "fewSaved", 
+/**
+ * The table of the file. `null` when the rows of several files are in question.
+ */
+area: string | null, 
+/**
+ * The table of the project.
+ */
+table: string, 
+/**
+ * What arrived the last time.
+ */
+before: PortionView, 
+/**
+ * What arrives now.
+ */
+now: PortionView, } | { "type": "otherWay", 
 /**
  * The table of the file.
  */
@@ -1546,6 +1586,19 @@ source: string,
  * Its place.
  */
 path: string, };
+
+/**
+ * A part of some rows.
+ */
+export type PortionView = { 
+/**
+ * The rows of the part.
+ */
+rows: number, 
+/**
+ * All rows.
+ */
+of: number, };
 
 /**
  * Why a command did not work. It never has values, names or paths.

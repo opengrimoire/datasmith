@@ -13,6 +13,7 @@ mod renamed;
 pub mod run;
 pub mod save;
 pub mod settle;
+mod shares;
 pub mod suggest;
 pub mod tables;
 

@@ -190,7 +190,13 @@ impl Run<'_> {
 
     /// Takes what a run accepted, as the app does.
     fn take(&mut self, saved: Saved) {
-        remember(&mut self.private, &self.recipe, &saved.files, saved.folders);
+        remember(
+            &mut self.private,
+            &self.recipe,
+            &saved.files,
+            saved.folders,
+            saved.shares,
+        );
         for file in saved.files {
             self.areas.files.insert(file.area, file.found);
         }

@@ -6,6 +6,7 @@ mod formulas;
 mod lookup;
 mod made;
 mod rules;
+mod shares;
 
 use crate::EngineError;
 use crate::export::texts;

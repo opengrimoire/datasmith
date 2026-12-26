@@ -833,6 +833,17 @@ export const en = {
     readOtherWay: "Read the column the other way from now on",
     fewRows: (name: string, now: number, before: number) =>
       `${name} has only ${rows(now)}. The last time it had ${n(before)}.`,
+    misfitValues: (name: string, column: string, now: number, of: number, examples: string) =>
+      `In ${name}, ${n(now)} of ${rows(of)} have a value of ${column} that does not fit, such as ${examples}.`,
+    misfitStep: (name: string, step: string, now: number, of: number) =>
+      `In ${name}, ${n(now)} of ${rows(of)} do not fit this step: ${step}.`,
+    fewSaved: (name: string, now: number, of: number) =>
+      now === 0
+        ? `None of the ${rows(of)} of ${name} would be saved.`
+        : `Only ${n(now)} of ${rows(of)} of ${name} would be saved.`,
+    lastTime: (count: number, of: number) => `The last time it was ${n(count)} of ${n(of)}.`,
+    otherFiles: (count: number, of: number) =>
+      `In another file of the folder it was ${n(count)} of ${n(of)}.`,
     misfits: (table: string, count: number) =>
       `${some(count, "row", "rows")} of ${table} ${count === 1 ? "has a value that does" : "have values that do"} not fit.`,
     otherDatabase: (name: string) =>

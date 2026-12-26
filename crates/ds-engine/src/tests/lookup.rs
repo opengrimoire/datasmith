@@ -14,7 +14,7 @@ pub(super) const OTHER: TableId = TableId(2);
 pub(super) const THERE: u32 = 600;
 const HERE: u32 = 40;
 /// The first step that the tests give. The one before it gives the amount its type.
-const LOOKUP: StepId = StepId(301);
+pub(super) const LOOKUP: StepId = StepId(301);
 
 pub(super) fn text() -> TypeChoice {
     TypeChoice::Text {}
@@ -168,7 +168,7 @@ const ORDERS: Cells<'static> = &[
     (DATA, false, "Lima", "7", Stored::Text),
 ];
 
-const CITIES: &[&[Option<&str>]] = &[
+pub(super) const CITIES: &[&[Option<&str>]] = &[
     &[Some("Cusco"), Some("400")],
     &[None, Some("1")],
     &[Some("Lima"), Some("9000")],
@@ -176,7 +176,7 @@ const CITIES: &[&[Option<&str>]] = &[
     &[Some(HOSTILE), None],
 ];
 
-fn cities() -> Action {
+pub(super) fn cities() -> Action {
     lookup(&[(NAME, 0)], &[(1, 0)])
 }
 

@@ -13,7 +13,8 @@ use crate::files::{FoundArea, KindCount, Letters, Loaded, Opened, Placed, known,
 use crate::prepare::{Context, Snapshot, opened_as};
 use crate::renamed::no_columns;
 use crate::run::Run;
-use crate::save::{Changed, Decision, ReadArea};
+use crate::save::{Changed, Decision, ReadArea, ReadFile};
+use crate::shares::worst;
 use ds_engine::source::{FileRows, Shape, join};
 use ds_engine::{Work, cache};
 use ds_import::source::hash_of;
@@ -432,10 +433,18 @@ pub(crate) fn read(
             let Some(found) = found else { continue };
             shapes.insert(area.id, found.remembered(hash));
             if known.is_none() {
+                let shape = |file: &'_ FolderFile| file.shapes.get(&area.id).cloned();
+                let own = earlier.iter().find(|file| !file.out && file.name == name);
+                let own = own.and_then(shape).map(|shape| shape.shares);
+                let before = own.filter(|shares| !shares.is_empty()).unwrap_or_else(|| {
+                    let others = earlier.iter().filter(|file| !file.out);
+                    worst(&others.filter_map(shape).collect::<Vec<_>>())
+                });
                 changed.entry(area.id).or_default().push(Changed {
                     file: Some((source.id, name.to_owned())),
                     hash: hash.to_owned(),
                     found: found.clone(),
+                    before,
                 });
             }
         }
@@ -454,17 +463,23 @@ pub(crate) fn read(
 
     let (hash, tables) = together(work, source, &files)?;
     let mut areas = Vec::new();
-    for (area, found) in source.areas.iter().zip(tables) {
+    for (place, (area, found)) in source.areas.iter().zip(tables).enumerate() {
         if !needs.areas.contains(&area.id) {
             continue;
         }
         let Some(found) = found else {
             return Ok(Err(Decision::NoTable(area.id)));
         };
+        // The rows of the files are below each other in this order.
+        let read = files.iter().filter_map(|file| {
+            let own = file.found.get(place)?.as_ref()?;
+            Some(ReadFile::new(&file.hash, own))
+        });
         areas.push(ReadArea {
             area: area.id,
             found,
             hash: hash.clone(),
+            files: read.collect(),
             changed: changed.remove(&area.id).unwrap_or_default(),
         });
     }

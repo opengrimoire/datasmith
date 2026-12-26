@@ -818,6 +818,16 @@ export const es: Catalog = {
     goWithout: (missing) => `No, continuar sin ${missing}`,
     readOtherWay: "Leer la columna al revés desde ahora",
     fewRows: (name, now, before) => `${name} solo tiene ${rows(now)}. La última vez tenía ${n(before)}.`,
+    misfitValues: (name, column, now, of, examples) =>
+      `En ${name}, ${n(now)} de ${rows(of)} tienen un valor de ${column} que no coincide, como ${examples}.`,
+    misfitStep: (name, step, now, of) =>
+      `En ${name}, ${n(now)} de ${rows(of)} no coinciden con este paso: ${step}.`,
+    fewSaved: (name, now, of) =>
+      now === 0
+        ? `No se guardaría ninguna de las ${rows(of)} de ${name}.`
+        : `Solo se guardarían ${n(now)} de ${rows(of)} de ${name}.`,
+    lastTime: (count, of) => `La última vez fueron ${n(count)} de ${n(of)}.`,
+    otherFiles: (count, of) => `En otro archivo de la carpeta fueron ${n(count)} de ${n(of)}.`,
     misfits: (table, count) =>
       `${some(count, "fila", "filas")} de ${table} ${count === 1 ? "tiene un valor que no coincide" : "tienen valores que no coinciden"}.`,
     otherDatabase: (name) =>

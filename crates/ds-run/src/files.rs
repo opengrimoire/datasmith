@@ -742,6 +742,7 @@ impl FoundArea {
             tables: Some(self.tables),
             twin: self.twin,
             doubts: Some(self.loaded.doubts.clone()),
+            shares: BTreeMap::new(),
         }
     }
 
