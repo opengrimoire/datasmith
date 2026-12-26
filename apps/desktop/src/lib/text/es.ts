@@ -811,6 +811,12 @@ export const es: Catalog = {
     otherMark: (name, column) =>
       `En ${name}, algunos números de ${column} solo tienen sentido con el otro signo decimal, así que los demás también pueden estar mal.`,
     noColumns: (name, columns) => `Estas columnas ya no están en ${name}: ${columns}.`,
+    sameColumn: (name, missing, other, examples) =>
+      `La columna ${missing} no está en ${name}. ${other} tiene el mismo tipo de valores (${examples}). ¿Es la misma?`,
+    isSame: "Sí, siempre",
+    isOther: "No, detener aquí",
+    goWithout: (missing) => `No, continuar sin ${missing}`,
+    readOtherWay: "Leer la columna al revés desde ahora",
     fewRows: (name, now, before) => `${name} solo tiene ${rows(now)}. La última vez tenía ${n(before)}.`,
     misfits: (table, count) =>
       `${some(count, "fila", "filas")} de ${table} ${count === 1 ? "tiene un valor que no coincide" : "tienen valores que no coinciden"}.`,

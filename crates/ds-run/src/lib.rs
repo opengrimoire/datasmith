@@ -9,12 +9,15 @@ pub mod join;
 pub mod made;
 pub mod prepare;
 pub mod propose;
+mod renamed;
 pub mod run;
 pub mod save;
+pub mod settle;
 pub mod suggest;
 pub mod tables;
 
 pub use error::RunError;
+pub use renamed::Same;
 
 #[cfg(test)]
 mod tests;

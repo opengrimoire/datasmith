@@ -615,8 +615,8 @@ fn name(
 
 /// The name of the note that says where a table of the recipe is in a file.
 fn area_note(hash: &str, format: &FileFormat, area: &Area) -> Result<String, RunError> {
-    let headers = area.columns.iter().map(|column| column.header.as_str());
-    let headers: Vec<&str> = headers.collect();
+    let headers = area.columns.iter();
+    let headers: Vec<Vec<&str>> = headers.map(|one| one.headers().collect()).collect();
     let decided = (area.id, &area.sheet, area.header_rows, headers);
     name("a", hash, format, &decided)
 }

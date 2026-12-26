@@ -401,7 +401,7 @@ impl Draft {
             let mut columns = area.columns.clone();
             if let (Some(id), Some(name)) = (area.file, file_column) {
                 let header = name.to_owned();
-                columns.push(AreaColumn { id, header });
+                columns.push(AreaColumn::new(id, header));
             }
             for user in &users {
                 join::join(target, *user, (area.id, &columns), &draft.columns)?;
@@ -469,14 +469,12 @@ impl Draft {
             sheet: loaded.sheet.clone(),
             header_rows: loaded.header_rows(),
             columns: headers
-                .map(|header| AreaColumn {
-                    id: ColumnId(recipe.take_id()),
-                    header: header.clone(),
-                })
+                .map(|header| AreaColumn::new(ColumnId(recipe.take_id()), header.clone()))
                 .collect(),
             rows: draft.rows,
             file: self.folder.as_ref().map(|_| ColumnId(recipe.take_id())),
             open: draft.open.clone(),
+            ignored: Vec::new(),
         }
     }
 

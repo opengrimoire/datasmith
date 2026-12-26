@@ -437,14 +437,12 @@ fn areas_of(draft: &Draft) -> Result<Vec<(Area, Option<Twin>)>, RunError> {
             sheet: loaded.sheet.clone(),
             header_rows: loaded.header_rows(),
             columns: columns
-                .map(|(header, id)| AreaColumn {
-                    id: ColumnId(id),
-                    header: header.clone(),
-                })
+                .map(|(header, id)| AreaColumn::new(ColumnId(id), header.clone()))
                 .collect(),
             file: None,
             rows: table.rows,
             open: Vec::new(),
+            ignored: Vec::new(),
         };
         let twin = found_in(draft, &area, loaded)?.twin;
         areas.push((area, twin));

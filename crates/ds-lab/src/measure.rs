@@ -3,6 +3,8 @@
 //! The files go into the working data, the proposal becomes a recipe, and the finished tables come out of the engine.
 //! Keys and relations are only measured as proposals.
 
+mod next;
+
 use crate::THIS_YEAR;
 use crate::score::{Outcome, Produced, Score, Totals, answer, score, wanted};
 use crate::structure::{Structure, structure};
@@ -46,6 +48,8 @@ pub struct Measured {
     pub wrong: Vec<String>,
     /// The suggestions for cleaning.
     pub suggestions: Suggestions,
+    /// The files of the next month.
+    pub next: Vec<Score>,
 }
 
 /// The suggestions of the app next to what a careful person wants.
@@ -124,6 +128,10 @@ pub fn measure(folder: &Path) -> std::io::Result<Measured> {
         }
     }
     let columns = (right, asked, wrong.len());
+    let next = match refused {
+        Some(_) => Vec::new(),
+        None => next::measure(&run, folder)?,
+    };
     let structure = (truth.gate == Gate::SeveralTables).then(|| structure(&truth, &tables));
     let outcome = match refused {
         Some(refusal) => Outcome::Refused(refusal),
@@ -140,6 +148,7 @@ pub fn measure(folder: &Path) -> std::io::Result<Measured> {
         structure,
         wrong,
         suggestions: Suggestions::of(&truth, offered),
+        next,
     })
 }
 
@@ -151,6 +160,8 @@ pub struct Report {
     structures: Vec<Structure>,
     /// Offered and wanted, wanted and not offered, offered and not wanted.
     suggestions: (usize, usize, usize),
+    /// The files of the next month.
+    next: Vec<Score>,
 }
 
 impl Report {
@@ -161,6 +172,7 @@ impl Report {
         self.columns.1 += measured.columns.1;
         self.columns.2 += measured.columns.2;
         self.structures.extend(measured.structure);
+        self.next.extend(measured.next);
         let found = &measured.suggestions;
         self.suggestions.0 += found.right.len();
         self.suggestions.1 += found.missing.len();
@@ -170,18 +182,20 @@ impl Report {
 
 impl std::fmt::Display for Report {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let totals = Totals::of(&self.scores);
-        writeln!(
-            formatter,
-            "files: {} cases, {} right, {} right after a question, {} incomplete, {} refused, {} wrong in silence, middle number of questions {}",
-            totals.cases,
-            totals.right,
-            totals.asked,
-            totals.incomplete,
-            totals.refused,
-            totals.wrong,
-            totals.questions
-        )?;
+        for (name, scores) in [("files", &self.scores), ("next files", &self.next)] {
+            let totals = Totals::of(scores);
+            writeln!(
+                formatter,
+                "{name}: {} cases, {} right, {} right after a question, {} incomplete, {} refused, {} wrong in silence, middle number of questions {}",
+                totals.cases,
+                totals.right,
+                totals.asked,
+                totals.incomplete,
+                totals.refused,
+                totals.wrong,
+                totals.questions
+            )?;
+        }
         let (right, asked, wrong) = self.columns;
         writeln!(
             formatter,

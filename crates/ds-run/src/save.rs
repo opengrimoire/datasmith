@@ -8,6 +8,7 @@ use crate::evidence::repeated;
 use crate::files::{FoundArea, Placed};
 use crate::folder::Needs;
 use crate::prepare::{Context, Snapshot, open, wanted};
+use crate::renamed::{Same, needed, no_columns};
 use crate::run::{Run, State};
 use crate::tables::{self, Areas, Count, Stop, chain, finish_read, plan, stop};
 use crate::{RunError, folder};
@@ -22,8 +23,8 @@ use ds_output::table::tables;
 use ds_project::runs::{Cause, Outcome, Record, RunId, Runs, TableCount};
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
-use ds_recipe::private::FolderFile;
-use ds_recipe::recipe::{Area, AreaDoubt, Input, Key};
+use ds_recipe::private::{FolderFile, Private};
+use ds_recipe::recipe::{Area, AreaDoubt, Input, Key, Recipe, TypeChoice};
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -37,6 +38,30 @@ pub struct Target<'a> {
     pub runs: &'a Runs,
     /// What a person accepted already.
     pub accepted: &'a Accepted,
+}
+
+/// Writes down what a person accepted with a run that ended well: the content and the shape of each file. The next run
+/// compares with it.
+pub fn remember(
+    private: &mut Private,
+    recipe: &Recipe,
+    files: &[ReadArea],
+    folders: Vec<(SourceId, Vec<FolderFile>)>,
+) {
+    for file in files {
+        let mut sources = recipe.sources.iter();
+        let source = sources.find(|source| source.areas.iter().any(|area| area.id == file.area));
+        let Some(source) = source else {
+            continue;
+        };
+        private.contents.insert(source.id, file.hash.clone());
+        // Each file of a folder has its own shape.
+        if !source.folder {
+            let shape = file.found.remembered(&file.hash);
+            private.shapes.insert(file.area, shape);
+        }
+    }
+    private.folders.extend(folders);
 }
 
 /// How a run ends when nothing fails.
@@ -110,8 +135,10 @@ pub enum Decision {
     NoColumns {
         /// The table of the file.
         area: AreaId,
-        /// The columns.
+        /// The columns. None of them, when the project goes on without the one of the pair too.
         columns: Vec<ColumnId>,
+        /// A new column that can be one of the missing ones.
+        same: Option<Same>,
     },
     /// A file has less than half of the rows of the last time.
     FewRows {
@@ -154,6 +181,8 @@ pub enum Decision {
         table: TableId,
         /// The step.
         step: StepId,
+        /// The type with the other order or mark, when all values fit it and no other file needs the present one.
+        turned: Option<TypeChoice>,
         /// The hash of the file, to accept it.
         hash: String,
     },
@@ -512,11 +541,10 @@ fn read(
     accepted: &Accepted,
 ) -> Result<Result<Files, Decision>, RunError> {
     let mut used: BTreeSet<AreaId> = BTreeSet::new();
-    let mut needed: BTreeSet<ColumnId> = BTreeSet::new();
+    let needed = needed(&snapshot.recipe);
     for table in &snapshot.recipe.tables {
-        if let Input::Areas { areas, columns } = &table.input {
+        if let Input::Areas { areas, .. } = &table.input {
             used.extend(areas);
-            needed.extend(columns.iter().flat_map(|column| &column.from));
         }
     }
     let mut files = Vec::with_capacity(used.len());
@@ -570,15 +598,10 @@ fn read(
                 Placed::Missing => return Ok(Err(Decision::NoTable(area.id))),
                 Placed::Unclear => return Ok(Err(Decision::Unclear(area.id))),
             };
-            let gone = area.columns.iter().zip(&found.places);
-            let gone =
-                gone.filter(|(column, place)| place.is_none() && needed.contains(&column.id));
-            let gone: Vec<ColumnId> = gone.map(|(column, _)| column.id).collect();
-            if !gone.is_empty() {
-                return Ok(Err(Decision::NoColumns {
-                    area: area.id,
-                    columns: gone,
-                }));
+            let recipe = &snapshot.recipe;
+            let asked = no_columns(work, recipe, context, (area, &found), &needed, |_| false)?;
+            if let Some(decision) = asked {
+                return Ok(Err(decision));
             }
             if let Some(decision) = size(area.id, shape(area), (&found, &hash), accepted) {
                 return Ok(Err(decision));

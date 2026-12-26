@@ -78,14 +78,12 @@ pub(super) fn with_other(
             sheet: None,
             header_rows: 1,
             columns: places()
-                .map(|(place, _)| AreaColumn {
-                    id: ColumnId(650 + place),
-                    header: format!("h{place}"),
-                })
+                .map(|(place, _)| AreaColumn::new(ColumnId(650 + place), format!("h{place}")))
                 .collect(),
             rows: test.recipe.sources[0].areas[0].rows,
             file: None,
             open: Vec::new(),
+            ignored: Vec::new(),
         }],
     });
     test.recipe.tables.push(Table {

@@ -93,10 +93,9 @@ fn made(columns: &[Column]) -> (Input, Area) {
         name: column.name.clone(),
         from: vec![column.id],
     });
-    let headers = columns.iter().map(|column| AreaColumn {
-        id: column.id,
-        header: column.name.clone(),
-    });
+    let headers = columns
+        .iter()
+        .map(|column| AreaColumn::new(column.id, column.name.clone()));
     let input = Input::Areas {
         areas: Vec::new(),
         columns: input.collect(),
@@ -109,6 +108,7 @@ fn made(columns: &[Column]) -> (Input, Area) {
         rows: RowChoices::default(),
         file: None,
         open: Vec::new(),
+        ignored: Vec::new(),
     };
     (input, area)
 }

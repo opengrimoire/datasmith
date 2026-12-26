@@ -1,7 +1,8 @@
 //! A folder whose files are one table, through the commands.
 
 use crate::{
-    app, balances, call, change, files_with, named, number, page, saving, settled, start, write,
+    app, balances, call, change, files_with, named, number, page, saving, say, settled, start,
+    write,
 };
 use ds_app::{App, Problem};
 use ds_lab::write::sheet::{Cell, Sheet, Workbook};
@@ -80,10 +81,7 @@ fn save(app: &App) -> Value {
 
 /// Goes on without the file that the last run asked about.
 fn without(app: &App, asked: &Value) -> Value {
-    let revision = call(app, "project", json!({}))["status"]["revision"].clone();
-    let input = json!({ "revision": revision, "without": asked["asked"], "number": "Number" });
-    call(app, "save", input);
-    saving(app)
+    say(app, asked, "without")
 }
 
 fn accept(app: &App) -> Value {
@@ -587,4 +585,70 @@ fn a_doubt_about_one_file_is_a_question_about_the_folder_and_its_answer_stays() 
     assert_eq!(project["questions"], 0, "{project}");
     let count = &project["tables"][0]["count"];
     assert_eq!((&count["read"], &count["removed"]), (&json!(6), &json!(1)));
+}
+
+#[test]
+fn a_renamed_column_of_a_new_file_asks_one_time() {
+    let home = tempfile::tempdir().unwrap();
+    let files = [("1.csv", JANUARY), ("2.csv", FEBRUARY)];
+    let folder = folder(home.path(), &files);
+    let app = app(home.path());
+    add(&app, &read(&app, &folder));
+    assert!(is_saved(&save(&app)));
+
+    write(&folder, "3.csv", &MARCH.replace("Amount", "Total"));
+    let asked = save(&app);
+    let decision = &asked["decision"];
+    assert_eq!(decision["type"], "inFolder", "{asked}");
+    let same = &decision["why"]["same"];
+    assert_eq!(same["missing"], "Amount");
+    assert_eq!(same["new"], "Total");
+    assert_eq!(same["canMiss"], false);
+    assert_ne!(asked["asked"], Value::Null);
+    // The columns are needed, so "no" does not let the run go on.
+    let revision = settled(&app)["status"]["revision"].clone();
+    let no = json!({ "number": asked["asked"], "say": "no" });
+    let input = json!({ "revision": revision, "answer": no, "number": "Number" });
+    assert_eq!(app.call("save", input), Err(Problem::Stale));
+
+    let after = say(&app, &asked, "yes");
+    assert!(is_saved(&after), "{after}");
+    let project = settled(&app);
+    assert_eq!(project["canUndo"], true);
+    assert_eq!(project["tables"][0]["count"]["read"], 8);
+    // The next file with that name asks nothing, and also not after the folder was read again.
+    let next = MARCH.replace("Amount", "Total").replace("C-", "F-");
+    write(&folder, "4.csv", &next);
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+    let draft = read_again(&app, &settled(&app));
+    let project = add(&app, &draft);
+    assert_eq!(project["tables"][0]["columns"].as_array().unwrap().len(), 4);
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+    assert_eq!(settled(&app)["tables"][0]["count"]["read"], 10);
+}
+
+#[test]
+fn a_column_that_other_files_miss_too_can_stay_missing() {
+    let home = tempfile::tempdir().unwrap();
+    let less = "Order;Day\nB-1;15/02/2026\nB-2;16/02/2026\nB-3;17/02/2026\n";
+    let files = [("1.csv", JANUARY), ("2.csv", less)];
+    let folder = folder(home.path(), &files);
+    let app = app(home.path());
+    add(&app, &read(&app, &folder));
+    assert!(is_saved(&save(&app)));
+
+    write(&folder, "3.csv", &MARCH.replace("Amount", "Tax"));
+    let asked = save(&app);
+    let same = &asked["decision"]["why"]["same"];
+    assert_eq!(same["new"], "Tax", "{asked}");
+    assert_eq!(same["canMiss"], true);
+    let after = say(&app, &asked, "no");
+    assert!(is_saved(&after), "{after}");
+    // The answer is good for the next file too.
+    let next = MARCH.replace("Amount", "Tax").replace("C-", "F-");
+    write(&folder, "4.csv", &next);
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
 }

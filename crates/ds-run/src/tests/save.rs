@@ -18,6 +18,7 @@ use std::path::PathBuf;
 
 mod later;
 mod lookup;
+mod renamed;
 mod shape;
 
 const PLAIN: &str =

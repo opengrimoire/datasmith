@@ -53,9 +53,8 @@ impl Test {
             sheet: None,
             header_rows: 1,
             columns: (0..2)
-                .map(|column| AreaColumn {
-                    id: ColumnId(200 + file * 10 + column),
-                    header: format!("h{column}"),
+                .map(|column| {
+                    AreaColumn::new(ColumnId(200 + file * 10 + column), format!("h{column}"))
                 })
                 .collect(),
             rows: RowChoices {
@@ -65,6 +64,7 @@ impl Test {
             },
             file: None,
             open: Vec::new(),
+            ignored: Vec::new(),
         };
         let count = u32::try_from(files.len()).unwrap();
         let mut recipe = Recipe::new(ProjectId(1), "Test".to_owned());

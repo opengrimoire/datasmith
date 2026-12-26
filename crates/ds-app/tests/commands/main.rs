@@ -68,9 +68,21 @@ fn change(app: &App, change: &Value) -> Value {
 fn start(app: &App, accept: bool) -> Value {
     let revision = call(app, "project", json!({}))["status"]["revision"].clone();
     let asked = call(app, "saving", json!({}))["asked"].clone();
-    let accept = if accept { asked } else { Value::Null };
-    let input = json!({ "revision": revision, "accept": accept, "number": "Number" });
+    let input = json!({
+        "revision": revision,
+        "answer": (accept && !asked.is_null()).then(|| json!({ "number": asked, "say": "accept" })),
+        "number": "Number",
+    });
     call(app, "save", input)
+}
+
+/// Starts to save with an answer to the last question.
+fn say(app: &App, asked: &Value, say: &str) -> Value {
+    let revision = call(app, "project", json!({}))["status"]["revision"].clone();
+    let answer = json!({ "number": asked["asked"], "say": say });
+    let input = json!({ "revision": revision, "answer": answer, "number": "Number" });
+    call(app, "save", input);
+    saving(app)
 }
 
 /// Puts the proposed tables of all files into the project.

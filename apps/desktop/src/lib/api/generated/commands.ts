@@ -37,6 +37,19 @@ withoutValue: number,
 withoutPartner: number, };
 
 /**
+ * The answer to a decision.
+ */
+export type AnswerInput = { 
+/**
+ * The number of the decision that the person saw.
+ */
+number: number, 
+/**
+ * What the person says.
+ */
+say: Say, };
+
+/**
  * What the reading of a table was not sure about.
  */
 export type AreaDoubt = "letters" | "header" | "hiddenRows" | "doubtfulTotals" | "singleCells";
@@ -634,7 +647,11 @@ area: string,
 /**
  * The names of the columns.
  */
-columns: Array<string>, } | { "type": "fewRows", 
+columns: Array<string>, 
+/**
+ * A new column that can be one of the missing ones. Only a person can say it.
+ */
+same: SameView | null, } | { "type": "fewRows", 
 /**
  * The table of the file.
  */
@@ -682,7 +699,11 @@ table: string,
 /**
  * The step.
  */
-step: string, } | { "type": "rows", 
+step: string, 
+/**
+ * True when the column can be read the other way from now on.
+ */
+canTurn: boolean, } | { "type": "rows", 
 /**
  * The table of the file.
  */
@@ -1921,6 +1942,27 @@ destination: string,
 tables: Array<RunTableView>, };
 
 /**
+ * A column that is missing, and a new one that has the same kind of values.
+ */
+export type SameView = { 
+/**
+ * The header of the missing column.
+ */
+missing: string, 
+/**
+ * The header of the new one.
+ */
+new: string, 
+/**
+ * A few values of the new one.
+ */
+examples: Array<string>, 
+/**
+ * True when the project goes on without the column too.
+ */
+canMiss: boolean, };
+
+/**
  * The start of a run.
  */
 export type SaveInput = { 
@@ -1929,13 +1971,9 @@ export type SaveInput = {
  */
 revision: number, 
 /**
- * The number of the decision that the person accepts, or nothing.
+ * What the person says to the decision of the last run, or nothing.
  */
-accept: number | null, 
-/**
- * The number of the decision about a file of a folder that the run leaves out, or nothing.
- */
-without: number | null, 
+answer: AnswerInput | null, 
 /**
  * The name of the column that numbers the rows of a table without a key.
  */
@@ -1977,6 +2015,11 @@ problem: Problem | null,
  * The last runs, with the newest first.
  */
 runs: Array<RunView>, };
+
+/**
+ * What a person says to a decision.
+ */
+export type Say = "accept" | "without" | "yes" | "no";
 
 /**
  * What stands between two parts of a text.

@@ -10,11 +10,12 @@ use crate::names::is_good;
 use crate::private::{Private, Value, ValueKind};
 use crate::reading::date::ShortYears;
 use crate::recipe::{
-    Action, Condition, FORMAT, Figure, Input, Key, Misfits, NewColumn, Question, Recipe, Relation,
-    Rule, Separator, Step, Summary, Table, Taken, TypeChoice,
+    Action, Area, Condition, FORMAT, Figure, Input, Key, Misfits, NewColumn, Question, Recipe,
+    Relation, Rule, Separator, Step, Summary, Table, Taken, TypeChoice,
 };
 use crate::rules;
 use crate::stages::{Stage, stages};
+use crate::words::plain;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -690,6 +691,23 @@ fn good_list<T: std::hash::Hash + Eq>(list: &[T]) -> bool {
     !list.is_empty() && list.iter().all(|part| seen.insert(part))
 }
 
+/// True when a header that a person added to a table of a file says nothing, or when two things of the table have it.
+/// The main headers come from the file as they are.
+fn has_two_owners(area: &Area) -> bool {
+    let main = area.columns.iter().map(|column| plain(&column.header));
+    let mut seen: HashSet<String> = main.collect();
+    let also = area.columns.iter().flat_map(|column| &column.also);
+    also.chain(&area.ignored).any(|header| {
+        let header = plain(header);
+        header.is_empty() || !seen.insert(header)
+    })
+}
+
+/// True when a text is not longer than a cell of a header can be.
+fn is_short(text: &str) -> bool {
+    text.chars().count() <= limits::TEXT
+}
+
 /// The first part with more than its limit.
 fn too_large(recipe: &Recipe) -> Option<Place> {
     let parts = [
@@ -705,7 +723,12 @@ fn too_large(recipe: &Recipe) -> Option<Place> {
             return Some(Place::Source(source.id));
         }
         for area in &source.areas {
-            if area.columns.len() > limits::COLUMNS || area.header_rows > limits::HEADER {
+            let others = area.columns.iter().map(|column| column.also.len());
+            let headers = area.ids().count() + others.sum::<usize>();
+            if headers > limits::COLUMNS
+                || area.ignored.len() > limits::COLUMNS
+                || area.header_rows > limits::HEADER
+            {
                 return Some(Place::Area(area.id));
             }
         }
@@ -912,9 +935,11 @@ impl<'a> Checker<'a> {
                 for column in &area.columns {
                     self.new_column(column.id, place);
                     self.homes.insert(column.id, area.id);
-                    let short = column.header.chars().count() <= limits::TEXT;
-                    self.need(short, place, Reason::Name);
+                    self.need(column.headers().all(is_short), place, Reason::Name);
                 }
+                let mut ignored = area.ignored.iter().map(String::as_str);
+                self.need(ignored.all(is_short), place, Reason::Name);
+                self.need(!has_two_owners(area), place, Reason::SameName);
                 if let Some(file) = area.file {
                     self.new_column(file, place);
                     self.homes.insert(file, area.id);
@@ -1677,7 +1702,8 @@ pub fn used_values(recipe: &Recipe) -> BTreeSet<ValueId> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        ColumnType, Fault, Place, Reason, bad_value, check, check_with, readable, used_values,
+        ColumnType, Fault, Place, Reason, bad_value, check, check_with, limits, readable,
+        used_values,
     };
     use crate::formula::{Formula, Function, Literal};
     use crate::ids::{AreaId, ColumnId, ProjectId, RelationId, SourceId, StepId, TableId, ValueId};
@@ -1697,6 +1723,54 @@ pub(crate) mod tests {
             open: false,
             action,
         }
+    }
+
+    #[test]
+    fn a_header_names_one_column_of_its_table() {
+        let double = Reason::SameName;
+        let of_area = |change: &dyn Fn(&mut Area)| {
+            let mut recipe = orders();
+            change(&mut recipe.sources[0].areas[0]);
+            check(&recipe).err().unwrap_or_default()
+        };
+        let area = |reason| [fault(Place::Area(AreaId(2)), reason)];
+        let also = |name: &str| vec![name.to_owned()];
+        assert!(of_area(&|area| area.columns[0].also = also("Number")).is_empty());
+        assert_eq!(
+            of_area(&|area| area.columns[0].also = also("Amount")),
+            area(double)
+        );
+        assert_eq!(
+            of_area(&|area| area.columns[0].also = also("order ")),
+            area(double)
+        );
+        assert_eq!(
+            of_area(&|area| area.columns[0].also = also(" ")),
+            area(double)
+        );
+        assert_eq!(of_area(&|area| area.ignored = also("CITY")), area(double));
+        let long = "x".repeat(limits::TEXT + 1);
+        assert!(!of_area(&|area| area.ignored = also(&long)).is_empty());
+    }
+
+    #[test]
+    fn a_table_is_found_by_its_first_headers_before_the_other_ones() {
+        let mut recipe = orders();
+        let area = &mut recipe.sources[0].areas[0];
+        area.columns[0].also = vec!["Number".to_owned()];
+        area.columns[1].also = vec!["Client".to_owned()];
+        let places = |headers: &[&str]| {
+            let headers: Vec<String> = headers.iter().map(|&one| one.to_owned()).collect();
+            area.places(&headers)
+        };
+        assert_eq!(
+            places(&["client", "NUMBER", "amount", "city"]),
+            [Some(1), Some(0), Some(3), Some(2)]
+        );
+        assert_eq!(
+            places(&["Number", "Order", "Client"]),
+            [Some(1), Some(2), None, None]
+        );
     }
 
     /// Orders whose customers move to their own table.
@@ -1719,10 +1793,7 @@ pub(crate) mod tests {
                     sheet: Some("Sheet".to_owned()),
                     header_rows: 1,
                     columns: columns(3)
-                        .map(|(id, name)| AreaColumn {
-                            id,
-                            header: name.to_uppercase(),
-                        })
+                        .map(|(id, name)| AreaColumn::new(id, name.to_uppercase()))
                         .collect(),
                     rows: RowChoices {
                         hidden_rows: RowChoice::Keep,
@@ -1731,6 +1802,7 @@ pub(crate) mod tests {
                     },
                     file: None,
                     open: Vec::new(),
+                    ignored: Vec::new(),
                 }],
             }],
             tables: vec![
@@ -1986,10 +2058,8 @@ pub(crate) mod tests {
         let wide = |recipe: &mut Recipe, count: u32| {
             recipe.next_id = 1_000_000;
             for id in many(count) {
-                recipe.sources[0].areas[0].columns.push(AreaColumn {
-                    id,
-                    header: String::new(),
-                });
+                let column = AreaColumn::new(id, String::new());
+                recipe.sources[0].areas[0].columns.push(column);
             }
         };
         let place = orders().sources[0].areas[0].id;
@@ -2399,10 +2469,7 @@ pub(crate) mod tests {
         recipe.next_id = 100_000;
         let ids = || (1_000..4_900).map(ColumnId);
         let area = &mut recipe.sources[0].areas[0].columns;
-        area.extend(ids().map(|id| AreaColumn {
-            id: ColumnId(id.0 + 10_000),
-            header: String::new(),
-        }));
+        area.extend(ids().map(|id| AreaColumn::new(ColumnId(id.0 + 10_000), String::new())));
         if let Input::Areas { columns, .. } = &mut recipe.tables[1].input {
             columns.extend(ids().map(|id| InputColumn {
                 id,

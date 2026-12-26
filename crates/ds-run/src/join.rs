@@ -234,14 +234,15 @@ fn places(
     headers: &[&str],
 ) -> Vec<Option<usize>> {
     let areas = recipe.sources.iter().flat_map(|source| &source.areas);
-    let known: HashMap<ColumnId, &str> = areas
+    let known: HashMap<ColumnId, &AreaColumn> = areas
         .flat_map(|area| &area.columns)
-        .map(|column| (column.id, column.header.as_str()))
+        .map(|column| (column.id, column))
         .collect();
     let mut names: Vec<BTreeSet<String>> = columns
         .iter()
         .map(|column| {
-            let headers = column.from.iter().filter_map(|id| known.get(id).copied());
+            let headers = column.from.iter().filter_map(|id| known.get(id));
+            let headers = headers.flat_map(|column| column.headers());
             let renamed = table.steps.iter().filter_map(|step| match &step.action {
                 Action::Rename {
                     column: renamed,
@@ -264,7 +265,7 @@ fn places(
 }
 
 /// The type that a step gives to a column.
-fn type_of(table: &Table, column: ColumnId) -> Option<&TypeChoice> {
+pub(crate) fn type_of(table: &Table, column: ColumnId) -> Option<&TypeChoice> {
     table.steps.iter().find_map(|step| match &step.action {
         Action::SetType {
             column: known, to, ..
@@ -573,7 +574,7 @@ fn ask_again(
 }
 
 /// The column of a step that is only about one.
-const fn own_column(action: &Action) -> Option<ColumnId> {
+pub(crate) const fn own_column(action: &Action) -> Option<ColumnId> {
     match action {
         Action::Rename { column, .. }
         | Action::Missing { column, .. }
@@ -619,24 +620,54 @@ fn bones(header: &str) -> String {
     letters.map(|letter| letter.to_ascii_lowercase()).collect()
 }
 
-/// For each old header, the place of the new one that is the same.
+/// For each old column, the place of the new header that is the same. The other headers of a column only count when
+/// its main one is not there.
 fn same_headers(old: &[AreaColumn], new: &[String]) -> Vec<Option<usize>> {
     let mut found = vec![None; old.len()];
     let mut free = vec![true; new.len()];
     for form in [plain, bones] {
         let new: Vec<String> = new.iter().map(|header| form(header)).collect();
-        for (column, found) in old.iter().zip(&mut found) {
-            let wanted = form(&column.header);
-            if found.is_some() || wanted.is_empty() {
-                continue;
-            }
-            *found = (0..new.len()).find(|&place| free[place] && new[place] == wanted);
-            if let Some(place) = *found {
-                free[place] = false;
+        for others in [false, true] {
+            for (column, found) in old.iter().zip(&mut found) {
+                if found.is_some() {
+                    continue;
+                }
+                let (first, most) = if others { (1, usize::MAX) } else { (0, 1) };
+                let mut headers = column.headers().skip(first).take(most);
+                *found = headers.find_map(|header| {
+                    let wanted = form(header);
+                    let is_it = |&place: &usize| free[place] && new[place] == wanted;
+                    (0..new.len()).find(is_it).filter(|_| !wanted.is_empty())
+                });
+                if let Some(place) = *found {
+                    free[place] = false;
+                }
             }
         }
     }
     found
+}
+
+/// Keeps what a person said about the headers of a table: other names of its columns, and columns that nobody needs. A
+/// header of the new reading is only what it is there.
+fn keep_headers(old: &Area, new: &mut Area) {
+    let mut taken: BTreeSet<String> = new.columns.iter().map(|one| plain(&one.header)).collect();
+    for column in &mut new.columns {
+        let Some(before) = old.columns.iter().find(|known| known.id == column.id) else {
+            continue;
+        };
+        if !before.is(&column.header) {
+            // The header was damaged or read in another way, so the old one names nothing.
+            column.also.extend(before.also.iter().cloned());
+        } else {
+            column.also.extend(before.headers().map(str::to_owned));
+        }
+        let also = &mut column.also;
+        also.retain(|header| taken.insert(plain(header)));
+    }
+    let ignored = old.ignored.iter();
+    let ignored = ignored.filter(|header| taken.insert(plain(header)));
+    new.ignored.extend(ignored.cloned());
 }
 
 /// Says which earlier table of the file each table of a new reading is. The best pairs come first, and a table with
@@ -697,10 +728,11 @@ pub(crate) fn replace(recipe: &mut Recipe, earlier: &Earlier, new: &mut Area, ke
         };
         let new = &mut new.columns[place];
         new.id = column.id;
-        if plain(&column.header) != plain(&new.header) {
+        if !column.is(&new.header) {
             renamed.push((column.id, plain(&column.header), new.header.clone()));
         }
     }
+    keep_headers(old, new);
     for area in recipe
         .sources
         .iter_mut()

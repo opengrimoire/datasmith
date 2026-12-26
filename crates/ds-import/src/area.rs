@@ -95,29 +95,6 @@ pub struct Found {
     pub twin: Option<Twin>,
 }
 
-/// Compares headers without case, accents and extra spaces. A table without a header only has its order.
-fn places(area: &Area, headers: &[String]) -> Vec<Option<usize>> {
-    if area.header_rows == 0 {
-        return (0..area.columns.len())
-            .map(|place| (place < headers.len()).then_some(place))
-            .collect();
-    }
-    let names: Vec<String> = headers.iter().map(|name| plain(name)).collect();
-    let mut used = HashSet::new();
-    area.columns
-        .iter()
-        .map(|column| {
-            let wanted = plain(&column.header);
-            let place = names
-                .iter()
-                .enumerate()
-                .position(|(place, name)| *name == wanted && !used.contains(&place))?;
-            used.insert(place);
-            Some(place)
-        })
-        .collect()
-}
-
 fn headers(table: &Table) -> Vec<String> {
     let columns = table.columns.iter();
     columns.map(|column| column.name.clone()).collect()
@@ -125,7 +102,7 @@ fn headers(table: &Table) -> Vec<String> {
 
 impl Found {
     fn of(area: &Area, table: Table, twin: Option<Twin>) -> Self {
-        let places = places(area, &headers(&table));
+        let places = area.places(&headers(&table));
         Self {
             table,
             places,
@@ -154,7 +131,7 @@ fn complete(area: &Area, guessed: &[Sketch]) -> Vec<usize> {
     let has_all = |sketch: &Sketch| match area.header_rows {
         // Without headers, only the number of columns says something.
         0 => sketch.headers.len() == all,
-        _ => places(area, &sketch.headers).iter().flatten().count() == all,
+        _ => area.places(&sketch.headers).iter().flatten().count() == all,
     };
     (0..guessed.len())
         .filter(|&place| guessed.get(place).is_some_and(has_all))
@@ -352,7 +329,8 @@ fn without_header(
 /// Looks for the row with the headers of a table, for a file where the guess would choose another row.
 struct Lookout {
     /// The headers, or their last words when the header has two rows.
-    wanted: Vec<String>,
+    /// The headers that each column can have.
+    wanted: Vec<Vec<String>>,
     header_rows: u8,
     found: Option<u64>,
 }
@@ -363,7 +341,7 @@ impl Lookout {
             wanted: area
                 .columns
                 .iter()
-                .map(|column| plain(&column.header))
+                .map(|column| column.headers().map(plain).collect())
                 .collect(),
             header_rows: area.header_rows,
             found: None,
@@ -381,11 +359,12 @@ impl Lookout {
             .map(|cell| plain(&cell.text))
             .collect();
         // A header without a name got a number, and a repeated one got another name, so some can be different.
-        let is_here = |wanted: &&String| {
+        let is_header = |wanted: &String| {
             texts.iter().any(|text| {
-                text == *wanted || (self.header_rows > 1 && wanted.ends_with(text.as_str()))
+                text == wanted || (self.header_rows > 1 && wanted.ends_with(text.as_str()))
             })
         };
+        let is_here = |wanted: &&Vec<String>| wanted.iter().any(is_header);
         let here = self.wanted.iter().filter(is_here).count();
         if texts.len() > 1 && here * 5 >= self.wanted.len() * 4 {
             self.found = Some(row.number);
@@ -432,10 +411,8 @@ mod tests {
     }
 
     fn area(header_rows: u8, headers: &[&str]) -> Area {
-        let column = |(id, header): (u32, &&str)| AreaColumn {
-            id: ColumnId(id),
-            header: (*header).to_owned(),
-        };
+        let column =
+            |(id, header): (u32, &&str)| AreaColumn::new(ColumnId(id), (*header).to_owned());
         Area {
             id: AreaId(1),
             sheet: None,
@@ -444,6 +421,7 @@ mod tests {
             rows: RowChoices::PROPOSED,
             file: None,
             open: Vec::new(),
+            ignored: Vec::new(),
         }
     }
 

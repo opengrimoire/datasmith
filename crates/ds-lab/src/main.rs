@@ -89,6 +89,15 @@ fn measure_all(folder: &Path) -> std::io::Result<String> {
                 println!("    {reason}");
             }
         }
+        for score in &measured.next {
+            println!(
+                "{}: {:?}, {} questions",
+                score.id, score.verdict, score.questions
+            );
+            for reason in &score.reasons {
+                println!("    {reason}");
+            }
+        }
         let found = &measured.suggestions;
         for cleaning in &found.right {
             println!("{name}: offered {cleaning:?}");

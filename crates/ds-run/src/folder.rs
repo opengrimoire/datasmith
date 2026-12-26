@@ -11,6 +11,7 @@ use crate::RunError;
 use crate::compare::{Accepted, letters, size};
 use crate::files::{FoundArea, KindCount, Letters, Loaded, Opened, Placed, known, note_area};
 use crate::prepare::{Context, Snapshot, opened_as};
+use crate::renamed::no_columns;
 use crate::run::Run;
 use crate::save::{Changed, Decision, ReadArea};
 use ds_engine::source::{FileRows, Shape, join};
@@ -19,8 +20,7 @@ use ds_import::source::hash_of;
 use ds_import::{Limits, ReadError};
 use ds_recipe::ids::{AreaId, ColumnId, SourceId};
 use ds_recipe::private::{self, FolderFile, Twin};
-use ds_recipe::recipe::{Area, AreaDoubt, Source};
-use ds_recipe::words::plain;
+use ds_recipe::recipe::{Area, AreaColumn, AreaDoubt, Recipe, Source};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -372,6 +372,8 @@ pub(crate) fn read(
 
     let compare = Compare {
         work,
+        recipe: &snapshot.recipe,
+        context,
         source,
         earlier,
         needs,
@@ -519,6 +521,8 @@ fn files_gone(
 /// Compares a file with the ones that a person accepted.
 struct Compare<'a> {
     work: &'a Work,
+    recipe: &'a Recipe,
+    context: Context,
     source: &'a Source,
     earlier: &'a [FolderFile],
     needs: Needs<'a>,
@@ -533,7 +537,6 @@ impl Compare<'_> {
     ) -> Result<Option<Decision>, RunError> {
         self.work.check()?;
         let accepted = self.needs.accepted;
-        let mut areas = self.source.areas.iter().zip(placed);
         // A new file is compared with all the others.
         let nothing = private::Shape::default();
         let before = same_name
@@ -543,14 +546,14 @@ impl Compare<'_> {
         if let Some(decision) = letters(self.source.id, Some(before), (shown, hash), accepted) {
             return Ok(Some(decision));
         }
-        Ok(areas.find_map(|(area, placed)| {
+        for (area, placed) in self.source.areas.iter().zip(placed) {
             if !self.needs.areas.contains(&area.id) {
-                return None;
+                continue;
             }
             let found = match placed {
                 Placed::Found(found) => found,
-                Placed::Missing => return Some(Decision::NoTable(area.id)),
-                Placed::Unclear => return Some(Decision::Unclear(area.id)),
+                Placed::Missing => return Ok(Some(Decision::NoTable(area.id))),
+                Placed::Unclear => return Ok(Some(Decision::Unclear(area.id))),
             };
             let shapes: Vec<&private::Shape> =
                 match same_name.and_then(|file| file.shapes.get(&area.id)) {
@@ -561,30 +564,33 @@ impl Compare<'_> {
                     }
                 };
             // A person saw that some files do not have a column. It is no news in another one.
-            let is_known = |header: &str| {
-                let header = plain(header);
+            let is_known = |column: &AreaColumn| {
                 let mut shapes = shapes.iter();
-                shapes.any(|shape| !shape.headers.iter().any(|one| plain(one) == header))
+                shapes.any(|shape| !shape.headers.iter().any(|header| column.is(header)))
             };
-            let columns = area.columns.iter().zip(&found.places);
-            let gone = columns.filter(|(column, place)| {
-                place.is_none()
-                    && self.needs.columns.contains(&column.id)
-                    && !is_known(&column.header)
-            });
-            let gone: Vec<ColumnId> = gone.map(|(column, _)| column.id).collect();
-            if !gone.is_empty() {
-                return Some(Decision::NoColumns {
-                    area: area.id,
-                    columns: gone,
-                });
+            let (needed, found) = (self.needs.columns, found.as_ref());
+            let of_file = (area, found);
+            let asked = no_columns(
+                self.work,
+                self.recipe,
+                self.context,
+                of_file,
+                needed,
+                is_known,
+            );
+            if let Some(decision) = asked? {
+                return Ok(Some(decision));
             }
             if is_first {
-                return None;
+                continue;
             }
             let shape = widest(&shapes, same_name.is_some());
-            size(area.id, Some(&shape), (found, hash), accepted)
-        }))
+            let asked = size(area.id, Some(&shape), (found, hash), accepted);
+            if asked.is_some() {
+                return Ok(asked);
+            }
+        }
+        Ok(None)
     }
 }
 

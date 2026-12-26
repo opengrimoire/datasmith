@@ -27,7 +27,7 @@ use ds_run::files::RawRow;
 use ds_run::prepare::Snapshot;
 use ds_run::propose::{ColumnStudy, Draft, Keep};
 use ds_run::run::Run;
-use ds_run::save::{Decision, ReadArea, Saved};
+use ds_run::save::{Decision, ReadArea, Saved, remember};
 use ds_run::tables::{Areas, Count, reads};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -484,30 +484,14 @@ impl State {
                 && place(&self.snapshot, id) == place(before, id)
         };
         files.retain(|file| is_current(file.area));
-        let sources = &self.snapshot.recipe.sources;
-        let source_of = |id: AreaId| {
-            let mut sources = sources.iter();
-            sources.find(|source| source.areas.iter().any(|area| area.id == id))
-        };
+        let recipe = Arc::clone(&self.snapshot.recipe);
         let mut folders = saved.folders;
         folders.retain(|(id, _)| {
-            let source = sources.iter().find(|source| source.id == *id);
+            let source = recipe.sources.iter().find(|source| source.id == *id);
             source.is_some_and(|source| source.areas.iter().all(|area| is_current(area.id)))
         });
-        self.project.change_private(|private| {
-            for file in &files {
-                let Some(source) = source_of(file.area) else {
-                    continue;
-                };
-                private.contents.insert(source.id, file.hash.clone());
-                // Each file of a folder has its own shape.
-                if !source.folder {
-                    let shape = file.found.remembered(&file.hash);
-                    private.shapes.insert(file.area, shape);
-                }
-            }
-            private.folders.extend(folders);
-        })?;
+        self.project
+            .change_private(|private| remember(private, &recipe, &files, folders))?;
         self.refresh_private();
         files.retain(|file| self.areas.files.get(&file.area) != Some(&file.found));
         if !files.is_empty() {

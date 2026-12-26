@@ -19,6 +19,7 @@ zip.workspace = true
 ds-import.workspace = true
 ds-model.workspace = true
 ds-engine.workspace = true
+ds-project.workspace = true
 ds-run.workspace = true
 ds-recipe.workspace = true
 tempfile.workspace = true

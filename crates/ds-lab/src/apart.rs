@@ -3,6 +3,7 @@
 
 mod cleaning;
 mod locked;
+mod next_month;
 mod one_table;
 mod people;
 mod several_tables;
@@ -18,6 +19,7 @@ pub fn all(seed: u64) -> Vec<Case> {
     [
         one_table::CASES,
         cleaning::CASES,
+        next_month::CASES,
         several_tables::CASES,
         people::CASES,
     ]
@@ -105,7 +107,7 @@ mod tests {
     #[test]
     fn each_gate_has_its_number_of_cases() {
         let cases = all(crate::SEED);
-        assert!(cases.len() == 27, "there are {} cases", cases.len());
+        assert!(cases.len() == 34, "there are {} cases", cases.len());
         let of = |gate: Gate| cases.iter().filter(|case| case.truth.gate == gate).count();
         let sizes = [
             Gate::OneTable,
@@ -114,7 +116,7 @@ mod tests {
             Gate::People,
         ]
         .map(of);
-        assert!(sizes == [15, 5, 5, 2], "the gates have {sizes:?} cases");
+        assert!(sizes == [15, 12, 5, 2], "the gates have {sizes:?} cases");
     }
 
     #[test]

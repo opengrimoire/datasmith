@@ -335,10 +335,7 @@ mod tests {
                         id: AreaId(ids[1]),
                         sheet: None,
                         header_rows: 1,
-                        columns: vec![AreaColumn {
-                            id: ColumnId(ids[2]),
-                            header: "Total".to_owned(),
-                        }],
+                        columns: vec![AreaColumn::new(ColumnId(ids[2]), "Total".to_owned())],
                         rows: RowChoices {
                             hidden_rows: RowChoice::Keep,
                             doubtful_totals: RowChoice::Keep,
@@ -346,6 +343,7 @@ mod tests {
                         },
                         file: None,
                         open: Vec::new(),
+                        ignored: Vec::new(),
                     }],
                 });
                 recipe.tables.push(Table {

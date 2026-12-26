@@ -8,6 +8,7 @@
     KeyChoice,
     ProjectView,
     RunView,
+    Say,
     SavingView,
     TableKeyView,
     TableView,
@@ -75,12 +76,13 @@
     }
   }
 
-  function save(asked: number | null, answer: "accept" | "without" = "accept"): void {
+  /** Starts a run, with what the person says to the question of the last one. */
+  function save(say: Say | null): void {
     const number = t.run.numberName;
-    const accept = answer === "accept" ? asked : null;
-    const without = answer === "without" ? asked : null;
+    const asked = saving?.asked ?? null;
+    const answer = say === null || asked === null ? null : { number: asked, say };
     void starting.run(() =>
-      workbench.tell(() => call("save", { revision: workbench.revision, accept, without, number })),
+      workbench.tell(() => call("save", { revision: workbench.revision, answer, number })),
     );
   }
 
@@ -189,7 +191,7 @@
         {project}
         {place}
         {database}
-        asked={saving.asked}
+        canAnswer={saving.asked !== null}
         onsave={save}
         onplace={choosePlace}
         onnumber={useNumber}

@@ -8,6 +8,7 @@ use crate::ids::{AreaId, ColumnId, ProjectId, RelationId, SourceId, StepId, Tabl
 use crate::reading::date::{DateFormat, ShortYears};
 use crate::reading::number::{Mark, Unit};
 use crate::reading::text::TextFormat;
+use crate::words::plain;
 use serde::{Deserialize, Serialize};
 
 /// The number of the format that this version writes and reads.
@@ -129,9 +130,50 @@ pub struct Area {
     /// What the app guessed about this table and nobody confirmed. A run needs an answer first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open: Vec<AreaDoubt>,
+    /// Headers of the file that a person does not want in the project. Nobody says anymore that they are new.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored: Vec<String>,
 }
 
 impl Area {
+    /// For each column, its place in the headers of a file. Without a header row, a column only has its order. The
+    /// main header of a column comes before the other ones, for all columns.
+    #[must_use]
+    pub fn places(&self, headers: &[String]) -> Vec<Option<usize>> {
+        if self.header_rows == 0 {
+            return (0..self.columns.len())
+                .map(|place| (place < headers.len()).then_some(place))
+                .collect();
+        }
+        let names: Vec<String> = headers.iter().map(|name| plain(name)).collect();
+        let mut free = vec![true; names.len()];
+        let mut take = |wanted: &str| {
+            let wanted = plain(wanted);
+            let mut all = names.iter().zip(&mut free).enumerate();
+            let (place, (_, free)) = all.find(|(_, (name, free))| **free && **name == wanted)?;
+            *free = false;
+            Some(place)
+        };
+        let mut found: Vec<Option<usize>> = self
+            .columns
+            .iter()
+            .map(|column| take(&column.header))
+            .collect();
+        for (column, place) in self.columns.iter().zip(&mut found) {
+            if place.is_none() {
+                *place = column.also.iter().find_map(|header| take(header));
+            }
+        }
+        found
+    }
+
+    /// True when a person said that they do not want this column of the file.
+    #[must_use]
+    pub fn ignores(&self, header: &str) -> bool {
+        let header = plain(header);
+        self.ignored.iter().any(|known| plain(known) == header)
+    }
+
     /// The ids of the columns, and at the end the name of the file in a folder. The places of a table that was found in
     /// a file have the same order.
     pub fn ids(&self) -> impl Iterator<Item = ColumnId> {
@@ -197,6 +239,34 @@ pub struct AreaColumn {
     pub id: ColumnId,
     /// The header as it is written.
     pub header: String,
+    /// Other headers that a person said are the same column.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
+}
+
+impl AreaColumn {
+    /// A column with one header.
+    #[must_use]
+    pub const fn new(id: ColumnId, header: String) -> Self {
+        Self {
+            id,
+            header,
+            also: Vec::new(),
+        }
+    }
+
+    /// All headers of the column, the main one first.
+    pub fn headers(&self) -> impl Iterator<Item = &str> {
+        let main = std::iter::once(self.header.as_str());
+        main.chain(self.also.iter().map(String::as_str))
+    }
+
+    /// True when a header of a file names this column. Case, accents and extra spaces do not count.
+    #[must_use]
+    pub fn is(&self, header: &str) -> bool {
+        let header = plain(header);
+        self.headers().any(|known| plain(known) == header)
+    }
 }
 
 /// A table of the result.

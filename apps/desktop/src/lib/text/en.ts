@@ -825,6 +825,12 @@ export const en = {
     otherMark: (name: string, column: string) =>
       `In ${name}, some numbers of ${column} only make sense with the other decimal mark, so the rest can be wrong too.`,
     noColumns: (name: string, columns: string) => `These columns are not in ${name} anymore: ${columns}.`,
+    sameColumn: (name: string, missing: string, other: string, examples: string) =>
+      `The column ${missing} is not in ${name}. ${other} has the same kind of values (${examples}). Is it the same?`,
+    isSame: "Yes, always",
+    isOther: "No, stop here",
+    goWithout: (missing: string) => `No, go on without ${missing}`,
+    readOtherWay: "Read the column the other way from now on",
     fewRows: (name: string, now: number, before: number) =>
       `${name} has only ${rows(now)}. The last time it had ${n(before)}.`,
     misfits: (table: string, count: number) =>

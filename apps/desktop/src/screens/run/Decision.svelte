@@ -3,7 +3,7 @@
   What the last run needs from the person, with its answers. The database did not change.
 -->
 <script lang="ts">
-  import type { AreaDoubt, DecisionView, ProjectView } from "../../lib/api/generated/commands.ts";
+  import type { AreaDoubt, DecisionView, ProjectView, Say } from "../../lib/api/generated/commands.ts";
   import type { System } from "../../lib/api/system.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
@@ -20,17 +20,17 @@
     place: Place;
     /** The name of the file of the database. */
     database: string;
-    /** The number that accepts this decision, when a person can. */
-    asked: number | null;
-    /** Starts another run. With a number it accepts that decision, or goes on without the file that it is about. */
-    onsave: (number: number | null, answer?: "accept" | "without") => void;
+    /** True when the answer of the person starts another run. */
+    canAnswer: boolean;
+    /** Starts another run, with an answer or as before. */
+    onsave: (say: Say | null) => void;
     /** Chooses another file for the database. */
     onplace: () => void;
     /** Gives each row of a table a number. */
     onnumber: (table: string) => void;
   }
 
-  const { decision, asked, project, place, database, onsave, onplace, onnumber }: Props = $props();
+  const { decision, canAnswer, project, place, database, onsave, onplace, onnumber }: Props = $props();
 
   const t = $derived(preferences.t);
   const source = $derived(sourceOf(decision));
@@ -40,6 +40,12 @@
     "table" in cause ? project.tables.find((table) => table.id === cause.table) : undefined,
   );
   const seeSource = $derived((source?.files ?? null) === null ? t.run.seeFile : t.run.seeFolder);
+
+  /** The question that the person said "no, stop here" to. */
+  let refused = $state.raw<DecisionView | null>(null);
+  /** A new column that can be the missing one. */
+  const same = $derived(cause.type === "noColumns" && canAnswer && refused !== decision ? cause.same : null);
+  const canTurn = $derived(cause.type === "otherWay" && canAnswer && cause.canTurn);
 
   /** The file that a decision is about. */
   function sourceOf(decision: DecisionView): ProjectView["sources"][number] | undefined {
@@ -84,6 +90,10 @@
   const text = $derived.by(() => {
     const file = decision.type === "inFolder" ? decision.name : (source?.name ?? "");
     const name = table?.name ?? "";
+    if (same !== null) {
+      const examples = t.common.list(same.examples);
+      return t.run.sameColumn(file, same.missing, same.new, examples);
+    }
     // A new file has no last time.
     if (decision.type === "inFolder" && decision.isNew) {
       switch (cause.type) {
@@ -191,12 +201,19 @@
 <section class="flex max-w-[68ch] flex-col items-start gap-2 border-l-2 border-problem pl-3">
   <p role="status">{text}</p>
   <div class="flex flex-wrap gap-1">
-    {#if decision.type === "inFolder"}
+    {#if same !== null}
+      <Button kind="main" onclick={() => onsave("yes")}>{t.run.isSame}</Button>
+      {#if same.canMiss}
+        <Button onclick={() => onsave("no")}>{t.run.goWithout(same.missing)}</Button>
+      {:else}
+        <Button onclick={() => (refused = decision)}>{t.run.isOther}</Button>
+      {/if}
+    {:else if decision.type === "inFolder"}
       {#if decision.canAccept && accept !== null}
-        <Button onclick={() => onsave(asked)}>{accept}</Button>
+        <Button onclick={() => onsave("accept")}>{accept}</Button>
       {/if}
       {#if decision.canLeaveOut}
-        <Button onclick={() => onsave(asked, "without")}>{t.run.withoutFile}</Button>
+        <Button onclick={() => onsave("without")}>{t.run.withoutFile}</Button>
       {/if}
       {#if !decision.canAccept}
         <Button onclick={() => onsave(null)}>{t.common.retry}</Button>
@@ -211,10 +228,13 @@
       <Button onclick={seeFile}>{seeSource}</Button>
     {:else if decision.type === "otherWay"}
       {const step = $derived(decision.step)}
+      {#if canTurn}
+        <Button onclick={() => onsave("yes")}>{t.run.readOtherWay}</Button>
+      {/if}
+      <Button onclick={() => onsave("accept")}>{t.run.readAsBefore}</Button>
       <Button onclick={() => seeRows(step)}>{t.run.seeRows}</Button>
-      <Button onclick={() => onsave(asked)}>{t.run.readAsBefore}</Button>
     {:else if accept !== null}
-      <Button onclick={() => onsave(asked)}>{accept}</Button>
+      <Button onclick={() => onsave("accept")}>{accept}</Button>
       <Button onclick={seeFile}>{seeSource}</Button>
     {:else if decision.type === "misfits"}
       {const step = $derived(decision.step)}
@@ -233,7 +253,7 @@
       {const id = $derived(decision.table)}
       <Button onclick={() => onnumber(id)}>{t.run.useNumber}</Button>
     {:else if decision.type === "destination"}
-      <Button kind="danger" onclick={() => onsave(asked)}>{t.run.replace}</Button>
+      <Button kind="danger" onclick={() => onsave("accept")}>{t.run.replace}</Button>
       <Button onclick={onplace}>{t.run.otherPlace}</Button>
     {:else}
       <Button onclick={() => place.openQuestion()}>{t.run.answer}</Button>

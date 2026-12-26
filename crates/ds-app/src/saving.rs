@@ -9,10 +9,10 @@ use ds_output::names::names;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
 use ds_recipe::private::Private;
 use ds_recipe::recipe::{Destination, Key, Recipe, Way};
-use ds_run::RunError;
-use ds_run::compare::Accepted;
 use ds_run::evidence::KeyFacts;
 use ds_run::save::Decision;
+use ds_run::settle::settle;
+use ds_run::{RunError, Same};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -127,6 +127,8 @@ pub enum DecisionView {
         area: AreaId,
         /// The names of the columns.
         columns: Vec<String>,
+        /// A new column that can be one of the missing ones. Only a person can say it.
+        same: Option<SameView>,
     },
     /// A file has far fewer rows than the last time. A person can accept it.
     FewRows {
@@ -169,6 +171,9 @@ pub enum DecisionView {
         /// The step.
         #[cfg_attr(test, ts(as = "String"))]
         step: StepId,
+        /// True when the column can be read the other way from now on.
+        #[serde(rename = "canTurn")]
+        can_turn: bool,
     },
     /// A file has rows of a kind that it did not have before. A person can accept it.
     Rows {
@@ -300,6 +305,47 @@ pub struct RunTableView {
     pub count: view::Count,
 }
 
+/// A column that is missing, and a new one that has the same kind of values.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct SameView {
+    /// The header of the missing column.
+    pub missing: String,
+    /// The header of the new one.
+    pub new: String,
+    /// A few values of the new one.
+    pub examples: Vec<String>,
+    /// True when the project goes on without the column too.
+    pub can_miss: bool,
+}
+
+/// What a person says to a decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum Say {
+    /// The file is good as it is.
+    Accept,
+    /// The run goes on without the file.
+    Without,
+    /// Yes, now and in the next runs.
+    Yes,
+    /// No, now and in the next runs.
+    No,
+}
+
+/// The answer to a decision.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct AnswerInput {
+    /// The number of the decision that the person saw.
+    pub number: u64,
+    /// What the person says.
+    pub say: Say,
+}
+
 /// The start of a run.
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -307,10 +353,8 @@ pub struct RunTableView {
 pub struct SaveInput {
     /// The revision that the person saw.
     pub revision: u64,
-    /// The number of the decision that the person accepts, or nothing.
-    pub accept: Option<u64>,
-    /// The number of the decision about a file of a folder that the run leaves out, or nothing.
-    pub without: Option<u64>,
+    /// What the person says to the decision of the last run, or nothing.
+    pub answer: Option<AnswerInput>,
     /// The name of the column that numbers the rows of a table without a key.
     pub number: String,
 }
@@ -330,13 +374,29 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
         },
         Decision::NoTable(area) => DecisionView::NoTable { area: *area },
         Decision::Unclear(area) => DecisionView::Unclear { area: *area },
-        Decision::NoColumns { area, columns } => {
+        Decision::NoColumns {
+            area,
+            columns,
+            same,
+        } => {
             let areas = recipe.sources.iter().flat_map(|source| &source.areas);
             let of_area = areas.filter(|known| known.id == *area);
-            let known = of_area.flat_map(|area| &area.columns);
+            let known: Vec<_> = of_area.flat_map(|area| &area.columns).collect();
+            let missing = |same: &Same| {
+                let mut known = known.iter();
+                let column = known.find(|column| column.id == same.column)?;
+                Some(SameView {
+                    missing: column.header.clone(),
+                    new: same.header.clone(),
+                    examples: same.examples.clone(),
+                    can_miss: same.can_miss,
+                })
+            };
             DecisionView::NoColumns {
                 area: *area,
+                same: same.as_ref().and_then(missing),
                 columns: known
+                    .iter()
                     .filter(|column| columns.contains(&column.id))
                     .map(|column| column.header.clone())
                     .collect(),
@@ -369,6 +429,7 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             area: *area,
             table: *table,
             step: *step,
+            can_turn: decision.can_be_settled(true),
         },
         Decision::Rows { area, doubts, .. } => DecisionView::Rows {
             area: *area,
@@ -535,7 +596,14 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
         asked: state
             .decision
             .as_ref()
-            .filter(|asked| asked.decision.can_be_accepted() || asked.decision.can_be_left_out())
+            .filter(|asked| {
+                let decision = &asked.decision;
+                let is_settled = |yes| decision.can_be_settled(yes);
+                decision.can_be_accepted()
+                    || decision.can_be_left_out()
+                    || is_settled(true)
+                    || is_settled(false)
+            })
             .map(|asked| asked.number),
         problem: state.save_problem,
         runs: runs
@@ -615,17 +683,23 @@ fn missing_keys(state: &State, number: &str) -> Result<Vec<(TableId, KeyChoice)>
     Ok(keys)
 }
 
-/// Remembers what a person answers to the last run. An answer about another question is not one about this.
-fn answer(
-    state: &mut State,
-    number: u64,
-    write: impl FnOnce(&mut Accepted, &Decision) -> bool,
-) -> Result<(), Problem> {
-    let asked = state.decision.take_if(|asked| asked.number == number);
+/// Remembers what a person answers to the last run. An answer about another question is not one about this. "Yes" and
+/// "no" are changes of the project, so a person can undo them.
+fn answer(state: &mut State, input: AnswerInput) -> Result<(), Problem> {
+    let asked = state.decision.take_if(|asked| asked.number == input.number);
     let asked = asked.ok_or(Problem::Stale)?;
-    if !write(&mut state.accepted, &asked.decision) {
+    let yes = input.say == Say::Yes;
+    let is_known = match input.say {
+        Say::Accept => state.accepted.accept(&asked.decision),
+        Say::Without => state.accepted.leave_out(&asked.decision),
+        Say::Yes | Say::No => asked.decision.can_be_settled(yes),
+    };
+    if !is_known {
         state.decision = Some(asked);
         return Err(Problem::Stale);
+    }
+    if matches!(input.say, Say::Yes | Say::No) {
+        state.change(|recipe, _| Ok(settle(recipe, &asked.decision, yes)?))?;
     }
     Ok(())
 }
@@ -636,14 +710,13 @@ fn start(state: &mut State, folders: &Folders, input: &SaveInput) -> Result<(), 
     if state.is_saving() {
         return Ok(());
     }
-    if let Some(number) = input.accept {
-        answer(state, number, Accepted::accept)?;
-    }
-    if let Some(number) = input.without {
-        answer(state, number, Accepted::leave_out)?;
+    if let Some(input) = input.answer {
+        answer(state, input)?;
     }
     if !is_ready(state) {
-        return Err(Problem::Stale);
+        // A change of the project is there, also when its keys are not known yet.
+        let is_changed = state.revision != input.revision;
+        return is_changed.then_some(()).ok_or(Problem::Stale);
     }
     state.changes += 1;
     let keys = match missing_keys(state, &input.number) {

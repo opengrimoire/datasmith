@@ -14,7 +14,7 @@ use ds_recipe::ids::{AreaId, SourceId, StepId};
 use ds_recipe::private::{Private, Shape};
 use ds_recipe::program::Program;
 use ds_recipe::reading::text::Encoding;
-use ds_recipe::recipe::{Action, AreaDoubt};
+use ds_recipe::recipe::{Action, AreaDoubt, Input, TypeChoice};
 use std::collections::BTreeSet;
 
 /// What a person can accept about a file that changed.
@@ -200,15 +200,16 @@ pub(crate) fn other_way(
             let Some(other) = to.other_way().filter(|_| !step.off) else {
                 continue;
             };
-            let decision = Decision::OtherWay {
+            let decision = |turned| Decision::OtherWay {
                 area: id,
                 table: table.id,
                 step: step.id,
+                turned,
                 hash: changed.hash.clone(),
             };
-            let Some(decision) = accepted.open(decision) else {
+            if accepted.open(decision(None)).is_none() {
                 continue;
-            };
+            }
             let mut steps = table.steps[..=at].to_vec();
             let program = |steps: &[_]| {
                 Program::of(steps, *column, &plan.states.found, private)
@@ -217,13 +218,17 @@ pub(crate) fn other_way(
             let now = program(&steps)?;
             if let Some(Action::SetType { to, .. }) = steps.last_mut().map(|step| &mut step.action)
             {
-                *to = other;
+                to.clone_from(&other);
             }
-            let other = program(&steps)?;
+            let turned = program(&steps)?;
             let mut is_other = false;
+            let mut is_now = false;
+            let mut digits = 0;
             let see = |outcomes: &[Outcome<'_>], _| {
                 if let [now, other] = outcomes {
                     is_other |= is_misfit(now.state) && other.state == State::Value;
+                    is_now |= is_misfit(other.state) && now.state == State::Value;
+                    digits = digits.max(digits_of(other));
                 }
             };
             results(
@@ -231,12 +236,17 @@ pub(crate) fn other_way(
                 &part.source,
                 part.shape,
                 part.area.rows,
-                &[&now, &other],
+                &[&now, &turned],
                 // A step can make the column from others, so all of them count.
                 |column| plan.place(part, column),
                 see,
             )?;
             if is_other {
+                // The step reads all files of the table, so it can only turn when this one is alone.
+                let is_alone = changed.file.is_none()
+                    && matches!(&stages[0].table.input, Input::Areas { areas, .. } if areas.len() == 1);
+                let turned = (is_alone && !is_now).then(|| with_digits(other, to, digits));
+                let decision = decision(turned);
                 return Ok(Some(match &changed.file {
                     Some((source, name)) => decision.in_folder(*source, name, &changed.hash),
                     None => decision,
@@ -245,6 +255,32 @@ pub(crate) fn other_way(
         }
     }
     Ok(None)
+}
+
+/// The digits after the decimal mark of a value.
+fn digits_of(outcome: &Outcome<'_>) -> usize {
+    let text = outcome
+        .text
+        .as_deref()
+        .filter(|_| outcome.state == State::Value);
+    let decimals = text.and_then(|text| text.split_once('.'));
+    decimals.map_or(0, |(_, decimals)| decimals.len())
+}
+
+/// The other way with the digits that the values need, and not less than the column has now.
+fn with_digits(other: TypeChoice, now: &TypeChoice, seen: usize) -> TypeChoice {
+    let TypeChoice::Decimal { mark, scale, unit } = other else {
+        return other;
+    };
+    let before = match now {
+        TypeChoice::Decimal { scale, .. } => *scale,
+        _ => 0,
+    };
+    let seen = u8::try_from(seen).unwrap_or(scale);
+    match before.max(seen).min(scale) {
+        0 => TypeChoice::Integer { mark, unit },
+        scale => TypeChoice::Decimal { mark, scale, unit },
+    }
 }
 
 const fn is_misfit(state: State) -> bool {
