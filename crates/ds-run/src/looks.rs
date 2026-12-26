@@ -1,8 +1,9 @@
 //! Compares how the values of a file are written with the last time.
 //!
-//! Some files change in a way that every step still accepts: codes lose their zeros, prices lose their decimal mark, or
-//! dates come in the other order when no day is after the 12th. Nothing misfits then, so the only sign is that the
-//! values looked different before. A question is always about a change, never about a form that is strange alone.
+//! Some files change in a way that every step still accepts: codes lose their zeros, prices lose their decimal mark,
+//! dates come in the other order when no day is after the 12th, or a column is suddenly empty. Nothing misfits then, so
+//! the only sign is that the values looked different before. A question is always about a change, never about a form
+//! that is strange alone.
 
 use crate::RunError;
 use crate::compare::{Accepted, Asked, is_misfit, own_part};
@@ -25,11 +26,12 @@ use ds_recipe::recipe::{Action, Input, InputColumn, Recipe, RowChoices, Step, Ty
 use ds_recipe::rules::shape;
 use ds_recipe::words::plain;
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Debug, Formatter};
 
 /// It changes when the same values give another look.
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 /// Fewer values say nothing about the way to write them.
 const ENOUGH: u64 = 3;
 /// A few prices without cents can be a coincidence.
@@ -60,6 +62,8 @@ const MOST_SEEN: usize = 200;
 const LONGEST: usize = 60;
 /// Common values that a look remembers.
 const MOST_MARKS: usize = 32;
+/// How much the share of rows with a value must fall to ask, in hundredths of all rows.
+const LOST: u128 = 50;
 /// With more different values, the common ones say little.
 const MOST_DIFFERENT: usize = 5_000;
 
@@ -115,6 +119,8 @@ pub enum Unlike {
         /// A value of now.
         example: String,
     },
+    /// Most rows had a value, and most of them have none now.
+    Empty,
 }
 
 impl Unlike {
@@ -123,7 +129,7 @@ impl Unlike {
     const fn says_the_same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Zeros { are_gone: one, .. }, Self::Zeros { are_gone: two, .. }) => *one == *two,
-            (Self::NoMark { .. }, Self::NoMark { .. }) => true,
+            (Self::NoMark { .. }, Self::NoMark { .. }) | (Self::Empty, Self::Empty) => true,
             _ => false,
         }
     }
@@ -140,6 +146,7 @@ impl Debug for Unlike {
             Self::Years { .. } => "Years",
             Self::Size { .. } => "Size",
             Self::Words { .. } => "Words",
+            Self::Empty => "Empty",
         })
     }
 }
@@ -165,11 +172,12 @@ enum Kind {
     Number(Mark),
     /// The step, and the type with the other order when it has one.
     Date(StepId, Option<TypeChoice>),
+    /// A type that is written in only one way.
+    Other,
 }
 
 impl Way {
-    /// `None` for a type that is written in only one way.
-    fn new(steps: &[Step], column: ColumnId) -> Option<Self> {
+    fn new(steps: &[Step], column: ColumnId) -> Self {
         let mut own = Vec::new();
         for step in steps.iter().filter(|step| !step.off) {
             match &step.action {
@@ -187,19 +195,19 @@ impl Way {
                         TypeChoice::Date { .. } | TypeChoice::DateTime { .. } => {
                             Kind::Date(step.id, to.other_way())
                         }
-                        TypeChoice::Time {} | TypeChoice::Boolean { .. } => return None,
+                        TypeChoice::Time {} | TypeChoice::Boolean { .. } => Kind::Other,
                     };
                     own.push(step.clone());
-                    return Some(Self { steps: own, kind });
+                    return Self { steps: own, kind };
                 }
                 _ => continue,
             }
             own.push(step.clone());
         }
-        Some(Self {
+        Self {
             steps: own,
             kind: Kind::Text,
-        })
+        }
     }
 
     /// The programs that show the values: before the type, with it, and with its other order.
@@ -214,7 +222,7 @@ impl Way {
                 .map_err(|error| RunError::NeedsValues(error.0))
         };
         let before = match &self.kind {
-            Kind::Text => return Ok(vec![program(&self.steps)?]),
+            Kind::Text | Kind::Other => return Ok(vec![program(&self.steps)?]),
             Kind::Number(_) | Kind::Date(..) => &self.steps[..self.steps.len() - 1],
         };
         let mut all = vec![program(before)?, program(&self.steps)?];
@@ -461,7 +469,18 @@ fn look(
         return Ok(seen);
     }
     let programs: Vec<&Program> = programs.iter().collect();
+    let filled = Cell::new(Portion::default());
     let read = |see: &mut dyn FnMut(&[Outcome<'_>], u64)| {
+        let see = |outcomes: &[Outcome<'_>], rows| {
+            // The first one shows the text before the type, and the second one the value.
+            let is_filled = outcomes.iter().take(2).next_back().is_some_and(has_value);
+            let known = filled.get();
+            filled.set(Portion {
+                rows: known.rows + if is_filled { rows } else { 0 },
+                of: known.of + rows,
+            });
+            see(outcomes, rows);
+        };
         results(
             work,
             &part.source,
@@ -555,8 +574,13 @@ fn look(
             seen.look.spread = spread(&years);
             seen
         }
+        Kind::Other => {
+            read(&mut |_, _| {})?;
+            Seen::default()
+        }
     };
     seen.look.steps = steps;
+    seen.look.filled = Some(filled.get());
     write_note(work, &note, &seen)?;
     Ok(seen)
 }
@@ -564,6 +588,11 @@ fn look(
 fn name_of(programs: &[Program], rows: RowChoices) -> Result<String, RunError> {
     let programs = serde_json::to_vec(&(programs, rows)).map_err(|_| RunError::Unknown)?;
     Ok(cache::name("", &[&[VERSION], &programs]))
+}
+
+/// True for a cell that is not empty, also when its value does not fit.
+const fn has_value(outcome: &Outcome<'_>) -> bool {
+    !matches!(outcome.state, State::Blank | State::Emptied)
 }
 
 /// The text of a value that is there.
@@ -649,7 +678,13 @@ pub(crate) fn has_same_values(one: &Look, other: &Look) -> bool {
 fn unlike(before: &Look, now: &Seen, way: &Way) -> Option<Unlike> {
     let (look, example) = (&now.look, || now.example.clone());
     let is_few = |look: &Look| look.values.max(look.numbers) < ENOUGH;
-    if before.steps != look.steps || is_few(before) || is_few(look) {
+    if before.steps != look.steps {
+        return None;
+    }
+    if is_emptied(before, look) {
+        return Some(Unlike::Empty);
+    }
+    if is_few(before) || is_few(look) {
         return None;
     }
     match &way.kind {
@@ -666,7 +701,19 @@ fn unlike(before: &Look, now: &Seen, way: &Way) -> Option<Unlike> {
         }
         Kind::Date(step, turned) => other_order(before, look, (*step, turned.as_ref()))
             .or_else(|| other_years(before.spread?, look.spread?)),
+        Kind::Other => None,
     }
+}
+
+/// True when far fewer rows have a value. A column that is often empty can be empty in one file.
+fn is_emptied(before: &Look, look: &Look) -> bool {
+    let (Some(old), Some(new)) = (before.filled, look.filled) else {
+        return false;
+    };
+    // old.rows / old.of - new.rows / new.of >= LOST / 100, without losing digits.
+    let share = |one: Portion, other: Portion| u128::from(one.rows) * u128::from(other.of) * 100;
+    let all = u128::from(old.of) * u128::from(new.of);
+    old.of.min(new.of) >= ENOUGH_NUMBERS && share(old, new) >= share(new, old) + all * LOST
 }
 
 /// Codes with another form, or with other zeros at their start.
@@ -783,9 +830,7 @@ pub(crate) fn other_look(
         let known = plan.private.looks.get(&read.area);
         let mut asked: Vec<(ColumnId, Unlike, &Changed)> = Vec::new();
         for column in columns_of(recipe, plan, part, &needed) {
-            let Some(way) = Way::new(&plan.table.steps, column.id) else {
-                continue;
-            };
+            let way = Way::new(&plan.table.steps, column.id);
             let before = known.and_then(|looks| looks.get(&column.id));
             for changed in &read.changed {
                 let (Some(before), Some(own)) = (before, own_part(plan, read.area, changed)) else {
@@ -1086,6 +1131,24 @@ mod tests {
             change(&list(&["Week 1", "Week 2"]), &list(&["Week 3", "Week 4"])),
             None
         );
+    }
+
+    #[test]
+    fn a_column_that_loses_most_of_its_values_is_different() {
+        let filled = |rows, of| {
+            let mut seen = texts([]);
+            seen.look.filled = Some(Portion { rows, of });
+            seen
+        };
+        let change = |before: (u64, u64), now: (u64, u64)| {
+            change(&filled(before.0, before.1), &filled(now.0, now.1))
+        };
+        assert_eq!(change((96, 96), (0, 101)), Some(Unlike::Empty));
+        assert_eq!(change((60, 100), (1, 10)), Some(Unlike::Empty));
+        assert_eq!(change((100, 100), (51, 100)), None);
+        assert_eq!(change((40, 100), (0, 100)), None, "often empty");
+        assert_eq!(change((0, 100), (100, 100)), None, "more values");
+        assert_eq!(change((4, 4), (0, 100)), None, "a few rows say nothing");
     }
 
     #[test]

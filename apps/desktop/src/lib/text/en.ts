@@ -875,6 +875,8 @@ export const en = {
       `The numbers of ${column} are at least ten times smaller in ${name} than until now, for example ${example}.`,
     newWords: (name: string, column: string, example: string) =>
       `${column} always had one of a few values. In ${name} none of them comes again, and there are others, such as ${example}.`,
+    emptied: (name: string, columns: string) =>
+      `Until now, most rows had a value in ${columns}. In ${name}, most rows have none.`,
     fewRows: (name: string, now: number, before: number) =>
       `${name} has only ${rows(now)}. The last time it had ${n(before)}.`,
     misfitValues: (name: string, column: string, now: number, of: number, examples: string) =>

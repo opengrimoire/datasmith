@@ -208,6 +208,9 @@ pub struct Look {
     pub steps: String,
     /// Rows with a value.
     pub values: u64,
+    /// The rows in which the column is not empty, of all rows. A value that does not fit is one too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filled: Option<Portion>,
     /// The most common forms of a text, the first one with most rows. Empty when there are too many.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forms: Vec<Form>,

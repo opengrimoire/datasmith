@@ -151,6 +151,7 @@ for (const [language, theme] of [
     const changes = [
       ["words", states({ words: ["PAID", "OPEN"] }), t.run.newWords(file, "State", "OPEN")],
       ["size", states({ size: 1000 }), t.run.larger(file, "Amount", "32000.5")],
+      ["empty", states({ words: [""] }), t.run.emptied(file, "State")],
       [
         "years",
         states({ day: (row) => `26/01/${inDays(row).slice(0, 2)}` }),
@@ -169,8 +170,8 @@ for (const [language, theme] of [
       await anyway.click();
       count += 1;
       await expect(saved).toHaveCount(count);
-      // Back to the usual values, which are a question too.
-      if (name !== "years") {
+      // Back to the usual values, which are a question too when the column had others.
+      if (name === "words" || name === "size") {
         writeFileSync(place, states({}));
         await save.click();
         await expect(anyway).toBeVisible();

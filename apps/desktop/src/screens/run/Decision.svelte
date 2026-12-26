@@ -129,6 +129,8 @@
           : t.run.smaller(file, names, why.example);
       case "words":
         return t.run.newWords(file, names, why.example);
+      case "empty":
+        return t.run.emptied(file, names);
     }
   }
 

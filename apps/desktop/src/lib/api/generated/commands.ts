@@ -1517,7 +1517,7 @@ example: string, } | { "type": "words",
 /**
  * A value of the file.
  */
-example: string, };
+example: string, } | { "type": "empty" };
 
 /**
  * A column that a tried step makes.

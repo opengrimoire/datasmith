@@ -455,6 +455,8 @@ pub enum LookView {
         /// A value of the file.
         example: String,
     },
+    /// Most rows had a value, and most of them have none in the file.
+    Empty,
 }
 
 impl From<&Unlike> for LookView {
@@ -490,6 +492,7 @@ impl From<&Unlike> for LookView {
             Unlike::Words { example } => Self::Words {
                 example: example.clone(),
             },
+            Unlike::Empty => Self::Empty,
         }
     }
 }

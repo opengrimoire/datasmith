@@ -115,6 +115,14 @@ fn a_quiet_change_is_a_question_only_one_time() {
             "City",
             "words",
         ),
+        (
+            Writing {
+                price: |_| String::new(),
+                ..NORMAL
+            },
+            "Price",
+            "empty",
+        ),
     ];
     for (writing, column, why) in changes {
         let home = tempfile::tempdir().unwrap();

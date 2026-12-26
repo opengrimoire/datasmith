@@ -861,6 +861,8 @@ export const es: Catalog = {
       `Los números de ${column} son al menos diez veces más pequeños en ${name} que hasta ahora, por ejemplo ${example}.`,
     newWords: (name, column, example) =>
       `${column} siempre tenía uno de unos pocos valores. En ${name} ninguno se repite y hay otros, como ${example}.`,
+    emptied: (name, columns) =>
+      `Hasta ahora, la mayoría de las filas tenía un valor en ${columns}. En ${name}, la mayoría no lo tiene.`,
     fewRows: (name, now, before) => `${name} solo tiene ${rows(now)}. La última vez tenía ${n(before)}.`,
     misfitValues: (name, column, now, of, examples) =>
       `En ${name}, ${n(now)} de ${rows(of)} tienen un valor de ${column} que no coincide, como ${examples}.`,
