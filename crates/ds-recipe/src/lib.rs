@@ -16,4 +16,5 @@ pub mod recipe;
 pub mod rows;
 pub mod rules;
 pub mod stages;
+pub mod structure;
 pub mod words;

@@ -1115,6 +1115,7 @@ impl From<check::Reason> for StepFault {
             | check::Reason::Name
             | check::Reason::Circle
             | check::Reason::Key
+            | check::Reason::Partner
             | check::Reason::TooDeep => Self::Other,
         }
     }

@@ -384,6 +384,18 @@ pub enum Refused {
         /// The column.
         column: ColumnId,
     },
+    /// Columns move to a table of their own.
+    Split {
+        /// A column of the key.
+        column: ColumnId,
+    },
+    /// The column refers to a row of another table.
+    Relation {
+        /// A column of the relation.
+        column: ColumnId,
+        /// The other table.
+        to: TableId,
+    },
     /// Only one of several equal rows stays.
     Copies {},
     /// Only one of several rows with the same key stays.
@@ -403,6 +415,8 @@ impl Refused {
             | Self::Periods { column }
             | Self::Fill { column }
             | Self::Spellings { column }
+            | Self::Split { column }
+            | Self::Relation { column, .. }
             | Self::Repeated { column } => Some(column),
             Self::Copies {} => None,
         }
@@ -500,8 +514,9 @@ pub struct Relation {
     pub columns: Vec<ColumnId>,
     /// The table with the key.
     pub to: TableId,
-    /// What happens to a row whose value is not there.
-    pub without_partner: WithoutPartner,
+    /// What happens to a row whose value is not there. Without it nobody saw one yet, and a run asks when it happens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub without_partner: Option<WithoutPartner>,
 }
 
 /// What happens to a row that refers to nothing.
@@ -698,8 +713,9 @@ pub enum Action {
         key: Vec<ColumnId>,
         /// The columns that leave this table.
         columns: Vec<ColumnId>,
-        /// What happens when one key has different values.
-        conflicts: Conflicts,
+        /// What happens when one key has different values. Without it nobody saw that yet, and a run asks when it happens.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        conflicts: Option<Conflicts>,
     },
 }
 
@@ -949,7 +965,7 @@ pub enum Misfits {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Conflicts {
-    /// The values that repeat most stay. With the same count, the first ones.
+    /// The values that are together in most rows stay. With the same count, the first ones.
     MostCommon,
     /// The values of the last row stay.
     Last,

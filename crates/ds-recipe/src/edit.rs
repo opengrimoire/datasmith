@@ -2,7 +2,7 @@
 //!
 //! A change can make a later step impossible, so check the recipe again before you keep it.
 
-use crate::check::{columns_of, made_by, read_there};
+use crate::check::{columns_of, made_by, read_there, table_there};
 use crate::ids::{AreaId, ColumnId, StepId, TableId, ValueId};
 use crate::recipe::{
     Action, Area, AreaDoubt, Key, Match, Misfits, Recipe, Refused, RowChoice, RowChoices, Step,
@@ -27,6 +27,7 @@ impl Recipe {
         to: TypeChoice,
         misfits: Misfits,
     ) -> Result<StepId, NotThere> {
+        let table = self.home(table, column);
         let is_type = |action: &Action| matches!(action, Action::SetType { column: known, .. } if *known == column);
         let action = Action::SetType {
             column,
@@ -46,20 +47,37 @@ impl Recipe {
         })
     }
 
-    /// Adds a step at the first place where it can work and where the steps that are there keep their meaning.
+    /// Adds a step at the first place where it can work and where the steps that are there keep their meaning. A step
+    /// about the texts of a file goes to the table where its columns come from.
     ///
     /// # Errors
     ///
     /// When the recipe does not have the table.
     pub fn add_step(&mut self, table: TableId, action: Action) -> Result<StepId, NotThere> {
+        let table = self.home_of(table, &action);
         let place = place_of(&self.table_mut(table)?.steps, &action);
         self.insert(table, action, |_| place)
+    }
+
+    /// The table that [`Self::add_step`] gives a step to.
+    #[must_use]
+    pub fn home_of(&self, table: TableId, action: &Action) -> TableId {
+        if !speaks_about_file(action) {
+            return table;
+        }
+        let mut homes = columns_of(action).into_iter();
+        let mut homes = homes.by_ref().map(|column| self.home(table, column));
+        match homes.next() {
+            Some(home) if homes.all(|other| other == home) => home,
+            _ => table,
+        }
     }
 
     /// The place that [`Self::add_step`] gives to other values for a column. They replace the texts that the column has
     /// there. `None` when the recipe does not have the table.
     #[must_use]
     pub fn place_of_replace(&self, table: TableId, column: ColumnId) -> Option<usize> {
+        let table = self.home(table, column);
         let table = self.tables.iter().find(|known| known.id == table)?;
         let pairs = ValueId(0);
         Some(place_of(&table.steps, &Action::Replace { column, pairs }))
@@ -111,6 +129,7 @@ impl Recipe {
         column: ColumnId,
         words: Option<ValueId>,
     ) -> Result<Option<StepId>, NotThere> {
+        let table = self.home(table, column);
         let is_missing = |action: &Action| matches!(action, Action::Missing { column: known, .. } if *known == column);
         let Some(words) = words else {
             let table = self.table_mut(table)?;
@@ -152,6 +171,7 @@ impl Recipe {
         column: ColumnId,
         pairs: ValueId,
     ) -> Result<StepId, NotThere> {
+        let table = self.home(table, column);
         let is_replace = |action: &Action| matches!(action, Action::Replace { column: known, .. } if *known == column);
         let action = Action::Replace { column, pairs };
         self.put(table, is_replace, action, |steps| {
@@ -169,20 +189,45 @@ impl Recipe {
         Ok(())
     }
 
-    /// Removes a step. Returns the other steps that went away, because they were only about columns that it made.
+    /// Removes a step. Returns the other steps that went away, because they were only about columns that it made. The
+    /// table that a split made goes away with it.
     ///
     /// # Errors
     ///
     /// When the recipe does not have the step.
     pub fn remove_step(&mut self, table: TableId, step: StepId) -> Result<Vec<StepId>, NotThere> {
+        if matches!(self.step_mut(table, step)?.action, Action::Split { .. }) {
+            let mut gone = self.unite_split(table, step)?;
+            gone.retain(|known| *known != step);
+            return Ok(gone);
+        }
         let steps = &mut self.table_mut(table)?.steps;
         let place = steps.iter().position(|known| known.id == step);
         let step = steps.remove(place.ok_or(NotThere)?);
         Ok(self.forget(ids_of(&step.action)))
     }
 
-    /// Takes away everything about columns that no step makes any more. A split that needs one stays, and then the check
-    /// refuses the recipe, because another table depends on it.
+    /// Takes away the steps that read a table which is gone, and everything about the columns that it made with `steps`.
+    pub(crate) fn forget_table(&mut self, table: TableId, steps: &[Step]) -> Vec<StepId> {
+        let mut gone: HashSet<ColumnId> =
+            steps.iter().flat_map(|step| ids_of(&step.action)).collect();
+        let mut removed = Vec::new();
+        for other in &mut self.tables {
+            other.steps.retain(|step| {
+                let reads = table_there(&step.action) == Some(table);
+                if reads {
+                    gone.extend(ids_of(&step.action));
+                    removed.push(step.id);
+                }
+                !reads
+            });
+        }
+        removed.extend(self.forget(gone));
+        removed
+    }
+
+    /// Takes away everything about columns that no step makes any more. A split without its key or its columns goes away
+    /// too.
     fn forget(&mut self, mut gone: HashSet<ColumnId>) -> Vec<StepId> {
         let mut removed = Vec::new();
         // The columns of a table can come from a table that is later in the list.
@@ -224,6 +269,7 @@ impl Recipe {
         let lost = |column: &ColumnId| gone.contains(column);
         self.relations
             .retain(|relation| !relation.columns.iter().any(lost));
+        removed.extend(self.unite_empty(&lost));
         removed
     }
 
@@ -308,12 +354,12 @@ impl Recipe {
         Ok(())
     }
 
-    fn table_mut(&mut self, table: TableId) -> Result<&mut Table, NotThere> {
+    pub(crate) fn table_mut(&mut self, table: TableId) -> Result<&mut Table, NotThere> {
         let mut tables = self.tables.iter_mut();
         tables.find(|known| known.id == table).ok_or(NotThere)
     }
 
-    fn step_mut(&mut self, table: TableId, step: StepId) -> Result<&mut Step, NotThere> {
+    pub(crate) fn step_mut(&mut self, table: TableId, step: StepId) -> Result<&mut Step, NotThere> {
         let mut steps = self.table_mut(table)?.steps.iter_mut();
         steps.find(|known| known.id == step).ok_or(NotThere)
     }
@@ -379,16 +425,21 @@ impl Area {
     }
 }
 
-/// The first place where a new step can work and where the steps that are there keep their meaning.
-fn place_of(steps: &[Step], action: &Action) -> usize {
-    let used = columns_of(action);
-    let speaks_about_file = matches!(
+/// True for a step about the texts of a file.
+const fn speaks_about_file(action: &Action) -> bool {
+    matches!(
         action,
         Action::Clean { .. }
             | Action::Missing { .. }
             | Action::Replace { .. }
             | Action::Fill { .. }
-    );
+    )
+}
+
+/// The first place where a new step can work and where the steps that are there keep their meaning.
+fn place_of(steps: &[Step], action: &Action) -> usize {
+    let used = columns_of(action);
+    let speaks_about_file = speaks_about_file(action);
     // They need the text of the file, which the rows after a new shape do not have. A cleaned text can be a new one.
     let needs_file = speaks_about_file && !matches!(action, Action::Clean { .. });
     let first = if speaks_about_file {
@@ -397,7 +448,15 @@ fn place_of(steps: &[Step], action: &Action) -> usize {
             .iter()
             .filter_map(|column| before_shape(steps, *column));
         let shape = shapes.min().filter(|_| needs_file);
-        steps.iter().position(typed).or(shape)
+        // A split compares the values, so they are ready before it.
+        let split = |step: &Step| {
+            let takes = |id| used.contains(id);
+            matches!(step.action, Action::Split { .. })
+                && columns_of(&step.action).iter().any(takes)
+        };
+        let first = steps.iter().position(typed).or(shape);
+        let split = steps.iter().position(split);
+        first.into_iter().chain(split).min()
     } else {
         // A split takes its columns to another table.
         let split = |step: &Step| matches!(step.action, Action::Split { .. });

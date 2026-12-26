@@ -11,7 +11,7 @@ use crate::private::{Private, Value, ValueKind};
 use crate::reading::date::ShortYears;
 use crate::recipe::{
     Action, Area, Condition, FORMAT, Figure, Input, Key, Misfits, NewColumn, Question, Recipe,
-    Relation, Rule, Separator, Step, Summary, Table, Taken, TypeChoice,
+    Relation, Rule, Separator, Step, Summary, Table, Taken, TypeChoice, WithoutPartner,
 };
 use crate::rules;
 use crate::stages::{Stage, stages};
@@ -29,7 +29,7 @@ pub mod limits {
     /// Columns of a table.
     pub const COLUMNS: usize = 4_000;
     /// Refused suggestions of one table. Each column can have one of each kind.
-    pub const REFUSED: usize = 6 * COLUMNS;
+    pub const REFUSED: usize = 8 * COLUMNS;
     /// Steps of a table.
     pub const STEPS: usize = 5_000;
     /// Looks at a column, for all steps together. A small file could ask for hours of work otherwise.
@@ -559,12 +559,15 @@ pub struct Checked {
     pub tables: BTreeMap<TableId, States>,
     /// The tables in an order where each one comes after the tables that it needs.
     pub order: Vec<TableId>,
-    /// The stages of the tables that have more than one.
+    /// The tables in an order where each one comes after the tables that its relations refer to.
+    pub by_relation: Vec<TableId>,
+    /// The stages of the tables that have more than one, or that a split made.
     stages: BTreeMap<TableId, Vec<Stage>>,
 }
 
 impl Checked {
-    /// The stages of a table. The list is empty for a table whose steps keep its rows, because it is its own stage.
+    /// The stages of a table. The list is empty for a table of files whose steps keep its rows, because it is its own
+    /// stage. It is also empty for a table that waits for the split which makes it.
     #[must_use]
     pub fn stages(&self, table: TableId) -> &[Stage] {
         self.stages.get(&table).map_or(&[], Vec::as_slice)
@@ -664,6 +667,8 @@ pub enum Reason {
     Type,
     /// The columns of a relation are not the ones of the key.
     Key,
+    /// What a relation does with rows that refer to nothing does not work with the columns of its tables.
+    Partner,
     /// Conditions are too deep.
     TooDeep,
     /// The column already has values from the rows above.
@@ -777,6 +782,16 @@ fn too_large(recipe: &Recipe) -> Option<Place> {
     None
 }
 
+/// The step of another table that gives a table its columns.
+#[must_use]
+pub fn maker<'a>(recipe: &'a Recipe, input: &Input) -> Option<&'a Step> {
+    let Input::Split { table, step } = input else {
+        return None;
+    };
+    let parent = recipe.tables.iter().find(|known| known.id == *table)?;
+    parent.steps.iter().find(|known| known.id == *step)
+}
+
 /// The recipe without the broken parts.
 fn mend(recipe: &Recipe, broken: &[Fault], tables: &BTreeMap<TableId, States>) -> Recipe {
     let places: HashSet<Place> = broken.iter().map(|fault| fault.place).collect();
@@ -847,6 +862,10 @@ fn run(recipe: &Recipe, private: Option<&Private>) -> Result<Checked, Vec<Fault>
         }
         let usable = done.mended.as_deref().unwrap_or(recipe);
         for table in &usable.tables {
+            // Without its step, a table has no rows.
+            if maker(usable, &table.input).is_some_and(|step| step.off) {
+                continue;
+            }
             let stages = done
                 .tables
                 .get(&table.id)
@@ -921,6 +940,33 @@ impl<'a> Checker<'a> {
         for relation in &recipe.relations {
             self.relation(relation);
         }
+        self.done.by_relation = self.by_relation();
+    }
+
+    /// The tables in an order where each one comes after the tables that it refers to.
+    fn by_relation(&mut self) -> Vec<TableId> {
+        let mut open: Vec<TableId> = self.recipe.tables.iter().map(|table| table.id).collect();
+        let mut order = Vec::with_capacity(open.len());
+        while !open.is_empty() {
+            let is_ready = |table: &TableId| {
+                let mut own = self.recipe.relations.iter();
+                !own.any(|relation| relation.from == *table && open.contains(&relation.to))
+            };
+            let (ready, rest): (Vec<_>, Vec<_>) = open.iter().partition(|table| is_ready(table));
+            if ready.is_empty() {
+                let relations = self.recipe.relations.iter();
+                let circle = relations.filter(|known| rest.contains(&known.from));
+                let circle = circle.filter(|known| rest.contains(&known.to));
+                let circle: Vec<RelationId> = circle.map(|known| known.id).collect();
+                for id in circle {
+                    self.fault(Place::Relation(id), Reason::Circle);
+                }
+                return order;
+            }
+            order.extend(ready);
+            open = rest;
+        }
+        order
     }
 
     fn sources(&mut self) {
@@ -990,8 +1036,13 @@ impl<'a> Checker<'a> {
         let start = self.input(table);
         let mut live = Live::new(start.clone());
         let mut found = Found::new();
-        // All columns that this table can have at some step.
+        // All columns that this table can have at some step, also when the step that gives them to it is broken.
         let mut all: HashSet<ColumnId> = start.iter().map(|column| column.id).collect();
+        all.extend(
+            maker(self.recipe, &table.input)
+                .into_iter()
+                .flat_map(|step| columns_of(&step.action)),
+        );
         for step in &table.steps {
             let place = Place::Step(step.id);
             self.id(step.id.0, place);
@@ -1103,34 +1154,35 @@ impl<'a> Checker<'a> {
             }
             Input::Split { table: other, step } => {
                 let parent = self.recipe.tables.iter().find(|table| table.id == *other);
+                let works = |step: &&Step| !step.off && !self.broken.contains(&step.id);
                 let found = parent.and_then(|parent| {
                     let place = parent.steps.iter().position(|found| found.id == *step)?;
                     let states = self.done.tables.get(other)?;
                     let mut before = states.start.clone();
-                    let works = |step: &&Step| !step.off && !self.broken.contains(&step.id);
                     for step in parent.steps.get(..place)?.iter().filter(works) {
                         apply(&step.action, &mut before, &states.found);
                     }
-                    let step = parent.steps.get(place).filter(works)?;
-                    Some((&step.action, before))
+                    Some((parent.steps.get(place)?, before))
                 });
-                let Some((
-                    Action::Split {
-                        into, key, columns, ..
-                    },
-                    before,
-                )) = found
-                else {
+                let Some((step, before)) = found else {
                     self.fault(place, Reason::Unknown);
                     return Vec::new();
                 };
-                let moved = key
-                    .iter()
-                    .chain(columns)
-                    .filter_map(|id| before.iter().find(|column| column.id == *id).cloned())
-                    .collect();
+                let Action::Split { into, .. } = &step.action else {
+                    self.fault(place, Reason::Unknown);
+                    return Vec::new();
+                };
+                let works = works(&step);
                 self.need(*into == table.id, place, Reason::Unknown);
-                moved
+                // The table waits for its step, as a step waits for its columns.
+                if !works {
+                    let reason = Reason::Unknown;
+                    self.done.broken.push(Fault { place, reason });
+                }
+                columns_of(&step.action)
+                    .iter()
+                    .filter_map(|id| before.iter().find(|column| column.id == *id).cloned())
+                    .collect()
             }
         }
     }
@@ -1446,7 +1498,38 @@ impl<'a> Checker<'a> {
         if !same {
             let reason = Reason::Key;
             self.done.broken.push(Fault { place, reason });
+        } else if !can_choose(self.recipe, relation) {
+            let reason = Reason::Partner;
+            self.done.broken.push(Fault { place, reason });
         }
+    }
+}
+
+/// True when a relation can do what it says with rows that refer to nothing.
+///
+/// A reference that names the row, or that must have a value, cannot become empty. A new row of the other table only has
+/// its key, so nothing else there can need a value, and its key cannot refer to one more table.
+#[must_use]
+pub fn can_choose(recipe: &Recipe, relation: &Relation) -> bool {
+    let table = |id: TableId| recipe.tables.iter().find(|table| table.id == id);
+    match relation.without_partner {
+        None | Some(WithoutPartner::SetAside) => true,
+        Some(WithoutPartner::Empty) => table(relation.from).is_some_and(|from| {
+            let key = match &from.key {
+                Some(Key::Columns { columns }) => columns.as_slice(),
+                _ => &[],
+            };
+            let mut needed = key.iter().chain(&from.required);
+            !needed.any(|column| relation.columns.contains(column))
+        }),
+        Some(WithoutPartner::Add) => table(relation.to).is_some_and(|to| {
+            let Some(Key::Columns { columns }) = &to.key else {
+                return false;
+            };
+            let mut others = recipe.relations.iter().filter(|other| other.from == to.id);
+            to.required.iter().all(|column| columns.contains(column))
+                && !others.any(|other| other.columns.iter().any(|id| columns.contains(id)))
+        }),
     }
 }
 
@@ -1890,7 +1973,7 @@ pub(crate) mod tests {
                                 into: TableId(20),
                                 key: vec![ColumnId(12)],
                                 columns: vec![ColumnId(13)],
-                                conflicts: Conflicts::MostCommon,
+                                conflicts: Some(Conflicts::MostCommon),
                             },
                         ),
                     ],
@@ -1907,7 +1990,7 @@ pub(crate) mod tests {
                 from: TableId(10),
                 columns: vec![ColumnId(12)],
                 to: TableId(20),
-                without_partner: WithoutPartner::SetAside,
+                without_partner: Some(WithoutPartner::SetAside),
             }],
         }
     }
@@ -2168,9 +2251,9 @@ pub(crate) mod tests {
             [fault(Place::Relation(RelationId(30)), Reason::Id)]
         );
         // A split that is off gives no rows to the other table, and its columns stay.
-        assert!(
-            faults(|recipe| recipe.tables[1].steps[1].off = true)
-                .contains(&fault(Place::Table(TableId(20)), Reason::Unknown))
+        assert_eq!(
+            broken(|recipe| recipe.tables[1].steps[1].off = true),
+            [fault(Place::Table(TableId(20)), Reason::Unknown)]
         );
         assert_eq!(
             broken(|recipe| recipe.relations[0].columns = vec![ColumnId(11), ColumnId(12)]),

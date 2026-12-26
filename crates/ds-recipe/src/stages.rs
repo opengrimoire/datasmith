@@ -15,7 +15,7 @@ pub struct Stage {
     pub table: Table,
     /// The columns after each step. At the end they are those before the step that ends the stage.
     pub states: States,
-    /// The table that the step before made, as if a file had it. The first stage has the tables of the files.
+    /// The table that the step before made, as if a file had it. The first stage of a table of files has none.
     pub area: Option<Area>,
     /// The place of its first step in the complete table.
     pub first: usize,
@@ -26,12 +26,14 @@ pub(crate) fn is_border(step: &Step) -> bool {
     !step.off && step.action.changes_shape()
 }
 
-/// The stages of a table. A table that keeps its rows has none, because it is its own stage.
+/// The stages of a table. A table of files that keeps its rows has none, because it is its own stage. A table that a
+/// step of another table made always has one, because its first rows are not in a file.
 pub(crate) fn stages(table: &Table, states: &States) -> Vec<Stage> {
     let borders = table.steps.iter().enumerate();
     let borders = borders.filter_map(|(place, step)| is_border(step).then_some(place));
     let ends: Vec<usize> = borders.collect();
-    if ends.is_empty() {
+    let is_made = matches!(table.input, Input::Split { .. });
+    if ends.is_empty() && !is_made {
         return Vec::new();
     }
     let mut stages = Vec::with_capacity(ends.len() + 1);
@@ -54,7 +56,7 @@ pub(crate) fn stages(table: &Table, states: &States) -> Vec<Stage> {
         if is_last {
             last.clone_from(&columns);
         }
-        let (input, area) = if first == 0 {
+        let (input, area) = if first == 0 && !is_made {
             (table.input.clone(), None)
         } else {
             let (input, area) = made(&start);
