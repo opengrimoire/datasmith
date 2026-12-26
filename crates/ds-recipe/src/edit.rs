@@ -52,30 +52,17 @@ impl Recipe {
     ///
     /// When the recipe does not have the table.
     pub fn add_step(&mut self, table: TableId, action: Action) -> Result<StepId, NotThere> {
-        let used = columns_of(&action);
-        let speaks_about_file = matches!(
-            action,
-            Action::Clean { .. }
-                | Action::Missing { .. }
-                | Action::Replace { .. }
-                | Action::Fill { .. }
-        );
-        // They need the text of the file, which the rows after a new shape do not have. A cleaned text can be a new one.
-        let needs_file = speaks_about_file && !matches!(action, Action::Clean { .. });
-        self.insert(table, action, |steps| {
-            let first = if speaks_about_file {
-                let typed = |step: &Step| matches!(step.action, Action::SetType { column, .. } if used.contains(&column));
-                let shapes = used.iter().filter_map(|column| before_shape(steps, *column));
-                let shape = shapes.min().filter(|_| needs_file);
-                steps.iter().position(typed).or(shape)
-            } else {
-                // A split takes its columns to another table.
-                let split = |step: &Step| matches!(step.action, Action::Split { .. });
-                steps.iter().position(split)
-            };
-            let made = used.iter().map(|column| after_maker(steps, *column)).max();
-            first.unwrap_or(steps.len()).max(made.unwrap_or(0))
-        })
+        let place = place_of(&self.table_mut(table)?.steps, &action);
+        self.insert(table, action, |_| place)
+    }
+
+    /// The place that [`Self::add_step`] gives to other values for a column. They replace the texts that the column has
+    /// there. `None` when the recipe does not have the table.
+    #[must_use]
+    pub fn place_of_replace(&self, table: TableId, column: ColumnId) -> Option<usize> {
+        let table = self.tables.iter().find(|known| known.id == table)?;
+        let pairs = ValueId(0);
+        Some(place_of(&table.steps, &Action::Replace { column, pairs }))
     }
 
     /// Changes what a step does. It keeps its place. Returns the other steps that went away, because they were only
@@ -354,6 +341,34 @@ impl Area {
         self.rows.answer(doubt, choice);
         self.open.retain(|open| *open != doubt);
     }
+}
+
+/// The first place where a new step can work and where the steps that are there keep their meaning.
+fn place_of(steps: &[Step], action: &Action) -> usize {
+    let used = columns_of(action);
+    let speaks_about_file = matches!(
+        action,
+        Action::Clean { .. }
+            | Action::Missing { .. }
+            | Action::Replace { .. }
+            | Action::Fill { .. }
+    );
+    // They need the text of the file, which the rows after a new shape do not have. A cleaned text can be a new one.
+    let needs_file = speaks_about_file && !matches!(action, Action::Clean { .. });
+    let first = if speaks_about_file {
+        let typed = |step: &Step| matches!(step.action, Action::SetType { column, .. } if used.contains(&column));
+        let shapes = used
+            .iter()
+            .filter_map(|column| before_shape(steps, *column));
+        let shape = shapes.min().filter(|_| needs_file);
+        steps.iter().position(typed).or(shape)
+    } else {
+        // A split takes its columns to another table.
+        let split = |step: &Step| matches!(step.action, Action::Split { .. });
+        steps.iter().position(split)
+    };
+    let made = used.iter().map(|column| after_maker(steps, *column)).max();
+    first.unwrap_or(steps.len()).max(made.unwrap_or(0))
 }
 
 /// The place before the step that gives a column its type.
@@ -670,6 +685,26 @@ mod tests {
             from: Side::Start,
             to: to.collect(),
         }
+    }
+
+    #[test]
+    fn the_place_of_other_values_is_known_before_they_are_there() {
+        for before in [
+            vec![],
+            vec![missing(1), typed(TypeChoice::Text {}), filter()],
+            vec![filter(), cut(&[50])],
+        ] {
+            let mut recipe = recipe(before);
+            let place = recipe.place_of_replace(TABLE, COLUMN).unwrap();
+            let replace = Action::Replace {
+                column: COLUMN,
+                pairs: ValueId(9),
+            };
+            let step = recipe.add_step(TABLE, replace).unwrap();
+            assert_eq!(recipe.tables[0].steps[place].id, step);
+        }
+        let recipe = recipe(Vec::new());
+        assert_eq!(recipe.place_of_replace(TableId(99), COLUMN), None);
     }
 
     #[test]

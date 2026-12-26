@@ -3,7 +3,7 @@
 use crate::steps::{AloneRows, ConditionInput, Kept, conditions_of};
 use ds_engine::rows::Reason;
 use ds_import::layout::Start;
-use ds_model::{ColumnQuestion, ColumnWarning};
+use ds_model::{ColumnQuestion, ColumnWarning, spellings};
 use ds_project::runs;
 use ds_recipe::cells;
 use ds_recipe::check::{self, ColumnType};
@@ -65,6 +65,15 @@ mirror! {
         DoubtfulTotals,
         /// Rows with only one cell.
         SingleCells,
+    }
+    /// Why two values look like the same thing.
+    Alike = spellings::Alike {
+        /// Only the case, the accents, the spaces or the signs are different.
+        Writing,
+        /// The words have another order.
+        Order,
+        /// One or two letters are different.
+        Letters,
     }
     /// What a value says about the rows of a group.
     Summary = recipe::Summary {

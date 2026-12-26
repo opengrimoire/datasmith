@@ -286,7 +286,11 @@ fn a_column_that_a_step_made_and_another_took_is_still_there_to_look_at() {
     assert_eq!(detail["kind"], json!({ "type": "decimal", "scale": 2 }));
 }
 
-fn group(project: &Value, columns: &[&str], figures: &[(&str, Option<&str>, &str)]) -> Value {
+pub(crate) fn group(
+    project: &Value,
+    columns: &[&str],
+    figures: &[(&str, Option<&str>, &str)],
+) -> Value {
     let columns: Vec<Value> = columns.iter().map(|name| id(project, name)).collect();
     let figures: Vec<Value> = figures
         .iter()
@@ -414,14 +418,22 @@ fn pivot(project: &Value, columns: &[&str], months: &[&str], several: Option<&st
 /// The different values of a column, when they are ready.
 fn values(app: &App, project: &Value, step: &Value, column: &Value) -> Value {
     let table = &project["tables"][0]["id"];
-    let place = json!({ "table": table, "step": step, "column": column });
+    listed(
+        app,
+        "values",
+        &json!({ "table": table, "step": step, "column": column }),
+    )
+}
+
+/// Asks for something about the values of a column until it is ready.
+pub(crate) fn listed(app: &App, command: &str, place: &Value) -> Value {
     let end = Instant::now() + Duration::from_secs(60);
     loop {
-        let found = call(app, "values", place.clone());
+        let found = call(app, command, place.clone());
         if found["ready"] == true {
             return found;
         }
-        assert!(Instant::now() < end, "the values are not ready");
+        assert!(Instant::now() < end, "{command} is not ready");
         std::thread::sleep(Duration::from_millis(10));
     }
 }

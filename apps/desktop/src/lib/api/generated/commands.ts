@@ -14,6 +14,11 @@ draft: number,
 tables: Array<ChosenTable>, };
 
 /**
+ * Why two values look like the same thing.
+ */
+export type Alike = "writing" | "order" | "letters";
+
+/**
  * Rows that get nothing from the other table of a step.
  */
 export type AloneRows = { 
@@ -1192,6 +1197,23 @@ from: string,
 stored: string, };
 
 /**
+ * Another spelling of a value.
+ */
+export type OtherSpelling = { 
+/**
+ * The value.
+ */
+text: string, 
+/**
+ * The number of its cells.
+ */
+cells: number, 
+/**
+ * Why it looks like the main one.
+ */
+alike: Alike, };
+
+/**
  * A cell of a table.
  */
 export type PageCell = { 
@@ -1767,6 +1789,57 @@ format: Format,
  * Its tables.
  */
 areas: Array<AreaView>, };
+
+/**
+ * Values that look like the same thing.
+ */
+export type SpellingGroup = { 
+/**
+ * The value that is proposed for all.
+ */
+main: string, 
+/**
+ * The number of its cells.
+ */
+cells: number, 
+/**
+ * The other values. The surest and most common ones come first.
+ */
+others: Array<OtherSpelling>, };
+
+/**
+ * A column whose spellings are compared.
+ */
+export type SpellingsInput = { 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The column.
+ */
+column: string, };
+
+/**
+ * The values of a column that look like the same thing. Nothing changes until a person joins them.
+ */
+export type SpellingsView = { 
+/**
+ * False while the program still compares them.
+ */
+ready: boolean, 
+/**
+ * The groups. Those with the most cells come first.
+ */
+groups: Array<SpellingGroup>, 
+/**
+ * True when there are more groups. They come after a person joined these.
+ */
+more: boolean, 
+/**
+ * True when the column has too many values. Then the least common ones were not compared.
+ */
+leftOut: boolean, };
 
 /**
  * A small answer that the interface can ask for often.
@@ -2683,6 +2756,8 @@ export interface Commands {
   copy_cells: { input: CopyCellsInput; output: string };
   /** Lists the different values of a column before a step. */
   values: { input: ValuesInput; output: ValuesView };
+  /** Finds the values of a column that look like the same thing. */
+  spellings: { input: SpellingsInput; output: SpellingsView };
   /** Says everything about a column. */
   column: { input: ColumnInput; output: ColumnDetail };
 }

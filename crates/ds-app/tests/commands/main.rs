@@ -10,6 +10,7 @@ mod lookup;
 mod path;
 mod saving;
 mod shape;
+mod spellings;
 mod steps;
 
 use ds_app::{App, Folders};

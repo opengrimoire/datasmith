@@ -5,11 +5,14 @@ import { groupOf, isClearGroup, withKeys } from "./group.ts";
 import { type Other, isFinishedLookup, lookupOf, withOwnPicked } from "./lookup.ts";
 import { unused } from "./names.ts";
 import { isClearPivot, pivotOf, withPivotPicked } from "./pivot.ts";
+import { spellingsOf } from "./spellings.ts";
 
 /** The steps that have a form. */
 export type StepKind = StepInput["type"];
 /** What a person can add to a table: a step, or the rows of another table. */
-export type Addition = StepKind | "unite";
+export type Addition = FormKind | "unite";
+/** What a form is about. Similar spellings become a list of other values. */
+export type FormKind = StepKind | "spellings";
 /** The steps in the order in which a person sees them. */
 export const STEP_KINDS: readonly StepKind[] = [
   "filter",
@@ -42,7 +45,8 @@ export function isStepKind(kind: string): kind is StepKind {
 /** What a person can add to one of the tables. Some steps need another table. */
 export function additionsOf(table: TableView, tables: readonly TableView[]): Addition[] {
   const steps = STEP_KINDS.filter((kind) => kind !== "lookup" || table.reads.length > 0);
-  return tables.length > 1 ? [...steps, "unite"] : steps;
+  const all = steps.flatMap<FormKind>((kind) => (kind === "replace" ? ["spellings", kind] : [kind]));
+  return tables.length > 1 ? [...all, "unite"] : all;
 }
 
 /**
@@ -54,7 +58,7 @@ export function additionsOf(table: TableView, tables: readonly TableView[]): Add
  */
 export function startInput(
   t: Catalog,
-  kind: StepKind,
+  kind: FormKind,
   columns: readonly string[],
   heads: Heads,
   others: readonly Other[] = [],
@@ -83,6 +87,8 @@ export function startInput(
       return { type: kind, columns: all, spaces: true, accents: false, case: null };
     case "replace":
       return { type: kind, column, pairs: [] };
+    case "spellings":
+      return spellingsOf(column, heads);
     case "fill":
       return { type: kind, columns: all };
     case "cut":
@@ -155,6 +161,8 @@ export function withColumns(
 /**
  * The step after a click on a column: many columns go in and out, a single one changes, and a condition starts for a
  * column that has none.
+ *
+ * @param kind - What the form is about, when the step does not say it.
  */
 export function withPicked(
   t: Catalog,
@@ -162,7 +170,13 @@ export function withPicked(
   column: string,
   heads: Heads,
   others: readonly Other[] = [],
+  kind: FormKind = input.type,
 ): StepInput {
+  if (kind === "spellings") {
+    // The groups are the ones of the column that was there.
+    const next = spellingsOf(column, heads);
+    return next.column === "" || next.column === columnsOf(input)[0] ? input : next;
+  }
   const now = columnsOf(input);
   if (input.type === "filter") {
     const last = input.conditions.length - 1;

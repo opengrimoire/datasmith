@@ -31,6 +31,7 @@
   import Lookup from "./Lookup.svelte";
   import Pivots from "./Pivots.svelte";
   import Repeated from "./Repeated.svelte";
+  import Spellings from "./Spellings.svelte";
 
   interface Props {
     form: StepForm;
@@ -184,7 +185,7 @@
   {/if}
 {/snippet}
 
-<Panel beside title={t.forms.names[input.type]} {onclose}>
+<Panel beside title={t.forms.names[form.kind]} {onclose}>
   <form
     class="flex flex-col gap-4"
     onsubmit={(event) => {
@@ -312,6 +313,8 @@
           </div>
         {/if}
       </div>
+    {:else if input.type === "replace" && form.kind === "spellings"}
+      <Spellings {input} table={table.id} {heads} onchange={(next: StepInput) => form.change(next)} />
     {:else if input.type === "replace"}
       {@render columnSelect()}
       <div role="group" aria-label={t.forms.pairs} class="flex flex-col gap-1">

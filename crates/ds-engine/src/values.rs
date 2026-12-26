@@ -20,6 +20,15 @@ pub struct Values {
     pub more: bool,
 }
 
+/// How often a column has each of its values.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Common {
+    /// The values with their cells. The most common ones come first.
+    pub values: Vec<(String, u64)>,
+    /// True when there are more than the ones that were asked for.
+    pub more: bool,
+}
+
 /// Reads the different values of a column in the rows that are there after some steps. Each one is the only form of its
 /// value.
 ///
@@ -34,6 +43,39 @@ pub fn values(
     column: ColumnId,
     most: usize,
 ) -> Result<Values, Problem> {
+    let found = read(work, plan, rows, steps, column, most, false)?;
+    Ok(Values {
+        values: found.values.into_iter().map(|(value, _)| value).collect(),
+        more: found.more,
+    })
+}
+
+/// Counts the cells of each value of a column in the rows that are there after some steps.
+///
+/// # Errors
+///
+/// When the column is not there, the engine fails or the work was stopped.
+pub fn common(
+    work: &Work,
+    plan: &Plan<'_>,
+    rows: &Rows,
+    steps: usize,
+    column: ColumnId,
+    most: usize,
+) -> Result<Common, Problem> {
+    read(work, plan, rows, steps, column, most, true)
+}
+
+/// Reads the values, in their own order or the most common ones first.
+fn read(
+    work: &Work,
+    plan: &Plan<'_>,
+    rows: &Rows,
+    steps: usize,
+    column: ColumnId,
+    most: usize,
+    by_count: bool,
+) -> Result<Common, Problem> {
     let columns = plan.columns(steps);
     let known = columns.iter().find(|known| known.id == column);
     let kind = known.ok_or(EngineError::Query)?.kind;
@@ -57,12 +99,15 @@ pub fn values(
         makers.push(maker);
     }
     prepare(work, &makers)?;
-    let order = if kind.has_order() {
+    let place = format!("min({{'part': {PART}, 'origin': {ORIGIN}}})");
+    let order = if by_count {
+        format!("count(*) DESC, {place}")
+    } else if kind.has_order() {
         format!("CAST({VALUE} AS {})", sql_type(kind))
     } else {
-        format!("min({{'part': {PART}, 'origin': {ORIGIN}}})")
+        place
     };
-    let mut sql = Sql::from(format!("SELECT {VALUE} FROM ("));
+    let mut sql = Sql::from(format!("SELECT {VALUE}, CAST(count(*) AS UBIGINT) FROM ("));
     sql.add(&all);
     sql.push(&format!(
         ") WHERE {VALUE} IS NOT NULL GROUP BY {VALUE} ORDER BY {order} LIMIT {}",
@@ -73,11 +118,14 @@ pub fn values(
         .prepare(&sql.text)
         .map_err(EngineError::from)?;
     let found = query
-        .query_map(params_from_iter(&sql.values), |row| row.get(0))
+        .query_map(params_from_iter(&sql.values), |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
         .map_err(EngineError::from)?;
-    let mut values: Vec<String> = found.collect::<Result<_, _>>().map_err(EngineError::from)?;
+    let mut values: Vec<(String, u64)> =
+        found.collect::<Result<_, _>>().map_err(EngineError::from)?;
     work.check()?;
     let more = values.len() > most;
     values.truncate(most);
-    Ok(Values { values, more })
+    Ok(Common { values, more })
 }

@@ -219,7 +219,7 @@
       return;
     }
     const known = columns.filter((column) => table.columns.some((one) => one.id === column));
-    place.write(table.id, null, startInput(t, kind, known, table.columns, others));
+    place.write(table.id, null, startInput(t, kind, known, table.columns, others), kind);
   }
 
   /** A condition that only the rows with the same value fit, or `null` for a cell that has no clear one. */
@@ -242,7 +242,7 @@
   function open(column: string): void {
     if (form === null) place.column = column;
     else if (form.columns?.some((head) => head.id === column) !== false) {
-      form.change(withPicked(t, form.input, column, form.columns ?? table.columns, others));
+      form.change(withPicked(t, form.input, column, form.columns ?? table.columns, others, form.kind));
     }
   }
 

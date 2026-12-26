@@ -4,7 +4,7 @@ use super::{Test, amounts, figure, filter, group, new, not_empty};
 use crate::borders::Ends;
 use crate::rows::{Problem, Reason, rows};
 use crate::tests::{AMOUNT, Cells, DATA, NAME, TABLE};
-use crate::values::{Values, values};
+use crate::values::{Common, Values, common, values};
 use ds_recipe::ids::{ColumnId, StepId, ValueId};
 use ds_recipe::private::Value;
 use ds_recipe::reading::Stored;
@@ -194,6 +194,22 @@ fn steps_after_new_columns_work_as_always() {
             removed: 2
         }
     );
+}
+
+#[test]
+fn the_most_common_values_come_first() {
+    let test = Test::new(&[SALES], vec![amounts(Misfits::SetAside), cut()], vec![]);
+    let plan = test.plan();
+    let rows = rows(test.data.get(), &plan, 2).unwrap();
+    let found = |column, most| common(test.data.get(), &plan, &rows, 2, column, most).unwrap();
+    let list = |values: &[(&str, u64)], more| Common {
+        values: values.iter().map(|&(text, n)| (text.into(), n)).collect(),
+        more,
+    };
+    // The total is not data. Values with the same number of cells stay in the order of the file.
+    let people = [("Ana", 3), ("Eva", 1), ("Luis", 1), ("Olga", 1)];
+    assert_eq!(found(PERSON, 4), list(&people, false));
+    assert_eq!(found(PERSON, 2), list(&people[..2], true));
 }
 
 #[test]

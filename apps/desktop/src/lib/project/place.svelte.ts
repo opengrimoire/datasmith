@@ -1,6 +1,7 @@
 import { SvelteMap } from "svelte/reactivity";
 import type { ProjectView, SourceView, StepInput, TableView, View } from "../api/generated/commands.ts";
 import { StepForm } from "./form.svelte.ts";
+import type { FormKind } from "./input.ts";
 
 /** The parts of a project that the window can show. */
 export type Tab = "files" | "clean" | "run";
@@ -91,13 +92,13 @@ export class Place {
     return form.step === null || table.steps.some((step) => step.id === form.step) ? form : null;
   }
 
-  /** Opens a step to write it. `null` makes a new one. */
-  write(table: string, step: string | null, input: StepInput): void {
+  /** Opens a step to write it. `null` makes a new one. The form can be about more than the step says. */
+  write(table: string, step: string | null, input: StepInput, kind: FormKind = input.type): void {
     this.closeForm();
     this.open(table);
     this.#column = null;
     this.#view = ALL;
-    this.#form = new StepForm(table, step, input);
+    this.#form = new StepForm(table, step, input, kind);
   }
 
   /** True while the person chooses another table, whose rows go below the visible one. */

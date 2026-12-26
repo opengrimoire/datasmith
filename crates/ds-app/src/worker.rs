@@ -11,13 +11,12 @@ use crate::steps::{
     AloneRows, Known, MadeStudies, TryStepInput, attempt, changes_in_place, takes_rows,
 };
 use crate::table::steps_of;
-use crate::values::{ValuesInput, read};
+use crate::values::{Found, Wanted, read};
 use crate::view::{Taker, View};
 use ds_engine::Work;
 use ds_engine::fit::{changed, with_state};
 use ds_engine::lookup::alone;
 use ds_engine::rows::{Rows, order, taken, taken_by};
-use ds_engine::values::Values;
 use ds_import::Limits;
 use ds_recipe::ids::{AreaId, ColumnId, StepId, TableId};
 use ds_recipe::reading::text::TextFormat;
@@ -72,7 +71,7 @@ enum Task {
     },
     Values {
         revision: u64,
-        input: ValuesInput,
+        wanted: Wanted,
         snapshot: Snapshot,
         areas: Arc<Areas>,
         stages: Arc<Vec<Rows>>,
@@ -158,13 +157,13 @@ pub(crate) fn run(shared: &Shared, base: &Work) {
             }
             Task::Values {
                 revision,
-                input,
+                wanted,
                 snapshot,
                 areas,
                 stages,
             } => {
-                let result = run.work(|_| read(&work, &snapshot, &areas, &stages, &input));
-                finish_values(shared, revision, input, result);
+                let result = run.work(|_| read(&work, &snapshot, &areas, &stages, wanted));
+                finish_values(shared, revision, wanted, result);
             }
         }
     }
@@ -229,8 +228,8 @@ fn next(shared: &Shared, base: &Work) -> Option<(Task, Work, Arc<Run>)> {
                 Task::View { table, view, .. } => {
                     state.views.insert((table, view), Err(error.into()));
                 }
-                Task::Values { input, .. } => {
-                    state.values.insert(input, Err(error.into()));
+                Task::Values { wanted, .. } => {
+                    state.values.insert(wanted, Err(error.into()));
                 }
             },
         }
@@ -286,12 +285,12 @@ fn pick(state: &mut State) -> Option<Task> {
             });
         }
     }
-    while let Some(input) = state.wanted_values.pop_front() {
-        let prepared = state.tables.get(&input.table);
+    while let Some(wanted) = state.wanted_values.pop_front() {
+        let prepared = state.tables.get(&wanted.table());
         if let Some(stages) = prepared.and_then(|table| table.stages.as_ref()) {
             return Some(Task::Values {
                 revision: state.revision,
-                input,
+                wanted,
                 snapshot: state.snapshot.clone(),
                 areas: Arc::clone(&state.areas),
                 stages: Arc::clone(stages),
@@ -829,12 +828,7 @@ fn finish_view(
     }
 }
 
-fn finish_values(
-    shared: &Shared,
-    revision: u64,
-    input: ValuesInput,
-    result: Result<Values, RunError>,
-) {
+fn finish_values(shared: &Shared, revision: u64, wanted: Wanted, result: Result<Found, RunError>) {
     let mut state = lock(&shared.state);
     let by_person = state
         .current
@@ -845,9 +839,9 @@ fn finish_values(
         return;
     }
     match result {
-        Err(error) if error.is_stopped() && !by_person => state.wanted_values.push_front(input),
+        Err(error) if error.is_stopped() && !by_person => state.wanted_values.push_front(wanted),
         result => {
-            state.values.insert(input, result.map_err(Into::into));
+            state.values.insert(wanted, result.map_err(Into::into));
         }
     }
 }

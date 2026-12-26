@@ -1,6 +1,6 @@
 import { call, problemOf } from "../api/client.ts";
 import type { ColumnHead, Problem, StepInput, TrialView } from "../api/generated/commands.ts";
-import { finished, lacksOnlyName } from "./input.ts";
+import { type FormKind, finished, lacksOnlyName } from "./input.ts";
 import { workbench } from "./workbench.svelte.ts";
 
 /** Time without a change before the app tries the step, in milliseconds. */
@@ -22,6 +22,8 @@ export class StepForm {
   readonly table: string;
   /** The step that changes, or `null` for a new one. */
   readonly step: string | null;
+  /** What the form is about. */
+  readonly kind: FormKind;
   /** What the table can show, or `null` when there is nothing to try. */
   shown = $state.raw<Shown | null>(null);
   /** The columns that the step can use, or `null` before the first answer. */
@@ -41,9 +43,10 @@ export class StepForm {
   #closed = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(table: string, step: string | null, input: StepInput) {
+  constructor(table: string, step: string | null, input: StepInput, kind: FormKind = input.type) {
     this.table = table;
     this.step = step;
+    this.kind = kind;
     this.#start = input;
     this.#input = $state.raw(input);
     void this.#try();

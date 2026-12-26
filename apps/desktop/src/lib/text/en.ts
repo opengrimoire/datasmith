@@ -395,6 +395,14 @@ export const en = {
       `${table} has ${rows(count)} with a value that must be there only once, so it is not clear which row counts.`,
     chooseOne: "Choose the row that stays",
   },
+  spellings: {
+    groups: "Groups of spellings",
+    none: "No values of this column look like the same thing.",
+    joinSure: (count: number) => `Join the ${n(count)} groups with the same letters`,
+    use: (value: string) => `Write all of them as ${value}`,
+    more: "There are more groups. They appear after you join these.",
+    leftOut: "This column has too many different values. The least common ones were not compared.",
+  },
   unpivot: {
     /** The first names of the new columns. */
     start: { label: "Column", value: "Value" },
@@ -467,6 +475,7 @@ export const en = {
       group: "Summarize rows in groups",
       remove: "Remove columns",
       clean: "Clean text",
+      spellings: "Join similar spellings",
       replace: "Replace values",
       fill: "Fill empty cells from above",
       cut: "Split a column",
@@ -483,6 +492,7 @@ export const en = {
       group: "Totals and averages for each customer or month",
       remove: "Leave out columns that nobody needs",
       clean: "Extra spaces, accents, capital letters",
+      spellings: "Names and places that are written in several ways",
       replace: "Change a value everywhere in a column",
       fill: "For names that stand only in the first row of a group",
       cut: "One column becomes several, such as first and last name",

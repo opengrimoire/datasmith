@@ -667,3 +667,82 @@ for (const [language, theme] of [
     expect(problems.filter((problem) => !/table_page.*"several"/.test(problem))).toEqual([]);
   });
 }
+
+/** One city and one person, written in several ways. */
+const SPELLINGS = file("visits.csv", [
+  ["Visit", "City", "Person"],
+  ["1", "Monterrey", "Ana Mora"],
+  ["2", "monterrey", "Ana Mora"],
+  ["3", "Monterey", "Mora Ana"],
+  ["4", "Monterrey", "Luis Gil"],
+  ["5", "MÉRIDA", "Luis Gil"],
+  ["6", "Mérida", "Eva  Sol"],
+  ["7", "Mérida", "Eva Sol"],
+  ["8", "León", "Eva Sol"],
+  ["9", "Leon", "Rosa Luna"],
+  ["10", "León", "Omar Vega"],
+]);
+
+for (const [language, theme] of [
+  ["en", "light"],
+  ["es", "dark"],
+] as const) {
+  test(`similar spellings become one, group by group (${language}, ${theme})`, async ({ page }) => {
+    const t = texts[language];
+    const problems = problemsOf(page);
+    const see = async (screen: string): Promise<void> => {
+      await look(page, `spellings-${screen}-${language}-${theme}`);
+      await page.setViewportSize({ width: 1440, height: 860 });
+    };
+    await prefer(page, language, theme);
+    await open(page, t.files.choose, SPELLINGS);
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+    const grid = page.getByRole("grid");
+    const panel = page.getByRole("complementary");
+    const cell = (text: string): Locator => grid.getByRole("gridcell", { name: text, exact: true });
+    const header = (column: string): Locator => grid.getByRole("columnheader").filter({ hasText: column });
+    const box = (text: string): Locator =>
+      panel.getByRole("checkbox", { name: new RegExp(`^${text} \\d+$`) });
+    const accept = page.getByRole("button", { name: t.forms.accept, exact: true });
+    await expect(grid).toHaveAttribute("aria-rowcount", "11");
+
+    await addStep(page, t, t.forms.names.spellings);
+    await header("City").click();
+    await expect(box("Monterrey")).not.toBeChecked();
+    await expect(box("Monterey")).not.toBeChecked();
+    await expect(accept).toBeDisabled();
+    await see("groups");
+    // The groups with the same letters go together. The one with another letter needs its own look.
+    await panel.getByRole("button", { name: t.spellings.joinSure(2) }).click();
+    await expect(cell("Leon")).toHaveCount(0);
+    await expect(box("Mérida")).toBeChecked();
+    await expect(box("Monterey")).not.toBeChecked();
+    await box("Monterrey").click();
+    await box("Monterey").click();
+    await expect(box("Monterrey")).not.toBeChecked();
+    await expect(box("monterrey")).toBeChecked();
+    await expect(cell("Monterey")).toHaveCount(1);
+    await panel.getByRole("button", { name: t.spellings.use("MÉRIDA") }).click();
+    // A cell that changes shows its old value too.
+    await expect(grid.getByRole("gridcell").filter({ hasText: /MÉRIDA/ })).toHaveCount(3);
+    await see("joined");
+    await accept.click();
+    await expect(panel).toHaveCount(0);
+    await expect(cell("MÉRIDA")).toHaveCount(3);
+    await expect(cell("Mérida")).toHaveCount(0);
+    await expect(grid).toHaveAttribute("aria-rowcount", "11");
+
+    // The other column has spaces that nobody sees and words in another order.
+    await addStep(page, t, t.forms.names.spellings);
+    await header("City").click();
+    await expect(box("Monterrey")).not.toBeChecked();
+    await expect(box("Mérida")).toHaveCount(0);
+    await header("Person").click();
+    await expect(box("Mora Ana")).toBeVisible();
+    await expect(box("Monterrey")).toHaveCount(0);
+    await header("Visit").click();
+    await expect(box("Mora Ana")).toBeVisible();
+    await see("order");
+    expect(problems).toEqual([]);
+  });
+}

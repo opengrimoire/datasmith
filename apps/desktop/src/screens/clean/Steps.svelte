@@ -122,7 +122,8 @@
       return;
     }
     const columns = place.column === null ? [] : [place.column];
-    place.write(table.id, null, startInput(t, kind, columns, table.columns, readable(table, tables)));
+    const input = startInput(t, kind, columns, table.columns, readable(table, tables));
+    place.write(table.id, null, input, kind);
   }
 
   /** The place of a step among all steps of the table, also the ones that the short list leaves out. */
