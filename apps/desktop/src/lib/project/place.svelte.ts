@@ -25,6 +25,7 @@ export class Place {
   #column = $state<string | null>(null);
   #view = $state.raw<View>(ALL);
   #form = $state.raw<StepForm | null>(null);
+  #unites = $state<string | null>(null);
 
   constructor(project: () => ProjectView) {
     this.#project = project;
@@ -99,10 +100,25 @@ export class Place {
     this.#form = new StepForm(table, step, input);
   }
 
-  /** Forgets the step that the person writes. */
+  /** True while the person chooses another table, whose rows go below the visible one. */
+  get unites(): boolean {
+    return this.#unites !== null && this.#unites === this.table?.id && this.#project().tables.length > 1;
+  }
+
+  /** Lets the person choose a table whose rows go below another one. */
+  unite(table: string): void {
+    this.closeForm();
+    this.open(table);
+    this.#column = null;
+    this.#view = ALL;
+    this.#unites = table;
+  }
+
+  /** Forgets the step that the person writes, or the choice of another table. */
   closeForm(): void {
     this.#form?.close();
     this.#form = null;
+    this.#unites = null;
   }
 
   /** The visible rows. A step or a column that they are about can disappear. */

@@ -17,7 +17,7 @@
     View,
   } from "../../lib/api/generated/commands.ts";
   import { conditionOf } from "../../lib/project/condition.ts";
-  import { type StepKind, columnsOf, startInput, withPicked } from "../../lib/project/input.ts";
+  import { type Addition, columnsOf, startInput, withPicked } from "../../lib/project/input.ts";
   import type { Place as Where } from "../../lib/project/place.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
@@ -36,6 +36,7 @@
   import ColumnPanel from "./ColumnPanel.svelte";
   import StepList from "./StepList.svelte";
   import StepPanel from "./StepPanel.svelte";
+  import Unite from "./Unite.svelte";
 
   const { project, table, place }: { project: ProjectView; table: TableView; place: Where } = $props();
 
@@ -199,7 +200,11 @@
   /** An earlier step shows values before the later ones, so a change there would not be what the person sees. */
   const canEdit = $derived(view.type !== "after" && view.type !== "trial");
 
-  function add(kind: StepKind, columns: readonly string[]): void {
+  function add(kind: Addition, columns: readonly string[]): void {
+    if (kind === "unite") {
+      place.unite(table.id);
+      return;
+    }
     const known = columns.filter((column) => table.columns.some((one) => one.id === column));
     place.write(table.id, null, startInput(t, kind, known, table.columns));
   }
@@ -331,6 +336,10 @@
       {#key form}
         <StepPanel {form} {table} onclose={() => place.closeForm()} />
       {/key}
+    {:else if place.unites}
+      {#key table.id}
+        <Unite {project} {table} onclose={() => place.closeForm()} />
+      {/key}
     {:else if place.column !== null}
       {#key `${table.id} ${place.column}`}
         <ColumnPanel
@@ -399,7 +408,12 @@
 
 {#if adds !== null}
   {const { columns, anchor } = $derived(adds)}
-  <StepList {anchor} onchoose={(kind: StepKind) => add(kind, columns)} onclose={() => (adds = null)} />
+  <StepList
+    {anchor}
+    canUnite={project.tables.length > 1}
+    onchoose={(kind: Addition) => add(kind, columns)}
+    onclose={() => (adds = null)}
+  />
 {/if}
 
 {#if edited !== null}

@@ -549,3 +549,59 @@ fn rows_without_a_clear_winner_wait_and_can_be_seen() {
     let view = json!({ "type": "taken", "by": by });
     assert_eq!(texts(&app, &done, &view, "Order"), ["P-0001", "P-0002"]);
 }
+
+#[test]
+fn the_rows_of_one_table_go_below_another() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, _) = people(home.path());
+    let text = "Order;Region;Person;City;Price;Paid\n\
+        Q-0001;North;Rosa;Lima;1.000,50;yes\nQ-0002;;Juan;Lima;7,50;no\nQ-0003;South;Ines;Cusco;8,50;yes\n";
+    let file = write(home.path(), "april.csv", text);
+    call(&app, "read_files", json!({ "paths": [file] }));
+    let project = add_all(&app);
+    let (people, april) = (&project["tables"][0], &project["tables"][1]);
+    let region = json!({ "type": "fill", "columns": [named(&april["columns"], "Region")["id"]] });
+    let revision = &project["status"]["revision"];
+    let to = json!({ "revision": revision, "table": april["id"], "step": null, "to": region });
+    call(&app, "try_step", to);
+    let project = accepted(&app, &settled(&app));
+    let fill = project["tables"][1]["steps"].as_array().unwrap().last();
+    let fill = fill.unwrap()["id"].clone();
+
+    let unions = call(&app, "unions", json!({ "table": people["id"] }));
+    assert_eq!(unions["ready"], true);
+    let other = &unions["tables"][0];
+    assert_eq!(other["other"]["table"], april["id"], "{unions}");
+    assert_eq!(other["other"]["new"], json!(["Paid"]));
+    assert_eq!(other["other"]["gone"], json!([]));
+    assert_eq!(other["steps"], json!([fill]));
+
+    let unite = |project: &Value, table: &Value, into: &Value| {
+        let revision = &project["status"]["revision"];
+        let input = json!({ "revision": revision, "table": table, "into": into });
+        app.call("unite", input)
+    };
+    let itself = unite(&project, &people["id"], &people["id"]);
+    assert_eq!(itself.unwrap_err(), Problem::DoesNotFit);
+    unite(&project, &april["id"], &people["id"]).unwrap();
+    let old = unite(&project, &april["id"], &people["id"]);
+    assert_eq!(old.unwrap_err(), Problem::Stale);
+
+    let project = settled(&app);
+    let tables = project["tables"].as_array().unwrap();
+    let [table] = &tables[..] else {
+        panic!("{project}");
+    };
+    balances(&table["count"]);
+    assert_eq!(table["count"]["saved"], 7, "{table}");
+    let view = json!({ "type": "all" });
+    let prices = texts(&app, &project, &view, "Price");
+    assert_eq!(prices[4..], ["1000.5", "7.5", "8.5"], "{prices:?}");
+    let paid = texts(&app, &project, &view, "Paid");
+    assert_eq!(paid[..4], ["-", "-", "-", "-"]);
+
+    call(&app, "undo", json!({}));
+    let project = settled(&app);
+    assert_eq!(project["tables"].as_array().unwrap().len(), 2);
+    assert_eq!(project["tables"][1]["count"]["saved"], 3);
+}

@@ -347,6 +347,18 @@ export const es: Catalog = {
     ties: "No está claro cuál se queda",
     split: "Una tabla propia",
   },
+  unite: {
+    which: "Tabla",
+    what: (other, into) => `Las filas de ${other} van debajo de las filas de ${into}, y ${other} desaparece.`,
+    newColumns: (other, names) => `Solo ${other} tiene: ${names}. Las columnas van al final de la tabla.`,
+    goneColumns: (into, names) => `Solo ${into} tiene: ${names}. Las filas nuevas no tienen valor ahí.`,
+    otherWays: (names) => `Quizá están escritas de otra forma en las dos tablas: ${names}.`,
+    lost: (other, count) =>
+      count === 1 ? `Este paso de ${other} desaparece:` : `Estos pasos de ${other} desaparecen:`,
+    accept: "Agregar las filas",
+    none: "Ninguna otra tabla tiene suficientes de estas columnas.",
+    waits: "Los archivos todavía se están leyendo.",
+  },
   forms: {
     add: "Agregar un paso",
     searchSteps: "Buscar en los pasos",
@@ -360,6 +372,7 @@ export const es: Catalog = {
       cut: "Separar una columna",
       join: "Unir columnas",
       copy: "Copiar una columna",
+      unite: "Agregar las filas de otra tabla",
     },
     notes: {
       filter: "Solo las filas que cumplen una condición, un filtro",
@@ -371,6 +384,7 @@ export const es: Catalog = {
       cut: "Una columna se vuelve varias, como nombre y apellido",
       join: "Varias columnas se vuelven una",
       copy: "Conserva la original y cambia la copia",
+      unite: "Dos tablas con las mismas columnas se vuelven una, una unión",
     },
     column: "Columna",
     columns: "Columnas",

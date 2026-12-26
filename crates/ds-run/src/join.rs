@@ -1,5 +1,5 @@
 //! A table of a file that goes into a table of the project, below the rows that are there, or in place of an earlier
-//! reading of the same file.
+//! reading of the same file. Two tables of the project become one in the same way.
 //!
 //! The steps of the project stay. When the new values show another way to write dates or numbers, the step asks again,
 //! because the same text would become another value without a warning.
@@ -8,7 +8,7 @@ use crate::RunError;
 use crate::propose::{ColumnStudy, Keep, steps_of};
 use ds_model::{ColumnQuestion, ColumnSummary};
 use ds_recipe::check::{columns_of, made_by};
-use ds_recipe::ids::{AreaId, ColumnId, TableId, ValueId};
+use ds_recipe::ids::{AreaId, ColumnId, StepId, TableId, ValueId};
 use ds_recipe::names::Names;
 use ds_recipe::private::Value;
 use ds_recipe::reading::Reading;
@@ -18,6 +18,7 @@ use ds_recipe::recipe::{
     Action, Area, AreaColumn, Input, InputColumn, Key, Recipe, Step, Table, TypeChoice,
 };
 use ds_recipe::words::plain;
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -47,37 +48,181 @@ impl Fitting {
 /// The tables of the project that share at least half of the columns with a table of a file, the best one first.
 #[must_use]
 pub fn fittings(recipe: &Recipe, headers: &[String], studies: &[ColumnStudy]) -> Vec<Fitting> {
-    let fitting = |table: &Table| {
-        let Input::Areas { columns, .. } = &table.input else {
-            return None;
-        };
-        let places = places(recipe, table, columns, headers);
-        let mut fitting = Fitting {
-            table: table.id,
-            same: 0,
-            new: Vec::new(),
-            gone: Vec::new(),
-            other_ways: Vec::new(),
-        };
-        for ((header, place), study) in headers.iter().zip(&places).zip(studies) {
-            let Some(column) = place.and_then(|place| columns.get(place)) else {
-                fitting.new.push(header.clone());
-                continue;
-            };
-            fitting.same += 1;
-            let to = type_of(table, column.id);
-            if to.is_some_and(|to| is_other_way(to, study)) {
-                fitting.other_ways.push(header.clone());
-            }
-        }
-        let is_gone = |(place, _): &(usize, &InputColumn)| !places.contains(&Some(*place));
-        let gone = columns.iter().enumerate().filter(is_gone);
-        fitting.gone = gone.map(|(_, column)| column.name.clone()).collect();
-        (fitting.same > 0 && fitting.same * 2 >= headers.len()).then_some(fitting)
-    };
-    let mut found: Vec<Fitting> = recipe.tables.iter().filter_map(fitting).collect();
+    let studied = headers.iter().map(String::as_str).zip(studies);
+    let studied: Vec<(&str, &ColumnStudy)> = studied.collect();
+    let tables = recipe.tables.iter();
+    let mut found: Vec<Fitting> = tables
+        .filter_map(|table| fitting(recipe, table, &studied))
+        .collect();
     found.sort_by_key(|fitting| (!fitting.is_complete(), Reverse(fitting.same)));
     found
+}
+
+/// How some columns go with one table of the project, when it has at least half of them.
+fn fitting(recipe: &Recipe, table: &Table, new: &[(&str, &ColumnStudy)]) -> Option<Fitting> {
+    let Input::Areas { columns, .. } = &table.input else {
+        return None;
+    };
+    let headers: Vec<&str> = new.iter().map(|(header, _)| *header).collect();
+    let places = places(recipe, table, columns, &headers);
+    let mut fitting = Fitting {
+        table: table.id,
+        same: 0,
+        new: Vec::new(),
+        gone: Vec::new(),
+        other_ways: Vec::new(),
+    };
+    for ((header, study), place) in new.iter().zip(&places) {
+        let Some(column) = place.and_then(|place| columns.get(place)) else {
+            fitting.new.push((*header).to_owned());
+            continue;
+        };
+        fitting.same += 1;
+        let to = type_of(table, column.id);
+        if to.is_some_and(|to| is_other_way(to, study)) {
+            fitting.other_ways.push((*header).to_owned());
+        }
+    }
+    let is_gone = |(place, _): &(usize, &InputColumn)| !places.contains(&Some(*place));
+    let gone = columns.iter().enumerate().filter(is_gone);
+    fitting.gone = gone.map(|(_, column)| column.name.clone()).collect();
+    (fitting.same > 0 && fitting.same * 2 >= headers.len()).then_some(fitting)
+}
+
+/// Another table of the project whose rows can go below the rows of a table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Union {
+    /// The other table. It disappears.
+    pub table: TableId,
+    /// How its columns go with the table that stays.
+    pub fitting: Fitting,
+    /// Its steps that disappear with it. The table that stays has its own types and words for a missing value.
+    pub lost: Vec<StepId>,
+}
+
+/// What the values of each table of a file show.
+pub type Studies = BTreeMap<AreaId, Vec<ColumnStudy>>;
+
+/// The tables of the project whose rows can go below the rows of one table, the best one first. A table is not here
+/// while nobody studied its files, or while something else of the project needs it.
+#[must_use]
+pub fn unions(recipe: &Recipe, into: TableId, studies: &Studies) -> Vec<Union> {
+    let Some(stays) = recipe.tables.iter().find(|table| table.id == into) else {
+        return Vec::new();
+    };
+    let union = |table: &Table| {
+        if table.id == into || is_needed(recipe, table) {
+            return None;
+        }
+        let (_, columns) = incoming(recipe, table, studies)?;
+        let studied = columns.iter();
+        let studied: Vec<(&str, &ColumnStudy)> = studied
+            .map(|column| (column.header.as_str(), column.study.as_ref()))
+            .collect();
+        let is_lost = |step: &&Step| {
+            let stays = matches!(
+                step.action,
+                Action::SetType { .. } | Action::Missing { .. } | Action::Rename { .. }
+            );
+            !step.off && !stays
+        };
+        Some(Union {
+            table: table.id,
+            fitting: fitting(recipe, stays, &studied)?,
+            lost: table
+                .steps
+                .iter()
+                .filter(is_lost)
+                .map(|step| step.id)
+                .collect(),
+        })
+    };
+    let mut found: Vec<Union> = recipe.tables.iter().filter_map(union).collect();
+    found.sort_by_key(|union| {
+        let fitting = &union.fitting;
+        (!fitting.is_complete(), Reverse(fitting.same))
+    });
+    found
+}
+
+/// Puts the rows of one table of [`unions`] below the rows of another one. The first table disappears.
+///
+/// # Errors
+///
+/// When the tables cannot go together, or a value is not on this computer. The recipe can then have a part of the
+/// change, so the caller works on a copy.
+pub fn unite(
+    target: &mut Target<'_, '_>,
+    table: TableId,
+    into: TableId,
+    studies: &Studies,
+) -> Result<(), RunError> {
+    let mut tables = target.recipe.tables.iter();
+    let place = tables.position(|known| known.id == table);
+    let gone = target.recipe.tables[place.ok_or(RunError::Unknown)?].clone();
+    let (areas, columns) = incoming(target.recipe, &gone, studies).ok_or(RunError::Unknown)?;
+    take(target, into, &areas, &columns)?;
+    target.recipe.tables.retain(|known| known.id != table);
+    Ok(())
+}
+
+/// True when another part of the project needs a table.
+fn is_needed(recipe: &Recipe, table: &Table) -> bool {
+    let reads =
+        |other: &Table| matches!(other.input, Input::Split { table: from, .. } if from == table.id);
+    let mut relations = recipe.relations.iter();
+    recipe.tables.iter().any(reads)
+        || relations.any(|relation| relation.from == table.id || relation.to == table.id)
+}
+
+/// A column that comes into a table of the project.
+struct Incoming<'a> {
+    /// Its name there.
+    header: String,
+    /// The columns of the files that have its values.
+    from: Vec<ColumnId>,
+    /// What the values show.
+    study: Cow<'a, ColumnStudy>,
+}
+
+/// The tables of the files that a table has, and its columns with the names that the person sees. There is nothing
+/// when nobody studied one of them.
+fn incoming<'a>(
+    recipe: &Recipe,
+    table: &Table,
+    studies: &'a Studies,
+) -> Option<(Vec<AreaId>, Vec<Incoming<'a>>)> {
+    let Input::Areas { areas, columns } = &table.input else {
+        return None;
+    };
+    let mut known: HashMap<ColumnId, &ColumnStudy> = HashMap::new();
+    let all = recipe.sources.iter().flat_map(|source| &source.areas);
+    for area in all.filter(|area| areas.contains(&area.id)) {
+        let ids = area.columns.iter().map(|column| column.id);
+        known.extend(ids.zip(studies.get(&area.id)?));
+    }
+    let mut found = Vec::with_capacity(columns.len());
+    for column in columns {
+        let mut parts = column.from.iter().filter_map(|id| known.get(id).copied());
+        // A column that no file has anymore has nothing to bring.
+        let Some(first) = parts.next() else { continue };
+        let mut study = Cow::Borrowed(first);
+        parts.for_each(|part| study.to_mut().join(part));
+        let mut header = &column.name;
+        for step in table.steps.iter().filter(|step| !step.off) {
+            if let Action::Rename { column: id, name } = &step.action
+                && *id == column.id
+            {
+                header = name;
+            }
+        }
+        found.push(Incoming {
+            header: header.clone(),
+            from: column.from.clone(),
+            study,
+        });
+    }
+    Some((areas.clone(), found))
 }
 
 /// For each header of a file, the place of the column of the table that has it. Case and accents do not matter.
@@ -85,7 +230,7 @@ fn places(
     recipe: &Recipe,
     table: &Table,
     columns: &[InputColumn],
-    headers: &[String],
+    headers: &[&str],
 ) -> Vec<Option<usize>> {
     let areas = recipe.sources.iter().flat_map(|source| &source.areas);
     let known: HashMap<ColumnId, &str> = areas
@@ -107,7 +252,7 @@ fn places(
             all.map(plain).collect()
         })
         .collect();
-    let mut place = |header: &String| {
+    let mut place = |header: &&str| {
         let header = plain(header);
         let place = names.iter().position(|names| names.contains(&header))?;
         // A column takes one header only.
@@ -248,6 +393,24 @@ pub(crate) fn join(
     area: &Area,
     studies: &[ColumnStudy],
 ) -> Result<(), RunError> {
+    let columns = area.columns.iter().zip(studies);
+    let columns: Vec<Incoming<'_>> = columns
+        .map(|(column, study)| Incoming {
+            header: column.header.clone(),
+            from: vec![column.id],
+            study: Cow::Borrowed(study),
+        })
+        .collect();
+    take(target, id, &[area.id], &columns)
+}
+
+/// Puts columns of some tables of files into a table of the project.
+fn take(
+    target: &mut Target<'_, '_>,
+    id: TableId,
+    new_areas: &[AreaId],
+    incoming: &[Incoming<'_>],
+) -> Result<(), RunError> {
     let place = target.recipe.tables.iter().position(|table| table.id == id);
     let place = place.ok_or(RunError::Unknown)?;
     let mut table = target.recipe.tables[place].clone();
@@ -256,15 +419,17 @@ pub(crate) fn join(
         return Err(RunError::Unknown);
     };
     let (mut areas, mut columns) = (areas.clone(), columns.clone());
-    if !areas.contains(&area.id) {
-        areas.push(area.id);
+    for area in new_areas {
+        if !areas.contains(area) {
+            areas.push(*area);
+        }
     }
     // In a new reading of a file, most columns have their place already.
-    let here = |new: &AreaColumn| {
+    let here = |new: &Incoming<'_>| {
         let mut columns = columns.iter();
-        columns.position(|column| column.from.contains(&new.id))
+        columns.position(|column| new.from.iter().any(|id| column.from.contains(id)))
     };
-    let known: Vec<Option<usize>> = area.columns.iter().map(here).collect();
+    let known: Vec<Option<usize>> = incoming.iter().map(here).collect();
     let is_free = |(place, _): &(usize, &InputColumn)| !known.contains(&Some(*place));
     let free: Vec<usize> = columns
         .iter()
@@ -273,19 +438,21 @@ pub(crate) fn join(
         .map(|(place, _)| place)
         .collect();
     let candidates: Vec<InputColumn> = free.iter().map(|&place| columns[place].clone()).collect();
-    let is_new = |(_, known): &(&AreaColumn, &Option<usize>)| known.is_none();
-    let new = area.columns.iter().zip(&known).filter(is_new);
-    let headers: Vec<String> = new.map(|(column, _)| column.header.clone()).collect();
+    let is_new = |(_, known): &(&Incoming<'_>, &Option<usize>)| known.is_none();
+    let new = incoming.iter().zip(&known).filter(is_new);
+    let headers: Vec<&str> = new.map(|(column, _)| column.header.as_str()).collect();
     let mut found = places(target.recipe, &table, &candidates, &headers).into_iter();
 
-    let is_only_file = areas == [area.id];
+    let is_only_file = areas == new_areas;
     let mut steps = Vec::new();
-    for ((new, known), study) in area.columns.iter().zip(known).zip(studies) {
+    for (new, known) in incoming.iter().zip(known) {
         let matched = known.or_else(|| Some(free[found.next()??]));
         let column = if let Some(place) = matched {
             let column = &mut columns[place];
-            if !column.from.contains(&new.id) {
-                column.from.push(new.id);
+            for id in &new.from {
+                if !column.from.contains(id) {
+                    column.from.push(*id);
+                }
             }
             let id = column.id;
             let has_steps = || {
@@ -293,7 +460,7 @@ pub(crate) fn join(
                 steps.any(|step| columns_of(&step.action).contains(&id))
             };
             if !is_only_file || has_steps() {
-                ask_again(target, &mut table, id, study)?;
+                ask_again(target, &mut table, id, &new.study)?;
                 continue;
             }
             id
@@ -302,11 +469,16 @@ pub(crate) fn join(
             columns.push(InputColumn {
                 id,
                 name: names.make(&new.header),
-                from: vec![new.id],
+                from: new.from.clone(),
             });
             id
         };
-        steps.extend(steps_of(target.recipe, target.keep, column, &study.guess)?);
+        steps.extend(steps_of(
+            target.recipe,
+            target.keep,
+            column,
+            &new.study.guess,
+        )?);
     }
     ask_made(&mut table);
     table.steps.splice(0..0, steps);

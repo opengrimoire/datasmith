@@ -13,12 +13,12 @@ export function file(name: string, lines: readonly (readonly string[])[]): Uploa
   return { name, mimeType: "text/csv", buffer: Buffer.from(text) };
 }
 
-/** Chooses a file in the first window. */
-export async function open(page: Page, choose: string, upload: Upload): Promise<void> {
+/** Chooses files in the first window. */
+export async function open(page: Page, choose: string, ...uploads: Upload[]): Promise<void> {
   await page.goto("/");
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: choose }).click();
-  await (await chooser).setFiles([upload]);
+  await (await chooser).setFiles(uploads);
 }
 
 /**

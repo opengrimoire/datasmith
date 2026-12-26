@@ -9,9 +9,9 @@ use crate::view::{
 use crate::{App, Problem, overview};
 use ds_recipe::ids::{SourceId, TableId};
 use ds_recipe::reading::text::TextFormat;
-use ds_recipe::recipe::Source;
+use ds_recipe::recipe::{Source, Table};
 use ds_run::files::{KindCount, Outside, RawRow};
-use ds_run::join::{Target, fittings};
+use ds_run::join::{Fitting, Target, fittings};
 use ds_run::propose::{Chosen, ColumnStudy, Draft, DraftTable};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -142,7 +142,7 @@ pub struct DraftTableView {
     pub similar: Vec<SimilarTable>,
 }
 
-/// A table of the project that can take the rows of a new file.
+/// A table of the project that can take the rows of a new file, or that can go below another table.
 #[derive(Clone, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -154,12 +154,26 @@ pub struct SimilarTable {
     pub name: String,
     /// Columns that both have.
     pub same: usize,
-    /// Columns that only the file has. They come at the end of the table.
+    /// Columns that only the new rows have. They come at the end of the table that stays.
     pub new: Vec<String>,
-    /// Columns that only the table has. The new rows have no value there.
+    /// Columns that only the table that stays has. The new rows have no value there.
     pub gone: Vec<String>,
     /// Columns whose dates or numbers are perhaps written in another way.
     pub other_ways: Vec<String>,
+}
+
+impl SimilarTable {
+    /// The table with its name, and how the columns go with it.
+    pub(crate) fn of(table: &Table, fitting: Fitting) -> Self {
+        Self {
+            table: table.id,
+            name: table.name.clone(),
+            same: fitting.same,
+            new: fitting.new,
+            gone: fitting.gone,
+            other_ways: fitting.other_ways,
+        }
+    }
 }
 
 /// A column that was found in a file.
@@ -286,14 +300,7 @@ fn similar(state: &State, table: &DraftTable) -> Vec<SimilarTable> {
     let named = found.into_iter().filter_map(|fitting| {
         let mut tables = recipe.tables.iter();
         let table = tables.find(|table| table.id == fitting.table)?;
-        Some(SimilarTable {
-            table: table.id,
-            name: table.name.clone(),
-            same: fitting.same,
-            new: fitting.new,
-            gone: fitting.gone,
-            other_ways: fitting.other_ways,
-        })
+        Some(SimilarTable::of(table, fitting))
     });
     named.collect()
 }

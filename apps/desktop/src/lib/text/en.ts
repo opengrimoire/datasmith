@@ -352,6 +352,21 @@ export const en = {
     ties: "Unclear which one stays",
     split: "A table of its own",
   },
+  unite: {
+    which: "Table",
+    what: (other: string, into: string) =>
+      `The rows of ${other} go below the rows of ${into}, and ${other} disappears.`,
+    newColumns: (other: string, names: string) =>
+      `Only ${other} has: ${names}. The columns come at the end of the table.`,
+    goneColumns: (into: string, names: string) =>
+      `Only ${into} has: ${names}. The new rows have no value there.`,
+    otherWays: (names: string) => `Perhaps written in another way in the two tables: ${names}.`,
+    lost: (other: string, count: number) =>
+      count === 1 ? `This step of ${other} disappears:` : `These steps of ${other} disappear:`,
+    accept: "Add the rows",
+    none: "No other table has enough of these columns.",
+    waits: "The files are still being read.",
+  },
   forms: {
     add: "Add a step",
     searchSteps: "Search the steps",
@@ -365,6 +380,7 @@ export const en = {
       cut: "Split a column",
       join: "Join columns",
       copy: "Copy a column",
+      unite: "Add the rows of another table",
     },
     notes: {
       filter: "Only the rows that fit a condition, a filter",
@@ -376,6 +392,7 @@ export const en = {
       cut: "One column becomes several, such as first and last name",
       join: "Several columns become one",
       copy: "Keep the original and change the copy",
+      unite: "Two tables with the same columns become one, a union",
     },
     column: "Column",
     columns: "Columns",

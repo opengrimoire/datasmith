@@ -8,7 +8,7 @@
   import { tick } from "svelte";
   import { call } from "../../lib/api/client.ts";
   import type { StepView, TableView, Taken, Taker } from "../../lib/api/generated/commands.ts";
-  import { type StepKind, isStepKind, startInput } from "../../lib/project/input.ts";
+  import { type Addition, isStepKind, startInput } from "../../lib/project/input.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
@@ -19,7 +19,14 @@
   import Menu from "../../lib/ui/Menu.svelte";
   import StepList from "./StepList.svelte";
 
-  const { table, place }: { table: TableView; place: Place } = $props();
+  interface Props {
+    table: TableView;
+    /** True when the project has another table. */
+    canUnite: boolean;
+    place: Place;
+  }
+
+  const { table, canUnite, place }: Props = $props();
 
   /** Steps without an effect on the rows that are visible before the list becomes shorter. */
   const MOST_QUIET = 6;
@@ -83,7 +90,11 @@
     });
   }
 
-  function add(kind: StepKind): void {
+  function add(kind: Addition): void {
+    if (kind === "unite") {
+      place.unite(table.id);
+      return;
+    }
     const columns = place.column === null ? [] : [place.column];
     place.write(table.id, null, startInput(t, kind, columns, table.columns));
   }
@@ -251,7 +262,7 @@
 </div>
 
 {#if adds && addButton !== undefined}
-  <StepList anchor={addButton} onchoose={add} onclose={() => (adds = false)} />
+  <StepList anchor={addButton} {canUnite} onchoose={add} onclose={() => (adds = false)} />
 {/if}
 
 {#if menu !== null}

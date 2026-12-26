@@ -2,7 +2,7 @@
 
 use crate::RunError;
 use crate::files::{FileTables, Opened, Placed};
-use crate::join::{Fitting, Target, fittings};
+use crate::join::{Fitting, Studies, Target, fittings, unions, unite};
 use crate::prepare::{Context, Ready, Snapshot, prepare};
 use crate::propose::{Added, Chosen, Draft, study};
 use crate::run::{Run, State};
@@ -16,6 +16,7 @@ use ds_recipe::ids::{ColumnId, ProjectId, SourceId, TableId, ValueId};
 use ds_recipe::private::Private;
 use ds_recipe::reading::number::Unit;
 use ds_recipe::recipe::{Action, AreaDoubt, Input, Question, Recipe, RowChoice, Table, TypeChoice};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -607,4 +608,72 @@ fn another_reading_of_several_tables_keeps_each_one_in_its_place() {
     let after = headers(&test);
     let kept = now.iter().position(|id| *id == ids[1]).unwrap();
     assert_eq!(after[kept], ["Zona", "Meta nueva"]);
+}
+
+#[test]
+fn two_tables_of_the_project_become_one() {
+    let mut test = Test::new();
+    let north = test.add_file("norte.csv", NORTH)[0];
+    let text = "Fecha;Quien;Importe;Ciudad\n17/03/2026;Eva;2.000,10;Lima\n18/03/2026;Ana;3,50;Lima\n19/03/2026;Luz;4,50;Cusco\n";
+    let south = test.add_file("sur.csv", text)[0];
+    let Input::Areas { columns, .. } = &test.recipe.tables[1].input else {
+        panic!("not from a file");
+    };
+    let (who, city) = (columns[1].id, columns[3].id);
+    let prepared = |test: &Test| {
+        let (mut studies, mut last) = (Studies::new(), None);
+        let mut see = |ready| match ready {
+            Ready::Studied(area, found) => drop(studies.insert(area, found)),
+            Ready::Counted(_, _, count, _) => last = Some(count),
+            _ => {}
+        };
+        let (work, snapshot) = (&test.work, test.snapshot());
+        let run = Run::new(work);
+        run.work(|run| prepare(run, work, &snapshot, Areas::new(), context(), &mut see))
+            .unwrap();
+        (studies, last.unwrap())
+    };
+    let (studies, _) = prepared(&test);
+    // The names that the person sees decide what goes together.
+    let found = unions(&test.recipe, north, &studies);
+    assert_eq!(found[0].fitting.new, ["Quien", "Ciudad"]);
+    test.recipe
+        .rename(south, who, "Cliente".to_owned())
+        .unwrap();
+    let fill = Action::Fill {
+        columns: vec![city],
+    };
+    let fill = test.recipe.add_step(south, fill).unwrap();
+    let found = unions(&test.recipe, north, &studies);
+    let [union] = &found[..] else {
+        panic!("{found:?}");
+    };
+    assert_eq!((union.table, &union.lost), (south, &vec![fill]));
+    assert_eq!(
+        (union.fitting.same, &union.fitting.new[..]),
+        (3, &["Ciudad".to_owned()][..])
+    );
+    assert_eq!(unions(&test.recipe, north, &Studies::new()), []);
+
+    let mut kept = BTreeMap::new();
+    let mut next = 900_000;
+    let mut keep = |value| {
+        next += 1;
+        kept.insert(ValueId(next), value);
+        Ok(ValueId(next))
+    };
+    let mut target = Target {
+        recipe: &mut test.recipe,
+        keep: &mut keep,
+        values: &test.private.values,
+    };
+    unite(&mut target, south, north, &studies).unwrap();
+    test.private.values.extend(kept);
+    check(&test.recipe).unwrap();
+    assert_eq!(test.recipe.tables.len(), 1);
+    let files: Vec<usize> = test.columns().iter().map(|(.., files)| *files).collect();
+    assert_eq!(files, [2, 2, 2, 1]);
+    let (_, count) = prepared(&test);
+    assert!(count.balances());
+    assert_eq!((count.read, count.saved), (5, 5));
 }

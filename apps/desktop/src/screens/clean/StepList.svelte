@@ -3,7 +3,7 @@
   The steps that a person can add, with a search. It exists only while it is open.
 -->
 <script lang="ts">
-  import { STEP_KINDS, type StepKind } from "../../lib/project/input.ts";
+  import { type Addition, STEP_KINDS } from "../../lib/project/input.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import { type Anchor, floating, outside } from "../../lib/ui/floating.ts";
   import { holdFocus } from "../../lib/ui/focus.ts";
@@ -11,11 +11,13 @@
 
   interface Props {
     anchor: Anchor;
-    onchoose: (kind: StepKind) => void;
+    /** True when the project has another table, whose rows can go below this one. */
+    canUnite: boolean;
+    onchoose: (kind: Addition) => void;
     onclose: () => void;
   }
 
-  const { anchor, onchoose, onclose }: Props = $props();
+  const { anchor, canUnite, onchoose, onclose }: Props = $props();
 
   const id = $props.id();
   const t = $derived(preferences.t);
@@ -23,7 +25,8 @@
   let search = $state("");
   const shown = $derived.by(() => {
     const words = plain(search).split(/\s+/);
-    return STEP_KINDS.filter((kind) => {
+    const kinds: readonly Addition[] = canUnite ? [...STEP_KINDS, "unite"] : STEP_KINDS;
+    return kinds.filter((kind) => {
       const text = plain(`${t.forms.names[kind]} ${t.forms.notes[kind]}`);
       return words.every((word) => text.includes(word));
     });
@@ -31,7 +34,7 @@
   let wanted = $state(0);
   const active = $derived(Math.min(wanted, shown.length - 1));
 
-  function choose(kind: StepKind | undefined): void {
+  function choose(kind: Addition | undefined): void {
     if (kind === undefined) return;
     onchoose(kind);
     onclose();

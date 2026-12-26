@@ -12,6 +12,7 @@ use crate::projects::{
 use crate::saving::{SaveInput, SavingView};
 use crate::steps::{StepInput, StepPlace, TrialNumber, TryStepInput};
 use crate::table::{ColumnHead, CopyCellsInput, PageCell, TablePage, TablePageInput, ViewInput};
+use crate::unions::{TableInput, UnionsView, UniteInput};
 use crate::view::{ProjectView, Status};
 use crate::{App, Problem};
 use serde_json::Value;
@@ -99,6 +100,10 @@ commands! {
     drop_trial(TrialNumber) -> ProjectView;
     /// Makes the tried step a decision.
     accept_trial(TrialNumber) -> ProjectView;
+    /// Lists the tables whose rows can go below the rows of a table.
+    unions(TableInput) -> UnionsView;
+    /// Puts the rows of one table below the rows of another one. The first table disappears.
+    unite(UniteInput) -> ProjectView;
     /// Takes the last decision back.
     undo(Nothing) -> ProjectView;
     /// Makes the decision again that was taken back.

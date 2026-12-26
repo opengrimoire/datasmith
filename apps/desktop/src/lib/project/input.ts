@@ -4,6 +4,8 @@ import { aboutColumn, conditionOf, finishedCondition, hasOrder } from "./conditi
 
 /** The steps that have a form. */
 export type StepKind = StepInput["type"];
+/** What a person can add to a table: a step, or the rows of another table. */
+export type Addition = StepKind | "unite";
 /** The steps in the order in which a person sees them. */
 export const STEP_KINDS: readonly StepKind[] = [
   "filter",

@@ -322,3 +322,61 @@ for (const [language, theme] of [
     expect(problems).toEqual([]);
   });
 }
+
+/** The orders of another month, with one more column. */
+const JUNE = file("june.csv", [
+  ["Order", "Customer", "Day", "Amount", "Paid"],
+  ["B-1", "Ana Mora", "2026-06-02", "20.00", "yes"],
+  ["B-2", "Luis Gil", "2026-06-03", "15.50", "no"],
+  ["B-3", "Rosa Luna", "2026-06-19", "7.25", "yes"],
+]);
+
+for (const [language, theme] of [
+  ["en", "light"],
+  ["es", "dark"],
+] as const) {
+  test(`a person puts two tables together (${language}, ${theme})`, async ({ page }) => {
+    const t = texts[language];
+    const problems = problemsOf(page);
+    const see = async (screen: string): Promise<void> => {
+      await look(page, `unite-${screen}-${language}-${theme}`);
+      await page.setViewportSize({ width: 1440, height: 860 });
+    };
+    await prefer(page, language, theme);
+    await open(page, t.files.choose, ORDERS, JUNE);
+    const grid = page.getByRole("grid");
+    const panel = page.getByRole("complementary");
+    const tab = (name: string): Locator => page.getByRole("button", { name, exact: true });
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+    await expect(page.getByText(t.files.similar("orders", 4))).toBeVisible();
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+
+    // A step of the other table that does not come with its rows is named.
+    await tab("june").click();
+    await expect(grid).toHaveAttribute("aria-rowcount", "4");
+    await addStep(page, t, t.forms.names.copy);
+    await grid.getByRole("columnheader").filter({ hasText: "Paid" }).click();
+    await page.getByRole("button", { name: t.forms.accept, exact: true }).click();
+    await expect(panel).toHaveCount(0);
+
+    await tab("orders").click();
+    await addStep(page, t, t.forms.names.unite);
+    await expect(panel.getByText(t.unite.newColumns("june", "Paid"))).toBeVisible();
+    await expect(panel.getByText(t.unite.lost("june", 1))).toBeVisible();
+    await expect(panel.getByRole("listitem")).toContainText("Paid");
+    await see("choice");
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+    await addStep(page, t, t.forms.names.unite);
+    await panel.getByRole("button", { name: t.unite.accept }).click();
+    await expect(panel).toHaveCount(0);
+    await expect(grid).toHaveAttribute("aria-rowcount", "11");
+    await expect(tab("june")).toHaveCount(0);
+    await expect(grid.getByRole("columnheader").filter({ hasText: "Paid" })).toBeVisible();
+    await see("done");
+    await page.keyboard.press("Control+z");
+    await expect(tab("june")).toBeVisible();
+    await expect(grid).toHaveAttribute("aria-rowcount", "8");
+    expect(problems).toEqual([]);
+  });
+}

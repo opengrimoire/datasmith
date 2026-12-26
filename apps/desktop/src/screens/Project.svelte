@@ -71,6 +71,11 @@
     return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
   }
 
+  /** True when something stands beside the table. */
+  function isOpen(): boolean {
+    return place.form !== null || place.unites || place.column !== null;
+  }
+
   function pressed(event: KeyboardEvent): void {
     if (event.defaultPrevented || settings || leaving !== null) return;
     const control = event.ctrlKey || event.metaKey;
@@ -83,7 +88,7 @@
       place.tab = tab;
     } else if (control && event.key === "Enter" && place.tab !== "run" && tabs.includes("run")) {
       place.tab = "run";
-    } else if (event.key === "Escape" && !writes(event) && (place.form ?? place.column) !== null) {
+    } else if (event.key === "Escape" && !writes(event) && isOpen()) {
       place.column = null;
     } else {
       return;
@@ -131,7 +136,7 @@
       {:else if place.tab === "run"}
         <Sums {project} {place} />
       {:else if place.table !== null}
-        <Steps table={place.table} {place} />
+        <Steps table={place.table} canUnite={project.tables.length > 1} {place} />
       {/if}
     </div>
   </nav>

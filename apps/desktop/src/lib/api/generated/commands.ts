@@ -1602,7 +1602,7 @@ common: Array<CommonValue>, };
 export type Side = "start" | "end";
 
 /**
- * A table of the project that can take the rows of a new file.
+ * A table of the project that can take the rows of a new file, or that can go below another table.
  */
 export type SimilarTable = { 
 /**
@@ -1618,11 +1618,11 @@ name: string,
  */
 same: number, 
 /**
- * Columns that only the file has. They come at the end of the table.
+ * Columns that only the new rows have. They come at the end of the table that stays.
  */
 new: Array<string>, 
 /**
- * Columns that only the table has. The new rows have no value there.
+ * Columns that only the table that stays has. The new rows have no value there.
  */
 gone: Array<string>, 
 /**
@@ -1940,6 +1940,15 @@ doesNotFit: number,
 missing: number, };
 
 /**
+ * A table of the project.
+ */
+export type TableInput = { 
+/**
+ * The table.
+ */
+table: string, };
+
+/**
  * What names each row of a table.
  */
 export type TableKeyView = { 
@@ -2220,6 +2229,49 @@ to: Reading,
 misfits: Misfits, };
 
 /**
+ * A table that can go below another one.
+ */
+export type UnionView = { 
+/**
+ * The table, and how its columns go with the other one.
+ */
+other: SimilarTable, 
+/**
+ * Its steps that disappear with it.
+ */
+steps: Array<string>, };
+
+/**
+ * The tables that can go below one table.
+ */
+export type UnionsView = { 
+/**
+ * False while the app still reads the files of a table.
+ */
+ready: boolean, 
+/**
+ * The tables, the best one first.
+ */
+tables: Array<UnionView>, };
+
+/**
+ * Two tables that become one.
+ */
+export type UniteInput = { 
+/**
+ * The revision that the person saw.
+ */
+revision: number, 
+/**
+ * The table that disappears.
+ */
+table: string, 
+/**
+ * The table that takes its rows.
+ */
+into: string, };
+
+/**
  * Which rows a person looks at.
  */
 export type View = { "type": "all", } | { "type": "after", 
@@ -2347,6 +2399,10 @@ export interface Commands {
   drop_trial: { input: TrialNumber; output: ProjectView };
   /** Makes the tried step a decision. */
   accept_trial: { input: TrialNumber; output: ProjectView };
+  /** Lists the tables whose rows can go below the rows of a table. */
+  unions: { input: TableInput; output: UnionsView };
+  /** Puts the rows of one table below the rows of another one. The first table disappears. */
+  unite: { input: UniteInput; output: ProjectView };
   /** Takes the last decision back. */
   undo: { input: Nothing; output: ProjectView };
   /** Makes the decision again that was taken back. */
