@@ -12,6 +12,7 @@ use crate::join::{self, Target};
 use ds_engine::column::{SourceColumn, different};
 use ds_engine::{Work, cache};
 use ds_model::{ColumnGuess, ColumnProfile, ColumnQuestion, ColumnSummary, guess_columns};
+use ds_recipe::check::limits;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
 use ds_recipe::names::Names;
 use ds_recipe::private::{FolderFile, Value};
@@ -20,7 +21,9 @@ use ds_recipe::recipe::{
     Action, Area, AreaColumn, AreaDoubt, FileFormat, Input, InputColumn, Misfits, Recipe,
     RowChoice, RowChoices, Source, Step, Table, TypeChoice,
 };
+use ds_recipe::words::{is_blank, plain};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::mem::discriminant;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -391,6 +394,7 @@ impl Draft {
                 return Err(RunError::NeedsHeader);
             }
             let mut area = self.area(target.recipe, draft);
+            area.ignored = self.left_out(*table, &area);
             let mut users: Vec<TableId> = into.iter().copied().collect();
             if let Some(old) = earlier.next().flatten() {
                 join::replace(target.recipe, &old, &mut area, file_column.is_some());
@@ -458,6 +462,27 @@ impl Draft {
             }
         }
         Ok(())
+    }
+
+    /// The headers that only some files of a folder have. The person saw them before the files were added, so they are
+    /// no news later.
+    fn left_out(&self, table: usize, area: &Area) -> Vec<String> {
+        let Some(folder) = &self.folder else {
+            return Vec::new();
+        };
+        let known = area.columns.iter().map(|column| plain(&column.header));
+        let mut seen: BTreeSet<String> = known.collect();
+        let headers = folder.used(table).flat_map(|(_, found)| {
+            let headers = found.loaded.columns.iter().enumerate();
+            headers.filter(|(place, _)| !found.places.contains(&Some(*place)))
+        });
+        headers
+            .map(|(_, header)| header)
+            .filter(|header| !is_blank(header) && header.chars().count() <= limits::NAME)
+            .filter(|header| seen.insert(plain(header)))
+            .take(limits::COLUMNS)
+            .cloned()
+            .collect()
     }
 
     /// The table of the recipe for a table of the draft.

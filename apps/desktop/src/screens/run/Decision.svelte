@@ -52,6 +52,8 @@
   let refused = $state.raw<DecisionView | null>(null);
   /** A new column that can be the missing one. */
   const same = $derived(cause.type === "noColumns" && canAnswer && refused !== decision ? cause.same : null);
+  /** New columns that can become rows, like the ones beside them. */
+  const added = $derived(cause.type === "newColumns" && canAnswer ? cause : null);
   const canTurn = $derived(cause.type === "otherWay" && canAnswer && cause.canTurn);
 
   /** The file that a decision is about. */
@@ -77,6 +79,8 @@
       case "rows":
       case "noFit":
         return t.run.treatAsBefore;
+      case "noColumns":
+        return cause.canMiss ? t.run.withoutColumns(cause.columns.length) : null;
       case "filesGone":
         return t.run.withoutGone;
       default:
@@ -157,6 +161,11 @@
         return t.run.noTable(file);
       case "noColumns":
         return t.run.noColumns(file, t.common.list(cause.columns));
+      case "newColumns": {
+        const { columns, beside, examples } = cause;
+        const names = t.common.list(columns);
+        return t.run.newColumns(file, names, beside, t.common.list(examples), columns.length);
+      }
       case "fewRows":
         return t.run.fewRows(file, cause.now, cause.before);
       case "noFit":
@@ -246,6 +255,11 @@
       {:else}
         <Button onclick={() => (refused = decision)}>{t.run.isOther}</Button>
       {/if}
+    {:else if added !== null}
+      {const isOne = $derived(added.columns.length === 1)}
+      <Button kind="main" onclick={() => onsave("yes")}>{isOne ? t.run.toRows : t.run.allToRows}</Button>
+      <Button onclick={() => onsave("no")}>{isOne ? t.run.neverRead : t.run.neverReadThem}</Button>
+      <Button onclick={seeFile}>{seeSource}</Button>
     {:else if decision.type === "inFolder"}
       {#if decision.canAccept && accept !== null}
         <Button onclick={() => onsave("accept")}>{accept}</Button>
@@ -262,7 +276,7 @@
       <Button onclick={chooseFile}>
         {(source?.files ?? null) === null ? t.files.choosePlace : t.files.chooseFolderPlace}
       </Button>
-    {:else if decision.type === "noTable" || decision.type === "noColumns" || decision.type === "unclear"}
+    {:else if decision.type === "noTable" || (decision.type === "noColumns" && accept === null) || decision.type === "unclear"}
       <Button onclick={seeFile}>{seeSource}</Button>
     {:else if decision.type === "otherWay"}
       {const step = $derived(decision.step)}

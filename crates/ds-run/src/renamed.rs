@@ -3,6 +3,7 @@
 //! The app never decides that two columns are the same. It shows the pair and a few values, and the answer of a person
 //! stays in the recipe as another header of the column.
 
+use crate::compare::Accepted;
 use crate::files::FoundArea;
 use crate::join::{own_column, type_of};
 use crate::propose::{ColumnStudy, study};
@@ -31,6 +32,16 @@ pub struct Same {
     pub examples: Vec<String>,
     /// True when the project goes on without the column too, because other files do not have it either.
     pub can_miss: bool,
+}
+
+/// Which columns a file can be without.
+pub(crate) struct Missing<'a> {
+    /// The columns that the tables use.
+    pub needed: &'a BTreeSet<ColumnId>,
+    /// The hash of the file.
+    pub hash: &'a str,
+    /// What a person accepted.
+    pub accepted: &'a Accepted,
 }
 
 /// It never shows the values.
@@ -73,13 +84,17 @@ pub(crate) fn needed(recipe: &Recipe) -> BTreeSet<ColumnId> {
 }
 
 /// Asks about the needed columns that a file does not have. `is_no_news` says for which ones a person saw already that
-/// a file can be without them.
+/// a file can be without them. Without a column that becomes rows, a file only gives fewer rows, so a person can go on.
 pub(crate) fn no_columns(
     work: &Work,
     recipe: &Recipe,
     context: Context,
     (area, found): (&Area, &FoundArea),
-    needed: &BTreeSet<ColumnId>,
+    Missing {
+        needed,
+        hash,
+        accepted,
+    }: Missing<'_>,
     is_no_news: impl Fn(&AreaColumn) -> bool,
 ) -> Result<Option<Decision>, RunError> {
     let columns = area.columns.iter().zip(&found.places);
@@ -95,26 +110,23 @@ pub(crate) fn no_columns(
     }
     let gone = missing.iter().filter(|column| !is_no_news(column));
     let gone: Vec<ColumnId> = gone.map(|column| column.id).collect();
-    let asks = same.is_some() || !gone.is_empty();
-    Ok(asks.then_some(Decision::NoColumns {
+    if same.is_none() && gone.is_empty() {
+        return Ok(None);
+    }
+    Ok(accepted.open(Decision::NoColumns {
         area: area.id,
+        can_miss: same.is_none() && gone.iter().all(|column| becomes_rows(recipe, *column)),
         columns: gone,
         same,
+        hash: hash.to_owned(),
     }))
 }
 
-/// The one missing column and the one new column that can be the same: they have the same kind of values, and nothing
-/// else fits, or only these two are at the same place between their neighbors.
-fn pair(
-    work: &Work,
-    recipe: &Recipe,
-    context: Context,
-    (area, found): (&Area, &FoundArea),
-    missing: &[&AreaColumn],
-) -> Result<Option<Same>, RunError> {
+/// The columns of a file that the recipe does not know, with a header that names only one of them.
+pub(crate) fn new_places(area: &Area, found: &FoundArea) -> Vec<usize> {
     let headers = &found.loaded.columns;
-    if area.header_rows == 0 || headers.is_empty() {
-        return Ok(None);
+    if area.header_rows == 0 {
+        return Vec::new();
     }
     let is_good = |place: usize| {
         let header = &headers[place];
@@ -126,7 +138,26 @@ fn pair(
             && !area.ignores(header)
             && !others.any(|(other, header)| other != place && plain(header) == written)
     };
-    let new: Vec<usize> = (0..headers.len()).filter(|&place| is_good(place)).collect();
+    (0..headers.len()).filter(|&place| is_good(place)).collect()
+}
+
+/// A few values that show what a column is.
+pub(crate) fn examples(study: &ColumnStudy) -> Vec<String> {
+    let common = study.summary.common.iter();
+    let values = common.map(|(value, _)| value.clone());
+    values.take(MOST_EXAMPLES).collect()
+}
+
+/// The one missing column and the one new column that can be the same: they have the same kind of values, and nothing
+/// else fits, or only these two are at the same place between their neighbors.
+fn pair(
+    work: &Work,
+    recipe: &Recipe,
+    context: Context,
+    (area, found): (&Area, &FoundArea),
+    missing: &[&AreaColumn],
+) -> Result<Option<Same>, RunError> {
+    let new = new_places(area, found);
     // The columns of an unpivot change their names on purpose: another month is not the same month.
     let missing: Vec<&AreaColumn> = missing
         .iter()
@@ -165,14 +196,10 @@ fn pair(
     let Some((column, place)) = only(&beside).or_else(|| only(&fits)) else {
         return Ok(None);
     };
-    let common = studies[place].summary.common.iter();
     Ok(Some(Same {
         column,
-        header: headers[place].clone(),
-        examples: common
-            .map(|(value, _)| value.clone())
-            .take(MOST_EXAMPLES)
-            .collect(),
+        header: found.loaded.columns[place].clone(),
+        examples: examples(&studies[place]),
         can_miss: false,
     }))
 }
@@ -200,7 +227,7 @@ pub(crate) fn becomes_rows(recipe: &Recipe, column: ColumnId) -> bool {
 }
 
 /// True when the values of a new column are of the kind that the tables make of the missing one.
-fn is_same_kind(recipe: &Recipe, column: ColumnId, study: &ColumnStudy) -> bool {
+pub(crate) fn is_same_kind(recipe: &Recipe, column: ColumnId, study: &ColumnStudy) -> bool {
     if study.summary.is_empty() {
         return false;
     }

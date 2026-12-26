@@ -1,5 +1,6 @@
 //! From the files of a project to its tables. The app and the runner use the same path.
 
+mod added;
 pub mod compare;
 pub mod error;
 pub mod evidence;
@@ -17,6 +18,7 @@ mod shares;
 pub mod suggest;
 pub mod tables;
 
+pub use added::NewColumn;
 pub use error::RunError;
 pub use renamed::Same;
 

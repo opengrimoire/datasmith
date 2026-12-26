@@ -651,7 +651,27 @@ columns: Array<string>,
 /**
  * A new column that can be one of the missing ones. Only a person can say it.
  */
-same: SameView | null, } | { "type": "fewRows", 
+same: SameView | null, 
+/**
+ * True when a person can accept that the file does not have them.
+ */
+canMiss: boolean, } | { "type": "newColumns", 
+/**
+ * The table of the file.
+ */
+area: string, 
+/**
+ * The headers of the new columns.
+ */
+columns: Array<string>, 
+/**
+ * The header of a column that becomes rows.
+ */
+beside: string, 
+/**
+ * Some values of the first new one.
+ */
+examples: Array<string>, } | { "type": "fewRows", 
 /**
  * The table of the file.
  */

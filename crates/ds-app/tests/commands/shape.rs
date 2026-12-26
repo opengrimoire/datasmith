@@ -27,7 +27,7 @@ fn months(home: &Path) -> (App, Value) {
     (app, project)
 }
 
-fn unpivot(project: &Value, names: &[&str], leave_out: bool) -> Value {
+pub(crate) fn unpivot(project: &Value, names: &[&str], leave_out: bool) -> Value {
     let columns: Vec<Value> = names.iter().map(|name| id(project, name)).collect();
     json!({
         "type": "unpivot", "columns": columns, "label": "Month", "value": "Sales",

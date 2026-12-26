@@ -1,6 +1,7 @@
 //! Answers that change the recipe, so that nobody is asked again. The app and the runner use the same ones.
 
 use crate::RunError;
+use crate::added::add_to_rows;
 use crate::save::Decision;
 use ds_recipe::recipe::{Action, Recipe};
 
@@ -13,6 +14,7 @@ impl Decision {
             Self::NoColumns {
                 same: Some(same), ..
             } => yes || same.can_miss,
+            Self::NewColumns { .. } => true,
             Self::OtherWay { turned, .. } => yes && turned.is_some(),
             _ => false,
         }
@@ -20,7 +22,8 @@ impl Decision {
 }
 
 /// Writes an answer in the recipe. "Yes" to a new column gives the old one another header, and "no" says that nobody
-/// needs the new one. "Yes" to values in another order reads the column in that order from now on.
+/// needs the new one. "Yes" to values in another order reads the column in that order from now on. "Yes" to new columns
+/// turns them into rows too, and "no" says that nobody needs them.
 ///
 /// # Errors
 ///
@@ -48,6 +51,14 @@ pub fn settle(recipe: &mut Recipe, decision: &Decision, yes: bool) -> Result<(),
             } else {
                 area.ignored.push(same.header.clone());
             }
+            Ok(())
+        }
+        Decision::NewColumns { area, columns, .. } if yes => add_to_rows(recipe, *area, columns),
+        Decision::NewColumns { area, columns, .. } => {
+            let mut areas = recipe.sources.iter_mut().flat_map(|one| &mut one.areas);
+            let area = areas.find(|known| known.id == *area);
+            let headers = columns.iter().map(|column| column.header.clone());
+            area.ok_or(RunError::Unknown)?.ignored.extend(headers);
             Ok(())
         }
         Decision::OtherWay {

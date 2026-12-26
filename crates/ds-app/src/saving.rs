@@ -129,6 +129,21 @@ pub enum DecisionView {
         columns: Vec<String>,
         /// A new column that can be one of the missing ones. Only a person can say it.
         same: Option<SameView>,
+        /// True when a person can accept that the file does not have them.
+        #[serde(rename = "canMiss")]
+        can_miss: bool,
+    },
+    /// A file has new columns beside others that become rows. Only a person can say if they become rows too.
+    NewColumns {
+        /// The table of the file.
+        #[cfg_attr(test, ts(as = "String"))]
+        area: AreaId,
+        /// The headers of the new columns.
+        columns: Vec<String>,
+        /// The header of a column that becomes rows.
+        beside: String,
+        /// Some values of the first new one.
+        examples: Vec<String>,
     },
     /// A file has far fewer rows than the last time. A person can accept it.
     FewRows {
@@ -429,6 +444,8 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             area,
             columns,
             same,
+            can_miss,
+            ..
         } => {
             let areas = recipe.sources.iter().flat_map(|source| &source.areas);
             let of_area = areas.filter(|known| known.id == *area);
@@ -445,12 +462,28 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             };
             DecisionView::NoColumns {
                 area: *area,
+                can_miss: *can_miss,
                 same: same.as_ref().and_then(missing),
                 columns: known
                     .iter()
                     .filter(|column| columns.contains(&column.id))
                     .map(|column| column.header.clone())
                     .collect(),
+            }
+        }
+        Decision::NewColumns {
+            area,
+            columns,
+            examples,
+        } => {
+            let areas = recipe.sources.iter().flat_map(|source| &source.areas);
+            let mut known = areas.flat_map(|area| &area.columns);
+            let beside = known.find(|known| columns.iter().any(|one| one.beside == known.id));
+            DecisionView::NewColumns {
+                area: *area,
+                columns: columns.iter().map(|one| one.header.clone()).collect(),
+                beside: beside.map_or_else(String::new, |known| known.header.clone()),
+                examples: examples.clone(),
             }
         }
         Decision::FewRows {

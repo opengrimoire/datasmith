@@ -6,7 +6,7 @@ use crate::inputs::{Inputs, Need, Place, always};
 use crate::lookup::Finished;
 use crate::pages::{column as data_column, count};
 use crate::rows::Problem;
-use crate::source::Shape;
+use crate::source::{ABSENT, Shape, numbers};
 use crate::work::Work;
 use crate::{EngineError, quote};
 use ds_recipe::cells::State;
@@ -157,6 +157,40 @@ impl<'a, 'p> Maker<'a, 'p> {
     pub(crate) fn cell(&mut self, column: ColumnId) -> Result<Cell, Problem> {
         let program = self.inputs.plan.program(column, self.steps)?;
         self.run(column, &program)
+    }
+
+    /// True when a column has no value in any row, because the file does not have what it needs.
+    pub(crate) fn is_absent(&mut self, column: ColumnId) -> Result<bool, Problem> {
+        let program = self.inputs.plan.program(column, self.steps)?;
+        let places = self.inputs.places(&program)?;
+        let always = always(&program, &places);
+        Ok(always
+            .is_some_and(|always| matches!(always.cell().state, State::Blank | State::Emptied)))
+    }
+
+    /// A condition for the rows of a folder whose file does not have what a column needs. Nothing for a column that is in
+    /// every file, or that needs more than its own row.
+    pub(crate) fn absence(&mut self, column: ColumnId) -> Result<Option<Sql>, Problem> {
+        if self.area().file.is_none() {
+            return Ok(None);
+        }
+        let program = self.inputs.plan.program(column, self.steps)?;
+        let mut needed = Vec::new();
+        for place in self.inputs.places(&program)? {
+            match place {
+                Place::Always(_) => {}
+                Place::Column(index) => needed.push(index),
+                Place::Table(_) => return Ok(None),
+            }
+        }
+        if needed.is_empty() {
+            return Ok(None);
+        }
+        let needed = numbers(needed.into_iter());
+        let mut sql = Sql::from(format!("(list_has_all(s.{ABSENT}, {needed}) AND "));
+        sql.add(&self.cell(column)?.value);
+        sql.push(" IS NULL)");
+        Ok(Some(sql))
     }
 
     /// Makes sure that a column which is a table of its own is there, also when no query needs it. Pages read it.

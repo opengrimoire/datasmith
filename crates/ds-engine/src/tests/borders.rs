@@ -599,3 +599,22 @@ fn an_average_is_exact() {
         .collect();
     assert_eq!(test.chain().unwrap().result, expected);
 }
+
+#[test]
+fn a_column_that_a_file_does_not_have_gives_no_rows() {
+    // The second file has no names.
+    let more: Cells<'_> = &[(DATA, false, "nobody", "5,10", Stored::Text)];
+    let both = unpivot(&[NAME, AMOUNT], (LABEL, VALUE), NoValue::Keep);
+    let only_name = unpivot(&[NAME], (LABEL, VALUE), NoValue::Keep);
+    let labels = |action: Action| {
+        let test = Test::new(&[SALES, more], vec![action], vec![]);
+        let chain = test.chain().unwrap();
+        // Each row that stays is in the result.
+        assert_eq!(test.ends(&chain).there, chain.rows[0].kept);
+        let places = test.lineage(&chain.borders[0]);
+        places.iter().filter(|(part, _)| *part == 1).count()
+    };
+    assert_eq!(labels(both), 1);
+    // Without any of the columns, a row would be lost in silence.
+    assert_eq!(labels(only_name), 1);
+}

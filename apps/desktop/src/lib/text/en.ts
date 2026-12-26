@@ -830,6 +830,15 @@ export const en = {
     isSame: "Yes, always",
     isOther: "No, stop here",
     goWithout: (missing: string) => `No, go on without ${missing}`,
+    newColumns: (name: string, columns: string, beside: string, examples: string, count: number) =>
+      count === 1
+        ? `The column ${columns} is new in ${name} (${examples}). A step turns ${beside} and others like it into rows. Does it belong with them?`
+        : `These columns are new in ${name}: ${columns}. A step turns ${beside} and others like it into rows. Do they belong with them?`,
+    toRows: "Yes, turn it into rows too",
+    allToRows: "Yes, turn them into rows too",
+    neverRead: "No, never read it",
+    neverReadThem: "No, never read them",
+    withoutColumns: (count: number): string => (count === 1 ? "Go on without it" : "Go on without them"),
     readOtherWay: "Read the column the other way from now on",
     fewRows: (name: string, now: number, before: number) =>
       `${name} has only ${rows(now)}. The last time it had ${n(before)}.`,

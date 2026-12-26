@@ -1,4 +1,7 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import type { en } from "../src/lib/text/en.ts";
+
+type Catalog = typeof en;
 
 /** A file that a test gives to the page. */
 export interface Upload {
@@ -45,4 +48,12 @@ export function problemsOf(page: Page): string[] {
     if (!isOld && !isAdded) problems.push(`${pathname}: ${text}`);
   });
   return problems;
+}
+
+/** Adds a step from the list, as a person who writes a part of its name. */
+export async function addStep(page: Page, t: Catalog, search: string): Promise<Locator> {
+  await page.getByRole("button", { name: t.forms.add }).click();
+  await page.getByRole("combobox", { name: t.forms.searchSteps }).fill(search);
+  await page.keyboard.press("Enter");
+  return page.getByRole("complementary");
 }

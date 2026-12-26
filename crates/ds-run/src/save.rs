@@ -3,12 +3,13 @@
 //! The destination gets everything or stays as it was. A run ends with the new database, with a decision that a person
 //! must take, or with an error. Its record says which.
 
+use crate::added::{NewColumn, new_columns};
 use crate::compare::{Accepted, Asked, letters, other_way, size};
 use crate::evidence::repeated;
 use crate::files::{FoundArea, Placed};
 use crate::folder::Needs;
 use crate::prepare::{Context, Snapshot, open, wanted};
-use crate::renamed::{Same, needed, no_columns};
+use crate::renamed::{Missing, Same, becomes_rows, needed, no_columns};
 use crate::run::{Run, State};
 use crate::shares::{Compared, Measured, less_fits, measure};
 use crate::tables::{self, Areas, Count, Stop, chain, finish_read, plan, stop};
@@ -24,8 +25,8 @@ use ds_output::table::tables;
 use ds_project::runs::{Cause, Outcome, Record, RunId, Runs, TableCount};
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
-use ds_recipe::private::{FolderFile, Portion, Private, Share};
-use ds_recipe::recipe::{Area, AreaDoubt, Input, Key, Recipe, TypeChoice};
+use ds_recipe::private::{FolderFile, Portion, Private, Shape, Share};
+use ds_recipe::recipe::{Area, AreaColumn, AreaDoubt, Input, Key, Recipe, TypeChoice};
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -173,6 +174,19 @@ pub enum Decision {
         columns: Vec<ColumnId>,
         /// A new column that can be one of the missing ones.
         same: Option<Same>,
+        /// True when the file only gives fewer rows without them, because a step turns them into rows.
+        can_miss: bool,
+        /// The hash of the file, to accept it.
+        hash: String,
+    },
+    /// A file has new columns, and the project turns columns like them into rows.
+    NewColumns {
+        /// The table of the file.
+        area: AreaId,
+        /// The new columns.
+        columns: Vec<NewColumn>,
+        /// The most common values of the first one.
+        examples: Vec<String>,
     },
     /// A file has less than half of the rows of the last time.
     FewRows {
@@ -369,6 +383,12 @@ impl Decision {
             Self::RowsOutside { area, hash, .. } => Some((Asked::RowsOutside(*area), hash)),
             Self::MoreTables { area, hash, .. } => Some((Asked::MoreTables(*area), hash)),
             Self::OtherWay { step, hash, .. } => Some((Asked::OtherWay(*step), hash)),
+            Self::NoColumns {
+                area,
+                can_miss: true,
+                hash,
+                ..
+            } => Some((Asked::NoColumns(*area), hash)),
             Self::NoFit { step, hash, .. } => Some((Asked::NoFit(*step), hash)),
             Self::FewSaved { table, hash, .. } => Some((Asked::FewSaved(*table), hash)),
             Self::Rows { area, hash, .. } => Some((Asked::Rows(*area), hash)),
@@ -379,6 +399,7 @@ impl Decision {
             | Self::NoTable(_)
             | Self::Unclear(_)
             | Self::NoColumns { .. }
+            | Self::NewColumns { .. }
             | Self::Misfits { .. }
             | Self::Rule { .. }
             | Self::Key { .. }
@@ -397,6 +418,7 @@ impl Decision {
             | Self::NoTable(_)
             | Self::Unclear(_)
             | Self::NoColumns { .. }
+            | Self::NewColumns { .. }
             | Self::FewRows { .. }
             | Self::RowsOutside { .. }
             | Self::MoreTables { .. }
@@ -698,8 +720,21 @@ fn read(
                 Placed::Missing => return Ok(Err(Decision::NoTable(area.id))),
                 Placed::Unclear => return Ok(Err(Decision::Unclear(area.id))),
             };
-            let recipe = &snapshot.recipe;
-            let asked = no_columns(work, recipe, context, (area, &found), &needed, |_| false)?;
+            let (recipe, of_file) = (&snapshot.recipe, (area, &found));
+            let missing = Missing {
+                needed: &needed,
+                hash: &hash,
+                accepted,
+            };
+            // The last file did not have this month either.
+            let is_no_news = |column: &AreaColumn| {
+                let has = |shape: &Shape| shape.headers.iter().any(|header| column.is(header));
+                becomes_rows(recipe, column.id) && shape(area).is_some_and(|shape| !has(shape))
+            };
+            let mut asked = no_columns(work, recipe, context, of_file, missing, is_no_news)?;
+            if asked.is_none() {
+                asked = new_columns(work, recipe, context, of_file)?;
+            }
             if let Some(decision) = asked {
                 return Ok(Err(decision));
             }

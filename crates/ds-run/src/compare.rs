@@ -28,6 +28,8 @@ pub enum Asked {
     RowsOutside(AreaId),
     /// More tables in the sheet.
     MoreTables(AreaId),
+    /// Columns that a step turns into rows, and that the file does not have.
+    NoColumns(AreaId),
     /// More rows that a step cannot use.
     NoFit(StepId),
     /// Far fewer rows that arrive in a table.

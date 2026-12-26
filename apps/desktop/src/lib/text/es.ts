@@ -816,6 +816,15 @@ export const es: Catalog = {
     isSame: "Sí, siempre",
     isOther: "No, detener aquí",
     goWithout: (missing) => `No, continuar sin ${missing}`,
+    newColumns: (name, columns, beside, examples, count) =>
+      count === 1
+        ? `La columna ${columns} es nueva en ${name} (${examples}). Un paso convierte ${beside} y otras parecidas en filas. ¿Va con ellas?`
+        : `Estas columnas son nuevas en ${name}: ${columns}. Un paso convierte ${beside} y otras parecidas en filas. ¿Van con ellas?`,
+    toRows: "Sí, convertirla también en filas",
+    allToRows: "Sí, convertirlas también en filas",
+    neverRead: "No, nunca leerla",
+    neverReadThem: "No, nunca leerlas",
+    withoutColumns: (count) => (count === 1 ? "Continuar sin ella" : "Continuar sin ellas"),
     readOtherWay: "Leer la columna al revés desde ahora",
     fewRows: (name, now, before) => `${name} solo tiene ${rows(now)}. La última vez tenía ${n(before)}.`,
     misfitValues: (name, column, now, of, examples) =>

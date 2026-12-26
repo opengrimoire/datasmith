@@ -82,8 +82,7 @@ pub fn border(
                 label,
                 value,
             };
-            let expected = (*missing == NoValue::Keep).then_some(most);
-            new.write(work, plan, rows, columns, (step.id, expected))
+            new.write(work, plan, rows, columns, (step.id, *missing, most))
         }
         Action::Group {
             columns: keys,
@@ -172,25 +171,45 @@ struct Unpivot<'a> {
 impl Unpivot<'_> {
     /// Each row becomes one for each column. The new rows are in the order of the old ones, and then of the columns.
     ///
-    /// The table is its own lineage, because each new row comes from one old row.
+    /// The table is its own lineage, because each new row comes from one old row. A column that a file does not have
+    /// gives no rows for that file: nobody left a cell empty there. A file without all of them keeps its rows.
     fn write(
         &self,
         work: &Work,
         plan: &Plan<'_>,
         rows: &Rows,
         columns: &[Column],
-        (step, expected): (StepId, Option<u64>),
+        (step, missing, most): (StepId, NoValue, u64),
     ) -> Result<Border, Problem> {
-        let all = kept(work, plan, rows, columns.len(), |maker, index, all| {
+        let mut has_all = true;
+        let mut parts = plan.parts.iter();
+        let is_folder = missing == NoValue::Keep && parts.any(|part| part.area.file.is_some());
+        let (there, nothing) = (columns.len(), columns.len() + 1);
+        let width = columns.len() + if is_folder { 2 } else { 0 };
+        let all = kept(work, plan, rows, width, |maker, index, all| {
+            if index == there {
+                return each(&self.there(maker)?, all, |known, sql| {
+                    let absence = maker.absence(known.id)?;
+                    let absence = absence.unwrap_or_else(|| "FALSE".to_owned().into());
+                    sql.push("NOT ");
+                    sql.add(&absence);
+                    Ok(())
+                });
+            }
+            if index == nothing {
+                return self.nothing(maker, all);
+            }
             let known = columns.get(index).ok_or(EngineError::Query)?;
             if known.id == self.label.id {
-                self.each(all, |known, sql| {
+                let there = self.there(maker)?;
+                has_all &= there.len() == self.from.0.len();
+                each(&there, all, |known, sql| {
                     sql.push("CAST(? AS VARCHAR)");
                     sql.values.push(known.name.clone());
                     Ok(())
                 })
             } else if known.id == self.value.id {
-                self.each(all, |known, sql| {
+                each(&self.there(maker)?, all, |known, sql| {
                     sql.add(&maker.cell(known.id)?.value);
                     Ok(())
                 })
@@ -208,9 +227,13 @@ impl Unpivot<'_> {
         sql.push(&format!(", {PART}, {ORIGIN} FROM ("));
         sql.add(&all);
         sql.push(")");
-        if expected.is_none() {
+        if missing == NoValue::LeaveOut {
             sql.push(&format!(" WHERE {value} IS NOT NULL"));
+        } else if is_folder {
+            sql.push(&format!(" WHERE {} OR {}", column(there), column(nothing)));
         }
+        let is_exact = missing == NoValue::Keep && has_all && !is_folder;
+        let expected = is_exact.then_some(most);
         let base = create(work, MADE, &sql, expected)?;
         if count(work.connection(), &base)? > MOST_ROWS {
             return Err(Problem::TooLarge(step));
@@ -223,22 +246,52 @@ impl Unpivot<'_> {
         })
     }
 
-    /// A row for each column that goes away.
-    fn each(
-        &self,
-        sql: &mut Sql,
-        mut write: impl FnMut(&Column, &mut Sql) -> Result<(), Problem>,
-    ) -> Result<(), Problem> {
-        sql.push("unnest([");
-        for (index, known) in self.from.0.iter().enumerate() {
-            if index > 0 {
-                sql.push(", ");
-            }
-            write(known, sql)?;
+    /// A condition for the rows of a folder whose file has none of the columns.
+    fn nothing(&self, maker: &mut Maker<'_, '_>, sql: &mut Sql) -> Result<(), Problem> {
+        let mut all = Sql::from("(TRUE".to_owned());
+        for known in self.there(maker)? {
+            let Some(absence) = maker.absence(known.id)? else {
+                sql.push("FALSE");
+                return Ok(());
+            };
+            all.push(" AND ");
+            all.add(&absence);
         }
-        sql.push("])");
+        all.push(")");
+        sql.add(&all);
         Ok(())
     }
+
+    /// The columns that a file has, or all of them when it has none.
+    fn there(&self, maker: &mut Maker<'_, '_>) -> Result<Vec<&Column>, Problem> {
+        let mut there = Vec::with_capacity(self.from.0.len());
+        for known in &self.from.0 {
+            if !maker.is_absent(known.id)? {
+                there.push(known);
+            }
+        }
+        if there.is_empty() {
+            there.extend(&self.from.0);
+        }
+        Ok(there)
+    }
+}
+
+/// A row for each column that goes away.
+fn each(
+    columns: &[&Column],
+    sql: &mut Sql,
+    mut write: impl FnMut(&Column, &mut Sql) -> Result<(), Problem>,
+) -> Result<(), Problem> {
+    sql.push("unnest([");
+    for (index, known) in columns.iter().enumerate() {
+        if index > 0 {
+            sql.push(", ");
+        }
+        write(known, sql)?;
+    }
+    sql.push("])");
+    Ok(())
 }
 
 /// The start of a query that writes a table with the form of a source table. `position` calculates the place of a row,

@@ -8,10 +8,11 @@ mod draft;
 pub use draft::{DraftFile, DraftFolder, FileState, Unfit, Wanted, draft};
 
 use crate::RunError;
+use crate::added::new_columns;
 use crate::compare::{Accepted, letters, size};
 use crate::files::{FoundArea, KindCount, Letters, Loaded, Opened, Placed, known, note_area};
 use crate::prepare::{Context, Snapshot, opened_as};
-use crate::renamed::no_columns;
+use crate::renamed::{Missing, no_columns};
 use crate::run::Run;
 use crate::save::{Changed, Decision, ReadArea, ReadFile};
 use crate::shares::worst;
@@ -583,18 +584,19 @@ impl Compare<'_> {
                 let mut shapes = shapes.iter();
                 shapes.any(|shape| !shape.headers.iter().any(|header| column.is(header)))
             };
-            let (needed, found) = (self.needs.columns, found.as_ref());
-            let of_file = (area, found);
-            let asked = no_columns(
-                self.work,
-                self.recipe,
-                self.context,
-                of_file,
-                needed,
-                is_known,
-            );
-            if let Some(decision) = asked? {
-                return Ok(Some(decision));
+            let found = found.as_ref();
+            let (work, recipe, context) = (self.work, self.recipe, self.context);
+            let missing = Missing {
+                needed: self.needs.columns,
+                hash,
+                accepted,
+            };
+            let mut asked = no_columns(work, recipe, context, (area, found), missing, is_known)?;
+            if asked.is_none() {
+                asked = new_columns(work, recipe, context, (area, found))?;
+            }
+            if asked.is_some() {
+                return Ok(asked);
             }
             if is_first {
                 continue;

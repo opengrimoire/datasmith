@@ -1,11 +1,10 @@
-import { type Locator, type Page, expect, test } from "@playwright/test";
+import { type Locator, expect, test } from "@playwright/test";
 import { en } from "../src/lib/text/en.ts";
 import { es } from "../src/lib/text/es.ts";
 import { look, prefer } from "./look.ts";
-import { file, open, problemsOf } from "./pages.ts";
+import { addStep, file, open, problemsOf } from "./pages.ts";
 
 const texts = { en, es };
-type Catalog = (typeof texts)[keyof typeof texts];
 
 /** People in groups. The name of the group stands only in its first row, as in many reports. */
 const PEOPLE = file("people.csv", [
@@ -17,14 +16,6 @@ const PEOPLE = file("people.csv", [
   ["", "Rosa Luna", "MERIDA", "310.75"],
   ["", "Omar Vega", "Puebla", "12.00"],
 ]);
-
-/** Adds a step from the list, as a person who writes a part of its name. */
-async function addStep(page: Page, t: Catalog, search: string): Promise<Locator> {
-  await page.getByRole("button", { name: t.forms.add }).click();
-  await page.getByRole("combobox", { name: t.forms.searchSteps }).fill(search);
-  await page.keyboard.press("Enter");
-  return page.getByRole("complementary");
-}
 
 for (const [language, theme] of [
   ["en", "light"],

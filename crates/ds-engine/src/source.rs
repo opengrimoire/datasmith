@@ -21,6 +21,8 @@ pub const KIND: &str = "kind";
 pub const HIDDEN: &str = "hidden";
 /// The values of a broken row that are outside of the columns.
 pub const EXTRA: &str = "extra";
+/// The columns that the file of a row does not have. Only a table that joins the files of a folder has it.
+pub(crate) const ABSENT: &str = "absent";
 
 /// Columns before the ones of the data.
 const FIXED: usize = 5;
@@ -208,6 +210,12 @@ fn define<'c>(
     ))?)
 }
 
+/// A list of columns, as the engine reads it.
+pub(crate) fn numbers(columns: impl Iterator<Item = usize>) -> String {
+    let columns: Vec<String> = columns.map(|index| index.to_string()).collect();
+    format!("CAST([{}] AS UINTEGER[])", columns.join(", "))
+}
+
 /// The source table of one file on its way into the table of its folder.
 #[derive(Clone, Copy, Debug)]
 pub struct FileRows<'a> {
@@ -223,6 +231,8 @@ pub struct FileRows<'a> {
 
 /// Puts the source tables of files below each other in one source table, and gives its name.
 ///
+/// Each row says in [`ABSENT`] which columns its file does not have. An empty cell alone does not show it.
+///
 /// The name comes from the files, their names and their places, so the same files are not joined again. Each row keeps
 /// the number that it has in its own file. `shape` has the column with the name of the file.
 ///
@@ -231,7 +241,7 @@ pub struct FileRows<'a> {
 /// When a file has another number of places than the table has columns, or the engine fails or was stopped.
 pub fn join(work: &Work, files: &[FileRows<'_>], shape: Shape) -> Result<String, EngineError> {
     let data = shape.columns.checked_sub(1).ok_or(EngineError::Query)?;
-    let mut parts = vec![vec![u8::from(shape.with_stored)]];
+    let mut parts = vec![ABSENT.into(), vec![u8::from(shape.with_stored)]];
     for file in files {
         if file.places.len() != data {
             return Err(EngineError::Query);
@@ -263,7 +273,8 @@ pub fn join(work: &Work, files: &[FileRows<'_>], shape: Shape) -> Result<String,
     let columns = fixed
         .into_iter()
         .chain(texts.iter().map(|name| (name.as_str(), "VARCHAR")))
-        .chain(kinds.map(|name| (name.as_str(), "UTINYINT")));
+        .chain(kinds.map(|name| (name.as_str(), "UTINYINT")))
+        .chain([(ABSENT, "UINTEGER[]")]);
     let new = unfinished(&table);
     define(work, &new, columns)?;
     let mut before = 0_u64;
@@ -282,6 +293,9 @@ pub fn join(work: &Work, files: &[FileRows<'_>], shape: Shape) -> Result<String,
             cells.extend(kinds);
             cells.push(none.clone());
         }
+        let absent = file.places.iter().enumerate();
+        let absent = absent.filter(|(_, place)| place.is_none());
+        cells.push(numbers(absent.map(|(index, _)| index)));
         let sql = format!(
             "INSERT INTO {} SELECT CAST({POSITION} + {before} AS UBIGINT), {LINE}, {KIND}, {HIDDEN}, {EXTRA}, {}
              FROM {} ORDER BY rowid",
@@ -398,6 +412,13 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert_eq!(lines, [(2, 1, 0), (3, 1, 0), (2, 1, 0)]);
+        let absent =
+            format!("SELECT count(*) FROM {joined} WHERE absent = [1] AND line = 2 AND c0 = 'c'");
+        let absent: u64 = work
+            .connection()
+            .query_row(&absent, [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(absent, 1, "only the second file has no second column");
         assert_eq!(join(work, &[one, two], shape(3)).unwrap(), joined);
         assert_ne!(join(work, &[two, one], shape(3)).unwrap(), joined);
         let wrong = FileRows { rows: 3, ..one };
