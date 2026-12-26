@@ -727,6 +727,7 @@ impl From<Reason> for Taker {
             Reason::Filter(step)
             | Reason::Duplicate(step)
             | Reason::NoValue(step)
+            | Reason::NoColumn(step)
             | Reason::Misfit(step, _) => Self::Step { step },
             Reason::Tie(step) => Self::Tie { step },
             Reason::Required(column) => Self::Required { column },
@@ -894,6 +895,12 @@ pub enum StepAction {
         /// The names of the new columns.
         to: Vec<String>,
     },
+    /// Rows that became columns. The columns of the step are those that name a row, the one with the names of the new
+    /// columns, and the one with their cells.
+    Pivot {
+        /// The names of the new columns.
+        to: Vec<String>,
+    },
     /// Columns that become another table.
     Split {
         /// The table.
@@ -973,6 +980,9 @@ impl StepAction {
                     .map(|figure| figure.to.name.clone())
                     .collect(),
             },
+            Action::Pivot { to, .. } => Self::Pivot {
+                to: to.iter().map(|new| new.name.clone()).collect(),
+            },
             Action::Split { into, .. } => Self::Split { into: *into },
         }
     }
@@ -994,9 +1004,10 @@ pub(crate) fn columns_of(action: &Action) -> Vec<ColumnId> {
         | Action::Unpivot { columns, .. }
         | Action::Group { columns, .. }
         | Action::Split { columns, .. } => columns.clone(),
-        Action::Filter { .. } | Action::Duplicates { .. } | Action::Lookup { .. } => {
-            check::columns_of(action)
-        }
+        Action::Filter { .. }
+        | Action::Duplicates { .. }
+        | Action::Lookup { .. }
+        | Action::Pivot { .. } => check::columns_of(action),
     }
 }
 

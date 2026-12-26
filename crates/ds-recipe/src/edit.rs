@@ -425,7 +425,8 @@ fn keep_without(action: &mut Action, gone: &HashSet<ColumnId>) -> bool {
         | Action::Copy { .. }
         | Action::Cut { .. }
         | Action::Filter { .. }
-        | Action::Duplicates { .. } => false,
+        | Action::Duplicates { .. }
+        | Action::Pivot { .. } => false,
     }
 }
 

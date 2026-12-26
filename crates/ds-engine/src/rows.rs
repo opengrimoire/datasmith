@@ -11,7 +11,7 @@ use crate::{EngineError, cache, quote};
 use ds_recipe::cells::State;
 use ds_recipe::check::{ColumnType, made_by};
 use ds_recipe::ids::{ColumnId, StepId};
-use ds_recipe::recipe::{Action, Misfits, NoValue, RowChoice, RowChoices};
+use ds_recipe::recipe::{Action, Condition, Misfits, NoValue, RowChoice, RowChoices};
 use ds_recipe::rows::RowKind;
 use duckdb::{params, params_from_iter};
 use std::ops::Range;
@@ -43,6 +43,9 @@ pub enum Problem {
     /// A step looks in another table that has these rows with the same key as another one, so nobody knows which is right.
     #[error("the other table of a step has {1} rows with a repeated key")]
     NotUnique(StepId, u64),
+    /// A step has this number of rows with a value for the same new cell as another one, and no rule for them.
+    #[error("{1} rows have a value for the same cell")]
+    Several(StepId, u64),
     /// A step would make more than the program can keep.
     #[error("the result of a step is too large")]
     TooLarge(StepId),
@@ -63,6 +66,8 @@ pub enum Reason {
     Misfit(StepId, Misfits),
     /// All its cells that would become rows are empty, and the step leaves these out.
     NoValue(StepId),
+    /// The step makes no column for what it says.
+    NoColumn(StepId),
     /// A column that needs a value has none.
     Required(ColumnId),
 }
@@ -76,6 +81,7 @@ impl Reason {
             | Self::Duplicate(step)
             | Self::Tie(step)
             | Self::NoValue(step)
+            | Self::NoColumn(step)
             | Self::Misfit(step, _) => Some(step),
             Self::Read(_) | Self::Required(_) => None,
         }
@@ -274,6 +280,17 @@ fn fates<'t>(
                 let when = format!("({})", empty.join(" AND "));
                 add(Reason::NoValue(step.id), &when.into());
             }
+            Action::Pivot { label, labels, .. } => {
+                maker.steps = place;
+                let unknown = Condition::NotOneOf {
+                    column: *label,
+                    values: *labels,
+                };
+                add(
+                    Reason::NoColumn(step.id),
+                    &condition(&unknown, step.id, maker)?,
+                );
+            }
             Action::Group { .. }
             | Action::Unpivot { .. }
             | Action::SetType { .. }
@@ -416,6 +433,7 @@ pub(crate) fn gone_after(plan: &Plan<'_>, rows: &Rows, steps: usize) -> usize {
         | Reason::Duplicate(step)
         | Reason::Tie(step)
         | Reason::NoValue(step)
+        | Reason::NoColumn(step)
         | Reason::Misfit(step, _) => plan.steps_until(*step).is_some_and(|place| place <= steps),
         Reason::Required(_) => false,
     });

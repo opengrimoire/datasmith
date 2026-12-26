@@ -4,6 +4,7 @@ import { aboutColumn, conditionOf, finishedCondition, hasOrder } from "./conditi
 import { groupOf, isClearGroup, withKeys } from "./group.ts";
 import { type Other, isFinishedLookup, lookupOf, withOwnPicked } from "./lookup.ts";
 import { unused } from "./names.ts";
+import { isClearPivot, pivotOf, withPivotPicked } from "./pivot.ts";
 
 /** The steps that have a form. */
 export type StepKind = StepInput["type"];
@@ -15,6 +16,7 @@ export const STEP_KINDS: readonly StepKind[] = [
   "duplicates",
   "lookup",
   "unpivot",
+  "pivot",
   "group",
   "remove",
   "clean",
@@ -73,6 +75,8 @@ export function startInput(
       const names = { label: unused(label, heads), value: unused(value, heads) };
       return { type: kind, columns: all, ...names, leaveOut: false };
     }
+    case "pivot":
+      return pivotOf(columns, heads);
     case "group":
       return groupOf(t, columns, heads);
     case "clean":
@@ -93,6 +97,8 @@ export function startInput(
 /** The columns that a step is about, in the order of the person. */
 export function columnsOf(input: StepInput): readonly string[] {
   if (input.type === "duplicates" && input.all) return [];
+  // The columns that stay are most of the table, so they are not what the step is about.
+  if (input.type === "pivot") return known([input.label, input.value]);
   if ("columns" in input) return input.columns;
   if (input.type === "filter") return known(input.conditions.map((condition) => condition.column));
   if (input.type === "lookup") return known(input.pairs.map((pair) => pair.own));
@@ -137,7 +143,7 @@ export function withColumns(
   columns: readonly string[],
   heads: Heads,
 ): StepInput {
-  if (input.type === "filter" || input.type === "lookup") return input;
+  if (input.type === "filter" || input.type === "lookup" || input.type === "pivot") return input;
   if (input.type === "duplicates") return withSame(input, columns);
   if (input.type === "group") return withKeys(t, input, columns, heads);
   const next =
@@ -167,6 +173,7 @@ export function withPicked(
     const other = others.find((one) => one.id === input.table);
     return withOwnPicked(input, column, heads, other);
   }
+  if (input.type === "pivot") return withPivotPicked(input, column, heads);
   if (!("columns" in input)) return withColumns(t, input, [column], heads);
   const next = now.includes(column) ? now.filter((one) => one !== column) : [...now, column];
   return withColumns(t, input, next, heads);
@@ -215,6 +222,8 @@ export function finished(input: StepInput): StepInput | null {
       const hasNames = input.label.trim() !== "" && input.value.trim() !== "";
       return input.columns.length > 0 && hasNames ? input : null;
     }
+    case "pivot":
+      return isClearPivot(input) && input.to.every(({ name }) => name.trim() !== "") ? input : null;
     case "group":
       return isClearGroup(input) && input.figures.every(({ name }) => name.trim() !== "") ? input : null;
     case "clean":
@@ -252,5 +261,6 @@ export function lacksOnlyName(input: StepInput): boolean {
   if (input.type === "join") return input.columns.length > 1;
   if (input.type === "unpivot") return input.columns.length > 0;
   if (input.type === "group") return isClearGroup(input);
+  if (input.type === "pivot") return isClearPivot(input);
   return (input.type === "copy" || input.type === "cut") && input.column !== "";
 }

@@ -24,6 +24,9 @@ pub enum RunError {
     /// The table where a step looks has these rows with the same key as another one.
     #[error("the other table of a step has {1} rows with a repeated key")]
     NotUnique(StepId, u64),
+    /// A step has rows with a value for the same new cell as another one, and no rule for them.
+    #[error("{1} rows have a value for the same cell")]
+    Several(StepId, u64),
     /// A step would make more rows than the app can work with.
     #[error("a step would make too many rows")]
     TooLarge(StepId),
@@ -73,6 +76,7 @@ impl RunError {
             Self::NeedsValues(_)
                 | Self::Value(_)
                 | Self::NotUnique(..)
+                | Self::Several(..)
                 | Self::TooLarge(_)
                 | Self::Unknown
         )
@@ -87,6 +91,7 @@ impl From<Problem> for RunError {
             Problem::Value(step) => Self::Value(step),
             Problem::Waits => Self::Waits,
             Problem::NotUnique(step, rows) => Self::NotUnique(step, rows),
+            Problem::Several(step, rows) => Self::Several(step, rows),
             Problem::TooLarge(step) => Self::TooLarge(step),
         }
     }

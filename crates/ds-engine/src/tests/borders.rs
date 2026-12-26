@@ -15,6 +15,8 @@ use ds_recipe::recipe::{
 };
 use ds_recipe::rows::RowKind;
 
+mod pivots;
+
 const SALES: Cells<'static> = &[
     (DATA, false, "Ana", "1,50", Stored::Text),
     (DATA, false, "", "2", Stored::Text),

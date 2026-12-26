@@ -146,6 +146,7 @@ impl Change {
             | Action::Lookup { .. }
             | Action::Unpivot { .. }
             | Action::Group { .. }
+            | Action::Pivot { .. }
             | Action::Split { .. } => return Ok(None),
         }))
     }

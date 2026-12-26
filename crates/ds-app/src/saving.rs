@@ -198,6 +198,17 @@ pub enum DecisionView {
         /// Rows of the other table with the key of another one.
         rows: u64,
     },
+    /// Several rows have a value for the same new cell of a step.
+    Several {
+        /// The table of the step.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The step.
+        #[cfg_attr(test, ts(as = "String"))]
+        step: StepId,
+        /// How many.
+        rows: u64,
+    },
     /// The result of a step would have too many rows, or a sum with too many digits.
     ResultTooLarge {
         /// The table of the step.
@@ -324,6 +335,11 @@ fn decision_view(recipe: &Recipe, decision: &Decision) -> DecisionView {
             step: *step,
             rows: *rows,
         },
+        Decision::Several { table, step, rows } => DecisionView::Several {
+            table: *table,
+            step: *step,
+            rows: *rows,
+        },
         Decision::TooLarge { table, step } => DecisionView::ResultTooLarge {
             table: *table,
             step: *step,
@@ -412,7 +428,12 @@ fn is_ready(state: &State) -> bool {
         table.key.is_some()
             || matches!(
                 facts(state, table.id),
-                Some(Ok(_) | Err(RunError::NotUnique(..) | RunError::TooLarge(_)))
+                Some(
+                    Ok(_)
+                        | Err(RunError::NotUnique(..)
+                            | RunError::Several(..)
+                            | RunError::TooLarge(_))
+                )
             )
     };
     !tables.is_empty() && tables.iter().all(is_known)
@@ -487,6 +508,13 @@ fn missing_keys(state: &State, number: &str) -> Result<Vec<(TableId, KeyChoice)>
             }
             Some(Err(RunError::NotUnique(step, rows))) => {
                 return Err(Decision::NotUnique {
+                    table: table.id,
+                    step: *step,
+                    rows: *rows,
+                });
+            }
+            Some(Err(RunError::Several(step, rows))) => {
+                return Err(Decision::Several {
                     table: table.id,
                     step: *step,
                     rows: *rows,

@@ -22,6 +22,7 @@ pub mod source;
 pub mod table;
 #[cfg(test)]
 mod tests;
+pub mod values;
 mod work;
 
 pub use connection::{Resources, open};

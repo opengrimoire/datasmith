@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { moveInList } from "./list.ts";
+import { moveInList, searched } from "./list.ts";
 
 const entries = [
   { label: "Año" },
@@ -25,4 +25,14 @@ it("finds an entry by its first letter", () => {
   expect(moveInList("a", entries, 3)).toBe(0);
   expect(moveInList("b", entries, 0)).toBeNull();
   expect(moveInList("Tab", entries, 0)).toBeNull();
+});
+
+it("a search finds all words, and their order says what comes first", () => {
+  const entries = ["Turn columns into rows", "Turn rows into columns", "Copy a column"];
+  const find = (search: string): string[] => searched(search, entries, (entry) => entry);
+  expect(find("rows into columns")).toEqual([entries[1], entries[0]]);
+  expect(find("Columns  into")).toEqual([entries[0], entries[1]]);
+  expect(find("cópy")).toEqual([entries[2]]);
+  expect(find(" ")).toEqual(entries);
+  expect(find("rows copy")).toEqual([]);
 });

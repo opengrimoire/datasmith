@@ -4,11 +4,13 @@
 //! it. Every decision raises the revision, and a result of an older revision is dropped.
 
 use crate::steps::{AloneRows, Trial};
+use crate::values::ValuesInput;
 use crate::view::View;
 use crate::{Problem, worker};
 use ds_engine::fit::Fit;
 use ds_engine::rows::{Order, Rows};
 use ds_engine::table::Plan;
+use ds_engine::values::Values;
 use ds_engine::{EngineError, Resources, Work};
 use ds_import::layout::Start;
 use ds_project::project::Project;
@@ -165,6 +167,9 @@ pub(crate) struct State {
     /// Why the last run failed.
     pub(crate) save_problem: Option<Problem>,
     pub(crate) wanted: VecDeque<(TableId, View)>,
+    /// The different values of columns, for the form of a step.
+    pub(crate) values: BTreeMap<ValuesInput, Result<Values, Problem>>,
+    pub(crate) wanted_values: VecDeque<ValuesInput>,
     /// The step that a person tries. The next decision ends it.
     pub(crate) trial: Option<Trial>,
     pub(crate) next_trial: u64,
@@ -323,6 +328,8 @@ impl State {
             next_decision: 1,
             save_problem: None,
             wanted: VecDeque::new(),
+            values: BTreeMap::new(),
+            wanted_values: VecDeque::new(),
             trial: None,
             next_trial: 1,
             current: None,
@@ -347,6 +354,7 @@ impl State {
             || matches!(self.keys, KeyLook::Asked)
             || !self.jobs.is_empty()
             || !self.wanted.is_empty()
+            || !self.wanted_values.is_empty()
     }
 
     /// Stops the present work, when it is about this.
@@ -393,6 +401,8 @@ impl State {
         self.save_problem = None;
         self.views.clear();
         self.wanted.clear();
+        self.values.clear();
+        self.wanted_values.clear();
         self.trial = None;
         let recipe = &self.snapshot.recipe;
         let is_there = |id: &TableId| recipe.tables.iter().any(|table| table.id == *id);

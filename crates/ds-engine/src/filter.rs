@@ -179,7 +179,7 @@ fn fits(work: &Work, value: &str, kind: ColumnType) -> Result<bool, Problem> {
     Ok(fits.map_err(crate::EngineError::from)?)
 }
 
-fn texts(private: &Private, id: ValueId, step: StepId) -> Result<Vec<String>, Problem> {
+pub(crate) fn texts(private: &Private, id: ValueId, step: StepId) -> Result<Vec<String>, Problem> {
     match private.values.get(&id) {
         Some(Value::Texts(texts)) => Ok(texts.clone()),
         _ => Err(Problem::NeedsValues(step)),

@@ -7,6 +7,7 @@ use crate::{
 use ds_app::{App, Problem};
 use serde_json::{Value, json};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 const MONTHS: &str = "Product;Kind;January;February;March;April\n\
     Salt;Food;1,50;2,00;3,10;\n\
@@ -379,4 +380,174 @@ fn a_group_needs_columns_and_figures_that_work() {
         refused(&group(&project, &["Kind"], &text)),
         Problem::DoesNotFit
     ));
+}
+
+const SALES: &str = "Shop;Month;Seller;Amount\n\
+    North;February;Ana;1,50\n\
+    North;January;Eva;2,00\n\
+    South;January;Ana;3,10\n\
+    South;March;Ana;4,00\n\
+    South;January;Luis;0,40\n";
+
+fn sales(home: &Path) -> (App, Value) {
+    let app = crate::app(home);
+    let file = write(home, "sales.csv", SALES);
+    call(&app, "create_project", json!({ "name": "Sales" }));
+    call(&app, "read_files", json!({ "paths": [file] }));
+    let project = add_all(&app);
+    assert_eq!(project["questions"], 0, "{project}");
+    (app, project)
+}
+
+fn pivot(project: &Value, columns: &[&str], months: &[&str], several: Option<&str>) -> Value {
+    let columns: Vec<Value> = columns.iter().map(|name| id(project, name)).collect();
+    let to: Vec<Value> = months
+        .iter()
+        .map(|month| json!({ "text": month, "name": format!("in {month}") }))
+        .collect();
+    json!({
+        "type": "pivot", "columns": columns, "label": id(project, "Month"),
+        "value": id(project, "Amount"), "to": to, "several": several,
+    })
+}
+
+/// The different values of a column, when they are ready.
+fn values(app: &App, project: &Value, step: &Value, column: &Value) -> Value {
+    let table = &project["tables"][0]["id"];
+    let place = json!({ "table": table, "step": step, "column": column });
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let found = call(app, "values", place.clone());
+        if found["ready"] == true {
+            return found;
+        }
+        assert!(Instant::now() < end, "the values are not ready");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn values_become_columns() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = sales(home.path());
+    let found = values(&app, &project, &Value::Null, &id(&project, "Month"));
+    let months = ["February", "January", "March"];
+    assert_eq!(
+        found,
+        json!({ "ready": true, "values": months, "more": false })
+    );
+    let found = values(&app, &project, &Value::Null, &id(&project, "Amount"));
+    assert_eq!(found["values"], json!(["0.4", "1.5", "2", "3.1", "4"]));
+
+    // Two sellers sold in the same month, and the person did not say what the cell shows.
+    let to = pivot(&project, &["Shop"], &months, None);
+    let asked = call(&app, "try_step", input(&project, &Value::Null, &to));
+    assert_eq!(asked["trial"]["problem"], Value::Null);
+    let asked = settled(&app);
+    let trial = &asked["trial"];
+    let several = json!({ "code": "several", "step": trial["problem"]["step"], "rows": 2 });
+    assert_eq!(trial["problem"], several, "{trial}");
+
+    let to = pivot(&project, &["Shop"], &months, Some("sum"));
+    let seen = tried(&app, &project, &Value::Null, &to);
+    let trial = view(&seen, false);
+    let names: Vec<String> = heads(&app, &seen, &trial)
+        .into_iter()
+        .map(|head| head.0)
+        .collect();
+    assert_eq!(names, ["Shop", "in February", "in January", "in March"]);
+    assert_eq!(texts(&app, &seen, &trial, "in January"), ["2", "3.5"]);
+    assert_eq!(texts(&app, &seen, &trial, "in March"), ["-", "4"]);
+
+    let done = accepted(&app, &seen);
+    let table = &done["tables"][0];
+    assert_eq!(done["questions"], 0, "{}", table["steps"]);
+    balances(&table["count"]);
+    assert_eq!(table["count"]["joined"], 5);
+    assert_eq!(table["count"]["rows"], 2);
+    let step = step(&done, "pivot");
+    assert_eq!(step["names"], json!(["Shop", "Month", "Amount"]));
+    let place = json!({ "table": table["id"], "step": step["id"] });
+    assert_eq!(call(&app, "step", place), to);
+    // The form of the step still offers the values before it.
+    let found = values(&app, &done, &step["id"], &id(&project, "Month"));
+    assert_eq!(found["values"], json!(months));
+
+    let place = home.path().join("sales.sqlite");
+    call(&app, "save_to", json!({ "path": place }));
+    saving(&app);
+    start(&app, false);
+    let saved = saving(&app);
+    assert_eq!(saved["runs"][0]["outcome"], "saved", "{saved}");
+    let sum = "SELECT count(*) FROM sales WHERE in_january = 3.5 AND in_march = 4";
+    assert_eq!(number(&place, sum), 1);
+}
+
+#[test]
+fn a_value_without_a_column_waits_and_a_new_repetition_stops_the_run() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = sales(home.path());
+    // With the seller, no cell has two values.
+    let to = pivot(
+        &project,
+        &["Shop", "Seller"],
+        &["January", "February"],
+        None,
+    );
+    let seen = tried(&app, &project, &Value::Null, &to);
+    assert_eq!(seen["trial"]["gone"]["setAside"], 1);
+    let done = accepted(&app, &seen);
+    let table = &done["tables"][0];
+    balances(&table["count"]);
+    assert_eq!(table["count"]["setAside"], 1);
+    let step = step(&done, "pivot")["id"].clone();
+    let taken = json!({ "type": "taken", "by": { "type": "step", "step": step } });
+    let rows = page(&app, &done, table, &taken);
+    assert_eq!(rows["total"], 1, "{rows}");
+
+    let place = home.path().join("sales.sqlite");
+    call(&app, "save_to", json!({ "path": place }));
+    saving(&app);
+    start(&app, false);
+    assert_eq!(saving(&app)["runs"][0]["outcome"], "saved");
+    write(
+        home.path(),
+        "sales.csv",
+        &format!("{SALES}North;January;Eva;9,00\n"),
+    );
+    start(&app, false);
+    let stopped = saving(&app);
+    let decision = &stopped["decision"];
+    assert_eq!(decision["type"], "several", "{stopped}");
+    assert_eq!(decision["rows"], 2);
+    assert_eq!(number(&place, "SELECT count(*) FROM sales"), 4);
+}
+
+#[test]
+fn new_columns_need_values_names_and_other_columns() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = sales(home.path());
+    let refused = |to: &Value| refused(&app, &project, to);
+    let shop = ["Shop"];
+    assert!(matches!(
+        refused(&pivot(&project, &[], &["January"], None)),
+        Problem::BadValue
+    ));
+    assert!(matches!(
+        refused(&pivot(&project, &shop, &[], None)),
+        Problem::BadValue
+    ));
+    let mut same = pivot(&project, &shop, &["January"], None);
+    same["to"][0]["name"] = json!("Shop");
+    assert!(matches!(refused(&same), Problem::NameTaken));
+    let sum = pivot(&project, &shop, &["January"], Some("sum"));
+    let mut text = sum.clone();
+    text["value"] = id(&project, "Seller");
+    assert!(matches!(refused(&text), Problem::DoesNotFit));
+    let mut twice = sum;
+    twice["to"] = json!([
+        { "text": "January", "name": "a" },
+        { "text": "January", "name": "b" },
+    ]);
+    assert!(matches!(refused(&twice), Problem::BadValue));
 }

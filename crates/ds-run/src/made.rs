@@ -18,7 +18,10 @@ use ds_recipe::recipe::{Action, Misfits, NewColumn, Recipe, Table, TypeChoice};
 #[must_use]
 pub fn new_columns(action: &Action) -> Vec<&NewColumn> {
     match action {
-        Action::Copy { .. } | Action::Lookup { .. } | Action::Group { .. } => Vec::new(),
+        Action::Copy { .. }
+        | Action::Lookup { .. }
+        | Action::Group { .. }
+        | Action::Pivot { .. } => Vec::new(),
         action => made_by(action),
     }
 }

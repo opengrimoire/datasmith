@@ -105,7 +105,8 @@ impl ColumnType {
     }
 
     /// True for values with a smallest and a largest one that a person expects.
-    const fn has_order(self) -> bool {
+    #[must_use]
+    pub const fn has_order(self) -> bool {
         matches!(
             self,
             Self::Integer | Self::Decimal { .. } | Self::Date | Self::DateTime | Self::Time
@@ -226,11 +227,12 @@ impl Live {
                 let new = [label, value].map(|new| new.name.to_lowercase());
                 good_list(&stay.chain(new).collect::<Vec<_>>())
             }
-            Action::Group { columns, figures } => {
+            Action::Group { columns, .. } | Action::Pivot { columns, .. } => {
                 let keys: HashSet<&ColumnId> = columns.iter().collect();
                 let stay = self.columns.iter().filter(|known| keys.contains(&known.id));
                 let stay = stay.map(|known| known.name.to_lowercase());
-                let new = figures.iter().map(|figure| figure.to.name.to_lowercase());
+                let new = made_by(action).into_iter();
+                let new = new.map(|new| new.name.to_lowercase());
                 good_list(&stay.chain(new).collect::<Vec<_>>())
             }
             Action::Rename { column, name } => {
@@ -416,11 +418,19 @@ pub(crate) fn apply(action: &Action, columns: &mut Vec<Column>, found: &Found) {
                     Column::new(&figure.to, kind.unwrap_or(ColumnType::Text))
                 })
                 .collect();
-            let keys: HashSet<&ColumnId> = keys.iter().collect();
-            let gone = columns.iter().filter(|known| !keys.contains(&known.id));
-            let gone: Vec<ColumnId> = gone.map(|known| known.id).collect();
-            reshape(columns, &gone, []);
-            columns.extend(new);
+            regroup(columns, keys, new);
+        }
+        Action::Pivot {
+            columns: keys,
+            value,
+            to,
+            several,
+            ..
+        } => {
+            let from = columns.iter().find(|known| known.id == *value);
+            let kind = summarized(one_of(*several), from.map(|known| known.kind));
+            let kind = kind.unwrap_or(ColumnType::Text);
+            regroup(columns, keys, to.iter().map(|new| Column::new(new, kind)));
         }
         Action::Clean { .. }
         | Action::Missing { .. }
@@ -429,6 +439,21 @@ pub(crate) fn apply(action: &Action, columns: &mut Vec<Column>, found: &Found) {
         | Action::Filter { .. }
         | Action::Duplicates { .. } => {}
     }
+}
+
+/// What the cell of a new column says about the values for it. With only one value, that is the first one.
+#[must_use]
+pub fn one_of(several: Option<Summary>) -> Summary {
+    several.unwrap_or(Summary::First)
+}
+
+/// Gives a table with a row for each group its columns: the ones that name a group, and then the new ones.
+fn regroup(columns: &mut Vec<Column>, keys: &[ColumnId], new: impl IntoIterator<Item = Column>) {
+    let keys: HashSet<&ColumnId> = keys.iter().collect();
+    let gone = columns.iter().filter(|known| !keys.contains(&known.id));
+    let gone: Vec<ColumnId> = gone.map(|known| known.id).collect();
+    reshape(columns, &gone, []);
+    columns.extend(new);
 }
 
 /// Puts new columns after the last one of the columns that they come from.
@@ -443,7 +468,7 @@ fn insert(columns: &mut Vec<Column>, from: &[ColumnId], new: impl IntoIterator<I
 pub fn made_by(action: &Action) -> Vec<&NewColumn> {
     match action {
         Action::Copy { to, .. } | Action::Join { to, .. } => vec![to],
-        Action::Cut { to, .. } => to.iter().collect(),
+        Action::Cut { to, .. } | Action::Pivot { to, .. } => to.iter().collect(),
         Action::Lookup { take, .. } => take.iter().map(|taken| &taken.to).collect(),
         Action::Unpivot { label, value, .. } => vec![label, value],
         Action::Group { figures, .. } => figures.iter().map(|figure| &figure.to).collect(),
@@ -1152,6 +1177,9 @@ impl<'a> Checker<'a> {
                 let from = figure.column.and_then(|id| kinds.get(&id).copied());
                 summarized(figure.what, from).is_some()
             }),
+            Action::Pivot { value, several, .. } => {
+                summarized(one_of(*several), kinds.get(value).copied()).is_some()
+            }
             Action::Rename { .. }
             | Action::Remove { .. }
             | Action::Copy { .. }
@@ -1237,6 +1265,9 @@ impl<'a> Checker<'a> {
                     |figure: &Figure| figure.column.is_some() || figure.what == Summary::Count;
                 let good = good_list(columns) && !figures.is_empty() && figures.iter().all(speaks);
                 self.need(good, place, Reason::List);
+            }
+            Action::Pivot { columns, to, .. } => {
+                self.need(!columns.is_empty() && !to.is_empty(), place, Reason::List);
             }
             Action::Split {
                 into,
@@ -1385,6 +1416,12 @@ pub fn columns_of(action: &Action) -> Vec<ColumnId> {
             let from: Vec<ColumnId> = from.collect();
             columns.iter().copied().chain(from).collect()
         }
+        Action::Pivot {
+            columns,
+            label,
+            value,
+            ..
+        } => columns.iter().chain([label, value]).copied().collect(),
         Action::Split { key, columns, .. } => key.iter().chain(columns).copied().collect(),
     }
 }
@@ -1418,6 +1455,7 @@ pub fn values_of(action: &Action) -> Vec<(ValueId, ValueKind)> {
     match action {
         Action::Missing { words, .. } => vec![(*words, ValueKind::Texts)],
         Action::Replace { pairs, .. } => vec![(*pairs, ValueKind::Pairs)],
+        Action::Pivot { labels, .. } => vec![(*labels, ValueKind::Texts)],
         Action::SetType { to, .. } => match to {
             TypeChoice::Boolean { words: Some(words) } => vec![(*words, ValueKind::Texts)],
             _ => Vec::new(),
@@ -1460,8 +1498,26 @@ fn bad_value(action: &Action, columns: &[Column], private: &Private) -> Option<R
     if !values_of(action).into_iter().all(there) {
         return Some(Reason::NoValues);
     }
-    let Action::Filter { condition, .. } = action else {
-        return None;
+    let fits = |column: &ColumnId, texts: &[String]| {
+        let known = columns.iter().find(|known| known.id == *column);
+        // A column that is not there is another fault.
+        known.is_none_or(|known| {
+            let mut texts = texts.iter();
+            texts.all(|text| value_of(known.kind, text).as_ref() == Some(text))
+        })
+    };
+    let condition = match action {
+        Action::Filter { condition, .. } => condition,
+        Action::Pivot {
+            label, to, labels, ..
+        } => {
+            let Some(Value::Texts(texts)) = private.values.get(labels) else {
+                return Some(Reason::NoValues);
+            };
+            let good = texts.len() == to.len() && good_list(texts) && fits(label, texts);
+            return (!good).then_some(Reason::Value);
+        }
+        _ => return None,
     };
     let mut wrong = None;
     visit(condition, 0, &mut |condition| {
@@ -1480,18 +1536,13 @@ fn bad_value(action: &Action, columns: &[Column], private: &Private) -> Option<R
             }
             _ => return,
         };
-        let known = columns.iter().find(|known| known.id == *column);
         let texts = match private.values.get(values) {
             Some(Value::Texts(texts)) => texts.as_slice(),
             Some(Value::Text(text)) => std::slice::from_ref(text),
             _ => &[],
         };
-        // A column that is not there is another fault.
-        if let Some(known) = known {
-            let fits = |text: &String| value_of(known.kind, text).as_ref() == Some(text);
-            if !texts.iter().all(fits) {
-                wrong = Some(Reason::Value);
-            }
+        if !fits(column, texts) {
+            wrong = Some(Reason::Value);
         }
     });
     wrong

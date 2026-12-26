@@ -16,6 +16,7 @@ mod session;
 mod steps;
 mod table;
 mod unions;
+mod values;
 mod view;
 mod worker;
 

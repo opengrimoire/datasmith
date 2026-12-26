@@ -115,8 +115,9 @@ fn made(columns: &[Column]) -> (Input, Area) {
 mod tests {
     use super::Stage;
     use crate::check::tests::orders;
-    use crate::check::{Checked, Column, ColumnType, Place, Reason, check};
-    use crate::ids::{ColumnId, StepId, TableId};
+    use crate::check::{Checked, Column, ColumnType, Place, Reason, check, check_with};
+    use crate::ids::{ColumnId, StepId, TableId, ValueId};
+    use crate::private::{Private, Value};
     use crate::reading::number::Mark;
     use crate::recipe::{
         Action, Condition, Figure, Input, Key, Misfits, NewColumn, NoValue, Recipe, Step, Summary,
@@ -449,5 +450,117 @@ mod tests {
         // The second group had only the figure that is gone.
         let left = group(&[11], vec![figure(Summary::Count, None, 50)]);
         assert_eq!(recipe.tables[0].steps[0].action, left);
+    }
+
+    /// Rows into two columns, where column 12 names them.
+    fn pivot(value: u32, several: Option<Summary>) -> Action {
+        Action::Pivot {
+            columns: vec![ColumnId(11)],
+            label: ColumnId(12),
+            value: ColumnId(value),
+            to: vec![new(50, "north"), new(51, "south")],
+            labels: ValueId(1),
+            several,
+        }
+    }
+
+    #[test]
+    fn new_columns_have_the_type_of_what_they_say() {
+        let columns = |value: u32, several: Option<Summary>| {
+            let recipe = recipe(vec![typed(13, 2), typed(14, 9), pivot(value, several)]);
+            let checked = checked(&recipe);
+            if let Some(fault) = checked.broken.first() {
+                return format!("{:?}", fault.reason);
+            }
+            assert_eq!(checked.last_stage(TABLE), 1);
+            let columns = line(&checked.tables[&TABLE].last);
+            let (key, new) = columns.split_once(", ").unwrap();
+            assert!(key.ends_with(": text"), "{key}");
+            new.to_owned()
+        };
+        let both = |kind: &str| format!("north: {kind}, south: {kind}");
+        assert_eq!(columns(13, None), both("decimal 2"));
+        assert_eq!(columns(13, Some(Summary::Sum)), both("decimal 2"));
+        assert_eq!(columns(13, Some(Summary::Average)), both("decimal 6"));
+        assert_eq!(columns(13, Some(Summary::Count)), both("Integer"));
+        assert_eq!(columns(14, Some(Summary::Largest)), both("decimal 9"));
+    }
+
+    #[test]
+    fn new_columns_need_different_columns_and_an_order_only_when_the_rule_does() {
+        let reason = |change: &dyn Fn(&mut Action)| {
+            let mut action = pivot(13, None);
+            change(&mut action);
+            match check(&recipe(vec![action])) {
+                Ok(checked) => checked.broken.first().map(|fault| fault.reason),
+                Err(faults) => faults.first().map(|fault| fault.reason),
+            }
+        };
+        // A text can be a value, but nobody can add texts.
+        assert_eq!(reason(&|_| ()), None);
+        assert_eq!(reason(&|step| *step = pivot(13, Some(Summary::Last))), None);
+        for what in [Summary::Sum, Summary::Average, Summary::Largest] {
+            let found = reason(&|step| *step = pivot(13, Some(what)));
+            assert_eq!(found, Some(Reason::Type), "{what:?}");
+        }
+        for value in [11, 12] {
+            let found = reason(&|step| *step = pivot(value, None));
+            assert_eq!(found, Some(Reason::List));
+        }
+        let without = |keys: bool| {
+            reason(&|step| {
+                if let Action::Pivot { columns, to, .. } = step {
+                    if keys {
+                        columns.clear();
+                    } else {
+                        to.clear();
+                    }
+                }
+            })
+        };
+        assert_eq!(without(true), Some(Reason::List));
+        assert_eq!(without(false), Some(Reason::List));
+    }
+
+    #[test]
+    fn each_new_column_has_its_own_value() {
+        let days = |texts: Option<&[&str]>| {
+            let recipe = recipe(vec![typed(12, 2), pivot(13, None)]);
+            let mut private = Private::default();
+            if let Some(texts) = texts {
+                let texts = texts.iter().map(|&text| text.to_owned()).collect();
+                private.values.insert(ValueId(1), Value::Texts(texts));
+            }
+            let checked = check_with(&recipe, &private).expect("the recipe has no faults");
+            checked.broken.first().map(|fault| fault.reason)
+        };
+        assert_eq!(days(Some(&["1.5", "-2"])), None);
+        assert_eq!(days(None), Some(Reason::NoValues));
+        let wrong: [&[&str]; 6] = [
+            &["1.5"],
+            &["1.5", "2", "3"],
+            &["2", "2"],
+            &["2", "two"],
+            // The same number has one text only.
+            &["1.50", "2"],
+            &["", "2"],
+        ];
+        for texts in wrong {
+            assert_eq!(days(Some(texts)), Some(Reason::Value), "{texts:?}");
+        }
+    }
+
+    #[test]
+    fn new_columns_go_when_one_of_their_columns_goes() {
+        let mut recipe = recipe(vec![
+            Action::Copy {
+                column: ColumnId(13),
+                to: new(60, "copy"),
+            },
+            pivot(60, None),
+            filter(50),
+        ]);
+        recipe.remove_step(TABLE, StepId(40)).unwrap();
+        assert!(recipe.tables[0].steps.is_empty());
     }
 }

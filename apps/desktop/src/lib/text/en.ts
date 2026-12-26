@@ -352,6 +352,7 @@ export const en = {
     lookup: (columns: string, from: string) => `${columns} from ${from}`,
     unpivot: (count: number, label: string, value: string) =>
       `${some(count, "column", "columns")} into rows, in ${label} and ${value}`,
+    pivot: (label: string, value: string) => `${label} to columns, with ${value}`,
     group: (columns: string, figures: string) => `One row for each ${columns}, with ${figures}`,
     newRows: "New rows",
     change: "Change the step",
@@ -404,6 +405,19 @@ export const en = {
     gone: (count: number) =>
       `${rows(count)} ${count === 1 ? "disappears, because it has" : "disappear, because they have"} no value in these columns.`,
   },
+  pivot: {
+    label: "Column whose values become columns",
+    value: "Column that fills them",
+    made: "New columns",
+    nameOf: (value: string) => `Name of the column for ${value}`,
+    several: "When several rows fill the same cell",
+    ask: "Ask me",
+    shared: (count: number) =>
+      `${rows(count)} would fill the same cells of the new columns, and each cell has one value. Choose what counts.`,
+    tooMany: (count: number) =>
+      `This column has more than ${n(count)} different values. That is too many for new columns.`,
+    noValues: "This column has no values.",
+  },
   group: {
     /** The first names of the new columns. */
     start: {
@@ -449,6 +463,7 @@ export const en = {
       duplicates: "Remove duplicate rows",
       lookup: "Bring columns from another table",
       unpivot: "Turn columns into rows",
+      pivot: "Turn rows into columns",
       group: "Summarize rows in groups",
       remove: "Remove columns",
       clean: "Clean text",
@@ -464,6 +479,7 @@ export const en = {
       duplicates: "Rows that are there twice, or only the latest of each customer",
       lookup: "Each order finds its customer, as with VLOOKUP",
       unpivot: "A table with one column for each month gets one row for each month",
+      pivot: "A table with one row for each month gets one column for each month",
       group: "Totals and averages for each customer or month",
       remove: "Leave out columns that nobody needs",
       clean: "Extra spaces, accents, capital letters",
@@ -671,6 +687,8 @@ export const en = {
       removed: (count: number) => `${n(count)} removed`,
     },
     of: (count: number) => `of ${rows(count)}`,
+    several: (table: string, count: number) =>
+      `In ${table}, ${rows(count)} would fill the same cells of the new columns, and each cell has one value.`,
     tooLarge: (table: string) =>
       `The result of a step of ${table} would be too large. It has too many rows, or a sum has too many digits.`,
     became: (count: number) => `${rows(count)} in the database`,
@@ -696,6 +714,7 @@ export const en = {
     name_taken: "Another column has this name already.",
     needs_header: "First say which row has the names of the columns.",
     unclear_table: "More than one table of the file can be this one. Read the file again to choose one.",
+    several: "Several rows fill the same cell of a new column.",
     not_unique: "Another table has several rows where a step needs only one.",
     needs_values: "Some values of this project are not on this computer. Somebody has to enter them again.",
     bad_value: "A value has the wrong form.",

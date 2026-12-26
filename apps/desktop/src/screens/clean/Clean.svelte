@@ -14,9 +14,11 @@
     RepairInput,
     TablePageInput,
     TableView,
+    TrialView,
     View,
   } from "../../lib/api/generated/commands.ts";
   import { conditionOf } from "../../lib/project/condition.ts";
+  import type { StepForm } from "../../lib/project/form.svelte.ts";
   import { type Addition, additionsOf, columnsOf, startInput, withPicked } from "../../lib/project/input.ts";
   import { type LookupInput, onlyOne, readable } from "../../lib/project/lookup.ts";
   import type { Place as Where } from "../../lib/project/place.svelte.ts";
@@ -50,12 +52,18 @@
   const t = $derived(preferences.t);
   const form = $derived(place.form);
   /** The step that the person writes, with what it does. */
-  const trial = $derived(form?.shown ?? null);
+  const trial = $derived(form === null || givesNoRows(form.shown, project.trial) ? null : form.shown);
   const view = $derived<View>(
     trial === null
       ? place.view
       : { type: "trial", number: trial.number, touched: form?.onlyTouched === true },
   );
+  /** A step that makes other rows has none until it works. The person sees the rows before it, and not an empty table. */
+  function givesNoRows(shown: StepForm["shown"], trial: TrialView | null): boolean {
+    const code = trial?.number === shown?.number ? trial?.problem?.code : undefined;
+    return code === "several" || code === "result_too_large";
+  }
+
   /** Each change of a step is another trial, but the person looks at the same rows. */
   const viewKey = $derived(
     JSON.stringify([table.id, view.type === "trial" ? { ...view, number: null } : view]),

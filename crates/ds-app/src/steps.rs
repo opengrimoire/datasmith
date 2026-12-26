@@ -23,6 +23,7 @@ use ds_run::prepare::Snapshot;
 use ds_run::propose::{ColumnStudy, Keep};
 use ds_run::tables::{self, Areas};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// A step as a person writes it.
@@ -147,6 +148,33 @@ pub enum StepInput {
         /// What the new row says about them.
         figures: Vec<FigureInput>,
     },
+    /// One column for each value of a column.
+    Pivot {
+        /// The columns that must say the same in a new row.
+        #[cfg_attr(test, ts(as = "Vec<String>"))]
+        columns: Vec<ColumnId>,
+        /// The column with the values that become columns.
+        #[cfg_attr(test, ts(as = "String"))]
+        label: ColumnId,
+        /// The column with the cells of the new columns.
+        #[cfg_attr(test, ts(as = "String"))]
+        value: ColumnId,
+        /// The new columns.
+        to: Vec<LabelInput>,
+        /// What a new cell says when more than one row has a value for it. Without this, such rows are a question.
+        several: Option<Summary>,
+    },
+}
+
+/// A value of a column that becomes a column.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct LabelInput {
+    /// The value, as the program writes it.
+    pub text: String,
+    /// The name of the new column.
+    pub name: String,
 }
 
 /// What a new row says about the rows of its group.
@@ -812,6 +840,19 @@ fn write(
                 },
             }
         }
+        StepInput::Pivot {
+            label, to: labels, ..
+        } => {
+            let kinds = kinds_at(recipe, *table, place)?;
+            let known = kinds.iter().find(|known| known.id == *label);
+            let kind = known.ok_or(Problem::NotThere)?.kind;
+            let different: HashSet<&String> = labels.iter().map(|one| &one.text).collect();
+            let good = |one: &LabelInput| value_of(kind, &one.text).as_ref() == Some(&one.text);
+            if different.len() < labels.len() || !labels.iter().all(good) {
+                return Err(Problem::BadValue);
+            }
+            action(to, recipe, keep, &old)?
+        }
         _ => action(to, recipe, keep, &old)?,
     };
     let id = match step {
@@ -991,6 +1032,26 @@ fn action(
                 figures: figures.collect(),
             }
         }
+        StepInput::Pivot { columns, to, .. } if columns.is_empty() || to.is_empty() => {
+            return Err(Problem::BadValue);
+        }
+        StepInput::Pivot {
+            columns,
+            label,
+            value,
+            to,
+            several,
+        } => {
+            let labels = to.iter().map(|one| one.text.clone()).collect();
+            Action::Pivot {
+                columns: columns.clone(),
+                label: *label,
+                value: *value,
+                to: to.iter().map(|one| new(&one.name)).collect(),
+                labels: keep(Value::Texts(labels))?,
+                several: several.map(Into::into),
+            }
+        }
         // Its values need the types of the columns, so `write` makes it.
         StepInput::Filter { .. } => return Err(Problem::Request),
     })
@@ -1132,6 +1193,29 @@ fn opened(action: &Action, private: &Private) -> Result<StepInput, Problem> {
                 })
                 .collect(),
         },
+        Action::Pivot {
+            columns,
+            label,
+            value,
+            to,
+            labels,
+            several,
+        } => {
+            let Some(Value::Texts(labels)) = private.values.get(labels) else {
+                return Err(Problem::NeedsValues);
+            };
+            let to = labels.iter().zip(to).map(|(text, new)| LabelInput {
+                text: text.clone(),
+                name: new.name.clone(),
+            });
+            StepInput::Pivot {
+                columns: columns.clone(),
+                label: *label,
+                value: *value,
+                to: to.collect(),
+                several: several.map(Into::into),
+            }
+        }
         Action::Rename { .. }
         | Action::Missing { .. }
         | Action::SetType { .. }

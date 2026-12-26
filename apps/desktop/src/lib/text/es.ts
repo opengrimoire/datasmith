@@ -346,6 +346,7 @@ export const es: Catalog = {
     },
     lookup: (columns, from) => `${columns} de ${from}`,
     unpivot: (count, label, value) => `${some(count, "columna", "columnas")} a filas, en ${label} y ${value}`,
+    pivot: (label, value) => `${label} a columnas, con ${value}`,
     group: (columns, figures) => `Una fila por cada ${columns}, con ${figures}`,
     newRows: "Filas nuevas",
     change: "Cambiar el paso",
@@ -395,6 +396,19 @@ export const es: Catalog = {
     gone: (count) =>
       `${rows(count)} ${count === 1 ? "desaparece, porque no tiene" : "desaparecen, porque no tienen"} ningún valor en estas columnas.`,
   },
+  pivot: {
+    label: "Columna cuyos valores se vuelven columnas",
+    value: "Columna que las llena",
+    made: "Columnas nuevas",
+    nameOf: (value) => `Nombre de la columna para ${value}`,
+    several: "Cuando varias filas llenan la misma celda",
+    ask: "Preguntarme",
+    shared: (count) =>
+      `${rows(count)} llenarían las mismas celdas de las columnas nuevas, y cada celda tiene un valor. Elige cuál cuenta.`,
+    tooMany: (count) =>
+      `Esta columna tiene más de ${n(count)} valores distintos. Son demasiados para columnas nuevas.`,
+    noValues: "Esta columna no tiene valores.",
+  },
   group: {
     start: {
       rows: "Filas",
@@ -439,6 +453,7 @@ export const es: Catalog = {
       duplicates: "Quitar filas duplicadas",
       lookup: "Traer columnas de otra tabla",
       unpivot: "Convertir columnas en filas",
+      pivot: "Convertir filas en columnas",
       group: "Resumir filas por grupos",
       remove: "Quitar columnas",
       clean: "Limpiar texto",
@@ -454,6 +469,7 @@ export const es: Catalog = {
       duplicates: "Filas que están dos veces, o solo la más reciente de cada cliente",
       lookup: "Cada pedido encuentra su cliente, como con BUSCARV",
       unpivot: "Una tabla con una columna por mes pasa a tener una fila por mes",
+      pivot: "Una tabla con una fila por mes pasa a tener una columna por mes",
       group: "Totales y promedios de cada cliente o mes",
       remove: "Deja fuera las columnas que nadie necesita",
       clean: "Espacios de más, acentos, mayúsculas",
@@ -657,6 +673,8 @@ export const es: Catalog = {
       removed: (count) => some(count, "quitada", "quitadas"),
     },
     of: (count) => `de ${rows(count)}`,
+    several: (table, count) =>
+      `En ${table}, ${rows(count)} llenarían las mismas celdas de las columnas nuevas, y cada celda tiene un valor.`,
     tooLarge: (table) =>
       `El resultado de un paso de ${table} sería demasiado grande. Tiene demasiadas filas, o una suma tiene demasiadas cifras.`,
     became: (count) => `${rows(count)} en la base de datos`,
@@ -682,6 +700,7 @@ export const es: Catalog = {
     name_taken: "Ya hay otra columna con este nombre.",
     needs_header: "Primero indica qué fila tiene los nombres de las columnas.",
     unclear_table: "Más de una tabla del archivo puede ser esta. Lee el archivo de nuevo para elegir una.",
+    several: "Varias filas llenan la misma celda de una columna nueva.",
     not_unique: "Otra tabla tiene varias filas donde un paso necesita solo una.",
     needs_values:
       "Algunos valores de este proyecto no están en esta computadora. Alguien tiene que escribirlos de nuevo.",

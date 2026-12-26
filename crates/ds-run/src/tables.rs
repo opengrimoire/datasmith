@@ -221,6 +221,7 @@ impl Count {
                 Reason::Read(RowChoice::SetAside)
                 | Reason::Misfit(..)
                 | Reason::Tie(_)
+                | Reason::NoColumn(_)
                 | Reason::Required(_) => {
                     count.set_aside += found;
                 }

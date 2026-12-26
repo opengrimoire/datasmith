@@ -7,7 +7,7 @@
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import { type Anchor, floating, outside } from "../../lib/ui/floating.ts";
   import { holdFocus } from "../../lib/ui/focus.ts";
-  import { plain } from "../../lib/ui/list.ts";
+  import { searched } from "../../lib/ui/list.ts";
 
   interface Props {
     anchor: Anchor;
@@ -23,14 +23,9 @@
   const t = $derived(preferences.t);
   let surface = $state<HTMLElement>();
   let search = $state("");
-  const shown = $derived.by(() => {
-    const words = plain(search).split(/\s+/);
-
-    return kinds.filter((kind) => {
-      const text = plain(`${t.forms.names[kind]} ${t.forms.notes[kind]}`);
-      return words.every((word) => text.includes(word));
-    });
-  });
+  const shown = $derived(
+    searched(search, kinds, (kind: Addition) => `${t.forms.names[kind]} ${t.forms.notes[kind]}`),
+  );
   let wanted = $state(0);
   const active = $derived(Math.min(wanted, shown.length - 1));
 

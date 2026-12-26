@@ -13,6 +13,7 @@ use crate::saving::{SaveInput, SavingView};
 use crate::steps::{StepInput, StepPlace, TrialNumber, TryStepInput};
 use crate::table::{ColumnHead, CopyCellsInput, PageCell, TablePage, TablePageInput, ViewInput};
 use crate::unions::{TableInput, UnionsView, UniteInput};
+use crate::values::{ValuesInput, ValuesView};
 use crate::view::{ProjectView, Status};
 use crate::{App, Problem};
 use serde_json::Value;
@@ -126,6 +127,8 @@ commands! {
     table_page(TablePageInput) -> TablePage;
     /// Gives cells of a view as text with tabs, for another program.
     copy_cells(CopyCellsInput) -> String;
+    /// Lists the different values of a column before a step.
+    values(ValuesInput) -> ValuesView;
     /// Says everything about a column.
     column(ColumnInput) -> ColumnDetail;
 }

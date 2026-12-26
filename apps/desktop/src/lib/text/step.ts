@@ -115,6 +115,9 @@ export function stepText(
       return t.steps.lookup(t.common.list(action.to), action.from);
     case "unpivot":
       return t.steps.unpivot(ids.length, action.label, action.value);
+    case "pivot":
+      // The columns that stay come first.
+      return t.steps.pivot(names.at(-2) ?? "", names.at(-1) ?? "");
     case "group":
       return t.steps.group(columns, t.common.list(action.to));
     case "split":

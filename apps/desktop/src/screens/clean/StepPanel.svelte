@@ -29,6 +29,7 @@
   import Duplicates from "./Duplicates.svelte";
   import Figures from "./Figures.svelte";
   import Lookup from "./Lookup.svelte";
+  import Pivots from "./Pivots.svelte";
   import Repeated from "./Repeated.svelte";
 
   interface Props {
@@ -84,16 +85,20 @@
   );
   /** The rows there that the step cannot tell apart. They need a decision before the step can work. */
   const repeated = $derived(last?.problem?.code === "not_unique" ? last.problem.rows : null);
+  /** The rows that would fill the same cells of the new columns. They need a rule. */
+  const shared = $derived(last?.problem?.code === "several" ? last.problem.rows : null);
   /** The rows that find nothing there. */
   const alone = $derived(last?.alone ?? null);
   /** True when the step cannot be used as it is, and another try would say the same. */
-  const isBlocked = $derived(repeated !== null || last?.problem?.code === "result_too_large");
+  const isBlocked = $derived(
+    repeated !== null || shared !== null || last?.problem?.code === "result_too_large",
+  );
   /** True for the steps about any number of columns. */
   const hasPicker = $derived(
     ["remove", "clean", "fill", "join", "unpivot", "group"].some((type) => type === input.type),
   );
   /** True for the steps that make other rows from the ones of the table. */
-  const makesRows = $derived(input.type === "unpivot" || input.type === "group");
+  const makesRows = $derived(input.type === "unpivot" || input.type === "pivot" || input.type === "group");
   /** The rows before and after a step that makes others, and the ones that became none. */
   const made = $derived.by(() => {
     const [before, after] = [table.count?.rows, last?.count?.rows];
@@ -213,6 +218,15 @@
           {t.unpivot.leaveOut}
         </Check>
       </div>
+    {:else if input.type === "pivot"}
+      <Pivots
+        {input}
+        table={table.id}
+        step={form.step}
+        {heads}
+        {shared}
+        onchange={(next: StepInput) => form.change(next)}
+      />
     {:else if input.type === "group"}
       <Figures {input} {heads} onchange={(next: StepInput) => form.change(next)} />
     {:else if input.type === "clean"}
@@ -343,7 +357,7 @@
         <Trouble problem={form.problem} onretry={() => form.renew()} />
       {:else if repeated !== null && input.type === "lookup"}
         <Repeated table={from} rows={repeated} onchoose={() => onrepeated(input)} />
-      {:else if last?.problem != null}
+      {:else if last?.problem != null && shared === null}
         <Trouble problem={last.problem} onretry={() => form.renew()} />
       {/if}
       <!-- The names stand above. Only a type that is not text says something new. -->
@@ -398,7 +412,7 @@
       {/if}
       {#if made !== null}
         <p>{t.forms.becomes(made.before, made.after)}</p>
-        {#if input.type === "group"}
+        {#if input.type !== "unpivot"}
           {#if made.apart > 0}<p class="text-problem">{t.group.partial(made.apart)}</p>{/if}
         {:else if made.gone > 0}
           <p>{t.unpivot.gone(made.gone)}</p>

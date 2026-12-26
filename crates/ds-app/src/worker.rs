@@ -11,11 +11,13 @@ use crate::steps::{
     AloneRows, Known, MadeStudies, TryStepInput, attempt, changes_in_place, takes_rows,
 };
 use crate::table::steps_of;
+use crate::values::{ValuesInput, read};
 use crate::view::{Taker, View};
 use ds_engine::Work;
 use ds_engine::fit::{changed, with_state};
 use ds_engine::lookup::alone;
 use ds_engine::rows::{Rows, order, taken, taken_by};
+use ds_engine::values::Values;
 use ds_import::Limits;
 use ds_recipe::ids::{AreaId, ColumnId, StepId, TableId};
 use ds_recipe::reading::text::TextFormat;
@@ -64,6 +66,13 @@ enum Task {
         revision: u64,
         table: TableId,
         view: View,
+        snapshot: Snapshot,
+        areas: Arc<Areas>,
+        stages: Arc<Vec<Rows>>,
+    },
+    Values {
+        revision: u64,
+        input: ValuesInput,
         snapshot: Snapshot,
         areas: Arc<Areas>,
         stages: Arc<Vec<Rows>>,
@@ -147,6 +156,16 @@ pub(crate) fn run(shared: &Shared, base: &Work) {
                 let result = run.work(|_| look(&work, &snapshot, &areas, &stages, key));
                 finish_view(shared, revision, (table, view), result);
             }
+            Task::Values {
+                revision,
+                input,
+                snapshot,
+                areas,
+                stages,
+            } => {
+                let result = run.work(|_| read(&work, &snapshot, &areas, &stages, &input));
+                finish_values(shared, revision, input, result);
+            }
         }
     }
 }
@@ -181,9 +200,10 @@ fn next(shared: &Shared, base: &Work) -> Option<(Task, Work, Arc<Run>)> {
                         Task::Draft { id, .. } => Subject::Draft(*id),
                         Task::Save(_) => Subject::Save,
                         Task::Trial(_) => Subject::Trial,
-                        Task::Prepare { .. } | Task::Keys { .. } | Task::View { .. } => {
-                            Subject::Tables
-                        }
+                        Task::Prepare { .. }
+                        | Task::Keys { .. }
+                        | Task::View { .. }
+                        | Task::Values { .. } => Subject::Tables,
                     },
                     by_person: false,
                 });
@@ -208,6 +228,9 @@ fn next(shared: &Shared, base: &Work) -> Option<(Task, Work, Arc<Run>)> {
                 }
                 Task::View { table, view, .. } => {
                     state.views.insert((table, view), Err(error.into()));
+                }
+                Task::Values { input, .. } => {
+                    state.values.insert(input, Err(error.into()));
                 }
             },
         }
@@ -257,6 +280,18 @@ fn pick(state: &mut State) -> Option<Task> {
                 revision: state.revision,
                 table,
                 view,
+                snapshot: state.snapshot.clone(),
+                areas: Arc::clone(&state.areas),
+                stages: Arc::clone(stages),
+            });
+        }
+    }
+    while let Some(input) = state.wanted_values.pop_front() {
+        let prepared = state.tables.get(&input.table);
+        if let Some(stages) = prepared.and_then(|table| table.stages.as_ref()) {
+            return Some(Task::Values {
+                revision: state.revision,
+                input,
                 snapshot: state.snapshot.clone(),
                 areas: Arc::clone(&state.areas),
                 stages: Arc::clone(stages),
@@ -790,6 +825,29 @@ fn finish_view(
         Err(error) if error.is_stopped() && !by_person => state.wanted.push_front(key),
         result => {
             state.views.insert(key, result.map_err(Into::into));
+        }
+    }
+}
+
+fn finish_values(
+    shared: &Shared,
+    revision: u64,
+    input: ValuesInput,
+    result: Result<Values, RunError>,
+) {
+    let mut state = lock(&shared.state);
+    let by_person = state
+        .current
+        .take()
+        .is_some_and(|current| current.by_person);
+    state.changes += 1;
+    if state.revision != revision {
+        return;
+    }
+    match result {
+        Err(error) if error.is_stopped() && !by_person => state.wanted_values.push_front(input),
+        result => {
+            state.values.insert(input, result.map_err(Into::into));
         }
     }
 }

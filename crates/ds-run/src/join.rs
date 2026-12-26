@@ -594,6 +594,7 @@ const fn own_column(action: &Action) -> Option<ColumnId> {
         | Action::Lookup { .. }
         | Action::Unpivot { .. }
         | Action::Group { .. }
+        | Action::Pivot { .. }
         | Action::Split { .. } => None,
     }
 }

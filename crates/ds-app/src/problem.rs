@@ -80,6 +80,15 @@ pub enum Problem {
     /// The result of a step would have too many rows, or a sum with too many digits.
     #[error("the result of a step would be too large")]
     ResultTooLarge,
+    /// Several rows have a value for the same new cell of a step, and nobody said what the cell says about them.
+    #[error("{rows} rows have a value for the same cell")]
+    Several {
+        /// The step.
+        #[cfg_attr(test, ts(as = "String"))]
+        step: StepId,
+        /// How many.
+        rows: u64,
+    },
     /// A step made the value or its row from others, and only those can be repaired.
     #[error("a step made the value from others")]
     MadeByStep,
@@ -208,6 +217,7 @@ impl From<RunError> for Problem {
             RunError::NeedsValues(_) => Self::NeedsValues,
             RunError::Value(_) => Self::BadValue,
             RunError::NotUnique(step, rows) => Self::NotUnique { step, rows },
+            RunError::Several(step, rows) => Self::Several { step, rows },
             RunError::TooLarge(_) => Self::ResultTooLarge,
             RunError::NeedsHeader => Self::NeedsHeader,
             RunError::Unclear => Self::UnclearTable,

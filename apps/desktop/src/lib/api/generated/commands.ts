@@ -679,6 +679,18 @@ step: string,
 /**
  * Rows of the other table with the key of another one.
  */
+rows: number, } | { "type": "several", 
+/**
+ * The table of the step.
+ */
+table: string, 
+/**
+ * The step.
+ */
+step: string, 
+/**
+ * How many.
+ */
 rows: number, } | { "type": "resultTooLarge", 
 /**
  * The table of the step.
@@ -1079,6 +1091,19 @@ columns: Array<string>, } | { "type": "generated",
 name: string | null, };
 
 /**
+ * A value of a column that becomes a column.
+ */
+export type LabelInput = { 
+/**
+ * The value, as the program writes it.
+ */
+text: string, 
+/**
+ * The name of the new column.
+ */
+name: string, };
+
+/**
  * The language of the example.
  */
 export type Language = "en" | "es";
@@ -1245,7 +1270,15 @@ why: FileProblem, } | { "code": "destination",
 /**
  * Why.
  */
-why: DestinationProblem, } | { "code": "too_many" } | { "code": "result_too_large" } | { "code": "made_by_step" } | { "code": "too_large" } | { "code": "storage" } | { "code": "not_unique", 
+why: DestinationProblem, } | { "code": "too_many" } | { "code": "result_too_large" } | { "code": "several", 
+/**
+ * The step.
+ */
+step: string, 
+/**
+ * How many.
+ */
+rows: number, } | { "code": "made_by_step" } | { "code": "too_large" } | { "code": "storage" } | { "code": "not_unique", 
 /**
  * The step.
  */
@@ -1859,6 +1892,10 @@ value: string, } | { "type": "group",
 /**
  * The names of the new columns.
  */
+to: Array<string>, } | { "type": "pivot", 
+/**
+ * The names of the new columns.
+ */
 to: Array<string>, } | { "type": "split", 
 /**
  * The table.
@@ -2001,7 +2038,27 @@ columns: Array<string>,
 /**
  * What the new row says about them.
  */
-figures: Array<FigureInput>, };
+figures: Array<FigureInput>, } | { "type": "pivot", 
+/**
+ * The columns that must say the same in a new row.
+ */
+columns: Array<string>, 
+/**
+ * The column with the values that become columns.
+ */
+label: string, 
+/**
+ * The column with the cells of the new columns.
+ */
+value: string, 
+/**
+ * The new columns.
+ */
+to: Array<LabelInput>, 
+/**
+ * What a new cell says when more than one row has a value for it. Without this, such rows are a question.
+ */
+several: Summary | null, };
 
 /**
  * A step of a table.
@@ -2433,6 +2490,40 @@ table: string,
 into: string, };
 
 /**
+ * A column at a place of a table.
+ */
+export type ValuesInput = { 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The step that needs the values. The rows are the ones before it, or those of the result for a new step.
+ */
+step: string | null, 
+/**
+ * The column.
+ */
+column: string, };
+
+/**
+ * The different values of a column.
+ */
+export type ValuesView = { 
+/**
+ * False while the program still reads them.
+ */
+ready: boolean, 
+/**
+ * The values, in the order of their type. Texts are in the order of the files.
+ */
+values: Array<string>, 
+/**
+ * True when there are too many. Then these are only the first ones.
+ */
+more: boolean, };
+
+/**
  * Which rows a person looks at.
  */
 export type View = { "type": "all", } | { "type": "after", 
@@ -2590,6 +2681,8 @@ export interface Commands {
   table_page: { input: TablePageInput; output: TablePage };
   /** Gives cells of a view as text with tabs, for another program. */
   copy_cells: { input: CopyCellsInput; output: string };
+  /** Lists the different values of a column before a step. */
+  values: { input: ValuesInput; output: ValuesView };
   /** Says everything about a column. */
   column: { input: ColumnInput; output: ColumnDetail };
 }

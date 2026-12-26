@@ -156,6 +156,15 @@ pub enum Decision {
         /// Rows of the other table with the key of another one.
         rows: u64,
     },
+    /// A step has rows with a value for the same new cell as another one, and no rule for them.
+    Several {
+        /// The table of the step.
+        table: TableId,
+        /// The step.
+        step: StepId,
+        /// How many.
+        rows: u64,
+    },
     /// A step would make more rows than the program can work with.
     TooLarge {
         /// The table of the step.
@@ -195,6 +204,7 @@ impl Decision {
             | Self::Misfits { .. }
             | Self::Key { .. }
             | Self::NotUnique { .. }
+            | Self::Several { .. }
             | Self::TooLarge { .. }
             | Self::Destination { .. } => None,
         }
@@ -214,7 +224,7 @@ impl Decision {
             | Self::OtherWay { .. } => Cause::Shape,
             Self::Misfits { .. } => Cause::Misfits,
             Self::Key { .. } | Self::NotUnique { .. } => Cause::Key,
-            Self::TooLarge { .. } => Cause::Step,
+            Self::Several { .. } | Self::TooLarge { .. } => Cause::Step,
             Self::Destination { .. } => Cause::Destination,
         }
     }
@@ -226,6 +236,7 @@ const fn cause(error: RunError) -> Cause {
         RunError::NeedsValues(_)
         | RunError::Value(_)
         | RunError::NotUnique(..)
+        | RunError::Several(..)
         | RunError::TooLarge(_) => Cause::Step,
         RunError::NeedsHeader => Cause::Questions,
         RunError::IsSource | RunError::Output(OutputError::NotADatabase | OutputError::Changed) => {
@@ -497,6 +508,10 @@ fn prepare(
             Err(RunError::NotUnique(step, rows)) => {
                 let table = *id;
                 return Ok(Err(Decision::NotUnique { table, step, rows }));
+            }
+            Err(RunError::Several(step, rows)) => {
+                let table = *id;
+                return Ok(Err(Decision::Several { table, step, rows }));
             }
             Err(RunError::TooLarge(step)) => {
                 return Ok(Err(Decision::TooLarge { table: *id, step }));

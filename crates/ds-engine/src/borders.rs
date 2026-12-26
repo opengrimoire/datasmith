@@ -5,8 +5,8 @@
 //! file has a place at the end.
 
 use crate::EngineError;
-use crate::filter::Sql;
-use crate::groups::group;
+use crate::filter::{Sql, texts};
+use crate::groups::{Pivot, group, pivot};
 use crate::pages::{POSITION, column, count};
 use crate::quote;
 use crate::rows::{GONE, ORIGIN, PART, Problem, Rows, create};
@@ -89,6 +89,24 @@ pub fn border(
             columns: keys,
             figures,
         } => group(work, plan, rows, columns, (step.id, keys, figures)),
+        Action::Pivot {
+            columns: keys,
+            label,
+            value,
+            labels,
+            several,
+            ..
+        } => {
+            let new = Pivot {
+                step: step.id,
+                keys,
+                label: *label,
+                labels: &texts(plan.private, *labels, step.id)?,
+                value: *value,
+                several: *several,
+            };
+            pivot(work, plan, rows, columns, &new)
+        }
         _ => Err(EngineError::Query.into()),
     }
 }

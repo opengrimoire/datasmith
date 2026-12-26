@@ -450,6 +450,23 @@ pub enum Action {
         /// What the new row says about the rows of its group.
         figures: Vec<Figure>,
     },
+    /// Makes one column for each value of a column, for files that have a row for each month. Rows that say the same in
+    /// some columns become one, in the order in which these groups start. The other columns go away.
+    Pivot {
+        /// The columns that must say the same. Two missing values are the same.
+        columns: Vec<ColumnId>,
+        /// The column whose values become columns.
+        label: ColumnId,
+        /// The column with the cells of the new columns.
+        value: ColumnId,
+        /// The new columns.
+        to: Vec<NewColumn>,
+        /// The value of `label` for each new column, in the same order. A row with another value waits for a person.
+        labels: ValueId,
+        /// What a cell says about several values. Without it there can be only one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        several: Option<Summary>,
+    },
     /// Moves columns that repeat with a key to their own table, where each key is there one time.
     Split {
         /// The other table.
@@ -467,13 +484,16 @@ impl Action {
     /// True when the step gives the table other rows, so a row after it is not a row before it.
     #[must_use]
     pub const fn changes_shape(&self) -> bool {
-        matches!(self, Self::Unpivot { .. } | Self::Group { .. })
+        matches!(
+            self,
+            Self::Unpivot { .. } | Self::Group { .. } | Self::Pivot { .. }
+        )
     }
 
     /// True when a row after the step can say something about many rows before it.
     #[must_use]
     pub const fn joins_rows(&self) -> bool {
-        matches!(self, Self::Group { .. })
+        matches!(self, Self::Group { .. } | Self::Pivot { .. })
     }
 }
 

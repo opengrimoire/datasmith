@@ -38,3 +38,25 @@ export function moveInList(key: string, entries: readonly Reachable[], current: 
   }
   return null;
 }
+
+/**
+ * The entries that have all words of a search. The ones that have them in the order of the person come first, because
+ * "rows into columns" and "columns into rows" are different things.
+ *
+ * @param search - What the person wrote.
+ * @param entries - All entries.
+ * @param textOf - The text of an entry.
+ */
+export function searched<Entry>(
+  search: string,
+  entries: readonly Entry[],
+  textOf: (entry: Entry) => string,
+): Entry[] {
+  const words = plain(search.trim()).split(/\s+/);
+  const phrase = words.join(" ");
+  const found = entries.filter((entry) => words.every((word) => plain(textOf(entry)).includes(word)));
+  const [first, last] = [true, false].map((isFirst) =>
+    found.filter((entry) => plain(textOf(entry)).includes(phrase) === isFirst),
+  );
+  return [...(first ?? []), ...(last ?? [])];
+}

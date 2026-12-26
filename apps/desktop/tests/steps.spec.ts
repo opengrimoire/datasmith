@@ -588,3 +588,82 @@ for (const [language, theme] of [
     expect(problems).toEqual([]);
   });
 }
+
+/** One row for each product and month. One month is there twice, and one row has no month. */
+const BY_MONTH = file("by_month.csv", [
+  ["Product", "Month", "Sales"],
+  ["Pan", "January", "120.50"],
+  ["Pan", "February", "80.00"],
+  ["Leche", "January", "95.25"],
+  ["Leche", "February", "40.00"],
+  ["Leche", "February", "2.00"],
+  ["Queso", "March", "12.00"],
+  ["Queso", "", "7.00"],
+]);
+
+for (const [language, theme] of [
+  ["en", "light"],
+  ["es", "dark"],
+] as const) {
+  test(`the values of a column become columns (${language}, ${theme})`, async ({ page }) => {
+    const t = texts[language];
+    const problems = problemsOf(page);
+    const see = async (screen: string): Promise<void> => {
+      await look(page, `pivot-${screen}-${language}-${theme}`);
+      await page.setViewportSize({ width: 1440, height: 860 });
+    };
+    await prefer(page, language, theme);
+    await open(page, t.files.choose, BY_MONTH);
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+    const grid = page.getByRole("grid");
+    const panel = page.getByRole("complementary");
+    const steps = page.getByRole("navigation");
+    const header = (column: string): Locator => grid.getByRole("columnheader").filter({ hasText: column });
+    const cell = (text: string): Locator => grid.getByRole("gridcell", { name: text, exact: true });
+    const accept = page.getByRole("button", { name: t.forms.accept, exact: true });
+    await expect(grid).toHaveAttribute("aria-rowcount", "8");
+
+    await addStep(page, t, t.forms.names.pivot);
+    await expect(accept).toBeDisabled();
+    await header("Month").click();
+    // Each month has a name, and two rows fill the same cell.
+    await expect(panel.getByRole("textbox", { name: t.pivot.nameOf("March") })).toHaveValue("March");
+    await expect(panel.getByRole("alert")).toHaveText(t.pivot.shared(2));
+    await expect(accept).toBeDisabled();
+    // The person decides beside the rows that the step has now.
+    await expect(grid).toHaveAttribute("aria-rowcount", "8");
+    await expect(cell("120.50")).toBeVisible();
+    await see("question");
+    await panel.getByRole("combobox", { name: new RegExp(`^${t.pivot.several} `) }).click();
+    await page.getByRole("option", { name: t.group.summaries.sum, exact: true }).click();
+    await expect(cell("42.00")).toBeVisible();
+    await expect(grid).toHaveAttribute("aria-rowcount", "4");
+    await expect(panel.getByText(t.forms.becomes(7, 3))).toBeVisible();
+    await expect(panel.getByText(t.group.partial(1))).toBeVisible();
+
+    // A month without a column is a row that waits.
+    const march = panel.getByRole("checkbox", { name: "March" });
+    await march.uncheck();
+    await expect(panel.getByText(t.group.partial(2))).toBeVisible();
+    await expect(header("March")).toHaveCount(0);
+    await march.check();
+    await panel.getByRole("textbox", { name: t.pivot.nameOf("March") }).fill("Marzo");
+    await expect(header("Marzo")).toBeVisible();
+    await expect(cell("12.00")).toBeVisible();
+    await see("form");
+    await accept.click();
+    await expect(panel).toHaveCount(0);
+    await expect(grid).toHaveAttribute("aria-rowcount", "4");
+    await expect(cell("42.00")).toBeVisible();
+
+    // The step says how many rows wait, and a click shows them.
+    const step = steps.getByRole("listitem").filter({ hasText: t.steps.pivot("Month", "Sales") });
+    await step.getByRole("button", { name: "\u22121" }).click();
+    await expect(cell("7.00")).toBeVisible();
+    await see("waiting");
+    await step.locator("[data-step]").click();
+    await expect(panel.getByRole("textbox", { name: t.pivot.nameOf("March") })).toHaveValue("Marzo");
+    // The table can ask for the rows before the app knows that the step cannot give them.
+    expect(problems.filter((problem) => !/table_page.*"several"/.test(problem))).toEqual([]);
+  });
+}

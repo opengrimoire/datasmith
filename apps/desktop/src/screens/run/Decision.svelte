@@ -99,6 +99,8 @@
         return t.run.repeatedRows(decision.rows, name);
       case "notUnique":
         return t.lookup.repeated(lookedIn(project, decision.step), decision.rows);
+      case "several":
+        return t.run.several(name, decision.rows);
       case "resultTooLarge":
         return t.run.tooLarge(name);
       case "destination":
@@ -154,7 +156,7 @@
     {:else if decision.type === "notUnique"}
       {const step = $derived(decision.step)}
       <Button onclick={() => chooseOne(project, place, step)}>{t.lookup.chooseOne}</Button>
-    {:else if decision.type === "resultTooLarge"}
+    {:else if decision.type === "resultTooLarge" || decision.type === "several"}
       {const { table, step } = $derived(decision)}
       <Button onclick={() => editStep(place, { table, step })}>{t.steps.change}</Button>
     {:else if decision.type === "key"}

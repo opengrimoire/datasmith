@@ -1,4 +1,4 @@
-//! Rows that say the same become one row.
+//! Rows that say the same become one row, and the values of a column can become columns.
 //!
 //! First the rows that are there are written with only the cells that count. Then each one gets the number of its group,
 //! in the order in which the groups start. That table is the lineage. The new rows are calculated from both.
@@ -10,9 +10,9 @@ use crate::filter::{Sql, sql_type};
 use crate::pages::{POSITION, column};
 use crate::quote;
 use crate::rows::{ORIGIN, PART, Problem, Rows, create, write};
-use crate::table::Plan;
+use crate::table::{Maker, Plan};
 use crate::work::Work;
-use ds_recipe::check::{Column, ColumnType};
+use ds_recipe::check::{Column, ColumnType, one_of};
 use ds_recipe::ids::{ColumnId, StepId};
 use ds_recipe::recipe::{Figure, Summary};
 
@@ -34,63 +34,128 @@ pub(crate) fn group(
     if columns.len() != keys.len() + figures.len() {
         return Err(EngineError::Query.into());
     }
-    let before = plan.columns(plan.table.steps.len());
     let mut used: Vec<ColumnId> = columns.iter().take(keys.len()).map(|key| key.id).collect();
     for id in figures.iter().filter_map(|figure| figure.column) {
         if !used.contains(&id) {
             used.push(id);
         }
     }
-    let grouped = Grouped::new(work, plan, rows, &used, keys.len())?;
-    let mut sql = fixed(&format!("l.{GROUP}"));
-    for index in 0..keys.len() {
-        // All of them say the same.
-        sql.push(&format!(", first(g.{0}) AS {0}", column(index)));
-    }
+    let grouped = Grouped::new(
+        work,
+        plan,
+        rows,
+        (used.len(), keys.len()),
+        |maker, index| {
+            let id = used.get(index).ok_or(EngineError::Query)?;
+            Ok(maker.cell(*id)?.value)
+        },
+    )?;
+    let mut new = Vec::with_capacity(figures.len());
     let mut sums = Vec::new();
-    for (index, figure) in figures.iter().enumerate() {
+    for figure in figures {
         let from = match figure.column {
             None => None,
             Some(id) => {
                 let place = used.iter().position(|known| *known == id);
-                let known = before.iter().find(|known| known.id == id);
-                let (place, known) = place.zip(known).ok_or(EngineError::Query)?;
-                Some((format!("g.{}", column(place)), known.kind))
+                let place = place.ok_or(EngineError::Query)?;
+                Some((format!("g.{}", column(place)), kind_of(plan, id)?))
             }
         };
-        if let (Summary::Sum | Summary::Average, Some((cell, kind))) = (figure.what, &from) {
+        if let Some((cell, kind)) = &from {
             sums.push((figure.what, cell.clone(), *kind));
         }
-        sql.push(", ");
-        sql.push(&calculate(figure.what, from).ok_or(EngineError::Query)?);
-        sql.push(&format!(" AS {}", column(keys.len() + index)));
+        new.push(calculate(figure.what, from).ok_or(EngineError::Query)?);
     }
-    sql.push(&format!(
-        " FROM {} AS g POSITIONAL JOIN {} AS l GROUP BY l.{GROUP} ORDER BY l.{GROUP}",
-        quote::name(&grouped.cells),
-        quote::name(&grouped.lineage)
-    ));
-
-    let base = cache::name(MADE, &sql.parts());
-    if !(work.has(&base)? && work.has(&grouped.lineage)?) {
-        let made = grouped.make(work)?;
-        if !fits(work, &grouped, made, &sums)? {
-            work.remove(&grouped.cells)?;
-            return Err(Problem::TooLarge(step));
-        }
-        create(work, MADE, &sql, Some(made.groups))?;
-        work.remove(&grouped.cells)?;
-    }
-    Ok(Border {
-        base,
-        lineage: grouped.lineage,
-        made: GROUP,
-        columns: columns.iter().map(|column| column.id).collect(),
+    grouped.border(work, columns, &new, |made| {
+        let good = fits(work, &grouped, made, &sums)?;
+        Ok((!good).then_some(Problem::TooLarge(step)))
     })
+}
+
+/// What a step says that makes a column for each value of a column.
+pub(crate) struct Pivot<'a> {
+    pub(crate) step: StepId,
+    /// The columns that must say the same in a new row.
+    pub(crate) keys: &'a [ColumnId],
+    pub(crate) label: ColumnId,
+    /// The value of the label for each new column.
+    pub(crate) labels: &'a [String],
+    pub(crate) value: ColumnId,
+    pub(crate) several: Option<Summary>,
+}
+
+/// Makes one row for each group, with a column for each label.
+///
+/// `columns` are the ones of the new table: those that must say the same, and then one for each label. All rows that
+/// are still there have one of the labels.
+pub(crate) fn pivot(
+    work: &Work,
+    plan: &Plan<'_>,
+    rows: &Rows,
+    columns: &[Column],
+    pivot: &Pivot<'_>,
+) -> Result<Border, Problem> {
+    let (label, value) = (pivot.keys.len(), pivot.keys.len() + 1);
+    let keys: Vec<ColumnId> = columns.iter().take(label).map(|key| key.id).collect();
+    if columns.len() != label + pivot.labels.len() {
+        return Err(EngineError::Query.into());
+    }
+    let grouped = Grouped::new(work, plan, rows, (value + 1, label), |maker, index| {
+        if index == value {
+            return Ok(maker.cell(pivot.value)?.value);
+        }
+        if index != label {
+            let id = keys.get(index).ok_or(EngineError::Query)?;
+            return Ok(maker.cell(*id)?.value);
+        }
+        // The number of the new column, from 1.
+        let mut sql = Sql::from("CAST(list_position([".to_owned());
+        for (place, label) in pivot.labels.iter().enumerate() {
+            sql.push(if place > 0 { ", ?" } else { "?" });
+            sql.values.push(label.clone());
+        }
+        sql.push("], ");
+        sql.add(&maker.cell(pivot.label)?.value);
+        sql.push(") AS VARCHAR)");
+        Ok(sql)
+    })?;
+    let what = one_of(pivot.several);
+    let kind = kind_of(plan, pivot.value)?;
+    let (label, value) = (column(label), column(value));
+    let mut new = Vec::with_capacity(pivot.labels.len());
+    for number in 1..=pivot.labels.len() {
+        let cell = format!("CASE WHEN g.{label} = '{number}' THEN g.{value} END");
+        let one = format!("count({cell}) <= 1");
+        let found = calculate(what, Some((cell, kind))).ok_or(EngineError::Query)?;
+        // Without a rule, no cell can say one of several values. The table also gets another name than the one with the
+        // rule, so that a table which is there already never answers for it.
+        new.push(if pivot.several.is_none() {
+            format!("CASE WHEN {one} THEN {found} END")
+        } else {
+            found
+        });
+    }
+    grouped.border(work, columns, &new, |made| {
+        if pivot.several.is_none() {
+            let rows = grouped.several(work, &label, &value)?;
+            return Ok((rows > 0).then_some(Problem::Several(pivot.step, rows)));
+        }
+        let good = fits(work, &grouped, made, &[(what, format!("g.{value}"), kind)])?;
+        Ok((!good).then_some(Problem::TooLarge(pivot.step)))
+    })
+}
+
+/// The type of a column after all steps of a plan.
+fn kind_of(plan: &Plan<'_>, id: ColumnId) -> Result<ColumnType, EngineError> {
+    let columns = plan.columns(plan.table.steps.len());
+    let known = columns.iter().find(|known| known.id == id);
+    known.map(|known| known.kind).ok_or(EngineError::Query)
 }
 
 /// The rows of a plan with only some cells, and the group of each one.
 struct Grouped {
+    /// The number of cells that must say the same. They are the first ones.
+    keys: usize,
     /// The name of the table with the cells. It is there only while somebody needs it.
     cells: String,
     lineage: String,
@@ -108,17 +173,17 @@ struct Made {
 }
 
 impl Grouped {
-    /// `columns` are the cells that count. The first ones, as many as `keys`, must say the same in a group.
+    /// `columns` is the number of cells that count, and `cell` gives each one with its place. The first ones, as many
+    /// as `keys`, must say the same in a group.
     fn new(
         work: &Work,
         plan: &Plan<'_>,
         rows: &Rows,
-        columns: &[ColumnId],
-        keys: usize,
+        (columns, keys): (usize, usize),
+        mut cell: impl FnMut(&mut Maker<'_, '_>, usize) -> Result<Sql, Problem>,
     ) -> Result<Self, Problem> {
-        let all = kept(work, plan, rows, columns.len(), |maker, index, sql| {
-            let id = columns.get(index).ok_or(EngineError::Query)?;
-            sql.add(&maker.cell(*id)?.value);
+        let all = kept(work, plan, rows, columns, |maker, index, sql| {
+            sql.add(&cell(maker, index)?);
             Ok(())
         })?;
         let mut write_cells = Sql::from(format!(
@@ -142,12 +207,66 @@ impl Grouped {
              ) AS n ON {same} ORDER BY g.{POSITION}"
         ));
         Ok(Self {
+            keys,
             lineage: cache::name(MADE, &write_lineage.parts()),
             cells,
             write_cells,
             write_lineage,
             rows: rows.kept,
         })
+    }
+
+    /// Writes the table with one row for each group. `new` has the calculations of the columns after the first ones,
+    /// and `wrong` says why nobody can do them.
+    fn border(
+        &self,
+        work: &Work,
+        columns: &[Column],
+        new: &[String],
+        wrong: impl FnOnce(Made) -> Result<Option<Problem>, EngineError>,
+    ) -> Result<Border, Problem> {
+        let mut sql = fixed(&format!("l.{GROUP}"));
+        for index in 0..self.keys {
+            // All of them say the same.
+            sql.push(&format!(", first(g.{0}) AS {0}", column(index)));
+        }
+        for (index, calculation) in new.iter().enumerate() {
+            sql.push(&format!(", {calculation} AS {}", column(self.keys + index)));
+        }
+        sql.push(&format!(
+            " FROM {} AS g POSITIONAL JOIN {} AS l GROUP BY l.{GROUP} ORDER BY l.{GROUP}",
+            quote::name(&self.cells),
+            quote::name(&self.lineage)
+        ));
+        let base = cache::name(MADE, &sql.parts());
+        if !(work.has(&base)? && work.has(&self.lineage)?) {
+            let made = self.make(work)?;
+            if let Some(problem) = wrong(made)? {
+                work.remove(&self.cells)?;
+                return Err(problem);
+            }
+            create(work, MADE, &sql, Some(made.groups))?;
+            work.remove(&self.cells)?;
+        }
+        Ok(Border {
+            base,
+            lineage: self.lineage.clone(),
+            made: GROUP,
+            columns: columns.iter().map(|column| column.id).collect(),
+        })
+    }
+
+    /// The rows that have a value for the same new cell as another row.
+    fn several(&self, work: &Work, label: &str, value: &str) -> Result<u64, EngineError> {
+        let sql = format!(
+            "SELECT CAST(coalesce(sum(rows), 0) AS UBIGINT) FROM (
+                SELECT count(*) AS rows FROM {} AS g POSITIONAL JOIN {} AS l
+                WHERE g.{value} IS NOT NULL GROUP BY l.{GROUP}, g.{label} HAVING count(*) > 1
+             )",
+            quote::name(&self.cells),
+            quote::name(&self.lineage)
+        );
+        Ok(work.connection().query_row(&sql, [], |row| row.get(0))?)
     }
 
     /// Writes both tables.
@@ -245,7 +364,8 @@ fn fits(
     made: Made,
     sums: &[(Summary, String, ColumnType)],
 ) -> Result<bool, EngineError> {
-    for (what, cell, kind) in sums {
+    let adds = |what: Summary| matches!(what, Summary::Sum | Summary::Average);
+    for (what, cell, kind) in sums.iter().filter(|(what, ..)| adds(*what)) {
         let sql = format!(
             "SELECT CAST(max(abs(CAST({cell} AS DECIMAL({DIGITS}, {})))) AS VARCHAR) FROM {} AS g",
             scale(*kind).ok_or(EngineError::Query)?,
