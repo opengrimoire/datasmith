@@ -48,12 +48,27 @@ pub struct Group {
     pub cells: u64,
 }
 
-/// The letters and digits of a value, with one space between words.
+/// The letters and digits of a value, with one space between words. It also has the signs that make another thing.
 fn letters(text: &str) -> String {
     let mut found = String::with_capacity(text.len());
-    for letter in plain(text).chars() {
+    let text = plain(text);
+    let mut before = None;
+    let mut rest = text.chars().peekable();
+    while let Some(letter) = rest.next() {
+        let last = before.replace(letter);
+        let is_digit = |letter: Option<char>| letter.is_some_and(char::is_numeric);
+        let is_part = |letter: Option<char>| letter.is_some_and(char::is_alphanumeric);
+        let next = rest.peek().copied();
         if letter.is_alphanumeric() {
             found.push(letter);
+        // `1.5 L` is not `15 L`.
+        } else if matches!(letter, '.' | ',') && is_digit(last) && is_digit(next) {
+            found.push('.');
+        // `A+` is not `A-`, and `-5` is not `5`. A sign between two words only joins them.
+        } else if matches!(letter, '+' | '-' | '\u{2212}')
+            && (is_part(last) && !is_part(next) || !is_part(last) && is_digit(next))
+        {
+            found.push(if letter == '+' { '+' } else { '-' });
         // `S.A.` and `SA` are the same.
         } else if !matches!(letter, '.' | '\'' | '\u{2019}') && !found.ends_with(' ') {
             found.push(' ');
@@ -76,7 +91,8 @@ struct Key {
 }
 
 impl Key {
-    fn new(key: &str) -> Self {
+    /// `digits` are the ones of the value in their order, with the signs that belong to them.
+    fn new(key: &str, digits: String) -> Self {
         let letters: Vec<char> = key.chars().collect();
         let mut counts = [0_u8; COUNTS];
         for letter in &letters {
@@ -88,10 +104,7 @@ impl Key {
         Self {
             bits: letters.iter().fold(0, |bits, letter| bits | bit(letter)),
             counts,
-            digits: letters
-                .iter()
-                .filter(|letter| letter.is_numeric())
-                .collect(),
+            digits,
             letters,
             values: Vec::new(),
             cells: 0,
@@ -157,7 +170,7 @@ fn is_within(left: &[char], right: &[char], most: usize) -> bool {
 /// the most cells come first.
 #[must_use]
 pub fn groups(values: &[(&str, u64)]) -> Vec<Group> {
-    let mut keys: BTreeMap<String, Key> = BTreeMap::new();
+    let mut keys: BTreeMap<(String, String), Key> = BTreeMap::new();
     let mut written = Vec::with_capacity(values.len());
     for (place, (text, cells)) in values.iter().enumerate() {
         let letters = if text.len() > LONGEST {
@@ -168,9 +181,17 @@ pub fn groups(values: &[(&str, u64)]) -> Vec<Group> {
         // A value without letters is a number, and another number is another thing.
         if letters.chars().any(char::is_alphabetic) {
             let mut words: Vec<&str> = letters.split(' ').collect();
+            // `Local 3 planta 5` is not `Local 5 planta 3`.
+            let has_digits = |word: &&&str| word.chars().any(|one| !one.is_alphabetic());
+            let digits: Vec<String> = words
+                .iter()
+                .filter(has_digits)
+                .map(|word| word.chars().filter(|one| !one.is_alphabetic()).collect())
+                .collect();
             words.sort_unstable();
-            let sorted = words.join(" ");
-            let key = keys.entry(sorted).or_insert_with_key(|key| Key::new(key));
+            let key = keys
+                .entry((words.join(" "), digits.join(" ")))
+                .or_insert_with_key(|(key, digits)| Key::new(key, digits.clone()));
             key.values.push(place);
             key.cells += cells;
         }
@@ -320,6 +341,27 @@ mod tests {
         ];
         assert!(see(&values).is_empty());
         assert_eq!(see(&[("mx", 4), ("MX", 4)]), [["MX", "mx"]]);
+    }
+
+    #[test]
+    fn a_number_or_a_sign_that_changes_the_meaning_is_another_thing() {
+        let pairs = [
+            ("Vino 1.5 L", "Vino 15 L"),
+            ("Grupo A+", "Grupo A-"),
+            ("Local 3 planta 5", "Local 5 planta 3"),
+            ("Ajuste de -5 grados", "Ajuste de 5 grados"),
+        ];
+        for (one, other) in pairs {
+            assert!(see(&[(one, 5), (other, 3)]).is_empty(), "{one}, {other}");
+        }
+        for (one, other) in [
+            ("Vino 1.5 L", "VINO 1,5 L."),
+            ("Coca-Cola", "Coca Cola"),
+            ("Grupo A+", "grupo  a+"),
+            ("Local 3 planta 5", "planta local 3 5"),
+        ] {
+            assert_eq!(see(&[(one, 5), (other, 3)]), [[one, other]]);
+        }
     }
 
     #[test]
