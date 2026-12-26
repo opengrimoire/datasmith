@@ -154,7 +154,7 @@
 
   /** One of the values, and what the answer makes of it. */
   function becomes({ example, value, kind }: MoreView): string {
-    return t.run.wouldBe(example, show(value, kind, preferences.marks, t.values));
+    return t.run.becomes(example, show(value, kind, preferences.marks, t.values));
   }
 
   /** Rows that a step cannot use. */

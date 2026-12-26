@@ -846,7 +846,7 @@ export const es: Catalog = {
       dates: "Leer también estas fechas desde ahora",
       numbers: "Leer también estos números desde ahora",
     },
-    wouldBe: (example, value) => `Entonces ${example} sería ${value}.`,
+    becomes: (example, value) => `Si se leen, ${example} queda como ${value}.`,
     newForm: (name, column, before, example) =>
       `Hasta ahora, ${column} se escribía como ${before}. En ${name} se escribe como ${example}.`,
     zerosGone: (name, columns, example) =>

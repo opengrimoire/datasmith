@@ -25,6 +25,20 @@ function states(change: { words?: string[]; size?: number; day?: (row: number) =
   return `${["Order;Day;Amount;State", ...lines].join("\n")}\n`;
 }
 
+const FIRST = ["Álvaro", "Lucía", "José", "Inés", "Raúl", "Sofía"];
+const LAST = ["Peña", "Ibáñez", "Núñez", "García", "Muñoz"];
+
+/** Thirty sales with the name of a person. Some of them are returns, below zero. */
+function clients(change: { sign?: string; returns?: string; person?: (name: string) => string }): string {
+  const { sign = "", returns = "-", person = (name: string): string => name } = change;
+  const lines = Array.from({ length: 30 }, (_, row) => {
+    const name = `${FIRST[row % 6] ?? ""} ${LAST[row % 5] ?? ""}`;
+    const below = row % 4 === 0 ? returns : "";
+    return `V-${String(row + 1).padStart(3, "0")};${person(name)};${below}${sign}${String(row + 10)}.50`;
+  });
+  return `${["Order;Client;Amount", ...lines].join("\n")}\n`;
+}
+
 const HEADER = "Order;Day;Amount";
 const inDays = (row: number): string => `${String(13 + (row % 15))}/01/2026`;
 const inShortYears = (row: number): string => inDays(row).replace("2026", "26");
@@ -179,6 +193,54 @@ for (const [language, theme] of [
         count += 1;
         await expect(saved).toHaveCount(count);
       }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  test(`names and amounts in another form are a question (${language}, ${theme})`, async ({ page }) => {
+    const t = texts[language];
+    const problems = problemsOf(page);
+    await prefer(page, language, theme);
+    const buffer = Buffer.from(clients({}));
+    await open(page, t.files.choose, { name: "sales.csv", mimeType: "text/csv", buffer });
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+    await expect(page.getByRole("grid")).toHaveAttribute("aria-rowcount", "31");
+    await page.getByRole("tab", { name: t.project.files }).click();
+    const place = await page.getByText(/^\/.*sales\.csv$/).textContent();
+    if (place === null) throw new Error("the file has no place");
+    await page.getByRole("tab", { name: t.project.run }).click();
+    const save = page.getByRole("button", { name: t.run.save, exact: true });
+    const saved = page.getByText(t.run.outcomes.saved, { exact: true });
+    await save.click();
+    await expect(saved).toHaveCount(1);
+
+    const changes = [
+      ["currency", clients({ sign: "$" }), t.run.readThemToo.numbers],
+      ["lost", clients({ returns: "" }), t.run.treatAsBefore],
+      ["broken", clients({ person: (name) => Buffer.from(name).toString("latin1") }), t.run.treatAsBefore],
+      ["rewritten", clients({ person: (name) => name.toUpperCase() }), t.run.treatAsBefore],
+    ] as const;
+    let count = 1;
+    for (const [name, content, answer] of changes) {
+      writeFileSync(place, content);
+      await save.click();
+      const button = page.getByRole("button", { name: answer });
+      await expect(button).toBeVisible();
+      await look(page, `next-${name}-${language}-${theme}`);
+      await page.setViewportSize({ width: 1440, height: 860 });
+      await button.click();
+      count += 1;
+      await expect(saved).toHaveCount(count);
+      // Back to the usual values. After another form of the names, they are a question too.
+      if (name === "currency") continue;
+      writeFileSync(place, clients({}));
+      await save.click();
+      count += 1;
+      if (name === "rewritten") {
+        await expect(button).toBeVisible();
+        await button.click();
+      }
+      await expect(saved).toHaveCount(count);
     }
     expect(problems).toEqual([]);
   });

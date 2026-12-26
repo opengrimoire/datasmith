@@ -860,7 +860,7 @@ export const en = {
       dates: "Read these dates too from now on",
       numbers: "Read these numbers too from now on",
     },
-    wouldBe: (example: string, value: string) => `Then ${example} would be ${value}.`,
+    becomes: (example: string, value: string) => `If they are read, ${example} becomes ${value}.`,
     newForm: (name: string, column: string, before: string, example: string) =>
       `Until now, ${column} was written like ${before}. In ${name} it is written like ${example}.`,
     zerosGone: (name: string, columns: string, example: string) =>
