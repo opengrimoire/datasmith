@@ -163,8 +163,8 @@ struct Way {
 enum Kind {
     Text,
     Number(Mark),
-    /// The step, and the type with the other order.
-    Date(StepId, TypeChoice),
+    /// The step, and the type with the other order when it has one.
+    Date(StepId, Option<TypeChoice>),
 }
 
 impl Way {
@@ -185,7 +185,7 @@ impl Way {
                             Kind::Number(*mark)
                         }
                         TypeChoice::Date { .. } | TypeChoice::DateTime { .. } => {
-                            Kind::Date(step.id, to.other_way()?)
+                            Kind::Date(step.id, to.other_way())
                         }
                         TypeChoice::Time {} | TypeChoice::Boolean { .. } => return None,
                     };
@@ -218,7 +218,7 @@ impl Way {
             Kind::Number(_) | Kind::Date(..) => &self.steps[..self.steps.len() - 1],
         };
         let mut all = vec![program(before)?, program(&self.steps)?];
-        if let Kind::Date(_, other) = &self.kind {
+        if let Kind::Date(_, Some(other)) = &self.kind {
             let mut steps = self.steps.clone();
             if let Some(Action::SetType { to, .. }) = steps.last_mut().map(|step| &mut step.action)
             {
@@ -529,13 +529,15 @@ fn look(
             let mut is_certain = false;
             let mut years = BTreeMap::new();
             read(&mut |outcomes, rows| {
-                let [_, now, turned] = outcomes else {
-                    return;
+                let (now, turned) = match outcomes {
+                    [before, now] => (now, turned_month(before, now)),
+                    [_, now, turned] => (now, month(turned)),
+                    _ => return,
                 };
                 if let Some(year) = month(now).and_then(|month| month.get(..4)?.parse().ok()) {
                     *years.entry(year).or_default() += rows;
                 }
-                match (month(now), month(turned)) {
+                match (month(now), turned) {
                     (Some(now), Some(turned)) => {
                         months.0.insert(now);
                         months.1.insert(turned);
@@ -568,6 +570,15 @@ fn name_of(programs: &[Program], rows: RowChoices) -> Result<String, RunError> {
 fn value<'a>(outcome: &'a Outcome<'_>) -> Option<&'a str> {
     let text = outcome.text.as_deref();
     text.filter(|text| outcome.state == State::Value && !text.is_empty())
+}
+
+/// The year and the month of a date with its day and its month turned around. Only a text of numbers can be read so.
+fn turned_month(before: &Outcome<'_>, now: &Outcome<'_>) -> Option<String> {
+    let text = value(before).filter(|_| before.stored == Stored::Text)?;
+    let is_number = |sign: char| !sign.is_alphabetic() || sign == 'T' || sign == 'Z';
+    let date = value(now).filter(|_| text.chars().all(is_number))?;
+    let day = date.get(8..10).filter(|&day| day <= "12")?;
+    Some(format!("{}{day}", date.get(..5)?))
 }
 
 /// The year and the month of a date.
@@ -653,7 +664,7 @@ fn unlike(before: &Look, now: &Seen, way: &Way) -> Option<Unlike> {
                 .then(|| Unlike::NoMark { example: example() })
                 .or_else(|| other_size(before, now))
         }
-        Kind::Date(step, turned) => other_order(before, look, (*step, turned))
+        Kind::Date(step, turned) => other_order(before, look, (*step, turned.as_ref()))
             .or_else(|| other_years(before.spread?, look.spread?)),
     }
 }
@@ -713,7 +724,7 @@ fn other_years(before: Spread, now: Spread) -> Option<Unlike> {
 fn other_order(
     before: &Look,
     look: &Look,
-    (step, turned): (StepId, &TypeChoice),
+    (step, turned): (StepId, Option<&TypeChoice>),
 ) -> Option<Unlike> {
     let now = look.months?;
     let is_wide = |many: usize, few: usize| many >= SPREAD && few * SPREAD <= many;
@@ -729,7 +740,7 @@ fn other_order(
     ((is_together && !was_so) || is_apart).then(|| Unlike::Dates {
         step,
         months: now,
-        turned: Some(turned.clone()),
+        turned: turned.cloned(),
     })
 }
 
@@ -1015,7 +1026,7 @@ mod tests {
     #[test]
     fn dates_are_different_when_the_other_order_brings_them_together() {
         let turned = TypeChoice::Text {};
-        let kind = way(Kind::Date(StepId(1), turned));
+        let kind = way(Kind::Date(StepId(1), Some(turned)));
         let is_asked = |before: &Seen, now: &Seen| unlike(&before.look, now, &kind).is_some();
         let normal = dates(None);
         assert!(is_asked(&normal, &dates(Some((12, 1)))));
@@ -1046,7 +1057,7 @@ mod tests {
 
     #[test]
     fn dates_of_far_years_are_different_and_the_next_years_are_not() {
-        let kind = way(Kind::Date(StepId(1), TypeChoice::Text {}));
+        let kind = way(Kind::Date(StepId(1), None));
         let is_asked = |before: &Seen, now: &Seen| unlike(&before.look, now, &kind).is_some();
         let before = years([2026; 30]);
         assert!(is_asked(&before, &years(2001..2029)));

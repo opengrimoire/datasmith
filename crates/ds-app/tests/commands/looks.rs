@@ -99,7 +99,6 @@ fn a_quiet_change_is_a_question_only_one_time() {
             "Day",
             "dates",
         ),
-
         (
             Writing {
                 price: |row| format!("{}.50", (row % 90 + 1) * 1_000),
@@ -172,6 +171,31 @@ fn a_short_year_at_the_start_is_not_read_as_a_day_in_silence() {
     let after = save(&app);
     assert_eq!(after["decision"]["why"]["type"], "years", "{after}");
     assert_eq!(after["decision"]["why"]["before"], json!([2026, 2026]));
+}
+
+#[test]
+fn a_day_before_the_month_after_a_long_year_is_a_question() {
+    let home = tempfile::tempdir().unwrap();
+    let long = Writing {
+        day: |row| format!("2026-01-{:02}", row % 28 + 1),
+        ..NORMAL
+    };
+    let (app, _) = project_of(home.path(), long);
+    let february = Writing {
+        day: |row| format!("2026-02-{:02}", row % 12 + 1),
+        ..NORMAL
+    };
+    write(home.path(), "sales.csv", &sales(41, february));
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+    let turned = Writing {
+        day: |row| format!("2026-{:02}-03", row % 12 + 1),
+        ..NORMAL
+    };
+    write(home.path(), "sales.csv", &sales(81, turned));
+    let after = save(&app);
+    assert_eq!(after["decision"]["why"]["type"], "dates", "{after}");
+    assert_eq!(after["decision"]["canTurn"], false);
 }
 
 #[test]
