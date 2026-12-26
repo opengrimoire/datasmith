@@ -224,6 +224,32 @@ pub struct Look {
     /// but two columns with the same values have the same numbers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<u16>,
+    /// A small number for each word, exactly as it is written, of a column with only a few of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<u16>,
+    /// Rows of the numbers or dates that `spread` is about.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub numbers: u64,
+    /// How many digits the numbers have before the decimal mark, or the years of the dates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spread: Option<Spread>,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde gives a reference")]
+const fn is_zero(rows: &u64) -> bool {
+    *rows == 0
+}
+
+/// Where most of some numbers are. The rarest ones at each end are not in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Spread {
+    /// Nearly no number is smaller.
+    pub least: i32,
+    /// Half of them are smaller.
+    pub middle: i32,
+    /// Nearly no number is larger.
+    pub most: i32,
 }
 
 /// A way to write a value, without its letters and digits.

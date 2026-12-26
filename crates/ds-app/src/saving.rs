@@ -436,6 +436,25 @@ pub enum LookView {
         /// In how many months they are with the day and the month the other way round.
         turned: usize,
     },
+    /// The dates are in years far from the ones until now.
+    Years {
+        /// The first and the last year until now, without a few strange ones.
+        before: [i32; 2],
+        /// The first and the last year of the file.
+        now: [i32; 2],
+    },
+    /// The numbers are many times larger or smaller.
+    Size {
+        /// True when they are larger now.
+        is_larger: bool,
+        /// A value of the file, as it is saved.
+        example: String,
+    },
+    /// None of the few words of the column came again.
+    Words {
+        /// A value of the file.
+        example: String,
+    },
 }
 
 impl From<&Unlike> for LookView {
@@ -455,6 +474,21 @@ impl From<&Unlike> for LookView {
             Unlike::Dates { months, .. } => Self::Dates {
                 now: months.now,
                 turned: months.turned,
+            },
+            Unlike::Years { before, now } => Self::Years {
+                before: [before.least, before.most],
+                now: [now.least, now.most],
+            },
+            Unlike::Size {
+                before,
+                now,
+                example,
+            } => Self::Size {
+                is_larger: now.middle > before.middle,
+                example: example.clone(),
+            },
+            Unlike::Words { example } => Self::Words {
+                example: example.clone(),
             },
         }
     }

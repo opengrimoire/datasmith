@@ -16,9 +16,10 @@ use ds_engine::table::{Part, Plan};
 use ds_recipe::cells::{Outcome, State};
 use ds_recipe::check::Found;
 use ds_recipe::ids::{AreaId, ColumnId, StepId};
-use ds_recipe::private::{Digits, Form, Look, Looks, Months, Portion, Private};
+use ds_recipe::private::{Digits, Form, Look, Looks, Months, Portion, Private, Spread};
 use ds_recipe::program::Program;
 use ds_recipe::reading::Stored;
+use ds_recipe::reading::date::month_number;
 use ds_recipe::reading::number::Mark;
 use ds_recipe::recipe::{Action, Input, InputColumn, Recipe, RowChoices, Step, TypeChoice};
 use ds_recipe::rules::shape;
@@ -28,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Debug, Formatter};
 
 /// It changes when the same values give another look.
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 /// Fewer values say nothing about the way to write them.
 const ENOUGH: u64 = 3;
 /// A few prices without cents can be a coincidence.
@@ -41,6 +42,16 @@ const NEARLY_NONE: u128 = 20;
 const ALWAYS: u128 = 90;
 /// Dates of fewer months are together.
 const SPREAD: usize = 3;
+/// Digits that the middle number wins or loses when the unit is another one, such as cents or thousands.
+const OTHER_UNIT: i32 = 2;
+/// Years after the last ones, or before the first ones, that are still normal.
+const MORE_YEARS: i32 = 2;
+/// Values of each hundred that can be far away at each end and say nothing.
+const RARE: u64 = 10;
+/// A column with more different words is not a list of choices.
+const MOST_WORDS: usize = 12;
+/// Rows for each word of such a list, at least.
+const ROWS_FOR_WORD: u64 = 3;
 /// Forms that a look remembers.
 const MOST_FORMS: usize = 8;
 /// A column with more forms is free text.
@@ -83,6 +94,27 @@ pub enum Unlike {
         /// The type that reads them in the other order. `None` when the step reads other files too.
         turned: Option<TypeChoice>,
     },
+    /// The dates are in years far from the others.
+    Years {
+        /// The years of the last time.
+        before: Spread,
+        /// The years of now.
+        now: Spread,
+    },
+    /// The numbers are many times larger or smaller.
+    Size {
+        /// The digits of the last time.
+        before: Spread,
+        /// The digits of now.
+        now: Spread,
+        /// A value of now.
+        example: String,
+    },
+    /// The column has a few words that come again and again, and none of the old ones came.
+    Words {
+        /// A value of now.
+        example: String,
+    },
 }
 
 impl Unlike {
@@ -105,6 +137,9 @@ impl Debug for Unlike {
             Self::Zeros { .. } => "Zeros",
             Self::NoMark { .. } => "NoMark",
             Self::Dates { .. } => "Dates",
+            Self::Years { .. } => "Years",
+            Self::Size { .. } => "Size",
+            Self::Words { .. } => "Words",
         })
     }
 }
@@ -114,6 +149,8 @@ impl Debug for Unlike {
 pub(crate) struct Seen {
     pub look: Look,
     example: String,
+    /// A number, as it is saved.
+    number: String,
 }
 
 /// How the steps read a column.
@@ -204,11 +241,26 @@ struct Texts {
     digits: Option<Digits>,
     marks: HashMap<u32, u64>,
     is_different: bool,
+    /// The rows of each word, exactly as it is written. `None` when the column has too many, or longer texts.
+    words: Option<BTreeMap<String, u64>>,
 }
 
 impl Texts {
+    fn new() -> Self {
+        Self {
+            words: Some(BTreeMap::new()),
+            ..Self::default()
+        }
+    }
+
     fn see(&mut self, text: &str, rows: u64) {
         self.values += rows;
+        if let Some(words) = &mut self.words {
+            *words.entry(text.to_owned()).or_default() += rows;
+            if words.len() > MOST_WORDS || text.chars().count() > LONGEST {
+                self.words = None;
+            }
+        }
         if !self.is_different {
             *self.marks.entry(mark(text)).or_default() += rows;
             self.is_different = self.marks.len() > MOST_DIFFERENT;
@@ -279,18 +331,74 @@ impl Texts {
                 digits: self.digits.filter(|_| !forms.is_empty()),
                 forms,
                 marks: marks.into_iter().collect(),
+                words: self
+                    .words
+                    .map(|words| choices(&words, self.values))
+                    .unwrap_or_default(),
                 ..Look::default()
             },
             example,
+            number: String::new(),
         }
     }
 }
 
+/// A small number for each word of a list of choices. Empty when the words are not one.
+fn choices(words: &BTreeMap<String, u64>, values: u64) -> Vec<u16> {
+    let is_list = words.len() > 1 && values >= words.len() as u64 * ROWS_FOR_WORD;
+    // The names of months are new in each file.
+    if !is_list
+        || words
+            .keys()
+            .any(|word| month_number(&plain(word)).is_some())
+    {
+        return Vec::new();
+    }
+    let words = words
+        .keys()
+        .map(|word| (exact(word.as_bytes()) >> 16) as u16);
+    let words: BTreeSet<u16> = words.collect();
+    words.into_iter().collect()
+}
+
+/// The values without the rarest ones at each end.
+fn spread(rows: &BTreeMap<i32, u64>) -> Option<Spread> {
+    let all: u64 = rows.values().sum();
+    let at = |percent: u64| {
+        let mut left = all.saturating_sub(1) * percent / 100;
+        rows.iter().find_map(|(value, rows)| {
+            let is_here = left < *rows;
+            left = left.saturating_sub(*rows);
+            is_here.then_some(*value)
+        })
+    };
+    Some(Spread {
+        least: at(RARE)?,
+        middle: at(50)?,
+        most: at(100 - RARE)?,
+    })
+}
+
+/// The digits of a number before its decimal mark. `0.05` has -1, and a zero has none.
+fn size(number: &str) -> Option<i32> {
+    let number = number.trim_start_matches('-');
+    let (whole, part) = number.split_once('.').unwrap_or((number, ""));
+    let whole = whole.trim_start_matches('0');
+    if !whole.is_empty() {
+        return i32::try_from(whole.len()).ok();
+    }
+    let zeros = part.find(|digit| digit != '0')?;
+    i32::try_from(zeros).ok().map(|zeros| -zeros)
+}
+
 /// A number for a value, the same one in every system (FNV-1a).
 fn mark(text: &str) -> u32 {
-    let bytes = plain(text).into_bytes().into_iter();
-    bytes.fold(0x811c_9dc5, |mark: u32, byte| {
-        (mark ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    exact(plain(text).as_bytes())
+}
+
+fn exact(text: &[u8]) -> u32 {
+    text.iter().fold(0x811c_9dc5, |mark: u32, byte| {
+        (mark ^ u32::from(*byte)).wrapping_mul(0x0100_0193)
     })
 }
 
@@ -366,7 +474,7 @@ fn look(
     };
     let mut seen = match &way.kind {
         Kind::Text => {
-            let mut texts = Texts::default();
+            let mut texts = Texts::new();
             read(&mut |outcomes, rows| {
                 if let [outcome] = outcomes
                     && let Some(text) = value(outcome)
@@ -379,7 +487,20 @@ fn look(
         Kind::Number(mark) => {
             let mut seen = Seen::default();
             let mut with_mark = Portion::default();
+            let mut sizes = BTreeMap::new();
+            let mut largest = i32::MIN;
             read(&mut |outcomes, rows| {
+                if let [_, typed] = outcomes
+                    && let Some(text) = value(typed)
+                    && let Some(size) = size(text)
+                {
+                    *sizes.entry(size).or_default() += rows;
+                    // One of the largest, the same in each run.
+                    if (size, text) > (largest, seen.number.as_str()) {
+                        largest = size;
+                        text.clone_into(&mut seen.number);
+                    }
+                }
                 // A number of a spreadsheet has no text that can lose a mark.
                 if let [before, typed] = outcomes
                     && let Some(text) = value(before).filter(|_| before.stored == Stored::Text)
@@ -398,16 +519,22 @@ fn look(
             })?;
             seen.look.values = with_mark.of;
             seen.look.with_mark = Some(with_mark);
+            seen.look.numbers = sizes.values().sum();
+            seen.look.spread = spread(&sizes);
             seen
         }
         Kind::Date(..) => {
             let mut seen = Seen::default();
             let mut months = (HashSet::new(), HashSet::new());
             let mut is_certain = false;
+            let mut years = BTreeMap::new();
             read(&mut |outcomes, rows| {
                 let [_, now, turned] = outcomes else {
                     return;
                 };
+                if let Some(year) = month(now).and_then(|month| month.get(..4)?.parse().ok()) {
+                    *years.entry(year).or_default() += rows;
+                }
                 match (month(now), month(turned)) {
                     (Some(now), Some(turned)) => {
                         months.0.insert(now);
@@ -422,6 +549,8 @@ fn look(
                 now: months.0.len(),
                 turned: months.1.len(),
             });
+            seen.look.numbers = years.values().sum();
+            seen.look.spread = spread(&years);
             seen
         }
     };
@@ -508,53 +637,100 @@ pub(crate) fn has_same_values(one: &Look, other: &Look) -> bool {
 /// What is different now. Free text and names have no form that can change.
 fn unlike(before: &Look, now: &Seen, way: &Way) -> Option<Unlike> {
     let (look, example) = (&now.look, || now.example.clone());
-    if before.steps != look.steps || before.values < ENOUGH || look.values < ENOUGH {
+    let is_few = |look: &Look| look.values.max(look.numbers) < ENOUGH;
+    if before.steps != look.steps || is_few(before) || is_few(look) {
         return None;
     }
     match &way.kind {
-        Kind::Text => {
-            let (old, new) = (main_form(before)?, look.forms.first()?);
-            if old.form == new.form {
-                let (old, new) = (before.digits?, look.digits?);
-                let is_fixed =
-                    |digits: Digits| digits.with_zeros > 0 && digits.least == digits.most;
-                let are_gone = is_fixed(old) && new.with_zeros == 0 && new.least < old.least;
-                let are_new = is_fixed(new) && old.with_zeros == 0 && old.least < new.least;
-                return (are_gone || are_new).then(|| Unlike::Zeros {
-                    are_gone,
-                    example: example(),
-                });
-            }
-            let is_code = old.form.contains('0');
-            let is_gone = !is_most(rows_like(look, &old.form), look.values, NEARLY_NONE);
-            let is_new = !is_most(rows_like(before, &new.form), before.values, NEARLY_NONE);
-            (is_code && is_gone && is_new).then(|| Unlike::Written {
-                before: old.shape.clone(),
-                example: example(),
-            })
-        }
+        Kind::Text => other_code(before, now).or_else(|| {
+            has_other_words(before, look).then(|| Unlike::Words { example: example() })
+        }),
         Kind::Number(_) => {
             let (old, new) = (before.with_mark?, look.with_mark?);
             let was_always = is_most(old.rows, old.of, ALWAYS);
             let is_enough = old.of >= ENOUGH_NUMBERS && new.of >= ENOUGH_NUMBERS;
             (is_enough && was_always && new.rows == 0)
                 .then(|| Unlike::NoMark { example: example() })
+                .or_else(|| other_size(before, now))
         }
-        Kind::Date(step, turned) => {
-            let now = look.months?;
-            let is_together =
-                |months: Months| months.now >= SPREAD && months.turned * SPREAD <= months.now;
-            // Dates on the first day of each month always look like this.
-            let was_so = before
-                .months
-                .is_some_and(|months| months.turned < months.now);
-            (is_together(now) && !was_so).then(|| Unlike::Dates {
-                step: *step,
-                months: now,
-                turned: Some(turned.clone()),
-            })
-        }
+        Kind::Date(step, turned) => other_order(before, look, (*step, turned))
+            .or_else(|| other_years(before.spread?, look.spread?)),
     }
+}
+
+/// Codes with another form, or with other zeros at their start.
+fn other_code(before: &Look, now: &Seen) -> Option<Unlike> {
+    let (look, example) = (&now.look, || now.example.clone());
+    let (old, new) = (main_form(before)?, look.forms.first()?);
+    if old.form == new.form {
+        let (old, new) = (before.digits?, look.digits?);
+        let is_fixed = |digits: Digits| digits.with_zeros > 0 && digits.least == digits.most;
+        let are_gone = is_fixed(old) && new.with_zeros == 0 && new.least < old.least;
+        let are_new = is_fixed(new) && old.with_zeros == 0 && old.least < new.least;
+        return (are_gone || are_new).then(|| Unlike::Zeros {
+            are_gone,
+            example: example(),
+        });
+    }
+    let is_code = old.form.contains('0');
+    let is_gone = !is_most(rows_like(look, &old.form), look.values, NEARLY_NONE);
+    let is_new = !is_most(rows_like(before, &new.form), before.values, NEARLY_NONE);
+    (is_code && is_gone && is_new).then(|| Unlike::Written {
+        before: old.shape.clone(),
+        example: example(),
+    })
+}
+
+/// True when a list of a few words has only new ones. Words with digits, such as periods, are new each time.
+fn has_other_words(before: &Look, look: &Look) -> bool {
+    let is_list = |look: &Look| !look.words.is_empty();
+    let is_code = before.forms.iter().any(|form| form.form.contains('0'));
+    let is_known = |word| before.words.contains(word);
+    is_list(before) && is_list(look) && !is_code && !look.words.iter().any(is_known)
+}
+
+/// Numbers with another unit. Both the middle and the ends must be somewhere else.
+fn other_size(before: &Look, now: &Seen) -> Option<Unlike> {
+    let (old, new) = (before.spread?, now.look.spread?);
+    let is_enough = before.numbers >= ENOUGH_NUMBERS && now.look.numbers >= ENOUGH_NUMBERS;
+    let is_apart = new.most < old.least || new.least > old.most;
+    let is_far = (new.middle - old.middle).abs() >= OTHER_UNIT;
+    (is_enough && is_apart && is_far).then(|| Unlike::Size {
+        before: old,
+        now: new,
+        example: now.number.clone(),
+    })
+}
+
+/// Dates in years that are far from the ones of the last time. The next years are normal.
+fn other_years(before: Spread, now: Spread) -> Option<Unlike> {
+    let margin = before.most - before.least + MORE_YEARS;
+    let is_far = now.most > before.most + margin || now.least < before.least - margin;
+    is_far.then_some(Unlike::Years { before, now })
+}
+
+/// Dates that are together in only one of the two orders.
+fn other_order(
+    before: &Look,
+    look: &Look,
+    (step, turned): (StepId, &TypeChoice),
+) -> Option<Unlike> {
+    let now = look.months?;
+    let is_wide = |many: usize, few: usize| many >= SPREAD && few * SPREAD <= many;
+    let is_together = is_wide(now.now, now.turned);
+    // Dates on the first day of each month always look like this, until somebody turns them around.
+    let was_so = before
+        .months
+        .is_some_and(|months| months.turned < months.now);
+    let is_apart = is_wide(now.turned, now.now)
+        && before
+            .months
+            .is_some_and(|months| is_wide(months.now, months.turned));
+    ((is_together && !was_so) || is_apart).then(|| Unlike::Dates {
+        step,
+        months: now,
+        turned: Some(turned.clone()),
+    })
 }
 
 /// The columns of a table that take one of an area, and that a look can say something about.
@@ -688,7 +864,7 @@ mod tests {
 
     /// The look of a text column with these values.
     fn texts(values: impl IntoIterator<Item = String>) -> Seen {
-        let mut texts = Texts::default();
+        let mut texts = Texts::new();
         for value in values {
             texts.see(&value, 1);
         }
@@ -720,6 +896,7 @@ mod tests {
         Seen {
             look,
             example: "1250".to_owned(),
+            number: String::new(),
         }
     }
 
@@ -733,7 +910,27 @@ mod tests {
         Seen {
             look,
             example: String::new(),
+            number: String::new(),
         }
+    }
+
+    /// Numbers with these digits before the mark.
+    fn sized(sizes: impl IntoIterator<Item = i32>) -> Seen {
+        let mut rows = BTreeMap::new();
+        for size in sizes {
+            *rows.entry(size).or_default() += 1;
+        }
+        let mut seen = numbers(0, 0);
+        seen.look.numbers = rows.values().sum();
+        seen.look.spread = spread(&rows);
+        seen
+    }
+
+    /// Certain dates of these years.
+    fn years(years: impl IntoIterator<Item = i32>) -> Seen {
+        let mut seen = sized(years);
+        seen.look.with_mark = None;
+        seen
     }
 
     #[test]
@@ -826,6 +1023,58 @@ mod tests {
         assert!(!is_asked(&normal, &dates(Some((2, 1)))));
         let first_days = dates(Some((12, 1)));
         assert!(!is_asked(&first_days, &dates(Some((12, 1)))));
+        assert!(!is_asked(&first_days, &dates(None)));
+        assert!(is_asked(&first_days, &dates(Some((1, 12)))));
+    }
+
+    #[test]
+    fn numbers_with_another_unit_are_different_and_larger_ones_are_not() {
+        assert_eq!(size("-1250.5"), Some(4));
+        assert_eq!(size("0.05"), Some(-1));
+        assert_eq!(size("0.5"), Some(0));
+        assert_eq!(size("0"), None);
+        let kind = way(Kind::Number(Mark::Point));
+        let is_asked = |before: &Seen, now: &Seen| unlike(&before.look, now, &kind).is_some();
+        let thousands = sized([4, 5, 5, 5, 5, 5, 6]);
+        assert!(is_asked(&thousands, &sized([1, 2, 2, 2, 2, 2, 3])));
+        assert!(is_asked(&sized([1, 2, 2, 2, 2, 2, 3]), &thousands));
+        assert!(!is_asked(&thousands, &sized([5, 6, 6, 6, 6, 6, 7])));
+        assert!(!is_asked(&thousands, &sized([2, 2, 2])), "too few");
+        let wide = sized([1, 1, 2, 3, 4, 5, 6, 6]);
+        assert!(!is_asked(&wide, &sized([1, 1, 1, 1, 1, 2])), "it had them");
+    }
+
+    #[test]
+    fn dates_of_far_years_are_different_and_the_next_years_are_not() {
+        let kind = way(Kind::Date(StepId(1), TypeChoice::Text {}));
+        let is_asked = |before: &Seen, now: &Seen| unlike(&before.look, now, &kind).is_some();
+        let before = years([2026; 30]);
+        assert!(is_asked(&before, &years(2001..2029)));
+        assert!(!is_asked(&before, &years([2027; 30])));
+        assert!(!is_asked(&before, &years([2024; 30])));
+        let one = (0..30).map(|row| if row == 0 { 1926 } else { 2026 });
+        assert!(!is_asked(&before, &years(one)), "one date is a mistake");
+        let births = years(1950..2005);
+        assert!(!is_asked(&births, &years(1940..2010)));
+    }
+
+    #[test]
+    fn a_list_of_words_is_different_when_none_of_them_comes_again() {
+        let list = |words: &[&str]| texts((0..30).map(|row| words[row % words.len()].to_owned()));
+        let before = list(&["Paid", "Open", "Late"]);
+        let is_asked = |now: &Seen| matches!(change(&before, now), Some(Unlike::Words { .. }));
+        assert!(is_asked(&list(&["PAID", "OPEN", "LATE"])));
+        assert!(is_asked(&list(&["1", "2", "3"])));
+        assert!(!is_asked(&list(&["Paid", "Sent"])), "one came again");
+        assert!(!is_asked(&list(&["Sent"])), "one word is no list");
+        assert_eq!(
+            change(&list(&["January", "May"]), &list(&["June", "July"])),
+            None
+        );
+        assert_eq!(
+            change(&list(&["Week 1", "Week 2"]), &list(&["Week 3", "Week 4"])),
+            None
+        );
     }
 
     #[test]

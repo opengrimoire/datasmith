@@ -1497,7 +1497,27 @@ now: number,
 /**
  * In how many months they are with the day and the month the other way round.
  */
-turned: number, };
+turned: number, } | { "type": "years", 
+/**
+ * The first and the last year until now, without a few strange ones.
+ */
+before: [number, number], 
+/**
+ * The first and the last year of the file.
+ */
+now: [number, number], } | { "type": "size", 
+/**
+ * True when they are larger now.
+ */
+isLarger: boolean, 
+/**
+ * A value of the file, as it is saved.
+ */
+example: string, } | { "type": "words", 
+/**
+ * A value of the file.
+ */
+example: string, };
 
 /**
  * A column that a tried step makes.

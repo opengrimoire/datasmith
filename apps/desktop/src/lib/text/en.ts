@@ -17,6 +17,8 @@ const choices = new Intl.ListFormat("en-US", { type: "disjunction" });
 const n = (value: number): string => numbers.format(value);
 /** A number with its word. */
 const some = (value: number, one: string, more: string): string => `${n(value)} ${value === 1 ? one : more}`;
+/** One year, or the first and the last one. */
+const years = (all: readonly number[], to: string): string => [...new Set(all)].join(` ${to} `);
 const rows = (value: number): string => some(value, "row", "rows");
 /** The first names of a list, and how many more there are. */
 const list = (names: readonly string[], format = lists): string => {
@@ -864,6 +866,14 @@ export const en = {
       `Until now, the numbers of ${columns} had decimals. In ${name} none has them, for example ${example}.`,
     twoOrders: (name: string, column: string, now: number, turned: number) =>
       `Every date of ${column} in ${name} can be read in two ways. Read as until now, they are in ${some(now, "month", "months")}. With the day and the month the other way round, they are in ${some(turned, "month", "months")}.`,
+    farYears: (name: string, column: string, before: readonly number[], now: readonly number[]) =>
+      `Until now, the dates of ${column} were in ${years(before, "to")}. In ${name} they are in ${years(now, "to")}.`,
+    larger: (name: string, column: string, example: string) =>
+      `The numbers of ${column} are at least ten times larger in ${name} than until now, for example ${example}.`,
+    smaller: (name: string, column: string, example: string) =>
+      `The numbers of ${column} are at least ten times smaller in ${name} than until now, for example ${example}.`,
+    newWords: (name: string, column: string, example: string) =>
+      `${column} always had one of a few values. In ${name} none of them comes again, and there are others, such as ${example}.`,
     fewRows: (name: string, now: number, before: number) =>
       `${name} has only ${rows(now)}. The last time it had ${n(before)}.`,
     misfitValues: (name: string, column: string, now: number, of: number, examples: string) =>

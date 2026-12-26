@@ -11,21 +11,27 @@ struct Writing {
     code: fn(u32) -> String,
     day: fn(u32) -> String,
     price: fn(u32) -> String,
+    city: fn(u32) -> String,
 }
 
 /// The first file, and each month that is written like it.
 const NORMAL: Writing = Writing {
     code: |row| format!("{row:05}"),
     day: |row| format!("{:02}/01/2026", row % 28 + 1),
-    price: |row| format!("{row}.50"),
+    price: |row| format!("{}.50", row % 90 + 1),
+    city: |row| ["Lyon", "Paris", "Rouen"][row as usize % 3].to_owned(),
 };
 
 /// Thirty sales from a number on.
 fn sales(first: u32, writing: Writing) -> String {
     let line = |row: u32| {
-        let Writing { code, day, price } = writing;
-        let city = ["Lyon", "Paris", "Rouen"][row as usize % 3];
-        format!("{};{};{};{city}\n", code(row), day(row), price(row))
+        let Writing {
+            code,
+            day,
+            price,
+            city,
+        } = writing;
+        format!("{};{};{};{}\n", code(row), day(row), price(row), city(row))
     };
     let lines: String = (first..first + 30).map(line).collect();
     format!("Code;Day;Price;City\n{lines}")
@@ -43,9 +49,13 @@ fn is_saved(after: &Value) -> bool {
 
 /// A project that saved the first file, and the place of its database.
 fn project(home: &Path) -> (App, PathBuf) {
+    project_of(home, NORMAL)
+}
+
+fn project_of(home: &Path, writing: Writing) -> (App, PathBuf) {
     let app = app(home);
     call(&app, "create_project", json!({ "name": "Sales" }));
-    let file = write(home, "sales.csv", &sales(1, NORMAL));
+    let file = write(home, "sales.csv", &sales(1, writing));
     call(&app, "read_files", json!({ "paths": [file] }));
     let project = add_all(&app);
     assert_eq!(project["questions"], 0, "{project}");
@@ -89,6 +99,23 @@ fn a_quiet_change_is_a_question_only_one_time() {
             "Day",
             "dates",
         ),
+
+        (
+            Writing {
+                price: |row| format!("{}.50", (row % 90 + 1) * 1_000),
+                ..NORMAL
+            },
+            "Price",
+            "size",
+        ),
+        (
+            Writing {
+                city: |row| ["LYON", "PARIS", "ROUEN"][row as usize % 3].to_owned(),
+                ..NORMAL
+            },
+            "City",
+            "words",
+        ),
     ];
     for (writing, column, why) in changes {
         let home = tempfile::tempdir().unwrap();
@@ -130,16 +157,35 @@ fn dates_in_the_other_order_are_read_right_after_the_answer() {
 }
 
 #[test]
+fn a_short_year_at_the_start_is_not_read_as_a_day_in_silence() {
+    let home = tempfile::tempdir().unwrap();
+    let short = Writing {
+        day: |row| format!("{:02}/01/26", row % 28 + 1),
+        ..NORMAL
+    };
+    let (app, _) = project_of(home.path(), short);
+    let turned = Writing {
+        day: |row| format!("26/02/{:02}", row % 28 + 1),
+        ..NORMAL
+    };
+    write(home.path(), "sales.csv", &sales(41, turned));
+    let after = save(&app);
+    assert_eq!(after["decision"]["why"]["type"], "years", "{after}");
+    assert_eq!(after["decision"]["why"]["before"], json!([2026, 2026]));
+}
+
+#[test]
 fn months_that_are_written_the_same_ask_nothing() {
     let home = tempfile::tempdir().unwrap();
     let (app, _) = project(home.path());
     // The codes grow by one digit, and one price of the month is a whole number.
     let grown = Writing {
         price: |row| {
+            let price = row % 90 + 1;
             if row % 30 == 0 {
-                row.to_string()
+                price.to_string()
             } else {
-                format!("{row}.25")
+                format!("{price}.25")
             }
         },
         ..NORMAL

@@ -121,6 +121,14 @@
         return t.run.noMark(file, names, why.example);
       case "dates":
         return t.run.twoOrders(file, names, why.now, why.turned);
+      case "years":
+        return t.run.farYears(file, names, why.before, why.now);
+      case "size":
+        return why.isLarger
+          ? t.run.larger(file, names, why.example)
+          : t.run.smaller(file, names, why.example);
+      case "words":
+        return t.run.newWords(file, names, why.example);
     }
   }
 
