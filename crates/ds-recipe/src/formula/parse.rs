@@ -54,6 +54,8 @@ fn quoted(rest: &str, closes: impl Fn(char) -> bool) -> Option<(String, usize)> 
 fn tokens(text: &str) -> Result<Vec<Placed>, Fault> {
     let mut found = Vec::new();
     let mut place = 0;
+    // `ROUND([Price]; 1,5)` looks like two parts, but its writer means the number 1.5.
+    let (mut has_semicolon, mut decimal) = (false, None);
     while let Some(rest) = text.get(place..)
         && let Some(letter) = rest.chars().next()
     {
@@ -73,7 +75,19 @@ fn tokens(text: &str) -> Result<Vec<Placed>, Fault> {
             letter if letter.is_whitespace() => continue,
             '(' => Token::Open,
             ')' => Token::Close,
-            ',' | ';' => Token::Comma,
+            ',' => {
+                let is_digit =
+                    |letter: Option<char>| letter.is_some_and(|one| one.is_ascii_digit());
+                let before = text.get(..start).and_then(|text| text.chars().next_back());
+                if is_digit(before) && is_digit(after.chars().next()) {
+                    decimal.get_or_insert(start..place);
+                }
+                Token::Comma
+            }
+            ';' => {
+                has_semicolon = true;
+                Token::Comma
+            }
             '%' => Token::Percent,
             '+' => Token::Sign(Function::Add),
             '-' | '\u{2212}' => Token::Sign(Function::Subtract),
@@ -134,7 +148,10 @@ fn tokens(text: &str) -> Result<Vec<Placed>, Fault> {
         };
         found.push((token, start..place));
     }
-    Ok(found)
+    match decimal {
+        Some(range) if has_semicolon => Err(fault(range, Why::Comma)),
+        _ => Ok(found),
+    }
 }
 
 /// A part with its place in the text.
@@ -418,14 +435,20 @@ fn tree(
     match node.what {
         What::Column(column) => Formula::Column { column },
         // What a value is compared with can be the salary of one person.
-        What::Number(digits) if compared => Formula::Value {
-            value: keep(digits),
-            kind: Literal::Number,
-        },
+        What::Number(digits) if compared => {
+            let decimals = digits.split_once('.').map_or(0, |(_, part)| part.len());
+            Formula::Value {
+                value: keep(digits),
+                kind: Literal::Number,
+                // Too many of them do not fit any type, also when the number does not fit here.
+                scale: u8::try_from(decimals).unwrap_or(u8::MAX),
+            }
+        }
         What::Number(digits) => Formula::Number { digits },
         What::Text(text) => Formula::Value {
             value: keep(text),
             kind: Literal::Text,
+            scale: 0,
         },
         What::Truth(yes) => Formula::Truth { yes },
         What::Missing => Formula::Missing {},

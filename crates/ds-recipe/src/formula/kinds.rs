@@ -182,10 +182,10 @@ fn find(
             let (_, scale) = read(digits).ok_or(fault(Why::Digits))?;
             Some(number(scale))
         }
-        Formula::Value { kind, .. } => Some(match kind {
+        Formula::Value { kind, scale, .. } => Some(match kind {
             Literal::Text => ColumnType::Text,
-            // Only a comparison has one, and there the decimals change nothing.
-            Literal::Number => ColumnType::Integer,
+            Literal::Number if *scale <= limits::DIGITS => number(*scale),
+            Literal::Number => return Err(fault(Why::Digits)),
         }),
         Formula::Truth { .. } => Some(ColumnType::Boolean),
         Formula::Missing {} => None,

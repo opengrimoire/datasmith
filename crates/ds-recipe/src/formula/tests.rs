@@ -197,6 +197,25 @@ fn a_row_without_a_result_says_why() {
 }
 
 #[test]
+fn a_compared_number_keeps_its_decimals_inside_of_a_text() {
+    assert_eq!(value("(\"A\" & 1.5) = \"A1.5\""), "true");
+    assert_eq!(value("(\"A\" & 2) = \"A2\""), "true");
+    let (formula, _) = read("[Price] = 1.5");
+    let saved = serde_json::to_string(&formula).unwrap();
+    assert!(
+        saved.contains("\"scale\":1") && !saved.contains("1.5"),
+        "{saved}"
+    );
+}
+
+#[test]
+fn a_decimal_comma_between_semicolons_is_not_two_parts() {
+    assert_eq!(wrong("ROUND([Price]; 1,5)"), (",", Why::Comma));
+    assert_eq!(with("ROUND([Price],1)", &[("Price", "5.25")]), "5.3");
+    assert_eq!(with("ROUND([Price]; 1)", &[("Price", "5.25")]), "5.3");
+}
+
+#[test]
 fn an_error_points_to_its_place() {
     let kind = |needs, has| Why::Type {
         needs,

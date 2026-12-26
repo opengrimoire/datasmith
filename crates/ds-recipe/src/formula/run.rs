@@ -127,7 +127,7 @@ fn ready(
             What::Column(place.ok_or(NeedsValue)?)
         }
         Formula::Number { digits } => number(digits).ok_or(NeedsValue)?,
-        Formula::Value { value, kind } => {
+        Formula::Value { value, kind, .. } => {
             let text = Formula::text_of(*value, private)?;
             match kind {
                 // A space between two texts is not a missing value here.

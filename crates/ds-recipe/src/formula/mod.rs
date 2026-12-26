@@ -22,6 +22,10 @@ pub const PARTS: usize = 500;
 /// The most parts inside of each other.
 pub const DEPTH: usize = 40;
 
+fn is_whole(scale: &u8) -> bool {
+    *scale == 0
+}
+
 /// A formula, or a part of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -47,6 +51,9 @@ pub enum Formula {
         value: ValueId,
         /// What it is.
         kind: Literal,
+        /// The decimals of a number. They say how to write it inside of a text.
+        #[serde(default, skip_serializing_if = "is_whole")]
+        scale: u8,
     },
     /// Yes or no.
     Truth {
@@ -259,7 +266,7 @@ impl Formula {
     pub(crate) fn has_good_values(&self, private: &Private) -> bool {
         let mut good = true;
         self.visit(&mut |part| {
-            if let Self::Value { value, kind } = part {
+            if let Self::Value { value, kind, .. } = part {
                 good &= Self::text_of(*value, private).is_ok_and(|text| match kind {
                     Literal::Text => true,
                     Literal::Number => number::Number::read(text).is_some(),

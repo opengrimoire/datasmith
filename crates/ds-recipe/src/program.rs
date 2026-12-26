@@ -1125,6 +1125,7 @@ mod tests {
             Formula::Value {
                 value: ValueId(9),
                 kind: Literal::Text,
+                scale: 0,
             },
         ];
         let function = Function::Join;

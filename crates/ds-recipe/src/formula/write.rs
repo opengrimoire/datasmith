@@ -55,7 +55,7 @@ fn put<'a>(
             text.push(']');
         }
         Formula::Number { digits } => text.push_str(digits),
-        Formula::Value { value, kind } => {
+        Formula::Value { value, kind, .. } => {
             let value = Formula::text_of(*value, private)?;
             match kind {
                 Literal::Number => text.push_str(value),
