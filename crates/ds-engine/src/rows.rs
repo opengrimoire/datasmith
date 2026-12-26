@@ -11,7 +11,8 @@ use ds_recipe::check::{ColumnType, made_by};
 use ds_recipe::ids::{ColumnId, StepId};
 use ds_recipe::recipe::{Action, Misfits, RowChoice, RowChoices};
 use ds_recipe::rows::RowKind;
-use duckdb::params_from_iter;
+use duckdb::{params, params_from_iter};
+use std::ops::Range;
 
 /// The column that says what took a row: 0 when it stays, or the place of the reason from 1.
 pub(crate) const GONE: &str = "gone";
@@ -50,6 +51,26 @@ pub enum Reason {
     Misfit(StepId, Misfits),
     /// A column that needs a value has none.
     Required(ColumnId),
+}
+
+impl Reason {
+    /// The step that took the row.
+    #[must_use]
+    pub const fn step(self) -> Option<StepId> {
+        match self {
+            Self::Filter(step) | Self::Misfit(step, _) => Some(step),
+            Self::Read(_) | Self::Required(_) => None,
+        }
+    }
+
+    /// True when the row waits for a person, and false when it is removed.
+    #[must_use]
+    pub const fn waits(self) -> bool {
+        !matches!(
+            self,
+            Self::Filter(_) | Self::Read(RowChoice::Remove | RowChoice::Keep)
+        )
+    }
 }
 
 /// The rows of a table after all decisions.
@@ -325,6 +346,55 @@ pub fn taken(work: &Work, rows: &Rows, reason: Reason) -> Result<Order, Problem>
         .ok_or(EngineError::Query)?;
     let expected = rows.reasons.get(place).map_or(0, |(_, rows)| *rows);
     listed(work, rows, &format!("{GONE} = {}", place + 1), expected)
+}
+
+/// What takes each row of a range of an order, at any step. A row that stays has nothing.
+///
+/// # Errors
+///
+/// When the engine fails.
+pub fn reasons(
+    work: &Work,
+    rows: &Rows,
+    order: &Order,
+    range: Range<u64>,
+) -> Result<Vec<Option<Reason>>, EngineError> {
+    let mut found = Vec::new();
+    for (place, (fates, _)) in rows.parts.iter().enumerate() {
+        let sql = format!(
+            "SELECT CAST(o.{GONE} AS UBIGINT) FROM {} AS i JOIN {} AS o ON o.{POSITION} = i.{ORIGIN}
+             WHERE i.{POSITION} >= ? AND i.{POSITION} < ? AND i.{PART} = ? ORDER BY i.{POSITION}",
+            quote::name(&order.table),
+            quote::name(fates),
+        );
+        let mut read = work.connection().prepare(&sql)?;
+        let gone = read.query_map(params![range.start, range.end, place as u64], |row| {
+            row.get::<_, usize>(0)
+        })?;
+        for gone in gone {
+            found.push(match gone?.checked_sub(1) {
+                None => None,
+                Some(place) => Some(rows.reasons.get(place).ok_or(EngineError::Query)?.0),
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// Writes the order of the rows that a step took for any reason.
+///
+/// # Errors
+///
+/// When the engine fails or the work was stopped.
+pub fn taken_by(work: &Work, rows: &Rows, step: StepId) -> Result<Order, Problem> {
+    let own = rows.reasons.iter().enumerate();
+    let own = own.filter(|(_, (reason, _))| reason.step() == Some(step));
+    let (mut when, mut expected) = (vec!["false".to_owned()], 0);
+    for (place, (_, rows)) in own {
+        when.push(format!("{GONE} = {}", place + 1));
+        expected += rows;
+    }
+    listed(work, rows, &when.join(" OR "), expected)
 }
 
 fn listed(work: &Work, rows: &Rows, when: &str, expected: u64) -> Result<Order, Problem> {

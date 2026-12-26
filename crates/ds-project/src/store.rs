@@ -225,7 +225,7 @@ impl Store {
         place: Option<PathBuf>,
         now: Timestamp,
     ) -> Result<Project, ProjectError> {
-        let checked = ds_recipe::check::check(&recipe).map_err(ProjectError::Faults)?;
+        ds_recipe::check::check(&recipe).map_err(ProjectError::Faults)?;
         let key = self.new_folder()?;
         let lock = self.lock(&key)?;
         let card = Card {
@@ -243,15 +243,7 @@ impl Store {
         }
         // The card comes last, so a folder with a card is complete.
         self.save_card(&key, &card)?;
-        Project::start(
-            lock,
-            self.clone(),
-            key,
-            card,
-            path,
-            (recipe, checked),
-            private,
-        )
+        Project::start(lock, self.clone(), key, card, path, recipe, private)
     }
 
     /// Opens a project of the list.
@@ -279,21 +271,13 @@ impl Store {
         }
         let path = self.recipe_place(key, &card);
         let content = files::read(&path, ds_recipe::check::limits::FILE).map_err(missing)?;
-        let (recipe, checked) = file::read(&content)?;
+        let (recipe, _) = file::read(&content)?;
         let private = self.private(key)?;
         card.opened = now;
         card.deleted = None;
         card.name.clone_from(&recipe.name);
         self.save_card(key, &card)?;
-        Project::start(
-            lock,
-            self.clone(),
-            key.clone(),
-            card,
-            path,
-            (recipe, checked),
-            private,
-        )
+        Project::start(lock, self.clone(), key.clone(), card, path, recipe, private)
     }
 
     /// Opens a recipe file that the person chose.

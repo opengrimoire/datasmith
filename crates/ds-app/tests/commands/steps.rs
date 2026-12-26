@@ -340,3 +340,130 @@ fn a_step_without_its_column_still_names_it_and_a_changed_value_gives_the_width(
     let city = named(&project["tables"][0]["columns"], "City");
     assert_eq!(city["longest"], 18, "{city}");
 }
+
+fn filter(keep: bool, any: bool, conditions: &Value) -> Value {
+    json!({ "type": "filter", "keep": keep, "any": any, "conditions": conditions })
+}
+
+/// What a trial does with each row of the table.
+fn ends(app: &App, project: &Value) -> Vec<Value> {
+    let page = page(app, project, &project["tables"][0], &view(project, false));
+    let rows = page["rows"].as_array().unwrap().iter();
+    rows.map(|row| row["goes"].clone()).collect()
+}
+
+#[test]
+fn rows_that_a_condition_takes_are_seen_first() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = people(home.path());
+    let price = id(&project, "Price");
+    let region = id(&project, "Region");
+    let limit = json!([{ "type": "atLeast", "column": price, "limit": "2.5" }]);
+    let seen = tried(&app, &project, &Value::Null, &filter(true, false, &limit));
+    assert_eq!(
+        seen["trial"]["gone"],
+        json!({ "removed": 1, "setAside": 0 })
+    );
+    let stays = Value::Null;
+    let removed = json!("removed");
+    assert_eq!(
+        ends(&app, &seen),
+        [removed.clone(), stays.clone(), stays.clone(), stays.clone()]
+    );
+    assert_eq!(texts(&app, &seen, &view(&seen, true), "Order"), ["P-0001"]);
+
+    // Any of the conditions is enough, and the rows that fit go.
+    let two = json!([
+        { "type": "empty", "column": region },
+        { "type": "oneOf", "column": price, "values": ["3.50"] },
+    ]);
+    let seen = tried(&app, &seen, &Value::Null, &filter(false, true, &two));
+    assert_eq!(
+        ends(&app, &seen),
+        [stays, removed.clone(), removed.clone(), removed]
+    );
+    let done = accepted(&app, &seen);
+    let all = json!({ "type": "all" });
+    assert_eq!(texts(&app, &done, &all, "Order"), ["P-0001"]);
+    assert_eq!(done["tables"][0]["count"]["removed"], 3);
+
+    // The form opens with the values as the app writes them.
+    let steps = done["tables"][0]["steps"].as_array().unwrap();
+    let step = steps.last().unwrap();
+    assert_eq!(step["took"], 3);
+    assert_eq!(step["names"].as_array().unwrap().len(), 2);
+    let place = json!({ "table": done["tables"][0]["id"], "step": step["id"] });
+    let mut written = call(&app, "step", place);
+    assert_eq!(written["any"], true);
+    assert_eq!(written["conditions"][1]["values"], json!(["3.5"]));
+    written["conditions"].as_array_mut().unwrap().remove(0);
+    let seen = tried(&app, &done, &step["id"], &written);
+    // Rows that the step took before are there again.
+    assert_eq!(ends(&app, &seen).len(), 4);
+    let done = accepted(&app, &seen);
+    assert_eq!(done["tables"][0]["count"]["removed"], 1);
+}
+
+#[test]
+fn a_condition_with_a_value_of_another_type_is_refused() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = people(home.path());
+    let price = id(&project, "Price");
+    let person = id(&project, "Person");
+    for condition in [
+        json!({ "type": "atLeast", "column": price, "limit": "2,5" }),
+        json!({ "type": "atLeast", "column": price, "limit": "" }),
+        json!({ "type": "atMost", "column": price, "limit": "2.505" }),
+        json!({ "type": "oneOf", "column": price, "values": [] }),
+        json!({ "type": "contains", "column": person, "text": " " }),
+    ] {
+        let to = filter(true, false, &json!([condition]));
+        assert_eq!(refused(&app, &project, &to), Problem::BadValue, "{to}");
+    }
+    let order = json!([{ "type": "atLeast", "column": person, "limit": "a" }]);
+    let to = filter(true, false, &order);
+    assert_eq!(refused(&app, &project, &to), Problem::DoesNotFit);
+    let none = filter(true, false, &json!([]));
+    assert_eq!(refused(&app, &project, &none), Problem::BadValue);
+}
+
+#[test]
+fn another_type_stops_a_condition_and_not_the_table() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = people(home.path());
+    let price = id(&project, "Price");
+    let limit = json!([{ "type": "oneOf", "column": price, "values": ["2.5"] }]);
+    let seen = tried(&app, &project, &Value::Null, &filter(true, false, &limit));
+    let done = accepted(&app, &seen);
+    assert_eq!(done["tables"][0]["count"]["saved"], 1);
+    let to = json!({
+        "type": "setType", "table": done["tables"][0]["id"], "column": price,
+        "to": { "type": "integer", "mark": "comma", "unit": null }, "misfits": "empty", "settles": false,
+    });
+    change(&app, &to);
+    let now = settled(&app);
+    let table = &now["tables"][0];
+    assert_eq!(table["problem"], Value::Null);
+    assert_eq!(table["count"]["rows"], 4);
+    let steps = table["steps"].as_array().unwrap();
+    assert_eq!(steps.last().unwrap()["broken"], "value");
+    assert_eq!(now["questions"], 1);
+}
+
+#[test]
+fn a_page_is_complete_only_when_it_says_which_rows_go() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = people(home.path());
+    let person = id(&project, "Person");
+    // The interface asks for the rows at once, and never again after a complete page.
+    for number in 0..10 {
+        let value =
+            json!([{ "type": "notOneOf", "column": person, "values": [number.to_string()] }]);
+        let seen = call(
+            &app,
+            "try_step",
+            input(&project, &Value::Null, &filter(false, false, &value)),
+        );
+        assert_eq!(ends(&app, &seen), vec![json!("removed"); 4]);
+    }
+}

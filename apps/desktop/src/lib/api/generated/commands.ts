@@ -434,6 +434,60 @@ text: string,
 rows: number, };
 
 /**
+ * A condition about one column. Numbers have a point for the decimals and no other marks, and days start with the
+ * year.
+ */
+export type ConditionInput = { "type": "empty", 
+/**
+ * The column.
+ */
+column: string, } | { "type": "notEmpty", 
+/**
+ * The column.
+ */
+column: string, } | { "type": "oneOf", 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The values.
+ */
+values: Array<string>, } | { "type": "notOneOf", 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The values.
+ */
+values: Array<string>, } | { "type": "contains", 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The part.
+ */
+text: string, } | { "type": "atLeast", 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The limit.
+ */
+limit: string, } | { "type": "atMost", 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The limit.
+ */
+limit: string, };
+
+/**
  * Cells for another program.
  */
 export type CopyCellsInput = { 
@@ -923,6 +977,19 @@ encoding: Encoding,
 separator: string | null, } | { "type": "book", };
 
 /**
+ * Rows that a tried step takes.
+ */
+export type GoneRows = { 
+/**
+ * Rows that it removes.
+ */
+removed: number, 
+/**
+ * Rows that would wait for a person.
+ */
+setAside: number, };
+
+/**
  * What names each row of a table.
  */
 export type KeyChoice = { "type": "columns", 
@@ -1052,6 +1119,10 @@ part: number,
  * Its number in the file.
  */
 line: number, 
+/**
+ * What the step that a person tries does with it.
+ */
+goes: RowEnd | null, 
 /**
  * Its cells.
  */
@@ -1333,6 +1404,11 @@ doubtfulTotals: RowChoice,
  * Rows with only one cell.
  */
 singleCells: RowChoice, };
+
+/**
+ * Where a step puts a row that it takes.
+ */
+export type RowEnd = "removed" | "setAside";
 
 /**
  * What a run needed, or what was wrong.
@@ -1659,7 +1735,15 @@ misfits: Misfits, } | { "type": "filter",
 /**
  * True when the rows that fit stay.
  */
-keep: boolean, } | { "type": "split", 
+keep: boolean, 
+/**
+ * True when one of the conditions is enough.
+ */
+any: boolean, 
+/**
+ * The conditions, or nothing when they are not on this computer or have lists inside of lists.
+ */
+conditions: Array<ConditionInput> | null, } | { "type": "split", 
 /**
  * The table.
  */
@@ -1668,7 +1752,7 @@ into: string, };
 /**
  * Why a step cannot work.
  */
-export type StepFault = "noColumn" | "type" | "nothingLeft" | "sameName" | "filled" | "other";
+export type StepFault = "noColumn" | "type" | "nothingLeft" | "sameName" | "filled" | "noValues" | "value" | "other";
 
 /**
  * A step as a person writes it.
@@ -1741,7 +1825,19 @@ column: string,
 /**
  * The old and the new values.
  */
-pairs: Array<PairInput>, };
+pairs: Array<PairInput>, } | { "type": "filter", 
+/**
+ * True when the rows that fit stay, and false when they go.
+ */
+keep: boolean, 
+/**
+ * True when one of the conditions is enough.
+ */
+any: boolean, 
+/**
+ * The conditions.
+ */
+conditions: Array<ConditionInput>, };
 
 /**
  * A step of a table.
@@ -2006,6 +2102,10 @@ made: Array<MadeColumn>,
  * The cells that change in each column, when they are counted.
  */
 changed: Array<ChangedColumn> | null, 
+/**
+ * The rows that the step takes, when they are counted.
+ */
+gone: GoneRows | null, 
 /**
  * Where the rows of the table would end, when they are counted.
  */

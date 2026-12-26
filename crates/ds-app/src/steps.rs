@@ -5,12 +5,14 @@ use crate::session::{Listed, State, Subject};
 use crate::table::table_of;
 use crate::view::{Case, Count, ProjectView, Reading, Separator, Side, StepAction, columns_of};
 use crate::{App, Problem, overview};
-use ds_recipe::check::{Checked, Fault, Place, Reason, check, made_by};
+use ds_engine::rows::Rows;
+use ds_recipe::cells::value_of;
+use ds_recipe::check::{Checked, Column, Fault, Place, Reason, check, check_with, made_by};
 use ds_recipe::ids::{ColumnId, StepId, TableId, ValueId};
 use ds_recipe::names::Names;
 use ds_recipe::private::{Pair, Private, Value};
 use ds_recipe::reading::Stored;
-use ds_recipe::recipe::{Action, Clean, NewColumn, Recipe, Step, Table};
+use ds_recipe::recipe::{Action, Clean, Condition, NewColumn, Recipe, Step, Table};
 use ds_run::made::{self, new_columns, place_of};
 use ds_run::prepare::Snapshot;
 use ds_run::propose::{ColumnStudy, Keep};
@@ -90,6 +92,180 @@ pub enum StepInput {
         /// The old and the new values.
         pairs: Vec<PairInput>,
     },
+    /// Rows stay or go because of their values.
+    Filter {
+        /// True when the rows that fit stay, and false when they go.
+        keep: bool,
+        /// True when one of the conditions is enough.
+        any: bool,
+        /// The conditions.
+        conditions: Vec<ConditionInput>,
+    },
+}
+
+/// A condition about one column. Numbers have a point for the decimals and no other marks, and days start with the
+/// year.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ConditionInput {
+    /// The cell has no value of its type.
+    Empty {
+        /// The column.
+        #[cfg_attr(test, ts(as = "String"))]
+        column: ColumnId,
+    },
+    /// The cell has a value.
+    NotEmpty {
+        /// The column.
+        #[cfg_attr(test, ts(as = "String"))]
+        column: ColumnId,
+    },
+    /// The value is one of these.
+    OneOf {
+        /// The column.
+        #[cfg_attr(test, ts(as = "String"))]
+        column: ColumnId,
+        /// The values.
+        values: Vec<String>,
+    },
+    /// The value is none of these. An empty cell is none of them either.
+    NotOneOf {
+        /// The column.
+        #[cfg_attr(test, ts(as = "String"))]
+        column: ColumnId,
+        /// The values.
+        values: Vec<String>,
+    },
+    /// The text has this part, without looking at case and accents.
+    Contains {
+        /// The column.
+        #[cfg_attr(test, ts(as = "String"))]
+        column: ColumnId,
+        /// The part.
+        text: String,
+    },
+    /// The value is this one or more.
+    AtLeast {
+        /// The column.
+        #[cfg_attr(test, ts(as = "String"))]
+        column: ColumnId,
+        /// The limit.
+        limit: String,
+    },
+    /// The value is this one or less.
+    AtMost {
+        /// The column.
+        #[cfg_attr(test, ts(as = "String"))]
+        column: ColumnId,
+        /// The limit.
+        limit: String,
+    },
+}
+
+impl ConditionInput {
+    /// The condition for the recipe. Its values stay in the private part.
+    fn write(&self, kinds: &[Column], keep: &mut Keep<'_>) -> Result<Condition, Problem> {
+        let value = |column: &ColumnId, text: &str| {
+            let kind = kinds.iter().find(|kind| kind.id == *column);
+            let kind = kind.ok_or(Problem::NotThere)?.kind;
+            let value = value_of(kind, text).filter(|value| !value.is_empty());
+            value.ok_or(Problem::BadValue)
+        };
+        let mut list = |column: &ColumnId, values: &[String]| {
+            if values.is_empty() || values.len() > MOST_VALUES {
+                return Err(Problem::BadValue);
+            }
+            let values = values.iter().map(|text| value(column, text));
+            Ok(keep(Value::Texts(values.collect::<Result<_, _>>()?))?)
+        };
+        Ok(match self {
+            Self::Empty { column } => Condition::Empty { column: *column },
+            Self::NotEmpty { column } => Condition::NotEmpty { column: *column },
+            Self::OneOf { column, values } => Condition::OneOf {
+                column: *column,
+                values: list(column, values)?,
+            },
+            Self::NotOneOf { column, values } => Condition::NotOneOf {
+                column: *column,
+                values: list(column, values)?,
+            },
+            Self::Contains { column, text } => {
+                let part = Value::Text(text.clone());
+                if !part.can_be_searched() {
+                    return Err(Problem::BadValue);
+                }
+                Condition::Contains {
+                    column: *column,
+                    text: keep(part)?,
+                }
+            }
+            Self::AtLeast { column, limit } => Condition::AtLeast {
+                column: *column,
+                limit: keep(Value::Text(value(column, limit)?))?,
+            },
+            Self::AtMost { column, limit } => Condition::AtMost {
+                column: *column,
+                limit: keep(Value::Text(value(column, limit)?))?,
+            },
+        })
+    }
+
+    /// A condition as a person writes it. The form has one list of them, so it cannot show a list inside of a list.
+    fn read(condition: &Condition, private: &Private) -> Result<Self, Problem> {
+        let texts = |id| match private.values.get(id) {
+            Some(Value::Texts(texts)) => Ok(texts.clone()),
+            _ => Err(Problem::NeedsValues),
+        };
+        let text = |id| match private.values.get(id) {
+            Some(Value::Text(text)) => Ok(text.clone()),
+            _ => Err(Problem::NeedsValues),
+        };
+        Ok(match condition {
+            Condition::All { .. } | Condition::Any { .. } => return Err(Problem::Request),
+            Condition::Empty { column } => Self::Empty { column: *column },
+            Condition::NotEmpty { column } => Self::NotEmpty { column: *column },
+            Condition::OneOf { column, values } => Self::OneOf {
+                column: *column,
+                values: texts(values)?,
+            },
+            Condition::NotOneOf { column, values } => Self::NotOneOf {
+                column: *column,
+                values: texts(values)?,
+            },
+            Condition::Contains { column, text: part } => Self::Contains {
+                column: *column,
+                text: text(part)?,
+            },
+            Condition::AtLeast { column, limit } => Self::AtLeast {
+                column: *column,
+                limit: text(limit)?,
+            },
+            Condition::AtMost { column, limit } => Self::AtMost {
+                column: *column,
+                limit: text(limit)?,
+            },
+        })
+    }
+}
+
+/// The conditions of a filter as a person writes them, and if one of them is enough.
+pub(crate) fn conditions_of(
+    condition: &Condition,
+    private: &Private,
+) -> Result<(bool, Vec<ConditionInput>), Problem> {
+    let (any, parts) = match condition {
+        Condition::All { of } => (false, of.as_slice()),
+        Condition::Any { of } => (true, of.as_slice()),
+        one => (false, std::slice::from_ref(one)),
+    };
+    let parts = parts.iter().map(|part| ConditionInput::read(part, private));
+    Ok((any, parts.collect::<Result<_, _>>()?))
 }
 
 /// A value that changes.
@@ -122,6 +298,9 @@ pub struct TryStepInput {
     /// What it does.
     pub to: StepInput,
 }
+
+/// Most values in the list of one condition.
+const MOST_VALUES: usize = 1000;
 
 /// A step of a table.
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -164,6 +343,8 @@ pub struct TrialView {
     pub made: Vec<MadeColumn>,
     /// The cells that change in each column, when they are counted.
     pub changed: Option<Vec<ChangedColumn>>,
+    /// The rows that the step takes, when they are counted.
+    pub gone: Option<GoneRows>,
     /// Where the rows of the table would end, when they are counted.
     pub count: Option<Count>,
     /// Other steps that would not work any more.
@@ -201,6 +382,32 @@ pub struct ChangedColumn {
     pub cells: u64,
 }
 
+/// Rows that a tried step takes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct GoneRows {
+    /// Rows that it removes.
+    pub removed: u64,
+    /// Rows that would wait for a person.
+    pub set_aside: u64,
+}
+
+impl GoneRows {
+    pub(crate) fn of(rows: &Rows, step: StepId) -> Self {
+        let mut gone = Self::default();
+        let own = rows.reasons.iter();
+        for (reason, rows) in own.filter(|(reason, _)| reason.step() == Some(step)) {
+            if reason.waits() {
+                gone.set_aside += rows;
+            } else {
+                gone.removed += rows;
+            }
+        }
+        gone
+    }
+}
+
 /// What the values of new columns show.
 #[derive(Clone, Default)]
 pub(crate) struct MadeStudies {
@@ -224,12 +431,24 @@ pub(crate) struct Trial {
     pub(crate) rows: Option<Listed>,
     pub(crate) studies: Option<MadeStudies>,
     pub(crate) count: Option<tables::Count>,
-    /// The cells that change, and their rows.
-    pub(crate) changed: Option<(Vec<(ColumnId, u64)>, Listed)>,
+    /// The cells that change.
+    pub(crate) changed: Option<Vec<(ColumnId, u64)>>,
+    /// What takes each row, for a step that takes some.
+    pub(crate) fates: Option<Arc<Rows>>,
+    /// The rows that the step changes or takes.
+    pub(crate) touched: Option<Listed>,
     pub(crate) problem: Option<Problem>,
 }
 
 impl Trial {
+    /// True when nothing more will be known about the rows. Until then a page of them can lack what the step does.
+    pub(crate) fn knows_rows(&self) -> bool {
+        let takes = self
+            .tried()
+            .is_some_and(|(_, step)| takes_rows(&step.action));
+        !takes || self.fates.is_some() || self.problem.is_some()
+    }
+
     /// The tried step.
     fn tried(&self) -> Option<(&Table, &Step)> {
         let mut tables = self.snapshot.recipe.tables.iter();
@@ -290,12 +509,16 @@ pub(crate) fn trial(state: &State) -> Option<TrialView> {
         step: trial.input.step,
         action: StepAction::of(&step.action, &trial.snapshot.private),
         made: made.collect(),
-        changed: trial.changed.as_ref().map(|(columns, _)| {
+        changed: trial.changed.as_ref().map(|columns| {
             let columns = columns.iter();
             columns
                 .map(|&(column, cells)| ChangedColumn { column, cells })
                 .collect()
         }),
+        gone: trial
+            .fates
+            .as_ref()
+            .map(|rows| GoneRows::of(rows, trial.step)),
         count: trial.count.map(Into::into),
         breaks,
         ready: trial.is_ready(),
@@ -309,6 +532,11 @@ pub(crate) fn changes_in_place(action: &Action) -> Vec<ColumnId> {
         Action::Clean { .. } | Action::Fill { .. } | Action::Replace { .. } => columns_of(action),
         _ => Vec::new(),
     }
+}
+
+/// True for a step that takes rows because of what is in them.
+pub(crate) const fn takes_rows(action: &Action) -> bool {
+    matches!(action, Action::Filter { .. })
 }
 
 /// The decisions with the tried step, and the step. Nothing of it goes to the disk.
@@ -329,7 +557,7 @@ pub(crate) fn attempt(
         Ok(ValueId(next))
     };
     let step = write(&mut recipe, &mut keep, input, studies)?;
-    let checked = check(&recipe).map_err(|_| Problem::DoesNotFit)?;
+    let checked = check_with(&recipe, &private).map_err(|_| Problem::DoesNotFit)?;
     let snapshot = Snapshot {
         recipe: Arc::new(recipe),
         checked: Arc::new(checked),
@@ -359,20 +587,38 @@ fn write(
     let old: Vec<ColumnId> = old
         .map(|step| made_by(&step.action).iter().map(|new| new.id).collect())
         .unwrap_or_default();
-    if let StepInput::Join { columns, .. } = to {
-        let checked = check(recipe).map_err(|_| Problem::DoesNotFit)?;
-        let known = checked.usable(recipe).tables.iter();
-        let known = known.clone().find(|known| known.id == *table);
-        let known = known.ok_or(Problem::NotThere)?;
-        let states = checked.tables.get(table).ok_or(Problem::NotThere)?;
-        let kinds = states.after(known, place.unwrap_or(known.steps.len()));
-        let raw = kinds
-            .iter()
-            .filter(|kind| kind.kind.is_raw() && columns.contains(&kind.id));
-        let raw: Vec<ColumnId> = raw.map(|kind| kind.id).collect();
-        made::settle_text(recipe, *table, &raw)?;
-    }
-    let action = action(to, recipe, keep, &old)?;
+    let action = match to {
+        StepInput::Join { columns, .. } => {
+            let kinds = kinds_at(recipe, *table, place)?;
+            let raw = kinds
+                .iter()
+                .filter(|kind| kind.kind.is_raw() && columns.contains(&kind.id));
+            let raw: Vec<ColumnId> = raw.map(|kind| kind.id).collect();
+            made::settle_text(recipe, *table, &raw)?;
+            action(to, recipe, keep, &old)?
+        }
+        StepInput::Filter {
+            keep: stay,
+            any,
+            conditions,
+        } => {
+            let kinds = kinds_at(recipe, *table, place)?;
+            if conditions.is_empty() {
+                return Err(Problem::BadValue);
+            }
+            let of = conditions.iter().map(|one| one.write(&kinds, keep));
+            let of = of.collect::<Result<_, _>>()?;
+            Action::Filter {
+                keep: *stay,
+                condition: if *any {
+                    Condition::Any { of }
+                } else {
+                    Condition::All { of }
+                },
+            }
+        }
+        _ => action(to, recipe, keep, &old)?,
+    };
     let id = match step {
         Some(step) => {
             recipe.change_step(*table, *step, action)?;
@@ -390,6 +636,17 @@ fn write(
     }
     works(recipe, id)?;
     Ok(id)
+}
+
+/// The columns that reach a step, or the end of the table for a new one.
+fn kinds_at(recipe: &Recipe, table: TableId, place: Option<usize>) -> Result<Vec<Column>, Problem> {
+    let checked = check(recipe).map_err(|_| Problem::DoesNotFit)?;
+    let usable = checked.usable(recipe);
+    let known = usable.tables.iter().find(|known| known.id == table);
+    let known = known.ok_or(Problem::NotThere)?;
+    let states = checked.tables.get(&table).ok_or(Problem::NotThere)?;
+    let place = place.unwrap_or(known.steps.len());
+    Ok(states.after(known, place).into_owned())
 }
 
 /// Refuses a step that cannot work at its place. Other steps that stop working are shown, and a person repairs them.
@@ -466,6 +723,8 @@ fn action(
             column: *column,
             pairs: keep(Value::Pairs(pairs.iter().flat_map(pairs_of).collect()))?,
         },
+        // Its values need the types of the columns, so `write` makes it.
+        StepInput::Filter { .. } => return Err(Problem::Request),
     })
 }
 
@@ -553,10 +812,17 @@ fn opened(action: &Action, private: &Private) -> Result<StepInput, Problem> {
                 _ => return Err(Problem::NeedsValues),
             },
         },
+        Action::Filter { keep, condition } => {
+            let (any, conditions) = conditions_of(condition, private)?;
+            StepInput::Filter {
+                keep: *keep,
+                any,
+                conditions,
+            }
+        }
         Action::Rename { .. }
         | Action::Missing { .. }
         | Action::SetType { .. }
-        | Action::Filter { .. }
         | Action::Split { .. } => return Err(Problem::Request),
     })
 }
@@ -587,6 +853,8 @@ impl State {
             studies: None,
             count: None,
             changed: None,
+            fates: None,
+            touched: None,
             problem: None,
             input: Arc::new(input),
         };

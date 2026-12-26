@@ -6,8 +6,9 @@ use crate::view::{CellState, ColumnChange, ColumnKind, Taker, View};
 use crate::{App, Problem};
 use ds_engine::pages::LIMITS;
 use ds_engine::preview;
+use ds_engine::rows::{Reason, Rows, reasons};
 use ds_recipe::check::Column;
-use ds_recipe::ids::{ColumnId, TableId};
+use ds_recipe::ids::{ColumnId, StepId, TableId};
 use ds_recipe::recipe::Table;
 use ds_run::prepare::Snapshot;
 use ds_run::tables::{Areas, plan};
@@ -61,8 +62,21 @@ pub struct PageRow {
     pub part: usize,
     /// Its number in the file.
     pub line: u64,
+    /// What the step that a person tries does with it.
+    pub goes: Option<RowEnd>,
     /// Its cells.
     pub cells: Vec<PageCell>,
+}
+
+/// Where a step puts a row that it takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum RowEnd {
+    /// It is not wanted.
+    Removed,
+    /// It waits for a person.
+    SetAside,
 }
 
 /// A cell of a table.
@@ -269,6 +283,8 @@ struct Ready {
     listed: Listed,
     settled: bool,
     place: Place,
+    /// What takes the rows of a trial, and its step.
+    fates: Option<(Arc<Rows>, StepId)>,
 }
 
 /// What is there of a view.
@@ -296,6 +312,7 @@ fn see(session: &Session, input: &TablePageInput) -> Result<Seen, Problem> {
             listed,
             settled,
             place: Place::After(steps),
+            fates: None,
         })),
         Found::None => Seen::Empty,
         Found::Later => {
@@ -318,7 +335,7 @@ fn trial_of(state: &State, table: TableId, number: u64) -> Result<(&Trial, Place
 fn see_trial(state: &State, table: TableId, number: u64, touched: bool) -> Result<Seen, Problem> {
     let (trial, place) = trial_of(state, table, number)?;
     let listed = if touched {
-        trial.changed.as_ref().map(|(_, rows)| rows)
+        trial.touched.as_ref()
     } else {
         trial.rows.as_ref()
     };
@@ -327,8 +344,9 @@ fn see_trial(state: &State, table: TableId, number: u64, touched: bool) -> Resul
             snapshot: trial.snapshot.clone(),
             areas: Arc::clone(&state.areas),
             listed: listed.clone(),
-            settled: true,
+            settled: trial.knows_rows(),
             place,
+            fates: trial.fates.clone().map(|fates| (fates, trial.step)),
         }))),
         (None, Some(problem)) => Err(problem),
         (None, None) => Ok(Seen::Later),
@@ -499,7 +517,7 @@ impl App {
             let page = |steps: usize, columns: &[ColumnId]| {
                 preview::page(&desk, &plan, order, steps, rows.clone(), columns)
             };
-            let page = match ready.place {
+            let mut page = match ready.place {
                 Place::After(steps) => {
                     let columns: Vec<ColumnId> = heads.iter().map(|head| head.column.id).collect();
                     page(steps, &columns)?.into_iter().map(as_read).collect()
@@ -519,6 +537,15 @@ impl App {
                     compare(&heads, after, before)
                 }
             };
+            if let Some((fates, step)) = &ready.fates {
+                let end = rows.end.min(rows.start.saturating_add(LIMITS.rows));
+                let found = reasons(&desk, fates, order, rows.start..end)?;
+                for (row, reason) in page.iter_mut().zip(found) {
+                    row.goes = reason
+                        .filter(|reason| reason.step() == Some(*step))
+                        .map(RowEnd::of);
+                }
+            }
             let mut cells = page.iter().flat_map(|row: &PageRow| &row.cells);
             let is_ready = cells.all(|cell| cell.state.is_some());
             Ok(TablePage {
@@ -527,6 +554,16 @@ impl App {
                 rows: page,
             })
         })
+    }
+}
+
+impl RowEnd {
+    fn of(reason: Reason) -> Self {
+        if reason.waits() {
+            Self::SetAside
+        } else {
+            Self::Removed
+        }
     }
 }
 
@@ -550,6 +587,7 @@ fn as_read(row: preview::PageRow) -> PageRow {
     PageRow {
         part: row.part,
         line: row.line,
+        goes: None,
         cells: row.cells.into_iter().map(PageCell::read).collect(),
     }
 }
@@ -585,6 +623,7 @@ fn compare(
         PageRow {
             part: row.part,
             line: row.line,
+            goes: None,
             cells: cells.collect(),
         }
     };

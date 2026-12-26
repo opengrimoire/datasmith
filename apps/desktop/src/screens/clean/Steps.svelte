@@ -64,6 +64,8 @@
     return isStepKind(step.action.type);
   }
 
+  const writing = $derived({ columns: table.columns, marks: preferences.marks });
+
   /** Opens the form of a step. The values that it has are private, so they are asked for only now. */
   function edit(step: StepView): void {
     const where = { table: table.id, step: step.id };
@@ -151,7 +153,7 @@
       </li>
     {/each}
     {#each steps as step (step.id)}
-      {const text = $derived(stepText(t, step))}
+      {const text = $derived(stepText(t, step, writing))}
       <li class="group -mx-2 flex min-h-8 flex-wrap items-center gap-x-1 rounded px-2 hover:bg-hover">
         <button
           type="button"
@@ -244,7 +246,7 @@
 {#if menu !== null}
   {const { step, anchor } = $derived(menu)}
   <Menu
-    label={t.steps.actions(stepText(t, step))}
+    label={t.steps.actions(stepText(t, step, writing))}
     {anchor}
     onclose={() => (menu = null)}
     actions={[

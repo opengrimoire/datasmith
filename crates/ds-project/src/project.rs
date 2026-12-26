@@ -4,7 +4,7 @@ use crate::files::{self, Readers};
 use crate::history::History;
 use crate::runs::Runs;
 use crate::store::{self, Card, Key, Store};
-use ds_recipe::check::{Checked, Fault, check, used_values};
+use ds_recipe::check::{Checked, Fault, check_with, used_values};
 use ds_recipe::file::{self, OpenError};
 use ds_recipe::ids::ValueId;
 use ds_recipe::private::{Private, Value};
@@ -78,9 +78,10 @@ impl Project {
         key: Key,
         card: Card,
         path: PathBuf,
-        (recipe, checked): (Recipe, Checked),
+        recipe: Recipe,
         private: Private,
     ) -> Result<Self, ProjectError> {
+        let checked = check_with(&recipe, &private).map_err(ProjectError::Faults)?;
         let text = file::write(&recipe).map_err(|_| ProjectError::Storage)?;
         Ok(Self {
             store,
@@ -193,7 +194,7 @@ impl Project {
 
     /// Writes a new state, and only then shows it.
     fn accept(&mut self, history: History) -> Result<(), ProjectError> {
-        let checked = check(history.now()).map_err(ProjectError::Faults)?;
+        let checked = check_with(history.now(), &self.private).map_err(ProjectError::Faults)?;
         let text = file::write(history.now()).map_err(|_| ProjectError::Storage)?;
         if text != self.text {
             if text.len() > ds_recipe::check::limits::FILE {
@@ -245,8 +246,10 @@ impl Project {
     ) -> Result<(), ProjectError> {
         let mut private = self.private.clone();
         change(&mut private);
+        let checked = check_with(self.recipe(), &private).map_err(ProjectError::Faults)?;
         self.store.save_private(&self.key, &private)?;
         self.private = private;
+        self.checked = checked;
         Ok(())
     }
 

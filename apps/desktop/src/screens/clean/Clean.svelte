@@ -8,6 +8,7 @@
   import type {
     CellKind,
     ColumnHead,
+    ConditionInput,
     OpenedCell,
     ProjectView,
     RepairInput,
@@ -15,6 +16,7 @@
     TableView,
     View,
   } from "../../lib/api/generated/commands.ts";
+  import { conditionOf } from "../../lib/project/condition.ts";
   import { type StepKind, columnsOf, startInput, withPicked } from "../../lib/project/input.ts";
   import type { Place as Where } from "../../lib/project/place.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
@@ -39,6 +41,8 @@
 
   /** Letters that a column of an earlier step has at least. */
   const EARLIER = 18;
+  /** Letters of a cell that a page has at most. It is the limit in Rust. */
+  const MOST_LETTERS = 300;
 
   const t = $derived(preferences.t);
   const form = $derived(place.form);
@@ -97,9 +101,13 @@
     };
   }
 
-  /** The longest value is known only for the end of the table. An earlier text, such as a total, can be longer. */
+  /**
+   * The longest value is known only for the end of the table. An earlier text, such as a total, can be longer. A new
+   * step sees almost the same rows as the end, so the columns keep their width.
+   */
   function longestOf(longest: number | null): number | null {
-    return !isEnd && longest !== null ? Math.max(longest, EARLIER) : longest;
+    const isEarlier = !isEnd && form?.step !== null;
+    return isEarlier && longest !== null ? Math.max(longest, EARLIER) : longest;
   }
 
   /** Another table, view or list of columns starts with no cells. */
@@ -149,7 +157,7 @@
 
   function stepOf(id: string): string {
     const step = table.steps.find((one) => one.id === id);
-    return step === undefined ? "" : stepText(t, step);
+    return step === undefined ? "" : stepText(t, step, { columns: table.columns, marks: preferences.marks });
   }
 
   let menu = $state.raw<{ place: Place; anchor: Anchor } | null>(null);
@@ -193,6 +201,22 @@
   function add(kind: StepKind, columns: readonly string[]): void {
     const known = columns.filter((column) => table.columns.some((one) => one.id === column));
     place.write(table.id, null, startInput(t, kind, known, table.columns));
+  }
+
+  /** A condition that only the rows with the same value fit, or `null` for a cell that has no clear one. */
+  function sameAs(at: Place): ConditionInput | null {
+    const column = heads?.[at.column];
+    const cell = cells?.at(at.row, at.column);
+    if (form !== null || !isEnd || column === undefined || cell === undefined) return null;
+    if (cell.state === "blank" || cell.state === "emptied") return conditionOf(column.id, "empty");
+    // A page has only the start of a long text.
+    if (cell.state !== "value" || cell.text === null || cell.text.length >= MOST_LETTERS) return null;
+    return conditionOf(column.id, "oneOf", [cell.text]);
+  }
+
+  function filterBy(condition: ConditionInput | null, keep: boolean): void {
+    if (condition === null) return;
+    place.write(table.id, null, { type: "filter", keep, any: false, conditions: [condition] });
   }
 
   /** Opens a column. While a person writes a step, a column goes into the step instead. */
@@ -323,6 +347,7 @@
 {#if menu !== null}
   {const { place: at, anchor } = $derived(menu)}
   {const range = $derived(selected ?? { from: at, to: at })}
+  {const same = $derived(sameAs(at))}
   <Menu
     label={t.common.more}
     {anchor}
@@ -339,6 +364,17 @@
         label: t.forms.add,
         disabled: form !== null,
         act: () => (adds = { columns: columnsIn(range), anchor }),
+      },
+      {
+        label: same?.type === "empty" ? t.clean.keepMissing : t.clean.keepValue,
+        apart: true,
+        disabled: same === null,
+        act: () => filterBy(same, true),
+      },
+      {
+        label: same?.type === "empty" ? t.clean.removeMissing : t.clean.removeValue,
+        disabled: same === null,
+        act: () => filterBy(same, false),
       },
       { label: t.clean.copy, keys: "Ctrl+C", apart: true, act: () => copy(range, false) },
       { label: t.clean.copyWithNames, act: () => copy(range, true) },

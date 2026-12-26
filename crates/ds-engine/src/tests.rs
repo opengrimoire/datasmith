@@ -6,7 +6,7 @@ use crate::EngineError;
 use crate::export::texts;
 use crate::fit::{fit, with_state};
 use crate::preview::page;
-use crate::rows::{Problem, Reason, Rows, finish, order, rows, taken};
+use crate::rows::{Problem, Reason, Rows, finish, order, reasons, rows, taken, taken_by};
 use crate::source::{Shape, SourceRow, SourceWriter};
 use crate::table::{Part, Plan};
 use crate::work::tests::Temporary;
@@ -379,6 +379,20 @@ fn each_column_says_what_its_cells_are_and_opens_them() {
     // The second file does not have the name, and that is not an empty cell of the file.
     assert_eq!(states(NAME), [1, 1, 4, 0, 0]);
     assert_eq!(states(AMOUNT), [1, 0, 4, 1, 0]);
+    let all = order(work, &plan, &rows, 0).unwrap();
+    let steps = |range| {
+        let ends = reasons(work, &rows, &all, range).unwrap();
+        let steps = ends.into_iter().map(|end| end.and_then(Reason::step));
+        steps
+            .map(|step| step.map(|step| step.0))
+            .collect::<Vec<_>>()
+    };
+    // Ana, Luis, the row without a name, Eva, Juan, the hostile one and the second file.
+    let ends = [None, Some(301), None, None, Some(300), None, None];
+    assert_eq!(steps(0..100), ends);
+    assert_eq!(steps(1..5), ends[1..5]);
+    let taken = taken_by(work, &rows, StepId(301)).unwrap();
+    assert_eq!(taken.rows, 1);
     let missing = with_state(work, &plan, &rows, NAME, &[State::Blank, State::Emptied]).unwrap();
     let page = page(work, &plan, &missing, 2, 0..10, &[AMOUNT]).unwrap();
     let texts: Vec<_> = page

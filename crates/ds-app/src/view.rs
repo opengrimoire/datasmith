@@ -1,5 +1,6 @@
 //! What the interface sees. These types are its contract, so a change inside of a recipe does not change a screen.
 
+use crate::steps::{ConditionInput, conditions_of};
 use ds_engine::rows::Reason;
 use ds_import::layout::Start;
 use ds_model::{ColumnQuestion, ColumnWarning};
@@ -825,6 +826,10 @@ pub enum StepAction {
     Filter {
         /// True when the rows that fit stay.
         keep: bool,
+        /// True when one of the conditions is enough.
+        any: bool,
+        /// The conditions, or nothing when they are not on this computer or have lists inside of lists.
+        conditions: Option<Vec<ConditionInput>>,
     },
     /// Columns that become another table.
     Split {
@@ -873,7 +878,14 @@ impl StepAction {
                 to: Reading::of(to, private),
                 misfits: (*misfits).into(),
             },
-            Action::Filter { keep, .. } => Self::Filter { keep: *keep },
+            Action::Filter { keep, condition } => {
+                let conditions = conditions_of(condition, private).ok();
+                Self::Filter {
+                    keep: *keep,
+                    any: conditions.as_ref().is_some_and(|(any, _)| *any),
+                    conditions: conditions.map(|(_, conditions)| conditions),
+                }
+            }
             Action::Split { into, .. } => Self::Split { into: *into },
         }
     }
@@ -893,7 +905,7 @@ pub(crate) fn columns_of(action: &Action) -> Vec<ColumnId> {
         | Action::Join { columns, .. }
         | Action::Clean { columns, .. }
         | Action::Split { columns, .. } => columns.clone(),
-        Action::Filter { .. } => Vec::new(),
+        Action::Filter { .. } => check::columns_of(action),
     }
 }
 
@@ -912,6 +924,10 @@ pub enum StepFault {
     SameName,
     /// The column already has values from the rows above.
     Filled,
+    /// Its values are not on this computer.
+    NoValues,
+    /// One of its values is not of the type of the column.
+    Value,
     /// Something else.
     Other,
 }
@@ -924,6 +940,8 @@ impl From<check::Reason> for StepFault {
             check::Reason::List => Self::NothingLeft,
             check::Reason::SameName => Self::SameName,
             check::Reason::Filled => Self::Filled,
+            check::Reason::NoValues => Self::NoValues,
+            check::Reason::Value => Self::Value,
             check::Reason::Format
             | check::Reason::TooMany
             | check::Reason::Id

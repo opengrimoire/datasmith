@@ -1,14 +1,25 @@
 import type { ColumnHead, PairInput, StepInput } from "../api/generated/commands.ts";
 import type { Catalog } from "../text/en.ts";
+import { aboutColumn, conditionOf, finishedCondition } from "./condition.ts";
 
 /** The steps that have a form. */
 export type StepKind = StepInput["type"];
 /** The steps in the order in which a person sees them. */
-export const STEP_KINDS: readonly StepKind[] = ["remove", "clean", "replace", "fill", "cut", "join", "copy"];
+export const STEP_KINDS: readonly StepKind[] = [
+  "filter",
+  "remove",
+  "clean",
+  "replace",
+  "fill",
+  "cut",
+  "join",
+  "copy",
+];
 /** Most columns that one cut makes. It is the limit in Rust. */
 export const MOST_PARTS = 20;
 
-type Head = Pick<ColumnHead, "id" | "name">;
+type Head = Pick<ColumnHead, "id" | "name" | "kind">;
+type FilterInput = Extract<StepInput, { type: "filter" }>;
 /** The columns before the step, which give the new ones their first names. */
 type Heads = readonly Head[];
 
@@ -28,6 +39,8 @@ export function startInput(t: Catalog, kind: StepKind, columns: readonly string[
   switch (kind) {
     case "remove":
       return { type: kind, columns: all };
+    case "filter":
+      return { type: kind, keep: true, any: false, conditions: [conditionOf(column, "oneOf")] };
     case "clean":
       return { type: kind, columns: all, spaces: true, accents: false, case: null };
     case "replace":
@@ -46,7 +59,24 @@ export function startInput(t: Catalog, kind: StepKind, columns: readonly string[
 /** The columns that a step is about, in the order of the person. */
 export function columnsOf(input: StepInput): readonly string[] {
   if ("columns" in input) return input.columns;
+  if (input.type === "filter") {
+    const columns = input.conditions.map((condition) => condition.column);
+    return columns.filter((column, place) => column !== "" && columns.indexOf(column) === place);
+  }
   return input.column === "" ? [] : [input.column];
+}
+
+/** The condition at one place with another column. A place after the last one is a new condition. */
+export function withConditionColumn(
+  input: FilterInput,
+  index: number,
+  column: string,
+  heads: Heads,
+): FilterInput {
+  const kind = heads.find((head) => head.id === column)?.kind ?? { type: "raw" };
+  const conditions = [...input.conditions];
+  conditions[index] = aboutColumn(conditions[index] ?? conditionOf("", "oneOf"), column, kind);
+  return { ...input, conditions };
 }
 
 /**
@@ -58,15 +88,24 @@ export function withColumns(
   columns: readonly string[],
   heads: Heads,
 ): StepInput {
+  if (input.type === "filter") return input;
   const next =
     "columns" in input ? { ...input, columns: [...columns] } : { ...input, column: columns.at(-1) ?? "" };
   if (JSON.stringify(named(t, input, heads)) !== JSON.stringify(input)) return next;
   return named(t, next, heads);
 }
 
-/** The step after a click on a column: many columns go in and out, a single one changes. */
+/**
+ * The step after a click on a column: many columns go in and out, a single one changes, and a condition starts for a
+ * column that has none.
+ */
 export function withPicked(t: Catalog, input: StepInput, column: string, heads: Heads): StepInput {
   const now = columnsOf(input);
+  if (input.type === "filter") {
+    const last = input.conditions.length - 1;
+    const isOpen = input.conditions[last]?.column === "";
+    return now.includes(column) ? input : withConditionColumn(input, isOpen ? last : last + 1, column, heads);
+  }
   if (!("columns" in input)) return withColumns(t, input, [column], heads);
   const next = now.includes(column) ? now.filter((one) => one !== column) : [...now, column];
   return withColumns(t, input, next, heads);
@@ -108,6 +147,11 @@ export function finished(input: StepInput): StepInput | null {
     case "remove":
     case "fill":
       return input.columns.length > 0 ? input : null;
+    case "filter": {
+      const conditions = input.conditions.flatMap((condition) => finishedCondition(condition) ?? []);
+      const isReady = conditions.length > 0 && conditions.length === input.conditions.length;
+      return isReady ? { ...input, conditions } : null;
+    }
     case "clean":
       return input.columns.length > 0 && (input.spaces || input.accents || input.case !== null)
         ? input

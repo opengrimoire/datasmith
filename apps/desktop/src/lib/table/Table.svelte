@@ -392,6 +392,7 @@
       >
         {#each rowList as row (row % (shownRows.end - shownRows.start))}
           {const line = $derived(cells.place(row, shownColumns.start))}
+          {const goes = $derived(line !== undefined && line.goes !== null)}
           <div
             role="row"
             aria-rowindex={row + 2}
@@ -414,10 +415,11 @@
                     "absolute h-(--row) truncate border-r border-b border-rule px-2 font-mono text-[0.8125rem] leading-(--row) whitespace-pre",
                     selected && "bg-hover",
                     !selected && (column.change === "new" || cell?.before != null) && "bg-touched",
-                    column.change === "gone" && "text-text-3 line-through",
+                    (column.change === "gone" || goes) && "text-text-3 line-through",
                     isNumber(column.kind) && "text-right",
                     cell !== undefined && cell.text === null && "text-text-3",
-                    cell?.state.startsWith("misfit") === true &&
+                    !goes &&
+                      cell?.state.startsWith("misfit") === true &&
                       "underline decoration-problem decoration-dotted decoration-2 underline-offset-4",
                   ]}
                   style:left="{edges[index]}px"
@@ -444,6 +446,9 @@
               style:width="{GUTTER}px"
             >
               {line === undefined ? "" : line.line}
+              {#if line !== undefined && line.goes !== null}
+                <span class="sr-only">{t.table.goes[line.goes]}</span>
+              {/if}
             </div>
           </div>
         {/each}

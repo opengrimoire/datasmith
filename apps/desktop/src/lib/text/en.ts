@@ -11,15 +11,16 @@ import type {
 
 const numbers = new Intl.NumberFormat("en-US");
 const lists = new Intl.ListFormat("en-US", { type: "conjunction" });
+const choices = new Intl.ListFormat("en-US", { type: "disjunction" });
 const n = (value: number): string => numbers.format(value);
 /** A number with its word. */
 const some = (value: number, one: string, more: string): string => `${n(value)} ${value === 1 ? one : more}`;
 const rows = (value: number): string => some(value, "row", "rows");
 /** The first names of a list, and how many more there are. */
-const list = (names: readonly string[]): string => {
+const list = (names: readonly string[], format = lists): string => {
   const shown = names.length > 4 ? names.slice(0, 3) : names;
   const more = names.length - shown.length;
-  return lists.format(more > 0 ? [...shown, `${n(more)} more`] : shown);
+  return format.format(more > 0 ? [...shown, `${n(more)} more`] : shown);
 };
 
 const kinds: Record<ColumnKind["type"], string> = {
@@ -107,7 +108,8 @@ export const en = {
     undo: "Undo",
     redo: "Redo",
     nothingFound: "Nothing found",
-    list,
+    list: (names: readonly string[]) => list(names),
+    either: (names: readonly string[]) => list(names, choices),
     quoted: (word: string) => `\u201c${word}\u201d`,
   },
   values: { yes: "Yes", no: "No" },
@@ -256,6 +258,10 @@ export const en = {
     edit: "Change this value",
     openColumn: "Open the column",
     removeColumn: "Remove the column",
+    keepValue: "Keep only the rows with this value",
+    removeValue: "Remove the rows with this value",
+    keepMissing: "Keep only the rows where it is missing",
+    removeMissing: "Remove the rows where it is missing",
   },
   table: {
     question: "This column has an open question",
@@ -263,6 +269,19 @@ export const en = {
     fits: (count: number) => some(count, "fits the type", "fit the type"),
     doesNotFit: (count: number) => some(count, "does not fit the type", "do not fit the type"),
     missing: (count: number) => `${n(count)} missing`,
+    goes: { removed: "This step removes it", setAside: "This step sets it aside" },
+  },
+  tests: {
+    oneOf: "is",
+    notOneOf: "is not",
+    contains: "contains",
+    atLeast: "is at least",
+    atMost: "is at most",
+    empty: "is missing",
+    notEmpty: "has a value",
+    /** The same for days. */
+    from: "is on or after",
+    until: "is on or before",
   },
   editor: {
     label: "New value",
@@ -310,12 +329,15 @@ export const en = {
       nothingLeft: "It does nothing, because no column would stay.",
       sameName: "It does nothing, because another column has the same name.",
       filled: "It does nothing, because this column already takes values from above.",
+      noValues: "It does nothing, because its values are not on this computer.",
+      value: "It does nothing, because one of its values is not of the type of the column any more.",
       other: "It does nothing after the changes before it.",
     },
     missing: (columns: string, words: string) => `${words} in ${columns} means missing`,
     missingUnknown: (columns: string) => `Words for missing values in ${columns}`,
     replace: (columns: string) => `Changed values in ${columns}`,
     setType: (columns: string, kind: string) => `${columns}: ${kind.toLowerCase()}`,
+    filter: (keep: boolean, conditions: string) => `${keep ? "Keep" : "Remove"} the rows where ${conditions}`,
     filterKeep: "Keep only some rows",
     filterRemove: "Remove some rows",
     split: "A table of its own",
@@ -324,6 +346,7 @@ export const en = {
     add: "Add a step",
     searchSteps: "Search the steps",
     names: {
+      filter: "Keep or remove rows",
       remove: "Remove columns",
       clean: "Clean text",
       replace: "Replace values",
@@ -333,6 +356,7 @@ export const en = {
       copy: "Copy a column",
     },
     notes: {
+      filter: "Only the rows that fit a condition, a filter",
       remove: "Leave out columns that nobody needs",
       clean: "Extra spaces, accents, capital letters",
       replace: "Change a value everywhere in a column",
@@ -355,6 +379,21 @@ export const en = {
       upper: "ALL UPPER CASE",
       words: "First Letter Of Each Word",
     },
+    rows: "Rows",
+    keeps: { keep: "Keep the rows where", remove: "Remove the rows where" },
+    allOrAny: "How many conditions",
+    all: "all of this is true",
+    any: "one of this is true",
+    condition: (place: number) => `Condition ${n(place)}`,
+    test: "Condition",
+    addCondition: "Another condition",
+    dropCondition: (place: number) => `Leave out condition ${n(place)}`,
+    value: (place: number) => `Value ${n(place)}`,
+    writeLike: (example: string) => `Write it as ${example}`,
+    or: "or",
+    goes: (count: number) => `${rows(count)} ${count === 1 ? "goes" : "go"}.`,
+    nothingGoes: "No row goes.",
+    onlyGoing: "Show only the rows that go",
     fillNote:
       "Each empty cell takes the last value above it in the same file. This also crosses the border of a group, so look at the result.",
     between: "Between the values",

@@ -7,11 +7,11 @@ use crate::Problem;
 use crate::session::{
     Current, DraftJob, KeyLook, Listed, SaveRequest, Shared, SheetChoice, State, Subject, lock,
 };
-use crate::steps::{MadeStudies, TryStepInput, attempt, changes_in_place};
+use crate::steps::{MadeStudies, TryStepInput, attempt, changes_in_place, takes_rows};
 use crate::view::{Taker, View};
 use ds_engine::Work;
 use ds_engine::fit::{changed, with_state};
-use ds_engine::rows::{Rows, order, taken};
+use ds_engine::rows::{Rows, order, taken, taken_by};
 use ds_import::Limits;
 use ds_recipe::ids::{AreaId, ColumnId, StepId, TableId};
 use ds_recipe::reading::text::TextFormat;
@@ -510,6 +510,7 @@ enum Tried {
     Made(MadeStudies, Snapshot),
     Count(Count),
     Changed(Vec<(ColumnId, u64)>, Listed),
+    Taken(Arc<Rows>, Listed),
 }
 
 /// Finds out what a step does, first what a person sees first.
@@ -581,8 +582,13 @@ fn try_step(shared: &Shared, work: &Work, task: &TrialTask) -> Result<(), RunErr
         show(Tried::Rows(Listed::new(order, &plan)));
     }
     show(Tried::Count(count));
-    let columns = steps.get(place).map(|step| changes_in_place(&step.action));
-    let columns = columns.unwrap_or_default();
+    let action = steps.get(place).map(|step| &step.action);
+    if action.is_some_and(takes_rows) {
+        let order = taken_by(work, &rows, task.step)?;
+        show(Tried::Taken(Arc::new(rows), Listed::new(order, &plan)));
+        return Ok(());
+    }
+    let columns = action.map(changes_in_place).unwrap_or_default();
     if !columns.is_empty() {
         let (cells, order) = changed(work, &plan, &rows, place, &columns)?;
         show(Tried::Changed(cells, Listed::new(order, &plan)));
@@ -604,7 +610,14 @@ fn show(shared: &Shared, number: u64, tried: Tried) {
             trial.snapshot = snapshot;
         }
         Tried::Count(count) => trial.count = Some(count),
-        Tried::Changed(cells, rows) => trial.changed = Some((cells, rows)),
+        Tried::Changed(cells, rows) => {
+            trial.changed = Some(cells);
+            trial.touched = Some(rows);
+        }
+        Tried::Taken(fates, rows) => {
+            trial.fates = Some(fates);
+            trial.touched = Some(rows);
+        }
     }
     state.changes += 1;
 }

@@ -7,11 +7,10 @@ use crate::view::{
     TableView, Taken, Taker, WorkView, columns_of,
 };
 use ds_engine::fit::Fit;
-use ds_engine::rows::Reason;
 use ds_recipe::cells::State as Cell;
 use ds_recipe::check::{Column, Place, made_by};
 use ds_recipe::ids::{AreaId, ColumnId, StepId};
-use ds_recipe::recipe::{Action, Input, RowChoice, Table};
+use ds_recipe::recipe::{Action, Input, Table};
 use ds_run::propose::ColumnStudy;
 use std::collections::HashMap;
 
@@ -146,10 +145,7 @@ fn table(state: &State, table: &Table) -> TableView {
         .filter(|(_, rows)| *rows > 0)
         .map(|(reason, rows)| Taken {
             by: (*reason).into(),
-            waits: !matches!(
-                reason,
-                Reason::Filter(_) | Reason::Read(RowChoice::Remove | RowChoice::Keep)
-            ),
+            waits: reason.waits(),
             rows: *rows,
         })
         .collect();

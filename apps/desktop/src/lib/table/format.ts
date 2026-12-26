@@ -14,6 +14,50 @@ export function marksOf(region: string): Marks {
   return { group: mark("group"), decimal: mark("decimal") };
 }
 
+/**
+ * Reads a value that a person writes as `show` writes it. It gives the value as the engine writes it, or `null` when
+ * the text is something else. It never guesses: `1.234,50` is not a number in a region that writes `1,234.50`.
+ *
+ * @param text - What the person wrote.
+ * @param kind - The type of its column.
+ * @param marks - The marks of the region.
+ */
+export function understand(text: string, kind: ColumnKind, marks: Marks): string | null {
+  const plain = text.trim();
+  const only = (form: RegExp): string | null => (form.test(plain) ? plain : null);
+  switch (kind.type) {
+    case "raw":
+    case "text":
+      return text;
+    case "boolean":
+      return only(/^(true|false)$/);
+    case "date":
+      return only(/^\d{4}-\d{2}-\d{2}$/);
+    case "dateTime":
+      return only(/^\d{4}-\d{2}-\d{2}[ T]\d{1,2}:\d{2}(:\d{2})?$/);
+    case "time":
+      return only(/^\d{1,2}:\d{2}(:\d{2})?$/);
+    case "integer":
+      return understandNumber(plain, 0, marks);
+    case "decimal":
+      return understandNumber(plain, kind.scale, marks);
+  }
+}
+
+/** Reads a number that has no more decimals than its column. */
+function understandNumber(text: string, scale: number, marks: Marks): string | null {
+  const [, sign = "", digits = ""] = /^([-\u2212]?)(.*)$/.exec(text) ?? [];
+  const [whole = "", rest = "", ...more] = digits.split(marks.decimal);
+  // Some regions group with a space that no keyboard has.
+  const groups = marks.group.trim() === "" ? whole.split(/\s/) : whole.split(marks.group);
+  const isGrouped = groups.every((group, place) => (place === 0 ? /^\d{1,3}$/ : /^\d{3}$/).test(group));
+  const isWhole = groups.length === 1 ? /^\d+$/.test(whole) : isGrouped;
+  const decimals = rest.replace(/0+$/, "");
+  const isRest = /^\d*$/.test(rest) && decimals.length <= scale && !digits.endsWith(marks.decimal);
+  if (more.length > 0 || !isWhole || !isRest) return null;
+  return (sign === "" ? "" : "-") + groups.join("") + (decimals === "" ? "" : `.${decimals}`);
+}
+
 /** True for columns whose values stand at the right. */
 export function isNumber(kind: ColumnKind): boolean {
   return kind.type === "integer" || kind.type === "decimal";

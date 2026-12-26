@@ -1,5 +1,21 @@
-import type { DateFormat, Reading, StepAction, StepView } from "../api/generated/commands.ts";
+import type {
+  ColumnHead,
+  ColumnKind,
+  ConditionInput,
+  DateFormat,
+  Reading,
+  StepAction,
+  StepView,
+} from "../api/generated/commands.ts";
+import { type Test, valuesOf } from "../project/condition.ts";
+import { type Marks, show } from "../table/format.ts";
 import type { Catalog } from "./en.ts";
+
+/** What a sentence about values needs: the types of the columns and the marks of the region. */
+export interface Writing {
+  columns: readonly Pick<ColumnHead, "id" | "kind">[];
+  marks: Marks;
+}
 
 /** The type of a column in words, with the order of its dates. */
 export function readingText(t: Catalog, reading: Reading): string {
@@ -21,8 +37,31 @@ function cleanText(t: Catalog, action: Extract<StepAction, { type: "clean" }>): 
   return t.common.list(changes);
 }
 
+/** What a condition asks. Days come before and after, and numbers are more and less. */
+export function testText(t: Catalog, test: Test, kind: ColumnKind): string {
+  const isDay = kind.type === "date" || kind.type === "dateTime" || kind.type === "time";
+  if (isDay && test === "atLeast") return t.tests.from;
+  if (isDay && test === "atMost") return t.tests.until;
+  return t.tests[test];
+}
+
+/** A condition as a part of a sentence. */
+function conditionText(t: Catalog, condition: ConditionInput, name: string, writing: Writing): string {
+  // A column that a later step takes away has no type here, so its values stay as they are.
+  const kind = writing.columns.find((column) => column.id === condition.column)?.kind ?? { type: "raw" };
+  const isText = kind.type === "raw" || kind.type === "text";
+  const values = valuesOf(condition).map((value) =>
+    isText ? t.common.quoted(value) : show(value, kind, writing.marks, t.values),
+  );
+  return [name, testText(t, condition.type, kind), t.common.either(values)].join(" ").trimEnd();
+}
+
 /** What a step does, in a few words. */
-export function stepText(t: Catalog, { action, names }: Pick<StepView, "action" | "names">): string {
+export function stepText(
+  t: Catalog,
+  { action, names, columns: ids }: Pick<StepView, "action" | "names" | "columns">,
+  writing: Writing,
+): string {
   const columns = t.common.list(names);
   switch (action.type) {
     case "rename":
@@ -47,8 +86,13 @@ export function stepText(t: Catalog, { action, names }: Pick<StepView, "action" 
       return t.steps.replace(columns);
     case "setType":
       return t.steps.setType(columns, t.kinds[action.to.type]);
-    case "filter":
-      return action.keep ? t.steps.filterKeep : t.steps.filterRemove;
+    case "filter": {
+      if (action.conditions === null) return action.keep ? t.steps.filterKeep : t.steps.filterRemove;
+      const parts = action.conditions.map((condition) =>
+        conditionText(t, condition, names[ids.indexOf(condition.column)] ?? "", writing),
+      );
+      return t.steps.filter(action.keep, action.any ? t.common.either(parts) : t.common.list(parts));
+    }
     case "split":
       return t.steps.split;
   }

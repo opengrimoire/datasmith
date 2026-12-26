@@ -166,3 +166,91 @@ for (const [language, theme] of [
     expect(problems).toEqual([]);
   });
 }
+
+for (const [language, theme] of [
+  ["en", "dark"],
+  ["es", "light"],
+] as const) {
+  test(`a person keeps or removes rows by what they have (${language}, ${theme})`, async ({ page }) => {
+    const t = texts[language];
+    const problems = problemsOf(page);
+    const see = async (screen: string): Promise<void> => {
+      await look(page, `rows-${screen}-${language}-${theme}`);
+      await page.setViewportSize({ width: 1440, height: 860 });
+    };
+    await prefer(page, language, theme);
+    await open(page, t.files.choose, PEOPLE);
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+    const steps = page.getByRole("list", { name: t.steps.label });
+    const grid = page.getByRole("grid");
+    const header = (column: string): Locator =>
+      grid.getByRole("columnheader").filter({ has: page.getByText(column, { exact: true }) });
+    const accept = page.getByRole("button", { name: t.forms.accept, exact: true });
+    const panel = page.getByRole("complementary");
+    const condition = (place: number): Locator =>
+      panel.getByRole("group", { name: t.forms.condition(place), exact: true });
+    const value = (place: number, index: number): Locator =>
+      condition(place).getByRole("textbox", { name: t.forms.value(index), exact: true });
+    await expect(header("Person")).toBeVisible();
+
+    // The value of a cell is enough to start.
+    await grid.getByRole("gridcell", { name: "Puebla" }).click({ button: "right" });
+    await see("menu");
+    await grid.getByRole("gridcell", { name: "Puebla" }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: t.clean.removeValue }).click();
+    await expect(value(1, 1)).toHaveValue("Puebla");
+    await expect(panel.getByText(t.forms.goes(1))).toBeVisible();
+    await value(1, 2).fill("Leon");
+    await expect(panel.getByText(t.forms.goes(3))).toBeVisible();
+    await expect(grid.getByText(t.table.goes.removed)).toHaveCount(3);
+    await see("values");
+
+    // A second condition, on numbers. A text that is no number shows an example and cannot be accepted.
+    await panel.getByRole("button", { name: t.forms.addCondition }).click();
+    await expect(accept).toBeDisabled();
+    await header("Amount").click();
+    await condition(2).getByRole("combobox", { name: t.forms.test }).click();
+    await page.getByRole("option", { name: t.tests.atLeast }).click();
+    await value(2, 1).fill("forty");
+    await value(2, 1).blur();
+    await expect(condition(2)).toContainText(t.forms.writeLike("").trim());
+    await expect(accept).toBeDisabled();
+    await see("wrong");
+    await value(2, 1).fill("40");
+    await expect(condition(2)).not.toContainText(t.forms.writeLike("").trim());
+    await expect(panel.getByText(t.forms.goes(2))).toBeVisible();
+    await panel.getByRole("checkbox", { name: t.forms.onlyGoing }).check();
+    await expect(grid).toHaveAttribute("aria-rowcount", "3");
+    await see("two");
+    await accept.click();
+    await expect(panel).toHaveCount(0);
+    await expect(grid).toHaveAttribute("aria-rowcount", "5");
+
+    // The step says what it does, and opens again with its values.
+    const amount = `Amount ${t.tests.atLeast} 40.00`;
+    const city = `City ${t.tests.oneOf} ${t.common.either([t.common.quoted("Puebla"), t.common.quoted("Leon")])}`;
+    const step = steps.locator("[data-step]").filter({
+      hasText: t.steps.filter(false, t.common.list([city, amount])),
+    });
+    await expect(step).toBeVisible();
+    await see("end");
+    await step.click();
+    await expect(value(2, 1)).toHaveValue("40.00");
+    await condition(1)
+      .getByRole("button", { name: t.forms.dropCondition(1) })
+      .click();
+    await panel.getByRole("combobox", { name: t.forms.rows }).click();
+    await page.getByRole("option", { name: t.forms.keeps.keep }).click();
+    await expect(panel.getByText(t.forms.goes(1))).toBeVisible();
+    await page.getByRole("button", { name: t.forms.change, exact: true }).click();
+    await expect(grid).toHaveAttribute("aria-rowcount", "6");
+
+    // A cell without a value has its own words.
+    await grid.getByRole("gridcell", { name: "–" }).first().click({ button: "right" });
+    await page.getByRole("menuitem", { name: t.clean.keepMissing }).click();
+    await expect(panel.getByText(t.forms.goes(2))).toBeVisible();
+    await accept.click();
+    await expect(grid).toHaveAttribute("aria-rowcount", "4");
+    expect(problems).toEqual([]);
+  });
+}

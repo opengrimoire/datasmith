@@ -2,6 +2,7 @@
 //!
 //! The engine, the interface and the dictionary of a database all use this answer, so they never disagree.
 
+use crate::cells::value_of;
 use crate::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId, ValueId};
 use crate::names::is_good;
 use crate::private::{Private, Value, ValueKind};
@@ -382,6 +383,10 @@ pub enum Reason {
     TooDeep,
     /// The column already has values from the rows above.
     Filled,
+    /// The values of the step are not on this computer.
+    NoValues,
+    /// A value of the step is not one of the type of its column.
+    Value,
 }
 
 /// A fault of a recipe. It never has a value or a name.
@@ -486,8 +491,23 @@ fn mend(recipe: &Recipe, broken: &[Fault], tables: &BTreeMap<TableId, States>) -
 ///
 /// All faults that were found. A broken step is not one of them.
 pub fn check(recipe: &Recipe) -> Result<Checked, Vec<Fault>> {
+    run(recipe, None)
+}
+
+/// Checks a recipe together with its private part. A step without its values is broken, also when a value is not of
+/// the type of its column.
+///
+/// # Errors
+///
+/// All faults that were found. A broken step is not one of them.
+pub fn check_with(recipe: &Recipe, private: &Private) -> Result<Checked, Vec<Fault>> {
+    run(recipe, Some(private))
+}
+
+fn run(recipe: &Recipe, private: Option<&Private>) -> Result<Checked, Vec<Fault>> {
     let mut checker = Checker {
         recipe,
+        private,
         faults: Vec::new(),
         ids: HashSet::new(),
         columns: HashSet::new(),
@@ -515,6 +535,8 @@ pub fn check(recipe: &Recipe) -> Result<Checked, Vec<Fault>> {
 
 struct Checker<'a> {
     recipe: &'a Recipe,
+    /// The values of the steps, when they are checked too.
+    private: Option<&'a Private>,
     faults: Vec<Fault>,
     /// Numbers of ids that are used by parts which are not columns.
     ids: HashSet<u32>,
@@ -644,7 +666,11 @@ impl<'a> Checker<'a> {
             let place = Place::Step(step.id);
             self.action(table, step.id, &step.action);
             self.exist(&columns_of(&step.action), &all, place);
-            if let Some(reason) = self.step(&step.action, &mut live) {
+            let private = self.private;
+            let values =
+                private.and_then(|private| bad_value(&step.action, &live.columns, private));
+            // The step is not applied when its values are not good.
+            if let Some(reason) = values.or_else(|| self.step(&step.action, &mut live)) {
                 self.done.broken.push(Fault { place, reason });
                 self.broken.insert(step.id);
             }
@@ -1055,15 +1081,50 @@ pub fn values_of(action: &Action) -> Vec<(ValueId, ValueKind)> {
     }
 }
 
-/// True when a condition looks for this value inside of texts.
-fn searches(action: &Action, value: ValueId) -> bool {
-    let mut found = false;
-    if let Action::Filter { condition, .. } = action {
-        visit(condition, 0, &mut |condition| {
-            found |= matches!(condition, Condition::Contains { text, .. } if *text == value);
-        });
+/// What is wrong with the values of a step, for columns as they are before it.
+fn bad_value(action: &Action, columns: &[Column], private: &Private) -> Option<Reason> {
+    let there = |(id, kind): (ValueId, ValueKind)| {
+        let value = private.values.get(&id);
+        value.is_some_and(|value| value.kind() == kind)
+    };
+    if !values_of(action).into_iter().all(there) {
+        return Some(Reason::NoValues);
     }
-    found
+    let Action::Filter { condition, .. } = action else {
+        return None;
+    };
+    let mut wrong = None;
+    visit(condition, 0, &mut |condition| {
+        let (column, values) = match condition {
+            Condition::OneOf { column, values } | Condition::NotOneOf { column, values } => {
+                (column, values)
+            }
+            Condition::AtLeast { column, limit } | Condition::AtMost { column, limit } => {
+                (column, limit)
+            }
+            Condition::Contains { text, .. } => {
+                if !private.values.get(text).is_some_and(Value::can_be_searched) {
+                    wrong = Some(Reason::NoValues);
+                }
+                return;
+            }
+            _ => return,
+        };
+        let known = columns.iter().find(|known| known.id == *column);
+        let texts = match private.values.get(values) {
+            Some(Value::Texts(texts)) => texts.as_slice(),
+            Some(Value::Text(text)) => std::slice::from_ref(text),
+            _ => &[],
+        };
+        // A column that is not there is another fault.
+        if let Some(known) = known {
+            let fits = |text: &String| value_of(known.kind, text).as_ref() == Some(text);
+            if !texts.iter().all(fits) {
+                wrong = Some(Reason::Value);
+            }
+        }
+    });
+    wrong
 }
 
 /// All values that a recipe uses, also in steps that are off.
@@ -1078,29 +1139,9 @@ pub fn used_values(recipe: &Recipe) -> BTreeSet<ValueId> {
         .collect()
 }
 
-/// The steps that cannot work, because the private part does not have their values, or has an empty text to look for. A recipe of another person
-/// arrives like this. Such a step must stop, because doing nothing would give a wrong result without a sign.
-#[must_use]
-pub fn steps_without_values(recipe: &Recipe, private: &Private) -> Vec<(TableId, StepId, ValueId)> {
-    let mut found = Vec::new();
-    for table in &recipe.tables {
-        for step in table.steps.iter().filter(|step| !step.off) {
-            for (id, kind) in values_of(&step.action) {
-                let value = private.values.get(&id);
-                let good = value.is_some_and(|value| value.kind() == kind);
-                let searched = searches(&step.action, id);
-                if !good || (searched && !value.is_some_and(Value::can_be_searched)) {
-                    found.push((table.id, step.id, id));
-                }
-            }
-        }
-    }
-    found
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{ColumnType, Fault, Place, Reason, check, steps_without_values, used_values};
+    use super::{ColumnType, Fault, Place, Reason, check, check_with, used_values};
     use crate::ids::{AreaId, ColumnId, ProjectId, RelationId, SourceId, StepId, TableId, ValueId};
     use crate::private::{Private, Value};
     use crate::reading::Reading;
@@ -1323,8 +1364,32 @@ pub(crate) mod tests {
         let mut private = Private::default();
         for (value, missing) in [(" \u{301} ", 1), ("a", 0)] {
             private.values.insert(text, Value::Text(value.to_owned()));
-            assert_eq!(steps_without_values(&recipe, &private).len(), missing);
+            let checked = check_with(&recipe, &private).expect("no faults");
+            assert_eq!(checked.broken.len(), missing);
         }
+    }
+
+    #[test]
+    fn a_limit_that_is_not_of_the_type_breaks_only_its_step() {
+        let mut recipe = orders();
+        let limit = ValueId(41);
+        let column = ColumnId(14);
+        let condition = Condition::AtLeast { column, limit };
+        let keep = true;
+        add(&mut recipe, Action::Filter { keep, condition });
+        let mut private = Private::default();
+        let mut reasons = |limit_text: &str| {
+            let text = Value::Text(limit_text.to_owned());
+            private.values.insert(limit, text);
+            let checked = check_with(&recipe, &private).expect("no faults");
+            let mut steps = checked.usable(&recipe).tables[1].steps.iter();
+            let off = steps.any(|step| step.off);
+            assert_eq!(off, !checked.broken.is_empty());
+            checked.broken.first().map(|fault| fault.reason)
+        };
+        assert_eq!(reasons("12"), None);
+        assert_eq!(reasons("0.0000000000000000001"), Some(Reason::Value));
+        assert_eq!(reasons("many"), Some(Reason::Value));
     }
 
     #[test]
@@ -1614,16 +1679,17 @@ pub(crate) mod tests {
             used_values(&recipe).into_iter().collect::<Vec<_>>(),
             [words]
         );
-        let missing = [(TableId(10), StepId(40), words)];
+        let broken = |private: &Private| check_with(&recipe, private).expect("no faults").broken;
+        let missing = [fault(Place::Step(StepId(40)), Reason::NoValues)];
         let mut private = Private::default();
-        assert_eq!(steps_without_values(&recipe, &private), missing);
+        assert_eq!(broken(&private), missing);
         assert_eq!(Reading::of(&to, &private), None);
         private.values.insert(words, Value::Text("x".to_owned()));
-        assert_eq!(steps_without_values(&recipe, &private), missing);
+        assert_eq!(broken(&private), missing);
         private
             .values
             .insert(words, Value::Texts(vec!["x".to_owned()]));
-        assert_eq!(steps_without_values(&recipe, &private), []);
+        assert_eq!(broken(&private), []);
         assert!(Reading::of(&to, &private).is_some());
     }
 }

@@ -24,6 +24,7 @@
   import Select from "../../lib/ui/Select.svelte";
   import Trouble from "../../lib/ui/Trouble.svelte";
   import ColumnPicker from "./ColumnPicker.svelte";
+  import Conditions from "./Conditions.svelte";
 
   const { form, table, onclose }: { form: StepForm; table: TableView; onclose: () => void } = $props();
 
@@ -62,11 +63,16 @@
   });
   /** True for the steps that change cells and make no columns. The app counts these cells at the end. */
   const isInPlace = $derived(input.type === "clean" || input.type === "replace" || input.type === "fill");
+  /** The rows that the step takes. */
+  const gone = $derived(last?.gone == null ? null : last.gone.removed + last.gone.setAside);
   const cells = $derived(last?.changed?.filter((column) => column.cells > 0) ?? null);
   const saved = $derived.by(() => {
     const [before, after] = [table.count?.saved, last?.count?.saved];
+    // The rows that go say it already.
+    if (gone !== null) return null;
     return before === undefined || after === undefined || before === after ? null : { before, after };
   });
+  const writing = $derived({ columns: table.columns, marks: preferences.marks });
   const breaks = $derived(table.steps.filter((step) => last?.breaks.includes(step.id)));
 
   // Another decision takes the trial away, and the form goes on with the project as it is then.
@@ -78,6 +84,7 @@
   });
 
   function isFinished(trial: TrialView): boolean {
+    if (input.type === "filter") return trial.gone !== null;
     return isInPlace ? trial.changed !== null : trial.count !== null;
   }
 
@@ -119,6 +126,17 @@
   />
 {/snippet}
 
+<!-- A person who sees only these rows can always go back to all of them. -->
+{#snippet onlyTouched(some: boolean, label: string)}
+  {#if some || form.onlyTouched}
+    <div class="-mx-1">
+      <Check checked={form.onlyTouched} onchange={(only: boolean) => (form.onlyTouched = only)}>
+        {label}
+      </Check>
+    </div>
+  {/if}
+{/snippet}
+
 <Panel beside title={t.forms.names[input.type]} {onclose}>
   <form
     class="flex flex-col gap-4"
@@ -131,7 +149,9 @@
       <ColumnPicker {heads} {chosen} onpick={pick} ordered={input.type === "join"} />
     {/if}
 
-    {#if input.type === "clean"}
+    {#if input.type === "filter"}
+      <Conditions {input} {heads} onchange={(next: StepInput) => form.change(next)} />
+    {:else if input.type === "clean"}
       <div class="-mx-1">
         <Check checked={input.spaces} onchange={(spaces: boolean) => form.change({ ...input, spaces })}>
           {t.forms.spaces}
@@ -294,19 +314,21 @@
               </li>
             {/each}
           </ul>
-          <div class="-mx-1">
-            <Check checked={form.onlyTouched} onchange={(only: boolean) => (form.onlyTouched = only)}>
-              {t.forms.onlyTouched}
-            </Check>
-          </div>
         {/if}
+        {@render onlyTouched(cells.length > 0, t.forms.onlyTouched)}
+      {/if}
+      {#if gone !== null}
+        <p>{gone === 0 ? t.forms.nothingGoes : t.forms.goes(gone)}</p>
+        {@render onlyTouched(gone > 0, t.forms.onlyGoing)}
       {/if}
       {#if saved !== null}<p>{t.forms.saved(saved.before, saved.after)}</p>{/if}
       {#if breaks.length > 0}
         <div class="text-problem">
           <p>{t.forms.breaks(breaks.length)}</p>
           <ul class="mt-1 list-disc pl-4">
-            {#each breaks as step (step.id)}<li class="wrap-break-word">{stepText(t, step)}</li>{/each}
+            {#each breaks as step (step.id)}<li class="wrap-break-word">
+                {stepText(t, step, writing)}
+              </li>{/each}
           </ul>
         </div>
       {/if}

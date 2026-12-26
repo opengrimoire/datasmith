@@ -10,15 +10,16 @@ import type { Catalog, Texts } from "./en.ts";
 
 const numbers = new Intl.NumberFormat("es-MX");
 const lists = new Intl.ListFormat("es-MX", { type: "conjunction" });
+const choices = new Intl.ListFormat("es-MX", { type: "disjunction" });
 const n = (value: number): string => numbers.format(value);
 /** A number with its word. */
 const some = (value: number, one: string, more: string): string => `${n(value)} ${value === 1 ? one : more}`;
 const rows = (value: number): string => some(value, "fila", "filas");
 /** The first names of a list, and how many more there are. */
-const list = (names: readonly string[]): string => {
+const list = (names: readonly string[], format = lists): string => {
   const shown = names.length > 4 ? names.slice(0, 3) : names;
   const more = names.length - shown.length;
-  return lists.format(more > 0 ? [...shown, `${n(more)} más`] : shown);
+  return format.format(more > 0 ? [...shown, `${n(more)} más`] : shown);
 };
 
 const kinds: Record<ColumnKind["type"], string> = {
@@ -103,7 +104,8 @@ export const es: Catalog = {
     undo: "Deshacer",
     redo: "Rehacer",
     nothingFound: "No se encontró nada",
-    list,
+    list: (names) => list(names),
+    either: (names) => list(names, choices),
     quoted: (word: string) => `\u201c${word}\u201d`,
   },
   values: { yes: "Sí", no: "No" },
@@ -253,6 +255,10 @@ export const es: Catalog = {
     edit: "Cambiar este valor",
     openColumn: "Abrir la columna",
     removeColumn: "Quitar la columna",
+    keepValue: "Conservar solo las filas con este valor",
+    removeValue: "Quitar las filas con este valor",
+    keepMissing: "Conservar solo las filas donde falta",
+    removeMissing: "Quitar las filas donde falta",
   },
   table: {
     question: "Esta columna tiene una pregunta abierta",
@@ -260,6 +266,18 @@ export const es: Catalog = {
     fits: (count) => some(count, "coincide con el tipo", "coinciden con el tipo"),
     doesNotFit: (count) => some(count, "no coincide con el tipo", "no coinciden con el tipo"),
     missing: (count) => some(count, "falta", "faltan"),
+    goes: { removed: "Este paso la quita", setAside: "Este paso la aparta" },
+  },
+  tests: {
+    oneOf: "es",
+    notOneOf: "no es",
+    contains: "contiene",
+    atLeast: "es al menos",
+    atMost: "es como máximo",
+    empty: "falta",
+    notEmpty: "tiene un valor",
+    from: "es igual o posterior a",
+    until: "es igual o anterior a",
   },
   editor: {
     label: "Valor nuevo",
@@ -306,12 +324,15 @@ export const es: Catalog = {
       nothingLeft: "No hace nada, porque no quedaría ninguna columna.",
       sameName: "No hace nada, porque otra columna tiene el mismo nombre.",
       filled: "No hace nada, porque esta columna ya toma valores de arriba.",
+      noValues: "No hace nada, porque sus valores no están en esta computadora.",
+      value: "No hace nada, porque uno de sus valores ya no es del tipo de la columna.",
       other: "No hace nada después de los cambios anteriores.",
     },
     missing: (columns, words) => `${words} en ${columns} significa que falta`,
     missingUnknown: (columns) => `Palabras para valores que faltan en ${columns}`,
     replace: (columns) => `Valores cambiados en ${columns}`,
     setType: (columns, kind) => `${columns}: ${kind.toLowerCase()}`,
+    filter: (keep, conditions) => `${keep ? "Conservar" : "Quitar"} las filas donde ${conditions}`,
     filterKeep: "Conservar solo algunas filas",
     filterRemove: "Quitar algunas filas",
     split: "Una tabla propia",
@@ -320,6 +341,7 @@ export const es: Catalog = {
     add: "Agregar un paso",
     searchSteps: "Buscar en los pasos",
     names: {
+      filter: "Conservar o quitar filas",
       remove: "Quitar columnas",
       clean: "Limpiar texto",
       replace: "Reemplazar valores",
@@ -329,6 +351,7 @@ export const es: Catalog = {
       copy: "Copiar una columna",
     },
     notes: {
+      filter: "Solo las filas que cumplen una condición, un filtro",
       remove: "Deja fuera las columnas que nadie necesita",
       clean: "Espacios de más, acentos, mayúsculas",
       replace: "Cambia un valor en toda la columna",
@@ -351,6 +374,21 @@ export const es: Catalog = {
       upper: "TODO EN MAYÚSCULAS",
       words: "Mayúscula En Cada Palabra",
     },
+    rows: "Filas",
+    keeps: { keep: "Conservar las filas donde", remove: "Quitar las filas donde" },
+    allOrAny: "Cuántas condiciones",
+    all: "todo esto se cumple",
+    any: "se cumple algo de esto",
+    condition: (place) => `Condición ${n(place)}`,
+    test: "Condición",
+    addCondition: "Otra condición",
+    dropCondition: (place) => `Quitar la condición ${n(place)}`,
+    value: (place) => `Valor ${n(place)}`,
+    writeLike: (example) => `Escríbelo como ${example}`,
+    or: "o",
+    goes: (count) => `${count === 1 ? "Se va" : "Se van"} ${rows(count)}.`,
+    nothingGoes: "No se va ninguna fila.",
+    onlyGoing: "Mostrar solo las filas que se van",
     fillNote:
       "Cada celda vacía toma el último valor de arriba en el mismo archivo. También pasa de un grupo a otro, así que revisa el resultado.",
     between: "Entre los valores",

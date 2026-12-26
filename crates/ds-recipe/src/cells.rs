@@ -6,6 +6,8 @@
 use crate::check::ColumnType;
 use crate::private::{Private, Value};
 use crate::program::NeedsValues;
+use crate::reading::date::DateFormat;
+use crate::reading::number::Mark;
 use crate::reading::{Reading, Stored};
 use crate::recipe::{Action, Case, Clean, Misfits, Step};
 use crate::words::{is_blank, is_hidden, plain, trimmed};
@@ -253,6 +255,31 @@ pub fn holds(kind: ColumnType, text: &str) -> bool {
     }
 }
 
+/// The canonical text of a value that a person writes for a column of this type, or `None` when the type has no such
+/// value. Numbers have a point for the decimals and no other marks, and a day starts with its year.
+#[must_use]
+pub fn value_of(kind: ColumnType, text: &str) -> Option<String> {
+    let formats = vec![DateFormat::YearFirst];
+    let (mark, unit, short_years) = (Mark::Point, None, None);
+    let reading = match kind {
+        ColumnType::Raw | ColumnType::Text => Reading::Text,
+        ColumnType::Integer => Reading::Integer { mark, unit },
+        ColumnType::Decimal { scale } => Reading::Decimal { mark, scale, unit },
+        ColumnType::Date => Reading::Date {
+            formats,
+            short_years,
+        },
+        ColumnType::DateTime => Reading::DateTime {
+            formats,
+            short_years,
+        },
+        ColumnType::Time => Reading::Time,
+        ColumnType::Boolean => Reading::Boolean { values: None },
+    };
+    let text = reading.convert(text, Stored::Text).ok()?;
+    holds(kind, &text).then_some(text)
+}
+
 /// Changes how a text is written.
 #[must_use]
 pub fn clean(text: &str, how: Clean) -> String {
@@ -306,7 +333,8 @@ pub(crate) fn in_words(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Outcome, State, clean};
+    use super::{Outcome, State, clean, value_of};
+    use crate::check::ColumnType;
     use crate::ids::{ColumnId, StepId, ValueId};
     use crate::private::{Pair, Private, Value};
     use crate::program::{Cell, Program};
@@ -315,6 +343,32 @@ mod tests {
     use crate::recipe::{Action, Case, Clean, Misfits, Step, TypeChoice};
 
     const COLUMN: ColumnId = ColumnId(1);
+
+    #[test]
+    fn a_written_value_is_exactly_one_of_its_type_or_nothing() {
+        let decimal = ColumnType::Decimal { scale: 2 };
+        for (kind, text, value) in [
+            (decimal, "1234.50", Some("1234.5")),
+            (decimal, "0.005", None),
+            (decimal, "1.234,50", None),
+            (ColumnType::Integer, "12", Some("12")),
+            (ColumnType::Integer, "9223372036854775808", None),
+            (ColumnType::Integer, "", None),
+            (ColumnType::Date, "2026-03-01", Some("2026-03-01")),
+            (ColumnType::Date, "01/03/2026", None),
+            (ColumnType::Date, "0000-01-01", None),
+            (
+                ColumnType::DateTime,
+                "2026-03-01 08:30",
+                Some("2026-03-01T08:30:00"),
+            ),
+            (ColumnType::Time, "8:30", Some("08:30:00")),
+            (ColumnType::Boolean, "true", Some("true")),
+            (ColumnType::Text, " a ", Some(" a ")),
+        ] {
+            assert_eq!(value_of(kind, text).as_deref(), value, "{kind:?}");
+        }
+    }
 
     fn steps(actions: Vec<Action>) -> Vec<Step> {
         let step = |(id, action)| Step {
