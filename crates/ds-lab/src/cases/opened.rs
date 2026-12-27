@@ -31,6 +31,8 @@ pub(super) const CASES: &[(&str, Make)] = &[
     ("facilities-folder", facilities),
     ("viajes-de-la-flotilla", fleet),
     ("youth-league-seasons", league),
+    ("school-trip-consents", school_trips),
+    ("predial-por-manzana", land_tax),
 ];
 
 /// A position as a number of the truth.
@@ -2296,6 +2298,261 @@ fn league(random: &mut Random) -> Case {
     )
     .table(related(players, ["Season", "Team"], "teams", team_key))
     .table(matches)
+    .counts(all_saved(read))
+    .canaries([mark])
+}
+
+fn school_trips(random: &mut Random) -> Case {
+    const PUPILS: usize = 62;
+    const TRIPS: [(&str, &str, u32, i64); 5] = [
+        ("MUS1", "Science museum", 3, 1_850),
+        ("FARM", "City farm", 4, 925),
+        ("COAST", "Coast path", 5, 2_400),
+        ("THEA", "Theatre matinee", 5, 1_575),
+        ("CAMP", "Summer camp", 6, 14_500),
+    ];
+    let mark = planted(random);
+    let pupil = |number: usize| 4_021 + whole(number) * 2;
+    let mut pupil_lines = vec![line!["Adm no", "Surname", "Forename", "Form", "Born"]];
+    let mut pupil_rows = Vec::new();
+    for number in 0..PUPILS {
+        let name = name_en(random);
+        let (forename, surname) = name.split_once(' ').unwrap_or((name.as_str(), ""));
+        let surname = if number == 26 { mark.as_str() } else { surname };
+        let form = random.pick(&["7A", "7B", "8A", "8B"]);
+        let born = Day::new(2012, 9, 3).plus(random.between(0, 700));
+        pupil_lines.push(line![
+            pupil(number),
+            surname,
+            forename,
+            form,
+            born.day_first()
+        ]);
+        pupil_rows.push(row![pupil(number), surname, forename, form, born]);
+    }
+    let mut trip_lines = vec![line!["Code", "Trip", "Leaves", "Cost"]];
+    let mut trip_rows = Vec::new();
+    let mut reply_sheet = vec![cells(&[
+        "Trip code",
+        "Pupil",
+        "Slip returned",
+        "Paid so far",
+    ])];
+    let mut reply_rows = Vec::new();
+    let mut set_aside = 0;
+    for (place, (code, title, month, cost)) in TRIPS.into_iter().enumerate() {
+        let leaves = Day::new(2026, month, 16).plus(whole(place));
+        trip_lines.push(line![
+            code,
+            title,
+            leaves.day_first(),
+            money(cost, '.', None)
+        ]);
+        trip_rows.push(row![code, title, leaves, Cents(cost)]);
+        for number in 0..=PUPILS {
+            // The last number is a pupil who left the school. Three trips still have the slip.
+            let known = number < PUPILS;
+            let answered = if known {
+                random.chance(45)
+            } else {
+                place % 2 == 0
+            };
+            if !answered {
+                continue;
+            }
+            let id = if known { pupil(number) } else { 3_876 };
+            let returned = Day::new(2026, 1, 12).plus(random.between(0, 40));
+            let paid = cost * random.between(1, 5) / 5;
+            reply_sheet.push(vec![
+                code.into(),
+                Cell::whole(id),
+                date(returned, "dd/mm/yyyy"),
+                Cell::cents(paid),
+            ]);
+            if known {
+                reply_rows.push(row![code, id, returned, Cents(paid)]);
+            } else {
+                set_aside += 1;
+            }
+        }
+    }
+    let saved = pupil_rows.len() + trip_rows.len() + reply_rows.len();
+    let pupil_columns = [
+        ("Adm no", Kind::Integer),
+        ("Surname", Kind::Text),
+        ("Forename", Kind::Text),
+        ("Form", Kind::Text),
+        ("Born", Kind::Date),
+    ];
+    let trip_columns = [
+        ("Code", Kind::Text),
+        ("Trip", Kind::Text),
+        ("Leaves", Kind::Date),
+        ("Cost", Kind::Decimal),
+    ];
+    let reply_columns = [
+        ("Trip code", Kind::Text),
+        ("Pupil", Kind::Integer),
+        ("Slip returned", Kind::Date),
+        ("Paid so far", Kind::Decimal),
+    ];
+    Case::new(
+        "school-trip-consents",
+        Gate::SeveralTables,
+        "en",
+        "A school has its pupils and its trips in two files, and a workbook says which pupil goes on which trip.",
+    )
+    .file("pupils.csv", text_file(&pupil_lines, Encoding::Utf8))
+    .file("trips.csv", text_file(&trip_lines, Encoding::Utf8))
+    .file("consents.xlsx", one_sheet("Consents", reply_sheet))
+    .table(
+        table("pupils", &pupil_columns)
+            .also("Adm no", Kind::Text)
+            .key(&["Adm no"])
+            .rows(pupil_rows),
+    )
+    .table(
+        table("trips", &trip_columns)
+            .key(&["Code"])
+            .rows(trip_rows),
+    )
+    .table(
+        table("consents", &reply_columns)
+            .also("Pupil", Kind::Text)
+            .key(&["Trip code", "Pupil"])
+            .relation("Trip code", "trips", "Code")
+            .relation("Pupil", "pupils", "Adm no")
+            .rows(reply_rows),
+    )
+    .counts(Counts {
+        read: saved + set_aside,
+        saved,
+        set_aside,
+        ..Counts::default()
+    })
+    .question(Question::NoPartner {
+        column: "Pupil".into(),
+        choice: NoPartner::SetAside,
+    })
+    .canaries([mark])
+}
+
+fn land_tax(random: &mut Random) -> Case {
+    /// How many lots each block has.
+    const BLOCKS: [i64; 8] = [9, 6, 11, 8, 5, 12, 7, 10];
+    let mark = planted(random);
+    let mut lot_sheet = vec![cells(&[
+        "Manzana",
+        "Lote",
+        "Propietario",
+        "Superficie m2",
+        "Uso",
+    ])];
+    let mut lot_rows = Vec::new();
+    let mut lots = Vec::new();
+    for (place, count) in BLOCKS.into_iter().enumerate() {
+        let block = whole(place) + 1;
+        for lot in 1..=count {
+            let owner = persona(random, lots.len());
+            let owner = if (block, lot) == (3, 7) {
+                format!("{} {mark}", owner.nombre)
+            } else {
+                owner.completo()
+            };
+            let area = random.between(9_000, 48_000);
+            let usage = random.pick(&["Habitacional", "Comercial", "Baldío"]);
+            lot_sheet.push(vec![
+                Cell::whole(block),
+                Cell::whole(lot),
+                owner.as_str().into(),
+                Cell::cents(area),
+                usage.into(),
+            ]);
+            lot_rows.push(row![block, lot, owner, Cents(area), usage]);
+            lots.push((block, lot));
+        }
+    }
+    let mut paid_lines = vec![line![
+        "Recibo",
+        "Mza.",
+        "Lte.",
+        "Año",
+        "Pagado el",
+        "Importe"
+    ]];
+    let mut paid_rows = Vec::new();
+    for year in 2023..=2025 {
+        random.shuffle(&mut lots);
+        let mut day = Day::new(year, 1, 9);
+        for &(block, lot) in &lots {
+            // Some owners do not pay every year.
+            if random.chance(14) {
+                continue;
+            }
+            day = day.plus(random.between(0, 2));
+            let receipt = format!("P{:06}", 50_233 + paid_rows.len());
+            let amount = random.between(42_000, 610_000);
+            paid_lines.push(line![
+                receipt,
+                block,
+                lot,
+                year,
+                day.day_first(),
+                money(amount, '.', Some(','))
+            ]);
+            paid_rows.push(row![
+                receipt,
+                block,
+                lot,
+                i64::from(year),
+                day,
+                Cents(amount)
+            ]);
+        }
+    }
+    let read = lot_rows.len() + paid_rows.len();
+    let lot_columns = [
+        ("Manzana", Kind::Integer),
+        ("Lote", Kind::Integer),
+        ("Propietario", Kind::Text),
+        ("Superficie m2", Kind::Decimal),
+        ("Uso", Kind::Text),
+    ];
+    let paid_columns = [
+        ("Recibo", Kind::Text),
+        ("Mza.", Kind::Integer),
+        ("Lte.", Kind::Integer),
+        ("Año", Kind::Integer),
+        ("Pagado el", Kind::Date),
+        ("Importe", Kind::Decimal),
+    ];
+    let payments = table("pagos", &paid_columns)
+        .also("Mza.", Kind::Text)
+        .also("Lte.", Kind::Text)
+        .also("Año", Kind::Text)
+        .key(&["Recibo"])
+        .rows(paid_rows);
+    Case::new(
+        "predial-por-manzana",
+        Gate::SeveralTables,
+        "es",
+        "Un municipio identifica cada predio con su manzana y su lote, y los pagos abrevian esos dos encabezados.",
+    )
+    .file("predios.xlsx", one_sheet("Predios", lot_sheet))
+    .file("pagos.csv", text_file(&paid_lines, Encoding::Utf8Mark))
+    .table(
+        table("predios", &lot_columns)
+            .also("Manzana", Kind::Text)
+            .also("Lote", Kind::Text)
+            .key(&["Manzana", "Lote"])
+            .rows(lot_rows),
+    )
+    .table(related(
+        payments,
+        ["Mza.", "Lte."],
+        "predios",
+        ["Manzana", "Lote"],
+    ))
     .counts(all_saved(read))
     .canaries([mark])
 }
