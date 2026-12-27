@@ -1087,6 +1087,7 @@ export const en = {
       updated: (count: number) => `${n(count)} updated`,
       there: (count: number) => `${n(count)} already there`,
     },
+    newNumbers: "Its columns changed, so all its rows have a new number.",
     inDatabase: (parts: string, total: number) => `In the database: ${parts}, ${rows(total)} in total`,
     keeps: (count: number) => `${rows(count)} of the files had other values, and the database kept its own`,
     of: (count: number) => `of ${rows(count)}`,

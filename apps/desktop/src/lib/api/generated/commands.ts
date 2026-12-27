@@ -2544,7 +2544,11 @@ count: Count,
 /**
  * What changed in a database that was already there, when the run did not replace it.
  */
-changed: ChangedView | null, };
+changed: ChangedView | null, 
+/**
+ * True when no row could keep the number that it had in the old database.
+ */
+newNumbers: boolean, };
 
 /**
  * One run.

@@ -6,18 +6,20 @@
 
 use crate::RunError;
 use crate::compare::Accepted;
+use crate::destination::structure;
 use crate::save::{Decision, Files, Finished};
 use crate::tables::Areas;
 use ds_engine::Work;
 use ds_engine::export::texts;
-use ds_engine::prints::{self, ByFile, Chosen, Prints, Summary, Writer};
+use ds_engine::prints::{self, ByFile, Chosen, Numbers, Prints, Summary, Writer};
 use ds_output::OutputError;
 use ds_output::sqlite::{self, Before};
 use ds_output::table::Table;
-use ds_project::runs::{Loaded, LoadedFile};
+use ds_project::runs::{Loaded, LoadedFile, Record, SavedTable};
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, TableId};
 use ds_recipe::recipe::{self, Action, Input, Key, Misfits, Recipe, WithoutPartner};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 /// What the runs before put in the tables without a key of their own.
 #[derive(Clone, Debug)]
@@ -133,6 +135,8 @@ impl File {
 
 /// The rows of one table, by their file.
 struct Load<'a> {
+    /// The rows in the order of the table.
+    own: Prints<'a>,
     rows: ByFile<'a>,
     /// The columns that are not compared.
     without: Vec<ColumnId>,
@@ -153,6 +157,51 @@ pub(crate) struct Choice {
     pub(crate) rows: Chosen,
     /// The number of the first one.
     pub(crate) first: i64,
+}
+
+/// The numbers of the rows of a table in a new database.
+pub(crate) struct Numbering {
+    /// `None` when all rows get new numbers.
+    known: Option<Numbers>,
+    /// The first new number.
+    first: i64,
+    /// The highest number that a row of this table ever had.
+    highest: i64,
+    /// True when the database had numbers for this table, and no row could keep its own.
+    pub(crate) is_new: bool,
+}
+
+impl Numbering {
+    /// The number of the row at this position.
+    pub(crate) fn at(&mut self, position: u64) -> Result<i64, RunError> {
+        if let Some(known) = &mut self.known {
+            return Ok(known.at(position)?);
+        }
+        let position = i64::try_from(position).ok();
+        let number = position.and_then(|position| self.first.checked_add(position));
+        Ok(number.ok_or(OutputError::Value)?)
+    }
+}
+
+/// The table as the last run left it, when each of its values can be compared with the ones of this run.
+fn as_before(table: &Table, last: &SavedTable) -> Option<Table> {
+    let now = structure(std::slice::from_ref(table));
+    let now = &now.first()?.columns;
+    if now.len() != last.columns.len() {
+        return None;
+    }
+    let mut before = table.clone();
+    before.name.clone_from(&last.name);
+    before.generated.clone_from(&last.generated);
+    for (column, now) in before.columns.iter_mut().zip(now) {
+        let mut known = last.columns.iter();
+        let known = known.find(|known| known.column == now.column)?;
+        if (known.kind, &known.stored) != (now.kind, &now.stored) {
+            return None;
+        }
+        column.name.clone_from(&known.name);
+    }
+    Some(before)
 }
 
 impl<'a> Loads<'a> {
@@ -186,19 +235,90 @@ impl<'a> Loads<'a> {
         self.tables.is_empty()
     }
 
-    /// What a new database has, whose rows get the numbers from 1.
-    pub(crate) fn all(
+    /// Chooses the numbers of all rows for a new database that takes the place of another one. A row that is equal to
+    /// one of the old database keeps its number, because other programs can know it.
+    pub(crate) fn number(
         &self,
-        finished: &BTreeMap<TableId, Finished>,
-    ) -> Result<Vec<Loaded>, RunError> {
+        place: &Path,
+        (described, finished): (&[Table], &BTreeMap<TableId, Finished>),
+        (last, known): (Option<&Record>, Option<&Known>),
+    ) -> Result<BTreeMap<TableId, Numbering>, RunError> {
+        let mut all = BTreeMap::new();
+        for table in described.iter().filter(|table| table.generated.is_some()) {
+            let ready = finished.get(&table.id).ok_or(RunError::Unknown)?;
+            let rows = i64::try_from(ready.count.rows).map_err(|_| OutputError::Value)?;
+            let mut before = last.iter().flat_map(|last| &last.structure);
+            let before = before.find(|before| before.table == table.id);
+            let before = before.and_then(|before| Some((before, before.generated.as_ref()?)));
+            let Some(((before, column), known)) = before.zip(known) else {
+                let (known, is_new) = (None, false);
+                all.insert(
+                    table.id,
+                    Numbering {
+                        known,
+                        first: 1,
+                        highest: rows,
+                        is_new,
+                    },
+                );
+                continue;
+            };
+            let mut database = Before::new(place)?;
+            let highest = database.highest(&before.name, column)?;
+            let highest = highest.max(known.of(table.id).map_or(0, |known| known.highest));
+            let first = highest.checked_add(1).ok_or(OutputError::Value)?;
+            let numbers = match as_before(table, before) {
+                Some(before) => {
+                    self.known_numbers(&mut database, (table, &before), ready, first)?
+                }
+                None => None,
+            };
+            let new = numbers.as_ref().map(Numbers::new_rows);
+            let new = new.map_or(Ok(rows), i64::try_from);
+            let new = new.map_err(|_| OutputError::Value)?;
+            all.insert(
+                table.id,
+                Numbering {
+                    is_new: numbers.is_none() && rows > 0,
+                    known: numbers,
+                    first,
+                    highest: highest.checked_add(new).ok_or(OutputError::Value)?,
+                },
+            );
+        }
+        Ok(all)
+    }
+
+    /// The numbers of the rows that the old database has too. `None` when somebody changed its columns.
+    fn known_numbers(
+        &self,
+        database: &mut Before,
+        (table, before): (&Table, &Table),
+        ready: &Finished,
+        first: i64,
+    ) -> Result<Option<Numbers>, RunError> {
+        let load = self.tables.get(&table.id).and_then(Option::as_ref);
+        let without = load.map_or(&[][..], |load| &load.without);
+        let there = match there(self.work, database, before, without) {
+            Err(RunError::Output(OutputError::Changed)) => return Ok(None),
+            there => there?,
+        };
+        let own = match load {
+            Some(load) => load.own.clone(),
+            None => own(self.work, table, without, ready)?,
+        };
+        Ok(own.numbers(&there, first)?)
+    }
+
+    /// What a new database has.
+    pub(crate) fn all(&self, numbering: &BTreeMap<TableId, Numbering>) -> Vec<Loaded> {
         let tables = self.tables.iter().map(|(id, load)| {
-            let rows = finished.get(id).ok_or(RunError::Unknown)?.count.rows;
             let files = load.as_ref();
-            Ok(Loaded {
+            Loaded {
                 table: *id,
                 files: files.map(|load| load.files.iter().map(File::loaded).collect()),
-                highest: i64::try_from(rows).map_err(|_| OutputError::Value)?,
-            })
+                highest: numbering.get(id).map_or(0, |numbering| numbering.highest),
+            }
         });
         tables.collect()
     }
@@ -391,12 +511,15 @@ fn load<'a>(
     let borders = borders.collect::<Option<Vec<_>>>();
     let borders = borders.ok_or(RunError::Unknown)?;
     let without = names_of_files(recipe, table);
-    let rows = own(work, described, &without, ready)?;
-    let rows = rows.by_file(&ready.name, &ready.stages, &borders, &order)?;
+    let own = own(work, described, &without, ready)?;
+    let rows = own
+        .clone()
+        .by_file(&ready.name, &ready.stages, &borders, &order)?;
     for (file, summary) in files.iter_mut().zip(rows.summaries()?) {
         file.summary = summary;
     }
     Ok(Load {
+        own,
         rows,
         without,
         files,

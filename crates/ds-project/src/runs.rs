@@ -94,6 +94,10 @@ pub struct TableCount {
     /// What happened with the rows that the database had. Only a run that keeps them says it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed: Option<Changed>,
+    /// True when the rows had numbers from the app before, and none of them could keep its own, because the columns of
+    /// the table are not the same anymore.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new_numbers: bool,
 }
 
 /// What a run did with a table of a database that keeps its rows. [`TableCount::rows`] is the sum of the first three.

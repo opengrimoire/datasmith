@@ -165,6 +165,7 @@
                     {#if table.changed !== null}
                       <p class="text-text-2">{changedText(table.changed)}</p>
                     {/if}
+                    {#if table.newNumbers}<p class="text-text-2">{t.run.newNumbers}</p>{/if}
                   {/each}
                   {#if run.otherForm.length > 0}
                     <p class="text-text-2">{t.run.otherForm(t.common.list(run.otherForm))}</p>

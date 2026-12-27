@@ -501,6 +501,9 @@ pub struct RunTableView {
     pub count: view::Count,
     /// What changed in a database that was already there, when the run did not replace it.
     pub changed: Option<ChangedView>,
+    /// True when no row could keep the number that it had in the old database.
+    #[serde(rename = "newNumbers")]
+    pub new_numbers: bool,
 }
 
 /// What a run changed in a table of a database that was already there.
@@ -1194,6 +1197,7 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
                             kept: changed.kept,
                             total: changed.total,
                         }),
+                        new_numbers: table.new_numbers,
                         name: table.name,
                     })
                     .collect(),

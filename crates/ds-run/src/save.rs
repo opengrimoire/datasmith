@@ -13,7 +13,7 @@ use crate::files::{FoundArea, Placed};
 use crate::folder::Needs;
 use crate::inside::{Kept, Put, put, see};
 use crate::kept;
-use crate::loads::{self, Loads};
+use crate::loads::{self, Loads, Numbering};
 use crate::looks::{Unlike, other_look};
 use crate::partners::partners;
 use crate::prepare::{Context, Snapshot, open, wanted};
@@ -928,8 +928,17 @@ fn job(
             },
         );
     }
-    book.record.loaded = loads.all(&finished)?;
-    loads.close()?;
+    let mut numbering = if there.is_some() {
+        let (last, known) = last_inside(target.runs, place)?;
+        loads.number(place, tables, (last.as_ref(), known.as_ref()))?
+    } else {
+        loads.number(place, tables, (None, None))?
+    };
+    for table in &mut book.record.tables {
+        let numbering = numbering.get(&table.table);
+        table.new_numbers = numbering.is_some_and(|numbering| numbering.is_new);
+    }
+    book.record.loaded = loads.all(&numbering);
     // Its name is in the record before the file is there, so a crash cannot leave a file that nobody knows.
     let temporary = unfinished(place)?;
     book.record.temporary = Some(temporary.clone());
@@ -940,7 +949,9 @@ fn job(
     {
         return Ok(End::Waits(decision));
     }
-    write(work, &described, &finished, &mut writer)?;
+    write(work, tables, &mut numbering, &mut writer)?;
+    drop(numbering);
+    loads.close()?;
     let ready = writer.finish()?;
     book.record.structure = structure(&described);
     book.record.number = ready.mark().number();
@@ -1325,6 +1336,7 @@ fn prepare(
             rows: count.rows,
             added: 0,
             changed: None,
+            new_numbers: false,
         });
         counted.push((*id, stages, count));
     }
@@ -1423,15 +1435,22 @@ fn prepare(
 
 fn write(
     work: &Work,
-    described: &[Table],
-    finished: &BTreeMap<TableId, Finished>,
+    (described, finished): (&[Table], &BTreeMap<TableId, Finished>),
+    numbering: &mut BTreeMap<TableId, Numbering>,
     writer: &mut Writer,
 ) -> Result<(), RunError> {
     for table in described {
         let ready = finished.get(&table.id).ok_or(RunError::Unknown)?;
         let mut rows = writer.table(table)?;
+        let mut numbers = numbering.get_mut(&table.id);
+        let mut position = 0;
         texts::<RunError>(work, &ready.name, &ready.kinds, |cells| {
-            Ok(rows.row(cells, None)?)
+            match &mut numbers {
+                Some(numbers) => rows.numbered(numbers.at(position)?, cells, None)?,
+                None => rows.row(cells, None)?,
+            }
+            position += 1;
+            Ok(())
         })?;
         if rows.finish()? != ready.count.rows {
             return Err(RunError::Unknown);

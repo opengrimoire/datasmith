@@ -129,3 +129,16 @@ fn a_change_after_the_first_look_stops_the_transaction() {
     });
     assert!(matches!(staged.begin(before), Err(OutputError::InUse)));
 }
+
+#[test]
+fn the_highest_number_ignores_what_is_no_number() {
+    let sales = sales(Some("id"));
+    let (_folder, place) = there(&sales);
+    let highest = |column: &str| Before::new(&place).unwrap().highest("sales", column);
+    assert_eq!(highest("id"), Ok(3));
+    // The highest number of pieces is 7, and the names are texts.
+    assert_eq!(highest("pieces"), Ok(7));
+    assert_eq!(highest("name"), Ok(0));
+    assert_eq!(highest("nothing"), Ok(0));
+    assert_eq!(Before::new(&place).unwrap().highest("other", "id"), Ok(0));
+}

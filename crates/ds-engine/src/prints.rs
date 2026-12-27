@@ -25,6 +25,8 @@ const NUMBER: &str = "number";
 const FILE: &str = "file";
 /// Positions of one query.
 const RANGE: u64 = 1_000_000;
+/// Numbers in memory at the same time.
+const NUMBERS: u64 = 122_880;
 
 /// All rows of a file together. It does not depend on their order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -151,6 +153,60 @@ impl<'a> Prints<'a> {
         Ok(highest.map(signed))
     }
 
+    /// Gives each row the number that an equal row of a database has. Of several equal rows, the first one gets the
+    /// lowest number. All other rows get new numbers from `first` on, in their order. `None` when the database has a
+    /// number two times, so its numbers name nothing.
+    ///
+    /// # Errors
+    ///
+    /// When the engine fails or the work was stopped.
+    pub fn numbers(&self, database: &Self, first: i64) -> Result<Option<Numbers>, EngineError> {
+        let connection = self.work.connection();
+        let there = quote::name(&database.name);
+        let sql = format!("SELECT count(DISTINCT {NUMBER}) FROM {there}");
+        if connection.query_row(&sql, [], |row| row.get::<_, u64>(0))? != database.rows {
+            return Ok(None);
+        }
+        let name = format!("{}_numbers", self.name);
+        self.work.remove(&name)?;
+        let time = |by: &str| {
+            format!("row_number() OVER (PARTITION BY {HIGH}, {LOW} ORDER BY {by}) AS time")
+        };
+        connection.execute(
+            &format!(
+                "CREATE TABLE {} AS
+                 SELECT {POSITION}, coalesce(
+                    {NUMBER},
+                    ? + row_number() OVER (PARTITION BY {NUMBER} IS NULL ORDER BY {POSITION}) - 1
+                 ) AS {NUMBER} FROM (
+                    SELECT o.{POSITION}, t.{NUMBER} FROM (
+                        SELECT {POSITION}, {HIGH}, {LOW}, {} FROM {}
+                    ) AS o LEFT JOIN (
+                        SELECT {NUMBER}, {HIGH}, {LOW}, {} FROM {there}
+                    ) AS t USING ({HIGH}, {LOW}, time)
+                 )",
+                quote::name(&name),
+                time(POSITION),
+                quote::name(&self.name),
+                time(NUMBER),
+            ),
+            params![ordered(first)],
+        )?;
+        self.work.check()?;
+        let sql = format!(
+            "SELECT count(*) FROM {} WHERE {NUMBER} >= ?",
+            quote::name(&name)
+        );
+        let new = connection.query_row(&sql, params![ordered(first)], |row| row.get(0))?;
+        Ok(Some(Numbers {
+            work: self.work.helper()?,
+            name,
+            page: Vec::new(),
+            from: 0,
+            new,
+        }))
+    }
+
     /// Finds the file of each row.
     ///
     /// `finished` is the finished table with these rows. `stages` and `borders` are the ones that made it, and `files`
@@ -222,6 +278,51 @@ impl<'a> Prints<'a> {
             files: files.unwrap_or_default(),
             rows: self.rows,
         })
+    }
+}
+
+/// The number of each row of a table.
+pub struct Numbers {
+    /// Its own connection, because the rows of the table are read at the same time.
+    work: Work,
+    name: String,
+    page: Vec<i64>,
+    /// The position of the first number of the page.
+    from: u64,
+    new: u64,
+}
+
+impl Numbers {
+    /// How many rows got a new number.
+    #[must_use]
+    pub const fn new_rows(&self) -> u64 {
+        self.new
+    }
+
+    /// The number of the row at this position. It is fast for rows in their order.
+    ///
+    /// # Errors
+    ///
+    /// When there is no such row, the engine fails or the work was stopped.
+    pub fn at(&mut self, position: u64) -> Result<i64, EngineError> {
+        let place = |from: u64| usize::try_from(position.checked_sub(from)?).ok();
+        if let Some(number) = place(self.from).and_then(|place| self.page.get(place)) {
+            return Ok(*number);
+        }
+        self.work.check()?;
+        self.from = position - position % NUMBERS;
+        let sql = format!(
+            "SELECT {NUMBER} FROM {} WHERE {POSITION} >= ? AND {POSITION} < ? ORDER BY {POSITION}",
+            quote::name(&self.name)
+        );
+        let mut read = self.work.connection().prepare_cached(&sql)?;
+        let end = self.from.saturating_add(NUMBERS);
+        let numbers = read.query_map(params![self.from, end], |row| row.get(0))?;
+        self.page = numbers
+            .map(|number| Ok(signed(number?)))
+            .collect::<Result<_, EngineError>>()?;
+        let number = place(self.from).and_then(|place| self.page.get(place));
+        number.copied().ok_or(EngineError::Query)
     }
 }
 
@@ -464,6 +565,27 @@ mod tests {
             prints(own.get(), "some", &["a", "b"]).highest(),
             Ok(Some(6))
         );
+    }
+
+    #[test]
+    fn an_equal_row_keeps_its_number() {
+        let own = Temporary::new();
+        let work = own.get();
+        // They have the numbers 5 to 8.
+        let there = prints(work, "there", &["a", "b", "a", "c"]);
+        let rows = prints(work, "own", &["new", "a", "c", "a", "a", "other"]);
+        let mut numbers = rows.numbers(&there, 20).unwrap().unwrap();
+        assert_eq!(numbers.new_rows(), 3);
+        let all: Vec<i64> = (0..6).map(|row| numbers.at(row).unwrap()).collect();
+        assert_eq!(all, [20, 5, 8, 7, 21, 22]);
+        assert_eq!(numbers.at(6), Err(EngineError::Query));
+        assert_eq!(numbers.at(1), Ok(5));
+
+        let mut twice = Writer::new(work, "twice").unwrap();
+        twice.add(Some(1), b"a").unwrap();
+        twice.add(Some(1), b"b").unwrap();
+        let twice = twice.finish().unwrap();
+        assert!(rows.numbers(&twice, 20).unwrap().is_none());
     }
 
     #[test]

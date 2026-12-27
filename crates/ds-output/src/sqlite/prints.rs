@@ -109,6 +109,25 @@ impl Before {
         Ok(Self { open, version })
     }
 
+    /// The highest number above zero in a column of a table. It is zero when there is none, also without the column.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn highest(&mut self, table: &str, column: &str) -> Result<i64, OutputError> {
+        let known = there(&mut self.open, table)?;
+        if !known.iter().any(|name| name == column) {
+            return Ok(0);
+        }
+        let column = quoted(column);
+        let sql = format!(
+            "SELECT max(coalesce(max({column}), 0), 0) FROM main.{} WHERE typeof({column}) = 'integer'",
+            quoted(table)
+        );
+        let [highest] = self.open.numbers(sql, SqliteArguments::default())?;
+        i64::try_from(highest).map_err(|_| OutputError::Value)
+    }
+
     /// Gives the bytes of each row of a table, with the number of the row and in the order of the numbers. The columns
     /// of `without` are not in the bytes.
     ///
@@ -140,7 +159,8 @@ impl Before {
             .collect();
         let mut bytes = Vec::new();
         pages(&mut self.open, &table.name, by, &cells, |row| {
-            let number: i64 = row.try_get(1).map_err(OutputError::from)?;
+            // Somebody can also change a column so that it has something else than numbers.
+            let number: i64 = row.try_get(1).map_err(|_| OutputError::Changed)?;
             bytes.clear();
             for place in 2..=cells.len() {
                 value(row, place, &mut bytes)?;

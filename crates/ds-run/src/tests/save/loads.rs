@@ -264,3 +264,119 @@ fn a_table_without_any_key_gets_new_rows_too() {
     let count = saving.rows("SELECT CAST(count(*) AS TEXT) FROM ventas_csv");
     assert_eq!(count, [cells(["6"])]);
 }
+
+#[test]
+fn a_row_that_did_not_change_keeps_its_number_in_a_new_database() {
+    let saving = Saving::numbered(Way::Replace);
+    assert_eq!(saving.numbers(), ["1 A-1", "2 A-2", "3 A-3", "4 A-4"]);
+    // A new row comes first, one is gone and another one has a new value.
+    let changed = PLAIN.replace("Importe\n", "Importe\nA-0;Leo;6,00\n");
+    let changed = changed.replace("A-4;Ana;", "A-4;Eva;");
+    let lines = changed.lines().filter(|line| !line.starts_with("A-2"));
+    saving.write("ventas.csv", lines.collect::<Vec<_>>().join("\n"));
+    saving.saves();
+    assert_eq!(saving.numbers(), ["1 A-1", "3 A-3", "5 A-0", "6 A-4"]);
+    assert!(!saving.last().tables[0].new_numbers);
+    // Numbers of rows that are gone are never used again.
+    saving.write("ventas.csv", PLAIN);
+    saving.saves();
+    assert_eq!(saving.numbers(), ["1 A-1", "3 A-3", "7 A-2", "8 A-4"]);
+    assert_eq!(saving.last().loaded[0].highest, 8);
+}
+
+#[test]
+fn another_name_of_a_column_changes_no_number() {
+    let mut saving = Saving::numbered(Way::Replace);
+    let column = saving.columns()[2];
+    let recipe = &mut saving.test.recipe;
+    let (table, name) = (recipe.tables[0].id, "Total".to_owned());
+    recipe
+        .add_step(table, Action::Rename { column, name })
+        .unwrap();
+    saving.write("ventas.csv", PLAIN.replace("A-1;", "A-9;"));
+    saving.saves();
+    assert_eq!(saving.numbers(), ["2 A-2", "3 A-3", "4 A-4", "5 A-9"]);
+    assert!(!saving.last().tables[0].new_numbers);
+}
+
+#[test]
+fn other_columns_give_all_rows_a_new_number() {
+    let mut saving = Saving::numbered(Way::Replace);
+    let column = saving.columns()[1];
+    let recipe = &mut saving.test.recipe;
+    let table = recipe.tables[0].id;
+    let columns = vec![column];
+    recipe.add_step(table, Action::Remove { columns }).unwrap();
+    saving.saves();
+    assert_eq!(saving.numbers(), ["5 A-1", "6 A-2", "7 A-3", "8 A-4"]);
+    assert!(saving.last().tables[0].new_numbers);
+    // The next run knows these numbers.
+    saving.write("ventas.csv", LATER.replace("A-5;Luz;5,00", "A-1;Ana;1,50"));
+    saving.test.recipe.set_way(Way::Update);
+    saving.test.recipe.set_way(Way::Replace);
+    saving.saves();
+    let numbers = saving.numbers();
+    assert_eq!(numbers.last().map(String::as_str), Some("9 A-6"));
+    assert!(!saving.last().tables[0].new_numbers);
+}
+
+#[test]
+fn a_database_that_somebody_changed_gives_no_number_two_times() {
+    let changes = [
+        ("INSERT INTO ventas_csv VALUES (50, 'Z-1', 'Zoe', 9.5)", 50),
+        ("ALTER TABLE ventas_csv DROP COLUMN cliente", 4),
+        ("ALTER TABLE ventas_csv RENAME COLUMN numero TO other", 4),
+        ("DROP TABLE ventas_csv", 4),
+    ];
+    for (sql, highest) in changes {
+        let mut saving = Saving::numbered(Way::Replace);
+        saving.change_by_hand(sql);
+        saving.write("ventas.csv", PLAIN.replace("A-1;", "A-9;"));
+        let Decision::Destination { mark, changed } = saving.waits() else {
+            panic!("another decision")
+        };
+        assert!(changed);
+        saving.accepted.database = Some(mark);
+        saving.saves();
+        let has_known = highest == 50;
+        let expected = if has_known {
+            ["2 A-2", "3 A-3", "4 A-4", "51 A-9"]
+        } else {
+            ["5 A-9", "6 A-2", "7 A-3", "8 A-4"]
+        };
+        assert_eq!(saving.numbers(), expected, "{sql}");
+        assert_eq!(saving.last().tables[0].new_numbers, !has_known, "{sql}");
+    }
+}
+
+#[test]
+fn numbers_stay_after_a_run_that_added_rows() {
+    let mut saving = Saving::numbered(Way::Add);
+    saving.write("ventas.csv", LATER);
+    saving.saves();
+    // Now only the rows of the last file are wanted.
+    saving.test.recipe.set_way(Way::Replace);
+    saving.write("ventas.csv", format!("{LATER}A-7;Eva;7,00\n"));
+    saving.saves();
+    assert_eq!(saving.numbers(), ["5 A-5", "6 A-6", "7 A-7"]);
+}
+
+#[test]
+fn rows_that_a_step_joined_keep_their_number_too() {
+    let mut saving = Saving::numbered(Way::Replace);
+    let client = saving.columns()[1];
+    let recipe = &mut saving.test.recipe;
+    let table = recipe.tables[0].id;
+    let (columns, keep) = (vec![client], Kept::First {});
+    recipe
+        .add_step(table, Action::Duplicates { columns, keep })
+        .unwrap();
+    saving.saves();
+    assert_eq!(saving.numbers(), ["1 A-1", "2 A-2", "3 A-3"]);
+    saving.write(
+        "ventas.csv",
+        PLAIN.replace("Importe\n", "Importe\nA-0;Leo;6,00\n"),
+    );
+    saving.saves();
+    assert_eq!(saving.numbers(), ["1 A-1", "2 A-2", "3 A-3", "5 A-0"]);
+}

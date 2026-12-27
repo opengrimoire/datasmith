@@ -1072,6 +1072,7 @@ export const es: Catalog = {
       updated: (count) => some(count, "actualizada", "actualizadas"),
       there: (count) => `${n(count)} ya ${count === 1 ? "estaba" : "estaban"}`,
     },
+    newNumbers: "Sus columnas cambiaron, así que todas sus filas tienen un número nuevo.",
     inDatabase: (parts, total) => `En la base de datos: ${parts}, ${rows(total)} en total`,
     keeps: (count) =>
       `${rows(count)} de los archivos ${count === 1 ? "tenía" : "tenían"} otros valores, y la base de datos conservó los suyos`,
