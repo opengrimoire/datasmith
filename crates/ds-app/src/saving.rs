@@ -9,8 +9,8 @@ use crate::view::{
     RunOutcome, ThingKind, WayChoice,
 };
 use crate::{App, Folders, Problem, view};
+use ds_output::compared::Other;
 use ds_output::files::Misfit;
-use ds_output::sqlite::Other;
 use ds_project::runs::{Cause, Dictionary};
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId};

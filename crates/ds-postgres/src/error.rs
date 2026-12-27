@@ -1,5 +1,6 @@
 //! What can go wrong, without any text of the server.
 
+use ds_recipe::ids::ColumnId;
 use rustls::{CertificateError, Error as Tls};
 use std::io::{self, ErrorKind};
 
@@ -101,6 +102,15 @@ pub enum PostgresError {
     /// A value does not fit, or a rule of a table is against it.
     #[error("a value does not fit its table")]
     Value,
+    /// A text of this column has a character that Postgres cannot keep, the zero byte.
+    #[error("a text has a zero byte: {0:?}")]
+    Zero(ColumnId),
+    /// A table has too many columns, or a row or a key is too long.
+    #[error("a table, a row or a key is too large for the server")]
+    TooLarge,
+    /// The tables are not as they were.
+    #[error("the tables are not as they were")]
+    Changed,
     /// Something else in the database needs what would go away.
     #[error("something else in the database needs it")]
     Needed,
@@ -132,8 +142,10 @@ impl From<sqlx::Error> for PostgresError {
             "55P03" | "55006" | "40P01" | "40001" => Self::InUse,
             "42501" | "25006" => Self::Denied,
             "53100" => Self::Full,
-            "2BP01" => Self::Needed,
+            // The last two are references of others to a row that would go.
+            "2BP01" | "23001" | "23503" => Self::Needed,
             _ => match text.get(..2) {
+                Some("54") => Self::TooLarge,
                 Some("08") => Self::Lost,
                 Some("22" | "23") => Self::Value,
                 _ => Self::Other(code),

@@ -2,7 +2,7 @@
 
 use super::{PLAIN, Saving, cells};
 use crate::save::Decision;
-use ds_output::sqlite::Kind;
+use ds_output::compared::Kind;
 use ds_project::runs::{Cause, Outcome};
 use ds_recipe::recipe::{Action, Key, NewColumn, Way};
 use sqlx::ConnectOptions;

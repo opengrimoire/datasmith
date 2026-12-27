@@ -12,8 +12,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+ds-output.workspace = true
 ds-recipe.workspace = true
+getrandom.workspace = true
 rustls.workspace = true
+sha2.workspace = true
 sqlx = { workspace = true, features = ["postgres", "tls-rustls-ring-native-roots"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "time"] }

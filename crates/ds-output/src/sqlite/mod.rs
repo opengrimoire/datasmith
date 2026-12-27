@@ -15,9 +15,9 @@ mod rows;
 mod schema;
 mod writer;
 
-pub use inside::{Compared, Difference, Inside, Staged, Staging, has_tables};
+pub use inside::{Inside, Staged, Staging, has_tables};
 pub use keys::keys;
-pub use others::{Again, Kind, Old, Other, has_others};
+pub use others::{Again, Old, has_others};
 pub(crate) use place::{ENDING, PREFIX, sync, sync_folder};
 pub use place::{Found, Mark, Sign, look, remove_temporary, resolve, sign, unfinished};
 pub use prints::{Before, Prints};

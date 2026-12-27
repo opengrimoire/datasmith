@@ -31,10 +31,10 @@ use ds_engine::rows::{Rows, keep_finished};
 use ds_engine::{Work, cache};
 use ds_import::ReadError;
 use ds_output::OutputError;
+use ds_output::compared::{Difference, Other};
 use ds_output::files::Misfit;
 use ds_output::sqlite::{
-    Difference, Found, Mark, Other, TableWriter, Writer, look, remove_temporary, resolve, sign,
-    unfinished,
+    Found, Mark, TableWriter, Writer, look, remove_temporary, resolve, sign, unfinished,
 };
 use ds_output::table::Table;
 use ds_project::runs::{Cause, Outcome, Record, RunId, Runs, TableCount};

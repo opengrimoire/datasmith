@@ -1,13 +1,17 @@
 //! One connection and its transaction.
 
 use crate::error::PostgresError;
-use sqlx::postgres::{PgArguments, PgConnection, PgRow};
-use sqlx::{Arguments, AssertSqlSafe, Connection};
+use sqlx::postgres::{PgArguments, PgConnection, PgCopyIn, PgRow};
+use sqlx::{Arguments, AssertSqlSafe, Connection, Row};
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::runtime::Runtime;
 
+/// About how many bytes of a long answer are in the memory at a time.
+const PART: usize = 4 * 1024 * 1024;
+/// How many rows of a long answer are in the memory at most.
+const MOST_ROWS: usize = 10_000;
 /// How often a statement that takes long looks if it must stop.
 const BEAT: Duration = Duration::from_millis(100);
 /// How long the end of a connection can take.
@@ -109,6 +113,82 @@ impl Session {
         })
     }
 
+    /// Runs a statement that changes rows, and says how many.
+    pub(crate) fn change(&mut self, sql: &str) -> Result<u64, PostgresError> {
+        let sql = AssertSqlSafe(sql.to_owned());
+        let done = self.ask(async |connection| {
+            let statement = sqlx::query(sql).persistent(false);
+            statement.execute(connection).await
+        })?;
+        Ok(done.rows_affected())
+    }
+
+    /// Makes a transaction final.
+    ///
+    /// # Errors
+    ///
+    /// When the server refuses it, and then nothing stays. After [`PostgresError::Lost`] and
+    /// [`PostgresError::Stopped`], nobody knows if it stays, and [`crate::was_saved`] can tell.
+    pub fn commit(&mut self) -> Result<(), PostgresError> {
+        self.run("COMMIT")
+    }
+
+    /// Gives each row of an answer that can be long to `see`, and only holds some of them at a time. It needs a
+    /// transaction. All values are texts.
+    ///
+    /// # Errors
+    ///
+    /// When the server refuses it, the connection ended, or `see` returns an error.
+    pub(crate) fn each<E: From<PostgresError>>(
+        &mut self,
+        sql: &str,
+        mut see: impl FnMut(&PgRow) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.run(&format!("DECLARE long_answer NO SCROLL CURSOR FOR {sql}"))?;
+        let mut most: usize = 100;
+        loop {
+            let rows = self.rows(&format!("FETCH {most} FROM long_answer"), &[])?;
+            let mut bytes: usize = 0;
+            for row in &rows {
+                bytes += (0..row.len()).map(|cell| length(row, cell)).sum::<usize>();
+                see(row)?;
+            }
+            if rows.len() < most {
+                break;
+            }
+            let fits = most.saturating_mul(PART) / bytes.max(1);
+            most = fits.clamp(1, most * 4).min(MOST_ROWS);
+        }
+        Ok(self.run("CLOSE long_answer")?)
+    }
+
+    /// Starts to send rows to a table.
+    pub(crate) fn copy(&mut self, sql: &str) -> Result<Copy<'_>, PostgresError> {
+        if self.is_broken {
+            return Err(PostgresError::Lost);
+        }
+        let Self {
+            connection,
+            is_broken,
+            stop,
+            runtime,
+        } = self;
+        *is_broken = true;
+        let copy = match wait(runtime, stop, connection.copy_in_raw(sql)) {
+            Ok(copy) => copy,
+            Err(error) => {
+                *is_broken = matches!(error, PostgresError::Stopped | PostgresError::Lost);
+                return Err(error);
+            }
+        };
+        Ok(Copy {
+            copy,
+            is_broken,
+            stop,
+            runtime,
+        })
+    }
+
     /// Ends a transaction, and nothing of it stays.
     ///
     /// # Errors
@@ -146,6 +226,36 @@ impl Session {
         let answer = wait(&self.runtime, &self.stop, answer);
         self.is_broken = matches!(answer, Err(PostgresError::Stopped | PostgresError::Lost));
         answer
+    }
+}
+
+fn length(row: &PgRow, cell: usize) -> usize {
+    let value = row.try_get_raw(cell).ok();
+    value
+        .and_then(|value| value.as_bytes().ok().map(<[u8]>::len))
+        .unwrap_or(0)
+}
+
+/// Rows on their way to a table. Without [`Self::finish`], the connection cannot be used anymore.
+pub(crate) struct Copy<'a> {
+    copy: PgCopyIn<&'a mut PgConnection>,
+    is_broken: &'a mut bool,
+    stop: &'a Stop,
+    runtime: &'a Runtime,
+}
+
+impl Copy<'_> {
+    /// Sends some bytes.
+    pub(crate) fn send(&mut self, bytes: &[u8]) -> Result<(), PostgresError> {
+        let sent = self.copy.send(bytes);
+        wait(self.runtime, self.stop, async { sent.await.map(|_| ()) })
+    }
+
+    /// Ends the rows, and says how many the server has.
+    pub(crate) fn finish(self) -> Result<u64, PostgresError> {
+        let rows = wait(self.runtime, self.stop, self.copy.finish());
+        *self.is_broken = matches!(rows, Err(PostgresError::Stopped | PostgresError::Lost));
+        rows
     }
 }
 

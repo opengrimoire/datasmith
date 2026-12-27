@@ -3,6 +3,7 @@
 //! The destination gets everything or nothing. It has names that need no quotes, a type and a check for each column,
 //! and a key for each table.
 
+pub mod compared;
 pub mod dictionary;
 pub mod files;
 pub mod names;

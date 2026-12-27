@@ -1,9 +1,10 @@
 use super::super::inside::Staging;
-use super::super::others::{Again, Kind, Old, Other, has_others};
+use super::super::others::{Again, Old, has_others};
 use super::super::place::{Sign, sign};
 use super::super::prints::Before;
 use super::{column, start, table, texts, with};
 use crate::OutputError;
+use crate::compared::{Kind, Other};
 use crate::table::{Reference, Table};
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{ColumnId, TableId};

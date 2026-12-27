@@ -10,9 +10,9 @@ use super::rows::{Open, TableWriter, add};
 use super::schema::{create, quoted, stored};
 use super::writer::alone;
 use crate::OutputError;
+use crate::compared::{Compared, Difference};
 use crate::table::Table;
 use ds_recipe::check::ColumnType;
-use ds_recipe::ids::ColumnId;
 use ds_recipe::recipe::Blanks;
 use sqlx::Row;
 use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions};
@@ -164,38 +164,6 @@ impl Staged {
             is_empty: false,
         })
     }
-}
-
-/// What the rows of a table are for the database, before anything changes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Compared {
-    /// Rows that the database has.
-    pub before: u64,
-    /// Rows that come from the files.
-    pub rows: u64,
-    /// Rows whose key is not in the database.
-    pub new: u64,
-    /// Rows whose key is there, and the files have another value for it.
-    pub others: u64,
-    /// Rows whose key is there, and a cell is blank in the files and has a value in the database.
-    pub blanks: u64,
-    /// Rows whose key is there and that are one of these two, or both.
-    pub changed: u64,
-    /// Rows where the database has a value and the files say nothing about it. The value stays.
-    pub unsaid: u64,
-}
-
-/// A cell that is not the same in the database and in the files, to show it to a person.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Difference {
-    /// The columns that name the row, with their values.
-    pub key: Vec<(ColumnId, String)>,
-    /// The column of the cell.
-    pub column: ColumnId,
-    /// Its value in the database, if it has one.
-    pub database: Option<String>,
-    /// Its value in the files, if they have one.
-    pub files: Option<String>,
 }
 
 /// A transaction in the database of a person. Without [`Self::commit`], nothing changes.

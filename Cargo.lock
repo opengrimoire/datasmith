@@ -1200,9 +1200,12 @@ dependencies = [
 name = "ds-postgres"
 version = "0.1.0"
 dependencies = [
+ "ds-output",
  "ds-postgres",
  "ds-recipe",
+ "getrandom 0.4.4",
  "rustls",
+ "sha2",
  "sqlx",
  "thiserror 2.0.24",
  "tokio",

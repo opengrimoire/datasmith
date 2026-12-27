@@ -74,6 +74,7 @@ impl Database {
     /// When the server refuses one.
     pub fn run(&self, sql: &str) {
         let mut session = connect(&self.server, &self.password, Purpose::Source, never()).unwrap();
+        session.run("SET lock_timeout = '10s'").unwrap();
         session.run(sql).unwrap();
         session.close();
     }

@@ -43,6 +43,8 @@ const things: Record<ThingKind, string> = {
   view: "la vista",
   index: "el índice",
   trigger: "el disparador",
+  policy: "la regla de acceso",
+  other: "el objeto",
 };
 
 const formats: Record<DateFormat, string> = {

@@ -32,7 +32,7 @@ pub mod tables;
 mod written;
 
 pub use added::NewColumn;
-pub use ds_output::sqlite::Difference;
+pub use ds_output::compared::Difference;
 pub use error::RunError;
 pub use lists::ListNames;
 pub use loads::has_rows_of_files;

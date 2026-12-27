@@ -1,8 +1,9 @@
-use super::super::inside::{Compared, Staged, Staging, has_tables};
+use super::super::inside::{Staged, Staging, has_tables};
 use super::super::place::{Sign, sign};
 use super::super::prints::Before;
 use super::{PLACE, column, save, table, texts, with};
 use crate::OutputError;
+use crate::compared::Compared;
 use crate::table::{Column, Reference, Table};
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::TableId;

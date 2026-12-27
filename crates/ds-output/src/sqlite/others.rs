@@ -11,6 +11,7 @@ use super::prints::Before;
 use super::rows::{Open, add};
 use super::schema::{create, index_on, indexes, quoted};
 use crate::OutputError;
+use crate::compared::{Kind, Other};
 use crate::table::Table;
 use ds_recipe::ids::{ColumnId, TableId};
 use sqlx::Row;
@@ -29,30 +30,6 @@ pub struct Old {
     pub columns: Vec<(Option<ColumnId>, String)>,
     /// The names of the columns of each reference.
     pub references: Vec<Vec<String>>,
-}
-
-/// What a thing of other people is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    /// A table, whose rows refer to rows of the run.
-    Table,
-    /// A view.
-    View,
-    /// An index on a table of the run.
-    Index,
-    /// A trigger.
-    Trigger,
-}
-
-/// A thing of other people that does not fit the new tables.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Other {
-    /// What it is.
-    pub kind: Kind,
-    /// Its name.
-    pub name: String,
-    /// True when it goes away. Otherwise it stays, and does not work as before.
-    pub is_lost: bool,
 }
 
 /// Something that the schema of a database has.
@@ -118,7 +95,7 @@ fn objects(open: &mut Open, old: &[Old]) -> Result<(Vec<String>, Vec<Object>), O
                     index_on(&object.name, &table.name, columns.iter()) == object.sql
                 })
             }
-            Kind::View | Kind::Trigger => false,
+            Kind::View | Kind::Trigger | Kind::Policy | Kind::Other => false,
         });
         match (is_own, kind) {
             (true, Kind::Table) => own.push(object.name),
@@ -227,7 +204,7 @@ fn health(open: &mut Open, objects: &[Object]) -> Result<Vec<Health>, OutputErro
     let mut all = Vec::with_capacity(objects.len());
     for object in objects {
         let works = match object.kind {
-            Kind::Index => true,
+            Kind::Index | Kind::Policy | Kind::Other => true,
             Kind::View => compiles(
                 open,
                 &format!("SELECT * FROM main.{}", quoted(&object.name)),

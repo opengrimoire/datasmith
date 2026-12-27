@@ -7,7 +7,8 @@ use unicode_normalization::UnicodeNormalization;
 /// Longest name, in bytes. Postgres cuts longer ones without an error.
 const LONGEST: usize = 63;
 
-/// Words with a meaning in SQLite or Postgres, and columns that Postgres or SQLite have in every table.
+/// Words with a meaning in SQLite or Postgres, columns that Postgres or SQLite have in every table, and the table of
+/// records that a server has.
 const RESERVED: &[&str] = &[
     "add",
     "all",
@@ -46,6 +47,7 @@ const RESERVED: &[&str] = &[
     "current_time",
     "current_timestamp",
     "current_user",
+    "datasmith_tables",
     "default",
     "deferrable",
     "delete",

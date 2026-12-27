@@ -3756,7 +3756,7 @@ column: string, };
 /**
  * What a thing of other people in a database is.
  */
-export type ThingKind = "table" | "view" | "index" | "trigger";
+export type ThingKind = "table" | "view" | "index" | "trigger" | "policy" | "other";
 
 /**
  * The number of a trial.

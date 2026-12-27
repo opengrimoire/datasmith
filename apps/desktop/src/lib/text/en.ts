@@ -49,6 +49,8 @@ const things: Record<ThingKind, string> = {
   view: "view",
   index: "index",
   trigger: "trigger",
+  policy: "access rule",
+  other: "object",
 };
 
 const formats: Record<DateFormat, string> = {
