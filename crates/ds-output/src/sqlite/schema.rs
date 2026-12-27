@@ -32,18 +32,40 @@ pub(super) enum Kept {
 
 impl Kept {
     pub(super) const fn of(column: &Column) -> Self {
-        match column.kind {
+        Self::with(column.kind, column.digits)
+    }
+
+    const fn with(kind: ColumnType, digits: u8) -> Self {
+        match kind {
             ColumnType::Integer => Self::Integer,
-            ColumnType::Decimal { .. } if column.digits <= EXACT_DIGITS => Self::Real,
+            ColumnType::Decimal { .. } if digits <= EXACT_DIGITS => Self::Real,
             ColumnType::Boolean => Self::Boolean,
             _ => Self::Text,
         }
     }
 }
 
-/// The type of a column and the condition that all its values meet. The names of the types are the ones that the usual
-/// libraries know, and SQLite itself only looks at the condition.
-fn kind(column: &Column) -> (String, Option<String>) {
+/// The name of the type that a column has. The names are the ones that the usual libraries know, and SQLite itself only
+/// looks at the condition of the column. `digits` is the length of the longest exact number.
+#[must_use]
+pub fn stored(kind: ColumnType, digits: u8) -> String {
+    let name = match (kind, Kept::with(kind, digits)) {
+        (ColumnType::Decimal { scale }, Kept::Real) => {
+            return format!("DECIMAL({EXACT_DIGITS}, {scale})");
+        }
+        // SQLite would lose the last digits of the other exact numbers.
+        (ColumnType::Raw | ColumnType::Text | ColumnType::Decimal { .. }, _) => "TEXT",
+        (ColumnType::Integer, _) => "INTEGER",
+        (ColumnType::Date, _) => "DATE",
+        (ColumnType::DateTime, _) => "DATETIME",
+        (ColumnType::Time, _) => "TIME",
+        (ColumnType::Boolean, _) => "BOOLEAN",
+    };
+    name.to_owned()
+}
+
+/// The condition that all values of a column meet.
+fn condition(column: &Column) -> Option<String> {
     let name = quoted(&column.name);
     let fraction = |from: u8| {
         format!(
@@ -53,34 +75,22 @@ fn kind(column: &Column) -> (String, Option<String>) {
         )
     };
     match (column.kind, Kept::of(column)) {
-        (ColumnType::Raw | ColumnType::Text, _) => ("TEXT".to_owned(), None),
-        (ColumnType::Integer, _) => (
-            "INTEGER".to_owned(),
-            Some(format!("typeof({name}) IN ('integer', 'null')")),
-        ),
-        (ColumnType::Decimal { scale }, Kept::Real) => (
-            format!("DECIMAL({EXACT_DIGITS}, {scale})"),
-            // A list of three makes SQLite build an index for each statement, and three times the work.
-            Some(format!("typeof({name}) NOT IN ('text', 'blob')")),
-        ),
-        // SQLite would lose the last digits of these numbers.
-        (ColumnType::Decimal { .. }, _) => ("TEXT".to_owned(), None),
-        (ColumnType::Date, _) => ("DATE".to_owned(), Some(format!("{name} IS date({name})"))),
-        (ColumnType::DateTime, _) => (
-            "DATETIME".to_owned(),
-            Some(format!(
-                "substr({name}, 1, 19) IS strftime('%Y-%m-%dT%H:%M:%S', substr({name}, 1, 19)) AND {}",
-                fraction(20)
-            )),
-        ),
-        (ColumnType::Time, _) => (
-            "TIME".to_owned(),
-            Some(format!(
-                "substr({name}, 1, 8) IS time(substr({name}, 1, 8)) AND {}",
-                fraction(9)
-            )),
-        ),
-        (ColumnType::Boolean, _) => ("BOOLEAN".to_owned(), Some(format!("{name} IN (0, 1)"))),
+        (ColumnType::Integer, _) => Some(format!("typeof({name}) IN ('integer', 'null')")),
+        // A list of three makes SQLite build an index for each statement, and three times the work.
+        (ColumnType::Decimal { .. }, Kept::Real) => {
+            Some(format!("typeof({name}) NOT IN ('text', 'blob')"))
+        }
+        (ColumnType::Raw | ColumnType::Text | ColumnType::Decimal { .. }, _) => None,
+        (ColumnType::Date, _) => Some(format!("{name} IS date({name})")),
+        (ColumnType::DateTime, _) => Some(format!(
+            "substr({name}, 1, 19) IS strftime('%Y-%m-%dT%H:%M:%S', substr({name}, 1, 19)) AND {}",
+            fraction(20)
+        )),
+        (ColumnType::Time, _) => Some(format!(
+            "substr({name}, 1, 8) IS time(substr({name}, 1, 8)) AND {}",
+            fraction(9)
+        )),
+        (ColumnType::Boolean, _) => Some(format!("{name} IN (0, 1)")),
     }
 }
 
@@ -117,13 +127,13 @@ pub(super) fn create(table: &Table) -> String {
         lines.push((format!("{} INTEGER NOT NULL", quoted(name)), Some(note)));
     }
     for (place, column) in table.columns.iter().enumerate() {
-        let (kind, check) = kind(column);
+        let kind = stored(column.kind, column.digits);
         let mut line = format!("{} {kind}", quoted(&column.name));
         // SQLite accepts empty cells in most keys if nobody says this.
         if column.required || table.key.contains(&place) {
             line.push_str(" NOT NULL");
         }
-        if let Some(check) = check {
+        if let Some(check) = condition(column) {
             line.push_str(&format!(" CHECK ({check})"));
         }
         lines.push((line, column.comment.clone()));

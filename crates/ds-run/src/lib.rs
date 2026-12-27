@@ -2,6 +2,7 @@
 
 mod added;
 pub mod compare;
+mod destination;
 pub mod error;
 pub mod evidence;
 pub mod files;

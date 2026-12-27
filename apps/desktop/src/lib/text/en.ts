@@ -968,6 +968,10 @@ export const en = {
       `In another file of the folder it was ${n(count)} of ${n(of)}.`,
     misfits: (table: string, count: number) =>
       `${some(count, "row", "rows")} of ${table} ${count === 1 ? "has a value that does" : "have values that do"} not fit.`,
+    longNumbers: (table: string, column: string, more: number) => {
+      const others = more === 0 ? "" : ` and ${some(more, "other column", "other columns")}`;
+      return `Some numbers of ${column}${others} in ${table} have more than 15 digits now. The database can only keep them exact as text. The last time it kept them as numbers, so a program that reads the database can notice it.`;
+    },
     otherDatabase: (name: string) =>
       `There is already a database called ${name}, and this project did not make it. Saving replaces everything in it.`,
     changedDatabase: (name: string) =>
@@ -1011,6 +1015,7 @@ export const en = {
     withoutFile: "Continue without this file",
     seeRows: "See the rows",
     saveFewer: "Save with fewer rows",
+    keepAsText: "Keep them as text",
     readAsBefore: "Read it as before",
     withoutRows: "Save without those rows",
     withoutTables: "Save without the new ones",

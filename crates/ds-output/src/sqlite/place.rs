@@ -1,12 +1,15 @@
 //! What is at the destination, and the step that replaces it.
 
+use super::runtime;
 use crate::OutputError;
 use serde::{Deserialize, Serialize};
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::{ConnectOptions, Connection};
 use std::ffi::OsString;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 /// The number that says that DataSmith made a database. It is `DtSm` in letters.
 pub(super) const MAKER: i32 = 0x4474_536D;
@@ -18,6 +21,11 @@ const MAGIC: &[u8] = b"SQLite format 3\0";
 /// How the names of unfinished files start and end.
 const PREFIX: &str = ".datasmith-";
 const ENDING: &str = ".unfinished";
+
+/// Links that lead to other links, before the place counts as one that is not there.
+const MOST_LINKS: usize = 40;
+/// How long a program that works with the database can take to finish.
+const PATIENCE: Duration = Duration::from_secs(2);
 
 /// The start of a database, its size and the time of its last change. It is another one after any change, so it says if
 /// somebody touched the database.
@@ -46,6 +54,12 @@ impl Mark {
     pub fn is_ours(&self) -> bool {
         self.0.get(136..144) == Some(format!("{MAKER:08x}").as_str())
     }
+
+    /// The number that a run gave to the database. A change by another program does not change it.
+    #[must_use]
+    pub fn number(&self) -> Option<u32> {
+        u32::from_str_radix(self.0.get(120..128)?, 16).ok()
+    }
 }
 
 /// What is at a place.
@@ -57,19 +71,26 @@ pub enum Found {
     Database(Mark),
 }
 
-/// The real place of a file, without links.
+/// The real place of a file, without links. A link can also show where a file will be.
 ///
 /// # Errors
 ///
 /// When its folder is not there.
 pub fn resolve(place: &Path) -> Result<PathBuf, OutputError> {
-    if let Ok(real) = fs::canonicalize(place) {
-        return Ok(real);
+    let mut place = std::path::absolute(place)?;
+    for _ in 0..MOST_LINKS {
+        if let Ok(real) = fs::canonicalize(&place) {
+            return Ok(real);
+        }
+        let folder = place.parent().ok_or(OutputError::NoFolder)?;
+        if let Ok(target) = fs::read_link(&place) {
+            place = folder.join(target);
+            continue;
+        }
+        let name = place.file_name().ok_or(OutputError::NoFolder)?;
+        return Ok(fs::canonicalize(folder)?.join(name));
     }
-    let name = place.file_name().ok_or(OutputError::NoFolder)?;
-    let absolute = std::path::absolute(place)?;
-    let folder = absolute.parent().ok_or(OutputError::NoFolder)?;
-    Ok(fs::canonicalize(folder)?.join(name))
+    Err(OutputError::NoFolder)
 }
 
 fn beside(place: &Path, ending: &str) -> PathBuf {
@@ -78,15 +99,55 @@ fn beside(place: &Path, ending: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Looks at the place of a database without changing anything.
+/// Lets SQLite complete what a crash of another program left in the files beside a database, and says if somebody works
+/// with it. Without this, the files of a crash would look like a program that never ends.
+fn settle(place: &Path) -> Result<(), OutputError> {
+    let mut start = [0; MAGIC.len()];
+    let is_database = File::open(place).and_then(|mut file| file.read_exact(&mut start));
+    if is_database.is_err() || start != MAGIC {
+        return Ok(());
+    }
+    let result = runtime()?.block_on(async {
+        let options = SqliteConnectOptions::new()
+            .filename(place)
+            .create_if_missing(false)
+            .foreign_keys(false)
+            .pragma("trusted_schema", "OFF")
+            .busy_timeout(PATIENCE)
+            .disable_statement_logging();
+        let mut connection = options.connect().await?;
+        for sql in ["BEGIN EXCLUSIVE", "ROLLBACK"] {
+            sqlx::query(sql).execute(&mut connection).await?;
+        }
+        connection.close().await
+    });
+    match result.map_err(OutputError::from) {
+        // A database that only can be read has nothing to complete if there are no other files.
+        Err(error) if error == OutputError::InUse || is_waiting(place) => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// True when changes wait in the files beside a database. A journal whose first byte is zero is not in use: SQLite never
+/// reads it back.
+fn is_waiting(place: &Path) -> bool {
+    let mut start = [0; 1];
+    let journal = File::open(beside(place, "-journal"));
+    let is_read = journal.and_then(|mut file| file.read_exact(&mut start));
+    (is_read.is_ok() && start != [0]) || beside(place, "-wal").exists()
+}
+
+/// Looks at the place of a database. What a crash of another program left there is completed first.
+///
+/// A connection that waits and does nothing is only visible in some cases. On Windows it stops the replacement later.
 ///
 /// # Errors
 ///
 /// When the folder is not there, when the place has something else, or when another program works with the database.
 pub fn look(place: &Path) -> Result<Found, OutputError> {
+    settle(place)?;
     // Changes that wait in these files belong to the old database, and SQLite would put them into the new one.
-    let journal = fs::metadata(beside(place, "-journal")).is_ok_and(|file| file.len() > 0);
-    if journal || beside(place, "-wal").exists() {
+    if is_waiting(place) {
         return Err(OutputError::InUse);
     }
     let mut start = Vec::with_capacity(HEADER);
@@ -119,17 +180,26 @@ pub fn look(place: &Path) -> Result<Found, OutputError> {
     }
 }
 
-/// Creates an empty file beside the destination, on the same disk.
-pub(super) fn temporary(place: &Path) -> Result<PathBuf, OutputError> {
+/// A new name for an unfinished file beside the destination, on the same disk. The file is not there yet, so its name
+/// can be written down before a crash can leave it.
+///
+/// # Errors
+///
+/// When the place has no folder, or the system gives no random numbers.
+pub fn unfinished(place: &Path) -> Result<PathBuf, OutputError> {
     let folder = place.parent().ok_or(OutputError::NoFolder)?;
     let number = getrandom::u64().map_err(|_| OutputError::Write)?;
-    let path = folder.join(format!("{PREFIX}{number:016x}{ENDING}"));
-    File::options().write(true).create_new(true).open(&path)?;
+    Ok(folder.join(format!("{PREFIX}{number:016x}{ENDING}")))
+}
+
+/// Creates the empty unfinished file.
+pub(super) fn create(path: &Path, place: &Path) -> Result<(), OutputError> {
+    File::options().write(true).create_new(true).open(path)?;
     // The new database is for the same people as the old one.
     if let Ok(old) = fs::metadata(place) {
-        fs::set_permissions(&path, old.permissions())?;
+        fs::set_permissions(path, old.permissions())?;
     }
-    Ok(path)
+    Ok(())
 }
 
 /// Removes an unfinished file that a crash left. Another file is never touched.

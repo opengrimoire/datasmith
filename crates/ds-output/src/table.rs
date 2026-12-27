@@ -40,6 +40,8 @@ pub struct Reference {
 /// A column to create.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Column {
+    /// The column of the recipe.
+    pub id: ColumnId,
     /// Its name in the database.
     pub name: String,
     /// What a developer needs to know about it, such as its header in the file.
@@ -191,6 +193,7 @@ fn describe(
             let first = states.start.iter().find(|known| known.id == column.id);
             let header = first.map_or(column.name.as_str(), |known| known.name.as_str());
             Column {
+                id: column.id,
                 comment: comment(&name, header, note(Some(column.id))),
                 name,
                 kind: column.kind,
@@ -228,10 +231,11 @@ fn comment(name: &str, known: &str, note: Option<&str>) -> Option<String> {
 mod tests {
     use super::{Column, Link, Table, refer, same_digits};
     use ds_recipe::check::ColumnType;
-    use ds_recipe::ids::TableId;
+    use ds_recipe::ids::{ColumnId, TableId};
 
     fn table(id: u32, name: &str, columns: &[(&str, u8)], key: Vec<usize>) -> Table {
-        let columns = columns.iter().map(|(name, digits)| Column {
+        let columns = columns.iter().zip(1..).map(|((name, digits), id)| Column {
+            id: ColumnId(id),
             name: (*name).to_owned(),
             comment: None,
             kind: ColumnType::Decimal { scale: 2 },

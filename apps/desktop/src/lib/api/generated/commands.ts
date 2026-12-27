@@ -1044,7 +1044,19 @@ table: string,
 /**
  * The step.
  */
-step: string, } | { "type": "destination", 
+step: string, } | { "type": "longNumbers", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * Other columns with the same change.
+ */
+more: number, } | { "type": "destination", 
 /**
  * True when this project wrote it, and somebody changed it after that.
  */

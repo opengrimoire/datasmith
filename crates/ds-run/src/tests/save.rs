@@ -211,6 +211,59 @@ fn a_database_of_somebody_else_needs_an_answer_for_exactly_this_database() {
 }
 
 #[test]
+fn a_record_has_the_tables_of_the_database() {
+    let saving = Saving::new("ventas.csv", PLAIN);
+    saving.saves();
+    let record = saving.last();
+    let Ok(Found::Database(mark)) = look(&saving.place) else {
+        panic!("no database")
+    };
+    assert_eq!(record.number, mark.number());
+    let [table] = record.structure.as_slice() else {
+        panic!("one table")
+    };
+    assert_eq!(table.name, "ventas_csv");
+    let found = saving.rows("SELECT name, type FROM pragma_table_info('ventas_csv')");
+    let known = table
+        .columns
+        .iter()
+        .map(|column| cells([&column.name, &column.stored]));
+    assert_eq!(found, known.collect::<Vec<_>>());
+    let ids: Vec<ColumnId> = table.columns.iter().map(|column| column.column).collect();
+    assert_eq!(ids, saving.columns());
+}
+
+#[test]
+fn longer_numbers_do_not_change_the_type_of_a_column_without_an_answer() {
+    let mut saving = Saving::new("ventas.csv", PLAIN);
+    saving.saves();
+    let kind = |saving: &Saving| {
+        let sql = "SELECT type FROM pragma_table_info('ventas_csv') WHERE name = 'importe'";
+        saving.rows(sql)
+    };
+    assert_eq!(kind(&saving), [cells(["DECIMAL(15, 2)"])]);
+    let long = "A-5;Luz;12345678901234567,25\n";
+    saving.write("ventas.csv", format!("{PLAIN}{long}"));
+    let decision = saving.waits();
+    let is_right = matches!(
+        &decision,
+        Decision::LongNumbers { column, more: 0, .. } if *column == saving.columns()[2]
+    );
+    assert!(is_right, "{decision:?}");
+    assert!(saving.accepted.accept(&decision));
+    saving.saves();
+    assert_eq!(kind(&saving), [cells(["TEXT"])]);
+    // The numbers are short again, and the programs that read the database still find a text.
+    saving.write("ventas.csv", PLAIN);
+    saving.saves();
+    assert_eq!(kind(&saving), [cells(["TEXT"])]);
+    // Without a database, nobody expects a text.
+    fs::remove_file(&saving.place).unwrap();
+    saving.saves();
+    assert_eq!(kind(&saving), [cells(["DECIMAL(15, 2)"])]);
+}
+
+#[test]
 fn a_run_reads_the_files_again_and_stops_when_they_are_others() {
     let mut saving = Saving::new("ventas.csv", PLAIN);
     saving.saves();
@@ -351,14 +404,24 @@ fn a_crash_leaves_a_record_that_the_next_start_completes() {
         record.mark = mark;
         saving.runs.start(&record).unwrap();
     }
+    // The third run changed the database, and then could not write that it did.
+    let mut record = saving.last();
+    record.outcome = Outcome::Failed;
+    record.cause = Some(Cause::Program);
+    saving.runs.start(&record).unwrap();
+    // A run that failed before does not become a saved one.
+    record.mark = Some("0".to_owned());
+    saving.runs.start(&record).unwrap();
     tidy(&saving.runs).unwrap();
-    let last = saving.runs.last(2).unwrap();
+    let last = saving.runs.last(4).unwrap();
+    assert!(last.iter().all(|(_, run)| run.temporary.is_none()));
     let ends: Vec<_> = last
         .iter()
         .map(|(_, run)| (run.outcome, run.cause))
         .collect();
     let failed = (Outcome::Failed, Some(Cause::Program));
-    assert_eq!(ends, [(Outcome::Saved, None), failed]);
+    let saved = (Outcome::Saved, None);
+    assert_eq!(ends, [failed, saved, saved, failed]);
     saving.is_clean();
     saving.saves();
 }

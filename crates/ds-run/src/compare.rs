@@ -50,6 +50,8 @@ pub enum Asked {
     Rows(AreaId),
     /// Files that are not in the folder anymore.
     FilesGone(SourceId),
+    /// Numbers that the database would keep in another way, because they are longer.
+    LongNumbers,
 }
 
 /// Answers of a person that are only good for what they saw.
@@ -128,7 +130,8 @@ impl Accepted {
                 compared(before) == compared(now)
                     && steps_with(before, &old) == steps_with(now, &new)
             }
-            Asked::Letters(_)
+            Asked::LongNumbers
+            | Asked::Letters(_)
             | Asked::FewRows(_)
             | Asked::RowsOutside(_)
             | Asked::MoreTables(_)

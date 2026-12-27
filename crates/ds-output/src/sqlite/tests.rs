@@ -1,8 +1,8 @@
-use super::{Found, Writer, look, remove_temporary};
+use super::{Found, Writer, look, remove_temporary, resolve, unfinished};
 use crate::OutputError;
 use crate::table::{Column, Reference, Table};
 use ds_recipe::check::ColumnType;
-use ds_recipe::ids::TableId;
+use ds_recipe::ids::{ColumnId, TableId};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection};
 use std::fs;
@@ -15,6 +15,7 @@ const PLACE: &str = "DS_OUTPUT_TEST_PLACE";
 
 fn column(name: &str, kind: ColumnType) -> Column {
     Column {
+        id: ColumnId(1),
         name: name.to_owned(),
         comment: None,
         kind,
@@ -35,8 +36,12 @@ fn table(columns: Vec<Column>) -> Table {
     }
 }
 
+fn start(place: &Path) -> Result<Writer, OutputError> {
+    Writer::new(place, &unfinished(place)?)
+}
+
 fn save(place: &Path, table: &Table, rows: &[&[Option<&str>]]) -> Result<(), OutputError> {
-    let mut writer = Writer::new(place)?;
+    let mut writer = start(place)?;
     let mut rows_of = writer.table(table)?;
     for row in rows {
         rows_of.row(row)?;
@@ -197,7 +202,7 @@ fn related(customer: &str) -> (tempfile::TempDir, Result<(), OutputError>) {
     customers.name = "customers".to_owned();
     customers.key = vec![0];
     let write = || {
-        let mut writer = Writer::new(&folder.path().join("a.sqlite"))?;
+        let mut writer = start(&folder.path().join("a.sqlite"))?;
         let mut rows = writer.table(&sales)?;
         rows.row(&[Some("A-1"), Some(customer)])?;
         rows.row(&[Some("A-2"), None])?;
@@ -283,7 +288,7 @@ fn a_place_with_something_else_is_refused() {
     let empty = folder.path().join("empty.sqlite");
     fs::write(&place, "Folio,Total\n1,2\n").unwrap();
     fs::write(&empty, "").unwrap();
-    let refused = |place: &Path| Writer::new(place).err();
+    let refused = |place: &Path| start(place).err();
     assert_eq!(refused(&place), Some(OutputError::NotADatabase));
     assert_eq!(refused(folder.path()), Some(OutputError::NotADatabase));
     let away = folder.path().join("no").join("a.sqlite");
@@ -307,7 +312,7 @@ fn a_database_says_who_changed_it() {
     let second = look(&place).unwrap();
     assert_ne!(second, Found::Database(first));
 
-    let mut writer = Writer::new(&place).unwrap();
+    let mut writer = start(&place).unwrap();
     writer.table(&simple).unwrap().finish().unwrap();
     with(&place, async |connection| {
         let change = sqlx::query("INSERT INTO sales VALUES ('of another person')");
@@ -345,10 +350,124 @@ fn a_database_in_use_is_not_replaced() {
         for sql in ["CREATE TABLE t (a)", "BEGIN", "INSERT INTO t VALUES (1)"] {
             sqlx::query(sql).execute(&mut *connection).await.unwrap();
         }
-        assert_eq!(Writer::new(&place).err(), Some(OutputError::InUse));
+        // Another thread, because this one waits for the connection.
+        let place = place.clone();
+        let result = std::thread::spawn(move || start(&place).err()).join();
+        assert_eq!(result.unwrap(), Some(OutputError::InUse));
         sqlx::query("COMMIT").execute(connection).await.unwrap();
     });
-    assert!(Writer::new(&place).is_ok());
+    assert!(start(&place).is_ok());
+}
+
+/// Copies a database and its other files while a program changes it, as a crash leaves them.
+fn crashed(mode: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let folder = tempfile::tempdir().unwrap();
+    let place = folder.path().join("a.sqlite");
+    let (live, left) = (folder.path().join("live"), folder.path().join("left"));
+    fs::create_dir(&live).unwrap();
+    fs::create_dir(&left).unwrap();
+    with(&live.join("a.sqlite"), async |connection| {
+        let mode = format!("PRAGMA journal_mode = {mode}");
+        let create = "CREATE TABLE t (a)";
+        let add = "INSERT INTO t VALUES (1)";
+        for sql in [&mode, create, add, "BEGIN", add] {
+            let sql = sqlx::AssertSqlSafe(sql.to_owned());
+            sqlx::query(sql).execute(&mut *connection).await.unwrap();
+        }
+        for name in files(&live) {
+            fs::copy(live.join(&name), left.join(&name)).unwrap();
+        }
+    });
+    assert!(!place.exists());
+    (folder, left.join("a.sqlite"))
+}
+
+#[test]
+fn what_a_crash_left_is_completed() {
+    for mode in ["DELETE", "WAL"] {
+        let (_folder, place) = crashed(mode);
+        assert!(matches!(look(&place), Ok(Found::Database(_))), "{mode}");
+        // What was not complete is not there.
+        assert_eq!(texts(&place, "SELECT CAST(a AS TEXT) FROM t"), ["1"]);
+    }
+}
+
+#[test]
+fn a_program_that_works_with_the_database_is_seen() {
+    let folder = tempfile::tempdir().unwrap();
+    let place = folder.path().join("a.sqlite");
+    let simple = table(vec![column("a", ColumnType::Text)]);
+    save(&place, &simple, &[&[Some("old")]]).unwrap();
+    let writer = start(&place).unwrap();
+    let ready = writer.finish().unwrap();
+    with(&place, async |connection| {
+        let begin = sqlx::query("BEGIN EXCLUSIVE").execute(&mut *connection);
+        begin.await.unwrap();
+        let result = std::thread::spawn(move || ready.replace()).join().unwrap();
+        assert_eq!(result, Err(OutputError::InUse));
+    });
+    assert_eq!(texts(&place, "SELECT a FROM sales"), ["old"]);
+}
+
+#[test]
+fn looking_changes_nothing() {
+    for mode in ["DELETE", "WAL", "PERSIST"] {
+        let folder = tempfile::tempdir().unwrap();
+        let place = folder.path().join("a.sqlite");
+        with(&place, async |connection| {
+            let mode = format!("PRAGMA journal_mode = {mode}");
+            for sql in [&mode, "CREATE TABLE t (a)"] {
+                let sql = sqlx::AssertSqlSafe(sql.to_owned());
+                sqlx::query(sql).execute(&mut *connection).await.unwrap();
+            }
+        });
+        let (before, names) = (fs::read(&place).unwrap(), files(folder.path()));
+        let mark = look(&place).unwrap();
+        assert!(matches!(mark, Found::Database(_)), "{mode}");
+        assert_eq!(look(&place).unwrap(), mark, "{mode}");
+        assert_eq!(fs::read(&place).unwrap(), before, "{mode}");
+        assert_eq!(files(folder.path()), names, "{mode}");
+    }
+}
+
+#[test]
+fn the_number_of_a_run_stays_when_another_program_writes() {
+    let folder = tempfile::tempdir().unwrap();
+    let place = folder.path().join("a.sqlite");
+    save(&place, &table(vec![column("a", ColumnType::Text)]), &[]).unwrap();
+    let mark = |found| match found {
+        Ok(Found::Database(mark)) => mark,
+        _ => panic!("no database"),
+    };
+    let before = mark(look(&place));
+    with(&place, async |connection| {
+        let sql = "INSERT INTO sales VALUES ('2')";
+        sqlx::query(sql).execute(connection).await.unwrap();
+    });
+    let after = mark(look(&place));
+    assert_ne!(after, before);
+    assert!(before.number().is_some_and(|number| number > 0));
+    assert_eq!(after.number(), before.number());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_file_that_is_not_there_leads_to_its_place() {
+    use std::os::unix::fs::symlink;
+    let folder = tempfile::tempdir().unwrap();
+    let real = folder.path().join("data");
+    fs::create_dir(&real).unwrap();
+    let link = folder.path().join("a.sqlite");
+    symlink("data/b.sqlite", &link).unwrap();
+    let place = fs::canonicalize(&real).unwrap().join("b.sqlite");
+    assert_eq!(resolve(&link).unwrap(), place);
+    save(&link, &table(vec![column("a", ColumnType::Text)]), &[]).unwrap();
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert!(place.is_file());
+    // A circle leads nowhere.
+    let circle = folder.path().join("circle");
+    symlink("circle", &circle).unwrap();
+    assert_eq!(resolve(&circle), Err(OutputError::NoFolder));
 }
 
 #[cfg(unix)]
@@ -376,7 +495,7 @@ fn writes_until_it_is_stopped() {
     let Some(place) = std::env::var_os(PLACE) else {
         return;
     };
-    let mut writer = Writer::new(Path::new(&place)).unwrap();
+    let mut writer = start(Path::new(&place)).unwrap();
     let simple = table(vec![column("a", ColumnType::Text)]);
     let mut rows = writer.table(&simple).unwrap();
     let text = "new ".repeat(500);

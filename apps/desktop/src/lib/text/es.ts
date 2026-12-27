@@ -954,6 +954,10 @@ export const es: Catalog = {
     otherFiles: (count, of) => `En otro archivo de la carpeta fueron ${n(count)} de ${n(of)}.`,
     misfits: (table, count) =>
       `${some(count, "fila", "filas")} de ${table} ${count === 1 ? "tiene un valor que no coincide" : "tienen valores que no coinciden"}.`,
+    longNumbers: (table, column, more) => {
+      const others = more === 0 ? "" : ` y de ${some(more, "columna más", "columnas más")}`;
+      return `Algunos números de ${column}${others} en ${table} ahora tienen más de 15 dígitos. La base de datos solo puede guardarlos exactos como texto. La última vez los guardó como números, así que un programa que lee la base de datos puede notarlo.`;
+    },
     otherDatabase: (name) =>
       `Ya hay una base de datos llamada ${name} y este proyecto no la hizo. Al guardar se reemplaza todo lo que tiene.`,
     changedDatabase: (name) =>
@@ -994,6 +998,7 @@ export const es: Catalog = {
     withoutFile: "Continuar sin este archivo",
     seeRows: "Ver las filas",
     saveFewer: "Guardar con menos filas",
+    keepAsText: "Guardarlos como texto",
     readAsBefore: "Leerlo como antes",
     withoutRows: "Guardar sin esas filas",
     withoutTables: "Guardar sin las nuevas",

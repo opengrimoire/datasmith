@@ -6,7 +6,8 @@
 use crate::files::{self, Readers};
 use crate::project::ProjectError;
 use crate::store::storage;
-use ds_recipe::ids::{SourceId, TableId};
+use ds_recipe::check::ColumnType;
+use ds_recipe::ids::{ColumnId, SourceId, TableId};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -92,6 +93,60 @@ pub struct TableCount {
     pub added: u64,
 }
 
+/// A column as a run left it in a database.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedColumn {
+    /// The column of the recipe.
+    pub column: ColumnId,
+    /// Its name in the database.
+    pub name: String,
+    /// What its values are.
+    pub kind: ColumnType,
+    /// The type that the database has for it. The same kind can have several, because of the length of the numbers.
+    pub stored: String,
+    /// True when every row has a value.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub required: bool,
+}
+
+/// Columns of a table that refer to another table.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedReference {
+    /// The columns.
+    pub columns: Vec<ColumnId>,
+    /// The other table.
+    pub to: TableId,
+}
+
+/// A table as a run left it in a database.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedTable {
+    /// The table of the recipe.
+    pub table: TableId,
+    /// Its name in the database.
+    pub name: String,
+    /// Its columns, without the generated one.
+    pub columns: Vec<SavedColumn>,
+    /// The name of the column with a number for each row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated: Option<String>,
+    /// The columns of its key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key: Vec<ColumnId>,
+    /// Its references.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<SavedReference>,
+}
+
+/// True when there is nothing to write down.
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde gives a reference")]
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// True when there is nothing to write down.
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde gives a reference")]
 const fn is_none(rows: &u64) -> bool {
@@ -123,6 +178,12 @@ pub struct Record {
     /// What says that a database is the one of this run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<String>,
+    /// The number that the run gave to the database. It stays when another program changes the database.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
+    /// The tables of the database after the run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub structure: Vec<SavedTable>,
     /// A hash of everything that decides the content of the tables.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
@@ -148,6 +209,8 @@ impl Record {
             destination,
             temporary: None,
             mark: None,
+            number: None,
+            structure: Vec::new(),
             content: None,
             other_form: Vec::new(),
             tables: Vec::new(),

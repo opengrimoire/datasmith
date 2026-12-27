@@ -390,6 +390,17 @@ pub enum DecisionView {
         #[cfg_attr(test, ts(as = "String"))]
         step: StepId,
     },
+    /// The numbers of a column are longer than before, so the database would keep them as text. A person can accept it.
+    LongNumbers {
+        /// The table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The column.
+        #[cfg_attr(test, ts(as = "String"))]
+        column: ColumnId,
+        /// Other columns with the same change.
+        more: usize,
+    },
     /// The place has another database. A person can accept to replace it.
     Destination {
         /// True when this project wrote it, and somebody changed it after that.
@@ -872,6 +883,16 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             table: *table,
             step: *step,
         },
+        Decision::LongNumbers {
+            table,
+            column,
+            more,
+            ..
+        } => DecisionView::LongNumbers {
+            table: *table,
+            column: *column,
+            more: *more,
+        },
         Decision::Destination { changed, .. } => DecisionView::Destination { changed: *changed },
     }
 }
@@ -1160,7 +1181,9 @@ fn start(state: &mut State, folders: &Folders, input: &SaveInput) -> Result<(), 
             .change_private(|private| private.destination = Some(place))?;
         state.refresh_private();
     }
-    let destination = Some(Destination::Sqlite { way: Way::Replace });
+    // What a person chose stays. Only a project that never saved gets the usual way.
+    let destination = state.snapshot.recipe.destination;
+    let destination = Some(destination.unwrap_or(Destination::Sqlite { way: Way::Replace }));
     if !keys.is_empty() || state.snapshot.recipe.destination != destination {
         state.change(|recipe, _| {
             for (table, key) in keys {

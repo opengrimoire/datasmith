@@ -99,6 +99,8 @@
         return cause.canMiss ? t.run.withoutColumns(cause.columns.length) : null;
       case "filesGone":
         return t.run.withoutGone;
+      case "longNumbers":
+        return t.run.keepAsText;
       case "otherLook":
         return cause.why.type === "dates" ? t.run.readAsBefore : t.run.treatAsBefore;
       default:
@@ -267,6 +269,10 @@
       }
       case "resultTooLarge":
         return t.run.tooLarge(name);
+      case "longNumbers": {
+        const column = table?.columns.find((column) => column.id === cause.column)?.name ?? "";
+        return t.run.longNumbers(name, column, cause.more);
+      }
       case "destination":
         return cause.changed ? t.run.changedDatabase(database) : t.run.otherDatabase(database);
       // Rust never puts a file of a folder into another one.

@@ -1,6 +1,7 @@
 //! Writes the new file, checks it, and gives it the name of the destination.
 
-use super::place::{Found, MAKER, Mark, look, resolve, sync, sync_folder, temporary};
+use super::place::{self, Found, MAKER, Mark, look, resolve, sync, sync_folder};
+use super::runtime;
 use super::schema::{Kept, create, indexes, quoted};
 use crate::OutputError;
 use crate::table::Table;
@@ -74,18 +75,18 @@ pub struct Writer {
 }
 
 impl Writer {
-    /// Starts a new database for this place, and remembers what is there now.
+    /// Starts a new database for this place, and remembers what is there now. `temporary` is a name of
+    /// [`super::unfinished`].
     ///
     /// # Errors
     ///
     /// When [`look`] refuses the place, or the system does not allow to write there.
-    pub fn new(place: &Path) -> Result<Self, OutputError> {
+    pub fn new(place: &Path, temporary: &Path) -> Result<Self, OutputError> {
         let place = resolve(place)?;
         let before = look(&place)?;
-        let temporary = TempPath::try_from_path(temporary(&place)?)?;
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .map_err(|_| OutputError::Write)?;
+        place::create(temporary, &place)?;
+        let temporary = TempPath::try_from_path(temporary)?;
+        let runtime = runtime()?;
         // Nobody else sees this file, and a failure removes it. So it needs no protection of its own.
         let options = SqliteConnectOptions::new()
             .filename(&temporary)
@@ -116,12 +117,6 @@ impl Writer {
     #[must_use]
     pub const fn before(&self) -> &Found {
         &self.before
-    }
-
-    /// The unfinished file. After a crash, [`super::remove_temporary`] removes it.
-    #[must_use]
-    pub fn temporary(&self) -> &Path {
-        &self.temporary
     }
 
     /// The names inside are quoted by [`super::schema`], and values are arguments.
