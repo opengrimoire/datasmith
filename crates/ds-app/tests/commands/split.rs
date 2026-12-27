@@ -129,7 +129,7 @@ fn removing_the_step_brings_the_columns_back() {
 fn a_moved_column_is_still_read_in_the_table_that_it_left() {
     let home = tempfile::tempdir().unwrap();
     let (app, project) = customers(home.path());
-        let part = table(&project, "Customers")["id"].clone();
+    let part = table(&project, "Customers")["id"].clone();
     let city = named(&table(&project, "Customers")["columns"], "City")["id"].clone();
     let words = json!({ "type": "setMissing", "table": part, "column": city, "words": ["Lima"] });
     change(&app, &words);
