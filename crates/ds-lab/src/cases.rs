@@ -36,7 +36,7 @@ mod tests {
     use sha2::{Digest, Sha256};
     use std::collections::BTreeSet;
 
-    const SAME_BYTES: &str = "0318d97e68f9da5344ef540fc42fd6371d27f4042e9c074d4a4bf362eb1186d2";
+    const SAME_BYTES: &str = "932bbd94fb39c12dff922bdf3113a5c37678a0e82b720b3b54ed2efd43433b11";
 
     #[test]
     fn every_case_is_correct_in_itself() {

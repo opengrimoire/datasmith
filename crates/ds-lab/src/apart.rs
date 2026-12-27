@@ -107,7 +107,7 @@ mod tests {
     #[test]
     fn each_gate_has_its_number_of_cases() {
         let cases = all(crate::SEED);
-        assert!(cases.len() == 50, "there are {} cases", cases.len());
+        assert!(cases.len() == 53, "there are {} cases", cases.len());
         let of = |gate: Gate| cases.iter().filter(|case| case.truth.gate == gate).count();
         let sizes = [
             Gate::OneTable,
@@ -116,7 +116,7 @@ mod tests {
             Gate::People,
         ]
         .map(of);
-        assert!(sizes == [15, 17, 16, 2], "the gates have {sizes:?} cases");
+        assert!(sizes == [15, 17, 19, 2], "the gates have {sizes:?} cases");
     }
 
     #[test]
