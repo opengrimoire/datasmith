@@ -1,9 +1,11 @@
 //! Failures of commands. The interface has a text for each code, in both languages.
 
 use crate::formula::FormulaFault;
+use crate::view::ConnectionProblem;
 use ds_engine::EngineError;
 use ds_import::ReadError;
 use ds_output::OutputError;
+use ds_postgres::PostgresError;
 use ds_project::project::ProjectError;
 use ds_recipe::edit::NotThere;
 use ds_recipe::ids::StepId;
@@ -84,6 +86,18 @@ pub enum Problem {
     Destination {
         /// Why.
         why: DestinationProblem,
+    },
+    /// A server cannot be used.
+    #[error("the server cannot be used")]
+    Connection {
+        /// Why.
+        why: ConnectionProblem,
+    },
+    /// The work with a server did not end.
+    #[error("the work with the server did not end")]
+    Server {
+        /// Why.
+        why: ServerProblem,
     },
     /// More cells than another program can take.
     #[error("there are too many cells")]
@@ -179,6 +193,29 @@ pub enum DestinationProblem {
     Write,
 }
 
+/// What went wrong with a server after the connection. Without `Unsure`, its tables are as they were.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ServerProblem {
+    /// The connection ended.
+    Lost,
+    /// The connection ended in the last moment, so nobody knows if the tables were saved.
+    Unsure,
+    /// Another program holds the tables.
+    InUse,
+    /// The tables changed during the work.
+    Changed,
+    /// The user has no right for a part of the work.
+    Denied,
+    /// The server has no space.
+    Full,
+    /// A row has more than a server can keep in one.
+    TooLarge,
+    /// The server gave another reason.
+    Other,
+}
+
 impl From<OutputError> for Problem {
     fn from(error: OutputError) -> Self {
         let why = match error {
@@ -193,6 +230,24 @@ impl From<OutputError> for Problem {
             OutputError::Write => DestinationProblem::Write,
         };
         Self::Destination { why }
+    }
+}
+
+impl From<PostgresError> for Problem {
+    fn from(error: PostgresError) -> Self {
+        let why = match error {
+            PostgresError::Refused(why) => return Self::Connection { why: why.into() },
+            PostgresError::Stopped => return Self::Stopped,
+            PostgresError::Lost => ServerProblem::Lost,
+            PostgresError::InUse => ServerProblem::InUse,
+            PostgresError::Denied => ServerProblem::Denied,
+            PostgresError::Full => ServerProblem::Full,
+            PostgresError::TooLarge => ServerProblem::TooLarge,
+            PostgresError::Changed | PostgresError::Needed => ServerProblem::Changed,
+            PostgresError::Other(_) => ServerProblem::Other,
+            PostgresError::Value | PostgresError::Zero(_) => return Self::Internal,
+        };
+        Self::Server { why }
     }
 }
 
@@ -239,6 +294,10 @@ impl From<RunError> for Problem {
             RunError::NeedsHeader => Self::NeedsHeader,
             RunError::Unclear => Self::UnclearTable,
             RunError::Output(error) => error.into(),
+            RunError::Server(error) => error.into(),
+            RunError::Unsure => Self::Server {
+                why: ServerProblem::Unsure,
+            },
             RunError::IsSource => Self::Destination {
                 why: DestinationProblem::IsSource,
             },

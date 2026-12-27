@@ -1,24 +1,22 @@
 //! What the place of a run has now, and what the last run left there.
 
-use crate::again::beside_others;
 use crate::error::RunError;
 use crate::inside::Kept;
 use crate::loads::Known;
 use crate::prepare::Snapshot;
 use crate::save::{Decision, Finished, Target};
-use ds_output::sqlite::{Mark, has_tables, sign, stored};
+use crate::site::Site;
 use ds_output::table::{Table, tables};
 use ds_project::runs::{Outcome, Record, Runs, SavedColumn, SavedReference, SavedTable};
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{ColumnId, TableId};
 use std::collections::BTreeMap;
-use std::path::Path;
 
 /// The last run that saved in this place.
-pub(crate) fn last_saved(runs: &Runs, place: &Path) -> Result<Option<Record>, RunError> {
+pub(crate) fn last_saved(runs: &Runs, site: Site<'_>) -> Result<Option<Record>, RunError> {
     let runs = runs.last(usize::MAX).map_err(|_| RunError::Record)?;
     let mut runs = runs.into_iter().map(|(_, run)| run);
-    let is_there = |run: &Record| run.destination.file() == Some(place);
+    let is_there = |run: &Record| site.is(&run.destination);
     Ok(runs.find(|run| run.outcome == Outcome::Saved && is_there(run)))
 }
 
@@ -28,18 +26,17 @@ pub(crate) fn last_saved(runs: &Runs, place: &Path) -> Result<Option<Record>, Ru
 /// number that no run knows comes from another program, and then only the place says which run it was.
 pub(crate) fn last_inside(
     runs: &Runs,
-    place: &Path,
+    site: Site<'_>,
 ) -> Result<(Option<Record>, Option<Known>), RunError> {
-    let sign = sign(place)?.filter(|sign| sign.is_ours);
-    let Some(number) = sign.map(|sign| sign.number) else {
-        return Ok((last_saved(runs, place)?, None));
+    let Some(number) = site.number()? else {
+        return Ok((last_saved(runs, site)?, None));
     };
     let all = runs.last(usize::MAX).map_err(|_| RunError::Record)?;
     let all = all.into_iter().map(|(_, run)| run);
     let mut all = all.filter(|run| run.number == Some(number));
     // A run that only left out rows knows more than the one that saved, and did not change the database.
     let Some(newest) = all.next() else {
-        return Ok((last_saved(runs, place)?, None));
+        return Ok((last_saved(runs, site)?, None));
     };
     let known = Known {
         number,
@@ -50,25 +47,25 @@ pub(crate) fn last_inside(
         .find(|run| run.outcome == Outcome::Saved);
     match saved {
         Some(saved) => Ok((Some(saved), Some(known))),
-        None => Ok((last_saved(runs, place)?, None)),
+        None => Ok((last_saved(runs, site)?, None)),
     }
 }
 
 /// Asks before a database goes away that is not the result of the last run.
 pub(crate) fn asks_to_replace(
-    mark: &Mark,
+    mark: &str,
     last: Option<&Record>,
-    (place, target): (&Path, Target<'_>),
+    (site, target): (Site<'_>, Target<'_>),
 ) -> Result<Option<Decision>, RunError> {
-    let is_known = last.is_some_and(|last| last.mark.as_deref() == Some(mark.as_str()));
-    let is_accepted = target.accepted.database.as_deref() == Some(mark.as_str());
+    let is_known = last.is_some_and(|last| last.mark.as_deref() == Some(mark));
+    let is_accepted = target.accepted.database.as_deref() == Some(mark);
     if is_known || is_accepted {
         return Ok(None);
     }
     Ok(Some(Decision::Destination {
-        mark: mark.as_str().to_owned(),
+        mark: mark.to_owned(),
         changed: last.is_some(),
-        others_stay: beside_others(target.runs, place)?.is_some(),
+        others_stay: site.others_stay(target.runs)?,
     }))
 }
 
@@ -83,14 +80,14 @@ pub(crate) struct Difference {
 /// Compares the tables of a run with the ones that the last run left. The record knows more than the database: a number
 /// that is kept as a text does not show there how many decimals it has.
 pub(crate) fn differs(
-    Kept { place, last, .. }: Kept<'_>,
+    Kept { site, last, .. }: Kept<'_>,
     described: &[Table],
 ) -> Result<Option<Difference>, RunError> {
     let by_table = |tables: Vec<SavedTable>| -> BTreeMap<TableId, SavedTable> {
         let tables = tables.into_iter();
         tables.map(|table| (table.table, table)).collect()
     };
-    let now = by_table(structure(described));
+    let now = by_table(structure(described, site));
     let before = by_table(last.structure.clone());
     if let Some((id, table)) = now
         .iter()
@@ -107,19 +104,10 @@ pub(crate) fn differs(
             longer: None,
         }));
     }
-    if has_tables(place, described)? {
-        return Ok(None);
-    }
-    // Somebody changed the database itself.
-    let mut different = None;
-    for table in described {
-        if !has_tables(place, std::slice::from_ref(table))? {
-            different = Some(table.id);
-            break;
-        }
-    }
-    Ok(Some(Difference {
-        table: different,
+    // Somebody can have changed the database itself.
+    let different = site.misfit(described)?;
+    Ok(different.map(|table| Difference {
+        table: table.map(|table| table.id),
         longer: None,
     }))
 }
@@ -155,7 +143,7 @@ fn before(
 pub(crate) fn describe(
     snapshot: &Snapshot,
     finished: &BTreeMap<TableId, Finished>,
-    last: Option<&Record>,
+    (last, site): (Option<&Record>, Site<'_>),
 ) -> Result<Vec<Table>, RunError> {
     let digits = |id: TableId, place: usize| {
         let table = finished.get(&id);
@@ -167,7 +155,7 @@ pub(crate) fn describe(
             .and_then(|states| states.last.get(place))
             .is_some_and(|column| {
                 before(last, id, column.id, column.kind)
-                    .is_some_and(|known| known.stored == stored(column.kind, u8::MAX))
+                    .is_some_and(|known| known.stored == site.stored(column.kind, u8::MAX))
             });
         if was_long { u8::MAX } else { digits }
     };
@@ -187,12 +175,12 @@ pub(crate) fn describe(
 pub(crate) fn asks_about_numbers(
     tables: &[Table],
     last: Option<&Record>,
-    (target, content): (Target<'_>, &str),
+    (site, target, content): (Site<'_>, Target<'_>, &str),
 ) -> Option<Decision> {
     let mut longer = tables.iter().flat_map(|table| {
         let columns = table.columns.iter().filter(|column| {
             before(last, table.id, column.id, column.kind)
-                .is_some_and(|known| known.stored != stored(column.kind, column.digits))
+                .is_some_and(|known| known.stored != site.stored(column.kind, column.digits))
         });
         columns.map(|column| (table.id, column.id))
     });
@@ -206,7 +194,7 @@ pub(crate) fn asks_about_numbers(
 }
 
 /// What the record says about the tables.
-pub(crate) fn structure(tables: &[Table]) -> Vec<SavedTable> {
+pub(crate) fn structure(tables: &[Table], site: Site<'_>) -> Vec<SavedTable> {
     let id_of = |name: &str| {
         tables
             .iter()
@@ -222,7 +210,7 @@ pub(crate) fn structure(tables: &[Table]) -> Vec<SavedTable> {
             column: column.id,
             name: column.name.clone(),
             kind: column.kind,
-            stored: stored(column.kind, column.digits),
+            stored: site.stored(column.kind, column.digits),
             required: column.required,
         });
         let references = table.references.iter().filter_map(|reference| {

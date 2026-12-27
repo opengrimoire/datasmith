@@ -25,14 +25,17 @@ pub mod relations;
 mod renamed;
 pub mod run;
 pub mod save;
+mod server;
 pub mod settle;
 mod shares;
+mod site;
 pub mod suggest;
 pub mod tables;
 mod written;
 
 pub use added::NewColumn;
 pub use ds_output::compared::Difference;
+pub use ds_postgres::{Password, PostgresError};
 pub use error::RunError;
 pub use lists::ListNames;
 pub use loads::has_rows_of_files;

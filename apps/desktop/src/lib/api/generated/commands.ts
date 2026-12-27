@@ -704,6 +704,11 @@ limit: string, };
 export type ConflictChoice = "mostCommon" | "last" | "setAside";
 
 /**
+ * Why a server cannot be used.
+ */
+export type ConnectionProblem = "name" | "environment" | "noComputer" | "noServer" | "noAnswer" | "notPostgres" | "noTls" | "authority" | "otherComputer" | "certificate" | "authorityFile" | "login" | "notAllowed" | "noDatabase" | "busy" | "tooOld" | "encoding" | "readOnly" | "noSchema" | "noSchemaRight" | "noCreateRight" | "noTemporaryRight";
+
+/**
  * Cells for another program.
  */
 export type CopyCellsInput = { 
@@ -1210,7 +1215,27 @@ things: Array<OtherView>, } | { "type": "nameTaken",
 /**
  * The name.
  */
-name: string, } | { "type": "notInExcel", 
+name: string, } | { "type": "inTheWay", 
+/**
+ * These things.
+ */
+things: Array<OtherView>, } | { "type": "rowsInUse", 
+/**
+ * The name of the table of other people.
+ */
+name: string, 
+/**
+ * Its rows, when the user of the connection can read them.
+ */
+rows: number | null, } | { "type": "zeroByte", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The column.
+ */
+column: string, } | { "type": "notInExcel", 
 /**
  * The table.
  */
@@ -1239,7 +1264,7 @@ othersStay: boolean, };
 /**
  * What a run makes.
  */
-export type DestinationKind = "sqlite" | "excel" | "csv" | "parquet";
+export type DestinationKind = "sqlite" | "excel" | "csv" | "parquet" | "postgres";
 
 /**
  * Why a database cannot be saved.
@@ -1253,7 +1278,11 @@ export type DictionaryView = { "type": "written",
 /**
  * The name of its file.
  */
-name: string, } | { "type": "failed", };
+name: string, 
+/**
+ * Its folder, when it is not with the tables because they are on a server.
+ */
+folder: string | null, } | { "type": "failed", };
 
 /**
  * A cell that is not the same in the database and in the files.
@@ -2211,7 +2240,15 @@ why: FormulaFault, } | { "code": "destination",
 /**
  * Why.
  */
-why: DestinationProblem, } | { "code": "too_many" } | { "code": "result_too_large" } | { "code": "several", 
+why: DestinationProblem, } | { "code": "connection", 
+/**
+ * Why.
+ */
+why: ConnectionProblem, } | { "code": "server", 
+/**
+ * Why.
+ */
+why: ServerProblem, } | { "code": "too_many" } | { "code": "result_too_large" } | { "code": "several", 
 /**
  * The step.
  */
@@ -2431,6 +2468,11 @@ revision: number,
  * The numbers of the proposals.
  */
 proposals: Array<number>, };
+
+/**
+ * How a connection is protected.
+ */
+export type ProtectionChoice = "checked" | "unchecked" | "off";
 
 /**
  * A row of a file as it is.
@@ -2690,7 +2732,7 @@ export type RuleKind = "notEmpty" | "unique" | "range" | "list" | "like" | "emai
 /**
  * What a run needed, or what was wrong.
  */
-export type RunCause = "questions" | "file" | "shape" | "misfits" | "rule" | "key" | "tables" | "destination" | "workbook" | "write" | "step" | "program";
+export type RunCause = "questions" | "file" | "shape" | "misfits" | "rule" | "key" | "tables" | "destination" | "workbook" | "write" | "server" | "unsure" | "step" | "program";
 
 /**
  * How a run ended.
@@ -2826,6 +2868,10 @@ place: string,
  */
 chosen: boolean, 
 /**
+ * The server, when the tables go to one and a person said which.
+ */
+server: ServerView | null, 
+/**
  * What a run does with a database that is already there.
  */
 way: WayChoice, 
@@ -2863,6 +2909,85 @@ export type Say = "accept" | "without" | "yes" | "no";
  * What stands between two parts of a text.
  */
 export type Separator = "nothing" | "space" | "comma" | "semicolon" | "dash" | "slash" | "point" | "colon" | "underscore" | "bar" | "line";
+
+/**
+ * The server that a person writes in the form.
+ */
+export type ServerInput = { 
+/**
+ * The name or the address of the computer.
+ */
+host: string, 
+/**
+ * The port.
+ */
+port: number, 
+/**
+ * The name of the database.
+ */
+database: string, 
+/**
+ * The schema for the tables.
+ */
+schema: string, 
+/**
+ * Who connects.
+ */
+user: string, 
+/**
+ * How the connection is protected.
+ */
+protection: ProtectionChoice, 
+/**
+ * The file with the authority that signed the certificate.
+ */
+authority: string | null, 
+/**
+ * The password, or nothing to use the one that this computer keeps.
+ */
+password: string | null, };
+
+/**
+ * What went wrong with a server after the connection. Without `Unsure`, its tables are as they were.
+ */
+export type ServerProblem = "lost" | "unsure" | "in_use" | "changed" | "denied" | "full" | "too_large" | "other";
+
+/**
+ * A schema of a database on a server.
+ */
+export type ServerView = { 
+/**
+ * The name or the address of the computer.
+ */
+host: string, 
+/**
+ * The port.
+ */
+port: number, 
+/**
+ * The name of the database.
+ */
+database: string, 
+/**
+ * The schema that has the tables.
+ */
+schema: string, 
+/**
+ * Who connects.
+ */
+user: string, 
+/**
+ * How the connection is protected.
+ */
+protection: ProtectionChoice, 
+/**
+ * The file with the authority that signed the certificate. Without it, the ones of the system count.
+ */
+authority: string | null, 
+/**
+ * True when this computer keeps a password for it.
+ */
+hasPassword: boolean, };
 
 /**
  * Texts that are written in the same way.
@@ -4165,6 +4290,8 @@ export interface Commands {
   saving: { input: Nothing; output: SavingView };
   /** Chooses the file of the database. */
   save_to: { input: FilePath; output: SavingView };
+  /** Chooses the server for the tables, when it can be used. */
+  use_server: { input: ServerInput; output: SavingView };
   /** Saves the project into its database. */
   save: { input: SaveInput; output: SavingView };
   /** Lists the columns of a view. */

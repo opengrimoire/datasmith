@@ -15,7 +15,7 @@ impl Saving {
             .with_file_name(format!("{name}.dictionary.{ending}"))
     }
 
-    fn described(&self, ending: &str) -> String {
+    pub(super) fn described(&self, ending: &str) -> String {
         fs::read_to_string(self.dictionary(ending)).unwrap()
     }
 }
@@ -37,7 +37,10 @@ fn a_database_has_a_page_and_data_beside_it() {
     // It describes the tables, and never shows a value of them.
     assert!(!page.contains("A-1") && !data.contains("A-1"));
     let name = "ventas.sqlite.dictionary.html".to_owned();
-    assert_eq!(saving.last().dictionary, Some(Dictionary::Written { name }));
+    assert_eq!(
+        saving.last().dictionary,
+        Some(Dictionary::Written { name, folder: None })
+    );
 }
 
 #[test]

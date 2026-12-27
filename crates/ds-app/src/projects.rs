@@ -6,6 +6,7 @@ use crate::view::Language;
 use crate::view::{ProjectView, Status};
 use crate::{App, Problem, overview};
 use ds_project::project::{Project, ProjectError};
+use ds_project::secrets::Secrets;
 use ds_project::store::Key;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -114,7 +115,7 @@ impl App {
     ) -> Result<ProjectView, Problem> {
         self.switch(|| {
             let project = next(Timestamp::now())?;
-            Session::open(project, self.resources)
+            Session::open(project, self.resources, Secrets::new(&self.folders.data))
         })?;
         self.project(Nothing {})
     }

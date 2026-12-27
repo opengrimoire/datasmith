@@ -5,6 +5,7 @@ use crate::destination::last_saved;
 use crate::prepare::Snapshot;
 use crate::run::{Run, State};
 use crate::save::{Book, Decision, Finished, Target};
+use crate::site::Site;
 use ds_engine::Work;
 use ds_engine::export::texts;
 use ds_engine::files::{extents, parquet};
@@ -46,7 +47,7 @@ pub(crate) fn before(
             return Ok(Err(Decision::NotInExcel { table, why }));
         }
     }
-    let last = last_saved(target.runs, place)?;
+    let last = last_saved(target.runs, Site::File(place))?;
     let known = last.as_ref().map_or(&[][..], |last| &*last.names);
     let found = look(place, format, known)?;
     Ok(match asks(&found, last.as_ref(), target) {

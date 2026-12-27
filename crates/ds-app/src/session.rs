@@ -15,6 +15,7 @@ use ds_engine::table::Plan;
 use ds_engine::{EngineError, Resources, Work};
 use ds_import::layout::Start;
 use ds_project::project::Project;
+use ds_project::secrets::Secrets;
 use ds_recipe::check::Place;
 use ds_recipe::formula::Language;
 use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId, ValueId};
@@ -54,7 +55,11 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    pub(crate) fn open(project: Project, resources: Resources) -> Result<Self, Problem> {
+    pub(crate) fn open(
+        project: Project,
+        resources: Resources,
+        secrets: Secrets,
+    ) -> Result<Self, Problem> {
         let base = open_work(&project.working(), resources)?;
         let desk = Mutex::new(base.another()?);
         // The project opens also when its records cannot be put in order. The next time tries it again.
@@ -62,6 +67,7 @@ impl Session {
         let shared = Arc::new(Shared {
             state: Mutex::new(State::new(project)),
             wake: Condvar::new(),
+            secrets,
         });
         let theirs = Arc::clone(&shared);
         let worker = std::thread::Builder::new()
@@ -133,6 +139,8 @@ pub(crate) struct Shared {
     pub(crate) state: Mutex<State>,
     /// It wakes the worker.
     pub(crate) wake: Condvar,
+    /// The passwords of the servers.
+    pub(crate) secrets: Secrets,
 }
 
 impl Shared {
@@ -243,7 +251,9 @@ pub(crate) struct SaveRequest {
     /// The revision that it saves.
     pub(crate) revision: u64,
     pub(crate) snapshot: Snapshot,
-    pub(crate) place: PathBuf,
+    pub(crate) place: ds_recipe::place::Place,
+    /// Where a file for the tables would be. A server gets its dictionary there.
+    pub(crate) beside: PathBuf,
     pub(crate) accepted: Accepted,
     /// The language of the dictionary.
     pub(crate) language: Language,

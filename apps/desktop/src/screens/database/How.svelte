@@ -17,18 +17,21 @@
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import Button from "../../lib/ui/Button.svelte";
   import Select from "../../lib/ui/Select.svelte";
-  import { fileName } from "../run/words.ts";
+  import { isDatabase, placeName } from "../run/words.ts";
+  import Server from "./Server.svelte";
 
   interface Props {
     view: SavingView;
     tables: readonly { table: TableView; key: TableKeyView }[];
     /** Shows a table where its key can change. */
     onkey: (table: string) => void;
+    /** True while a person writes another server. */
+    isConnecting: boolean;
   }
 
-  const { view, tables, onkey }: Props = $props();
+  let { view, tables, onkey, isConnecting = $bindable() }: Props = $props();
 
-  const KINDS: readonly DestinationKind[] = ["sqlite", "excel", "csv", "parquet"];
+  const KINDS: readonly DestinationKind[] = ["sqlite", "postgres", "excel", "csv", "parquet"];
   const WAYS: readonly WayChoice[] = ["replace", "add", "update"];
   const t = $derived(preferences.t);
   const kinds = $derived(KINDS.map((kind) => ({ value: kind, ...t.database.kinds[kind] })));
@@ -81,7 +84,10 @@
   {@render answer(t.database.kind, view.kind, kinds, (kind: DestinationKind) => {
     if (kind !== view.kind) void workbench.change({ type: "setDestination", kind });
   })}
-  {#if view.kind === "sqlite"}
+  {#if view.kind === "postgres" && (view.server === null || isConnecting)}
+    <Server server={view.server} onclose={() => (isConnecting = false)} />
+  {/if}
+  {#if isDatabase(view.kind)}
     {@render answer(t.database.how, view.way, ways, (way: WayChoice) => {
       if (way !== view.way) void workbench.change({ type: "setWay", way });
     })}
@@ -91,7 +97,7 @@
       {#each shown as one (one.id)}
         <li class="flex flex-col items-start gap-1 border-b border-rule py-2.5">
           {#if one.needsKey}
-            <p class="max-w-prose">{t.run.needsKey(fileName(view.place), one.name)}</p>
+            <p class="max-w-prose">{t.run.needsKey(placeName(view.kind, view.place), one.name)}</p>
             <Button onclick={() => onkey(one.id)}>{t.run.chooseKey}</Button>
           {:else if one.isOnlyNew}
             <p class="max-w-prose">{t.database.onlyNew(one.name)}</p>

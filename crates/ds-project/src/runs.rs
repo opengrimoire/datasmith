@@ -66,6 +66,10 @@ pub enum Cause {
     Workbook,
     /// The destination cannot be written.
     Write,
+    /// The server refused the connection or the change, or the connection ended. The tables did not change.
+    Server,
+    /// The connection ended while the server saved, so nobody knows yet if it did.
+    Unsure,
     /// A step has no values on this computer, or a value that does not fit.
     Step,
     /// The program, its working data or the computer.
@@ -293,6 +297,9 @@ pub enum Dictionary {
     Written {
         /// The name of the page. It is in the folder of the files, or beside the database.
         name: String,
+        /// Its folder, when the tables are on a server.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<PathBuf>,
     },
     /// Another file has one of their names, or the system does not allow to write there.
     Failed {},

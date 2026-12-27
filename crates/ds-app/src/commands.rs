@@ -11,6 +11,7 @@ use crate::projects::{
 };
 use crate::proposals::ProposalsInput;
 use crate::saving::{SaveInput, SavingView};
+use crate::server::ServerInput;
 use crate::steps::{OpenStepInput, StepInput, TrialNumber, TryStepInput};
 use crate::table::{ColumnHead, CopyCellsInput, PageCell, TablePage, TablePageInput, ViewInput};
 use crate::unions::{TableInput, UnionsView, UniteInput};
@@ -124,6 +125,8 @@ commands! {
     saving(Nothing) -> SavingView;
     /// Chooses the file of the database.
     save_to(FilePath) -> SavingView;
+    /// Chooses the server for the tables, when it can be used.
+    use_server(ServerInput) -> SavingView;
     /// Saves the project into its database.
     save(SaveInput) -> SavingView;
     /// Lists the columns of a view.

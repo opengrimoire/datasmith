@@ -12,7 +12,7 @@ use crate::destination::{
 use crate::evidence::repeated;
 use crate::files::{FoundArea, Placed};
 use crate::folder::Needs;
-use crate::inside::{Kept, Put, put, see};
+use crate::inside::{self, Kept, Put};
 use crate::kept;
 use crate::loads::{self, Loads, Numbering};
 use crate::looks::{Unlike, other_look};
@@ -22,9 +22,10 @@ use crate::relations::{Ended, end_all};
 use crate::renamed::{Missing, Same, can_be_absent, needed, no_columns};
 use crate::run::{Run, State};
 use crate::shares::{Compared, Measured, More, less_fits, measure, shares_before};
+use crate::site::{Reach, Site, There};
 use crate::tables::{self, Areas, Count, Stop, chain, finish_read, plan, stop};
 use crate::written::{self, FILES};
-use crate::{RunError, dictionary, folder};
+use crate::{RunError, dictionary, folder, server};
 use ds_engine::export::texts;
 use ds_engine::facts::digits;
 use ds_engine::rows::{Rows, keep_finished};
@@ -34,13 +35,15 @@ use ds_output::OutputError;
 use ds_output::compared::{Difference, Other};
 use ds_output::files::Misfit;
 use ds_output::sqlite::{
-    Found, Mark, TableWriter, Writer, look, remove_temporary, resolve, sign, unfinished,
+    Found, TableWriter, Writer, look, remove_temporary, resolve, sign, unfinished,
 };
 use ds_output::table::Table;
+use ds_postgres::{Password, PostgresError};
 use ds_project::runs::{Cause, Outcome, Record, RunId, Runs, TableCount};
 use ds_recipe::check::ColumnType;
 use ds_recipe::formula::Language;
 use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId};
+use ds_recipe::place::Place;
 use ds_recipe::private::{FolderFile, Looks, Portion, Private, Shape, Share};
 use ds_recipe::recipe::{Action, Area, AreaColumn, AreaDoubt, Input, Key, Recipe, TypeChoice, Way};
 use jiff::Timestamp;
@@ -53,8 +56,12 @@ const DATABASE: u8 = 1;
 /// Where a run saves.
 #[derive(Clone, Copy)]
 pub struct Target<'a> {
-    /// The file of the database.
-    pub place: &'a Path,
+    /// The file, the folder or the server.
+    pub place: &'a Place,
+    /// The password of the server.
+    pub password: &'a Password,
+    /// A file or a folder has its dictionary beside it. The one of a server goes beside this path.
+    pub beside: &'a Path,
     /// The records of the project.
     pub runs: &'a Runs,
     /// What a person accepted already.
@@ -564,6 +571,26 @@ pub enum Decision {
         /// The name.
         name: String,
     },
+    /// The tables of the server must change, and things of other people use them. The server would not allow it, or
+    /// take these things away too.
+    InTheWay {
+        /// These things.
+        things: Box<[Other]>,
+    },
+    /// Rows of the server would go away or get another key, and a table of other people refers to them.
+    RowsInUse {
+        /// The name of the table of other people.
+        name: String,
+        /// Its rows, when the user of the connection can read them.
+        rows: Option<u64>,
+    },
+    /// A text has a character that a server cannot have.
+    ZeroByte {
+        /// The table.
+        table: TableId,
+        /// The column.
+        column: ColumnId,
+    },
     /// A workbook cannot have a table.
     NotInExcel {
         /// The table.
@@ -673,6 +700,9 @@ impl Decision {
             | Self::RowsThere { .. }
             | Self::NeedsKey { .. }
             | Self::NameTaken { .. }
+            | Self::InTheWay { .. }
+            | Self::RowsInUse { .. }
+            | Self::ZeroByte { .. }
             | Self::NotInExcel { .. }
             | Self::StrangeFile { .. }
             | Self::Destination { .. } => None,
@@ -715,6 +745,9 @@ impl Decision {
             | Self::RowsThere { .. }
             | Self::Others { .. }
             | Self::NameTaken { .. }
+            | Self::InTheWay { .. }
+            | Self::RowsInUse { .. }
+            | Self::ZeroByte { .. }
             | Self::StrangeFile { .. }
             | Self::Destination { .. } => Cause::Destination,
             Self::NotInExcel { .. } => Cause::Workbook,
@@ -731,10 +764,12 @@ const fn cause(error: RunError) -> Cause {
         | RunError::Several(..)
         | RunError::TooLarge(_) => Cause::Step,
         RunError::NeedsHeader => Cause::Questions,
-        RunError::IsSource | RunError::Output(OutputError::NotADatabase | OutputError::Changed) => {
-            Cause::Destination
-        }
-        RunError::Output(_) => Cause::Write,
+        RunError::IsSource
+        | RunError::Output(OutputError::NotADatabase | OutputError::Changed)
+        | RunError::Server(PostgresError::Changed | PostgresError::Needed) => Cause::Destination,
+        RunError::Server(PostgresError::Full) | RunError::Output(_) => Cause::Write,
+        RunError::Server(_) => Cause::Server,
+        RunError::Unsure => Cause::Unsure,
         RunError::Engine(_)
         | RunError::Waits
         | RunError::Unknown
@@ -790,33 +825,41 @@ pub fn save(
     target: Target<'_>,
 ) -> Result<End, RunError> {
     // This run is the only one, so an open record is of a run that a crash ended.
-    tidy(target.runs)?;
-    let real = resolve(target.place);
-    let place = real.clone().unwrap_or_else(|_| target.place.to_path_buf());
-    let record = Record::new(Timestamp::now(), place.into());
+    let (path, reach);
+    let (site, place) = match target.place {
+        Place::File(place) => {
+            let real = resolve(place);
+            path = real.clone().unwrap_or_else(|_| place.clone());
+            (real.map(|_| Site::File(&path)), path.clone().into())
+        }
+        Place::Server(server) => {
+            reach = Reach::new(server, target.password, &snapshot.recipe, Some(work));
+            (Ok(Site::Server(&reach)), target.place.clone())
+        }
+    };
+    tidy_with(target.runs, site.ok())?;
+    let record = Record::new(Timestamp::now(), place);
     let id = target.runs.start(&record).map_err(|_| RunError::Record)?;
     let mut book = Book {
         runs: target.runs,
         id,
         record,
     };
-    let result = real
+    let result = site
         .map_err(RunError::from)
-        .and_then(|place| job(run, work, snapshot, context, (&place, target), &mut book));
-    match &result {
-        Ok(End::Waits(_)) => run.wait(),
-        Ok(End::Saved(_)) => {
-            let written = dictionary::write(snapshot, &book.record, target.language);
-            book.record.dictionary = Some(written);
+        .and_then(|site| job(run, work, snapshot, context, (site, target), &mut book));
+    match (&result, site) {
+        (Ok(End::Waits(_)), _) => run.wait(),
+        (Ok(End::Saved(_)), _) => {
+            book.record.dictionary = Some(dictionary::write(snapshot, &book.record, target));
         }
         // This run did not write down what the tables are, but the one that saved them did.
-        Ok(End::NothingNew(_)) => {
-            let place = book.record.destination.file();
-            let saved = place.and_then(|place| last_saved(target.runs, place).ok().flatten());
-            let written = saved.map(|saved| dictionary::write(snapshot, &saved, target.language));
+        (Ok(End::NothingNew(_)), Ok(site)) => {
+            let saved = last_saved(target.runs, site).ok().flatten();
+            let written = saved.map(|saved| dictionary::write(snapshot, &saved, target));
             book.record.dictionary = written;
         }
-        Err(_) => {}
+        _ => {}
     }
     book.close(&result);
     result
@@ -827,54 +870,52 @@ fn job(
     work: &Work,
     snapshot: &Snapshot,
     context: Context,
-    (place, target): (&Path, Target<'_>),
+    (site, target): (Site<'_>, Target<'_>),
     book: &mut Book<'_>,
 ) -> Result<End, RunError> {
+    if site.file().is_none() != snapshot.recipe.is_on_server() {
+        return Err(RunError::Unknown);
+    }
     let questions = snapshot.checked.waiting(&snapshot.recipe);
     if questions > 0 {
         return Ok(End::Waits(Decision::Questions(questions)));
     }
-    let same = |source: &std::path::PathBuf| resolve(source).is_ok_and(|source| source == place);
-    // The next run would read a database or a table that is in a folder of the project as one more file.
-    let name = place.file_name().and_then(|name| name.to_str());
-    let is_read = name.is_some_and(folder::is_read);
-    let around = |folder: &std::path::PathBuf| {
-        let folder = folder.canonicalize().ok();
-        is_read && folder.is_some() && folder.as_deref() == place.parent()
-    };
-    let mut places = snapshot.private.places.values();
-    let files = snapshot.recipe.files();
-    if places.any(|source| same(source) || around(source))
-        || (files.is_some() && written::has_source(snapshot, place))
+    let files = snapshot.recipe.files().zip(site.file());
+    if let Some(place) = site.file()
+        && is_source(snapshot, place)
     {
         return Err(RunError::IsSource);
     }
-    let there = if let Some(format) = files {
+    let way = snapshot.recipe.way();
+    let there = if let Some((format, place)) = files {
         match written::before(snapshot, (place, format), target)? {
-            Ok(mark) => mark.map(|mark| (false, Some(mark))),
+            Ok(mark) => mark.map(|mark| There {
+                mark: Some(mark.as_str().to_owned()),
+                is_ours: true,
+            }),
             Err(decision) => return Ok(End::Waits(decision)),
         }
     } else {
-        let way = snapshot.recipe.way();
-        look_or_see(snapshot, place)?.map(|mark| (way != Way::Replace, mark))
+        site.there(way)?
     };
+    let keeps_rows = files.is_none() && way != Way::Replace;
     // A database that is not there anymore has nobody who expects its form.
     let (last, known) = match &there {
         None => (None, None),
-        Some((false, _)) => (last_saved(target.runs, place)?, None),
-        Some((true, _)) => last_inside(target.runs, place)?,
+        Some(_) if keeps_rows => last_inside(target.runs, site)?,
+        Some(_) => (last_saved(target.runs, site)?, None),
     };
     let known = known.as_ref();
     let mut kept = match (&there, &last) {
-        (Some((true, mark)), Some(last)) if mark.as_ref().is_none_or(Mark::is_ours) => {
-            Some(Kept { place, last, known })
+        (Some(there), Some(last)) if keeps_rows && there.is_ours => {
+            Some(Kept { site, last, known })
         }
         _ => None,
     };
-    let mark = there.as_ref().and_then(|(_, mark)| mark.as_ref());
+    let mark = there.as_ref().and_then(|there| there.mark.as_deref());
     if there.is_some() && kept.is_none() && files.is_none() {
         let mark = mark.ok_or(OutputError::InUse)?;
-        if let Some(decision) = asks_to_replace(mark, last.as_ref(), (place, target))? {
+        if let Some(decision) = asks_to_replace(mark, last.as_ref(), (site, target))? {
             return Ok(End::Waits(decision));
         }
     }
@@ -885,12 +926,12 @@ fn job(
             return Ok(End::Waits(Decision::NeedsKey { table }));
         }
         if !loads::knows_all(recipe, known) {
-            let mark = mark.ok_or(OutputError::InUse)?.as_str();
+            let mark = mark.ok_or(OutputError::InUse)?;
             if target.accepted.database.as_deref() != Some(mark) {
                 return Ok(End::Waits(Decision::Destination {
                     mark: mark.to_owned(),
                     changed: true,
-                    others_stay: beside_others(target.runs, place)?.is_some(),
+                    others_stay: site.others_stay(target.runs)?,
                 }));
             }
             kept = None;
@@ -911,7 +952,7 @@ fn job(
     let content = read.content(snapshot)?;
     if let Some(mark) = mark
         && let Some(last) = &last
-        && last.mark.as_deref() == Some(mark.as_str())
+        && last.mark.as_deref() == Some(mark)
         && last.content.as_ref() == Some(&content)
         && let Some(learned) = read.as_before(&snapshot.private)
     {
@@ -931,7 +972,7 @@ fn job(
         match kept::read(work, snapshot, database)? {
             Ok(tables) => areas.kept = tables,
             Err(table) => {
-                let mark = mark.ok_or(OutputError::InUse)?.as_str();
+                let mark = mark.ok_or(OutputError::InUse)?;
                 if target.accepted.database.as_deref() != Some(mark) {
                     return Ok(End::Waits(Decision::Structure {
                         table: Some(table),
@@ -951,10 +992,10 @@ fn job(
             Ok(prepared) => prepared,
             Err(decision) => return Ok(End::Waits(decision)),
         };
-        let described = describe(snapshot, &finished, last.as_ref())?;
+        let described = describe(snapshot, &finished, (last.as_ref(), site))?;
         let different = kept.map(|kept| differs(kept, &described)).transpose()?;
         if let Some(different) = different.flatten() {
-            let mark = mark.ok_or(OutputError::InUse)?.as_str();
+            let mark = mark.ok_or(OutputError::InUse)?;
             if target.accepted.database.as_deref() != Some(mark) {
                 return Ok(End::Waits(Decision::Structure {
                     table: different.table,
@@ -974,7 +1015,8 @@ fn job(
     if files.is_none()
         && kept.is_none()
         && !is_made_again
-        && let Some(decision) = asks_about_numbers(&described, last.as_ref(), (target, &content))
+        && let Some(decision) =
+            asks_about_numbers(&described, last.as_ref(), (site, target, &content))
     {
         return Ok(End::Waits(decision));
     }
@@ -984,7 +1026,7 @@ fn job(
     keep_finished(work, &names)?;
     book.record.other_form = read.with_other_form(&snapshot.recipe);
     let tables = (&*described, &finished);
-    if let Some(format) = files {
+    if let Some((format, place)) = files {
         let place = (place, format);
         let learn = || read.learned(&finished, looks);
         let known = (last.as_ref(), target);
@@ -1002,28 +1044,48 @@ fn job(
     let loads = Loads::new(work, recipe, &areas, &read, tables)?;
     if let Some(kept) = kept {
         let answers = (target.accepted, &*content);
-        return Ok(
-            match put(work, recipe, (tables, loads), kept, answers, book)? {
-                Put::Waits(decision) => End::Waits(decision),
-                Put::Nothing => End::NothingNew(read.learned(&finished, looks)),
-                Put::Saved => End::Saved(Saved {
-                    tables: counts(&finished),
-                    learned: read.learned(&finished, looks),
-                }),
-            },
-        );
+        let tables = (tables, loads);
+        let put = match site {
+            Site::File(place) => {
+                let kept = (place, kept.last, kept.known);
+                inside::put(work, recipe, tables, kept, answers, book)?
+            }
+            Site::Server(reach) => server::put(work, recipe, tables, (reach, kept), answers, book)?,
+        };
+        return Ok(match put {
+            Put::Waits(decision) => End::Waits(decision),
+            Put::Nothing => End::NothingNew(read.learned(&finished, looks)),
+            Put::Saved => End::Saved(Saved {
+                tables: counts(&finished),
+                learned: read.learned(&finished, looks),
+            }),
+        });
     }
     let mut numbering = if there.is_some() {
-        let (last, known) = last_inside(target.runs, place)?;
-        loads.number(place, tables, (last.as_ref(), known.as_ref()))?
+        let (last, known) = last_inside(target.runs, site)?;
+        loads.number(site, tables, (last.as_ref(), known.as_ref()))?
     } else {
-        loads.number(place, tables, (None, None))?
+        loads.number(site, tables, (None, None))?
     };
     for table in &mut book.record.tables {
         let numbering = numbering.get(&table.table);
         table.new_numbers = numbering.is_some_and(|numbering| numbering.is_new);
     }
     book.record.loaded = loads.all(&numbering);
+    let place = match site {
+        Site::File(place) => place,
+        Site::Server(reach) => {
+            let known = (last.as_ref(), target);
+            let waits = server::replace(work, tables, (loads, numbering), reach, known, book)?;
+            return Ok(match waits {
+                Some(decision) => End::Waits(decision),
+                None => End::Saved(Saved {
+                    tables: counts(&finished),
+                    learned: read.learned(&finished, looks),
+                }),
+            });
+        }
+    };
     let beside = match &there {
         Some(_) => beside_others(target.runs, place)?,
         None => None,
@@ -1045,7 +1107,7 @@ fn job(
     book.write()?;
     let mut writer = Writer::new(place, &temporary)?;
     if let Found::Database(mark) = writer.before()
-        && let Some(decision) = asks_to_replace(mark, last.as_ref(), (place, target))?
+        && let Some(decision) = asks_to_replace(mark.as_str(), last.as_ref(), (site, target))?
     {
         return Ok(End::Waits(decision));
     }
@@ -1053,7 +1115,7 @@ fn job(
     drop(numbering);
     loads.close()?;
     let ready = writer.finish()?;
-    book.record.structure = structure(&described);
+    book.record.structure = structure(&described, site);
     book.record.number = ready.mark().number();
     book.record.mark = Some(ready.mark().as_str().to_owned());
     book.write()?;
@@ -1072,15 +1134,19 @@ fn counts(finished: &BTreeMap<TableId, Finished>) -> Vec<(TableId, Count)> {
     tables.map(|(id, table)| (*id, table.count)).collect()
 }
 
-/// What is at the place. The mark is only unknown when the recipe keeps the rows of the database.
-fn look_or_see(snapshot: &Snapshot, place: &Path) -> Result<Option<Option<Mark>>, OutputError> {
-    if snapshot.recipe.way() != Way::Replace {
-        return see(place);
-    }
-    Ok(match look(place)? {
-        Found::Nothing => None,
-        Found::Database(mark) => Some(Some(mark)),
-    })
+/// Whether the project reads what is at the place, or would read it in its next run.
+fn is_source(snapshot: &Snapshot, place: &Path) -> bool {
+    let same = |source: &Path| resolve(source).is_ok_and(|source| source == place);
+    // The next run would read a database or a table that is in a folder of the project as one more file.
+    let name = place.file_name().and_then(|name| name.to_str());
+    let is_read = name.is_some_and(folder::is_read);
+    let around = |folder: &Path| {
+        let folder = folder.canonicalize().ok();
+        is_read && folder.is_some() && folder.as_deref() == place.parent()
+    };
+    let mut places = snapshot.private.places.values();
+    places.any(|source| same(source) || around(source))
+        || (snapshot.recipe.files().is_some() && written::has_source(snapshot, place))
 }
 
 /// A file of a table: its source, its name when the source is a folder, and what the run read from it.
@@ -1550,17 +1616,43 @@ fn write(
     Ok(())
 }
 
+/// What takes the rows of a table.
+pub(crate) trait RowWriter {
+    /// Writes a row. `unsaid` has the places of the columns that its file does not have.
+    fn row(&mut self, cells: &[Option<&str>], unsaid: Option<&str>) -> Result<(), RunError>;
+
+    /// Writes a row of a table with generated numbers.
+    fn numbered(&mut self, number: i64, cells: &[Option<&str>]) -> Result<(), RunError>;
+
+    /// Ends the table, and gives the count of its rows.
+    fn finish(self) -> Result<u64, RunError>;
+}
+
+impl RowWriter for TableWriter<'_> {
+    fn row(&mut self, cells: &[Option<&str>], unsaid: Option<&str>) -> Result<(), RunError> {
+        Ok(self.row(cells, unsaid)?)
+    }
+
+    fn numbered(&mut self, number: i64, cells: &[Option<&str>]) -> Result<(), RunError> {
+        Ok(self.numbered(number, cells, None)?)
+    }
+
+    fn finish(self) -> Result<u64, RunError> {
+        Ok(self.finish()?)
+    }
+}
+
 /// Writes all rows of a finished table, with their numbers when the table has generated ones.
 pub(crate) fn fill(
     work: &Work,
     ready: &Finished,
     mut numbers: Option<&mut Numbering>,
-    mut rows: TableWriter<'_>,
+    mut rows: impl RowWriter,
 ) -> Result<(), RunError> {
     let mut position = 0;
     texts::<RunError>(work, &ready.name, &ready.kinds, |cells| {
         match &mut numbers {
-            Some(numbers) => rows.numbered(numbers.at(position)?, cells, None)?,
+            Some(numbers) => rows.numbered(numbers.at(position)?, cells)?,
             None => rows.row(cells, None)?,
         }
         position += 1;
@@ -1573,11 +1665,12 @@ pub(crate) fn fill(
 }
 
 /// Looks if the destination has what a run wrote. Its number stays when somebody changed the database since then.
-fn has_result(record: &Record) -> Result<bool, OutputError> {
-    // Only a run of a newer version writes to a server.
-    let place = record.destination.file().ok_or(OutputError::Denied)?;
+fn has_result(record: &Record, site: Option<Site<'_>>) -> Result<bool, RunError> {
+    let Some(place) = record.destination.file() else {
+        return server::has_result(record, site);
+    };
     if let Some(format) = record.files {
-        return written::has_result(record, (place, format));
+        return Ok(written::has_result(record, (place, format))?);
     }
     if let Some(number) = record.number {
         let sign = sign(place)?;
@@ -1588,12 +1681,17 @@ fn has_result(record: &Record) -> Result<bool, OutputError> {
 }
 
 /// Puts the records in order that a crash left open, or that say less than what happened: it removes the unfinished
-/// file, and looks if the destination has the new database. No run of the project can be active.
+/// file, and looks if the destination has the new database. Only the next save can ask a server, so until then nobody
+/// knows if it has the tables. No run of the project can be active.
 ///
 /// # Errors
 ///
 /// When the records cannot be read or written. The next time tries it again.
 pub fn tidy(runs: &Runs) -> Result<(), RunError> {
+    tidy_with(runs, None)
+}
+
+fn tidy_with(runs: &Runs, site: Option<Site<'_>>) -> Result<(), RunError> {
     for (id, mut record) in runs.last(usize::MAX).map_err(|_| RunError::Record)? {
         let is_open = record.outcome == Outcome::Started;
         let is_finished = matches!(record.outcome, Outcome::Saved | Outcome::NothingNew);
@@ -1613,19 +1711,27 @@ pub fn tidy(runs: &Runs) -> Result<(), RunError> {
             // A disk that is not connected now does not come back only for this.
             let _ = remove_temporary(&temporary);
         }
-        let there = could_save.then(|| has_result(&record));
+        let there = could_save.then(|| has_result(&record, site));
         if matches!(there, Some(Ok(true))) {
             record.outcome = Outcome::Saved;
             record.cause = None;
         } else {
             if is_open {
+                let is_unsure = record.destination.server().is_some() && could_save;
                 record.outcome = Outcome::Failed;
-                record.cause = Some(Cause::Program);
+                record.cause = Some(if is_unsure {
+                    Cause::Unsure
+                } else {
+                    Cause::Program
+                });
             }
             // The answer does not change anymore. A place that cannot be seen now is looked at the next time.
             if matches!(there, Some(Ok(_))) {
                 record.mark = None;
                 record.number = None;
+                if record.cause == Some(Cause::Unsure) {
+                    record.cause = Some(Cause::Server);
+                }
             } else if !is_open {
                 continue;
             }

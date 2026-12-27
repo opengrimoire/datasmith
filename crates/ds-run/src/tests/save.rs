@@ -5,11 +5,14 @@ use crate::RunError;
 use crate::compare::Accepted;
 use crate::run::{Run, State};
 use crate::save::{Decision, End, Target, remember, save, tidy};
+use ds_engine::Work;
 use ds_import::ReadError;
 use ds_output::sqlite::{Found, look, resolve};
+use ds_postgres::Password;
 use ds_project::runs::{Cause, Outcome, Record, Runs};
 use ds_recipe::formula::Language;
 use ds_recipe::ids::ColumnId;
+use ds_recipe::place::{Place, Server};
 use ds_recipe::recipe::{Key, NewColumn};
 use jiff::Timestamp;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteRow};
@@ -25,6 +28,7 @@ mod lookup;
 mod others;
 mod relations;
 mod renamed;
+mod server;
 mod shape;
 mod split;
 mod written;
@@ -36,6 +40,9 @@ struct Saving {
     test: Test,
     runs: Runs,
     place: PathBuf,
+    /// A server instead of the file.
+    server: Option<Server>,
+    password: Password,
     accepted: Accepted,
 }
 
@@ -58,6 +65,8 @@ impl Saving {
         Self {
             runs: Runs::new(test.folder.path().join("runs")),
             place: test.folder.path().join("ventas.sqlite"),
+            server: None,
+            password: Password::default(),
             accepted: Accepted::default(),
             test,
         }
@@ -66,15 +75,23 @@ impl Saving {
     fn save(&self) -> (State, Result<End, RunError>) {
         let work = self.test.work.another().unwrap();
         let run = Run::new(&work);
+        let result = self.save_with(&work, &run);
+        (run.state(), result)
+    }
+
+    fn save_with(&self, work: &Work, run: &Run) -> Result<End, RunError> {
+        let server = self.server.clone().map(Place::from);
+        let place = server.unwrap_or_else(|| self.place.clone().into());
         let target = Target {
-            place: &self.place,
+            place: &place,
+            password: &self.password,
+            beside: &self.place,
             runs: &self.runs,
             accepted: &self.accepted,
             language: Language::English,
         };
         let snapshot = self.test.snapshot();
-        let result = run.work(|run| save(run, &work, &snapshot, context(), target));
-        (run.state(), result)
+        run.work(|run| save(run, work, &snapshot, context(), target))
     }
 
     /// Saves, and gives the decision that the run waits for.
@@ -380,14 +397,7 @@ fn a_run_that_a_person_stops_leaves_the_old_database() {
     let work = saving.test.work.another().unwrap();
     let run = Run::new(&work);
     run.stop();
-    let target = Target {
-        place: &saving.place,
-        runs: &saving.runs,
-        accepted: &saving.accepted,
-        language: Language::English,
-    };
-    let snapshot = saving.test.snapshot();
-    let result = run.work(|run| save(run, &work, &snapshot, context(), target));
+    let result = saving.save_with(&work, &run);
     assert!(result.is_err_and(RunError::is_stopped));
     assert_eq!(run.state(), State::Cancelled);
     assert_eq!(saving.last().outcome, Outcome::Cancelled);

@@ -55,6 +55,11 @@ pub enum Destination {
         /// What happens with the rows that are there.
         way: Way,
     },
+    /// A schema of a Postgres server.
+    Postgres {
+        /// What happens with the rows that are there.
+        way: Way,
+    },
     /// Files, for a spreadsheet or for other programs. New ones always replace the old ones.
     Files {
         /// The kind of files.

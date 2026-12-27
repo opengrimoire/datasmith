@@ -2,12 +2,14 @@
 
 use crate::RunError;
 use crate::destination::last_inside;
-use crate::inside::{Kept, see};
+use crate::inside::Kept;
 use crate::prepare::Snapshot;
 use crate::relations::key;
+use crate::site::{Reach, Site, There};
 use ds_engine::kept::KeptKeys;
 use ds_engine::{EngineError, Work};
-use ds_output::sqlite::{Mark, keys, resolve};
+use ds_output::sqlite::resolve;
+use ds_postgres::Password;
 use ds_project::runs::Runs;
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::TableId;
@@ -23,7 +25,7 @@ pub type KeptTables = BTreeMap<TableId, String>;
 pub(crate) fn read(
     work: &Work,
     snapshot: &Snapshot,
-    Kept { place, last, .. }: Kept<'_>,
+    Kept { site, last, .. }: Kept<'_>,
 ) -> Result<Result<KeptTables, TableId>, RunError> {
     let recipe = snapshot.checked.usable(&snapshot.recipe);
     let relations = recipe.relations.iter();
@@ -48,8 +50,7 @@ pub(crate) fn read(
         };
         let kinds: Vec<ColumnType> = columns.iter().map(|(_, kind)| *kind).collect();
         let mut kept = KeptKeys::new(work, &kinds)?;
-        let is_there =
-            keys::<RunError>(place, &saved.name, &columns, |cells| Ok(kept.add(cells)?))?;
+        let is_there = site.keys(&saved.name, &columns, |cells| Ok(kept.add(cells)?))?;
         if !is_there {
             return Ok(Err(id));
         }
@@ -64,24 +65,37 @@ pub(crate) fn read(
 /// # Errors
 ///
 /// When the work was stopped.
-pub fn kept_tables(work: &Work, snapshot: &Snapshot, runs: &Runs) -> Result<KeptTables, RunError> {
+pub fn kept_tables(
+    work: &Work,
+    snapshot: &Snapshot,
+    runs: &Runs,
+    password: &Password,
+) -> Result<KeptTables, RunError> {
     if snapshot.recipe.way() == Way::Replace || snapshot.recipe.relations.is_empty() {
         return Ok(KeptTables::new());
     }
-    let destination = snapshot.private.destination.as_ref();
-    let Some(place) = destination.and_then(Place::file) else {
-        return Ok(KeptTables::new());
-    };
     let find = || -> Result<KeptTables, RunError> {
-        let place = resolve(place)?;
-        let is_ours = see(&place)?.is_some_and(|mark| mark.as_ref().is_none_or(Mark::is_ours));
-        if !is_ours {
+        let recipe = &snapshot.recipe;
+        let (path, reach);
+        let site = match &snapshot.private.destination {
+            Some(Place::File(place)) if !recipe.is_on_server() => {
+                path = resolve(place)?;
+                Site::File(&path)
+            }
+            Some(Place::Server(server)) if recipe.is_on_server() => {
+                reach = Reach::new(server, password, recipe, Some(work));
+                Site::Server(&reach)
+            }
+            _ => return Ok(KeptTables::new()),
+        };
+        let there = site.there(recipe.way())?;
+        if !there.is_some_and(|There { is_ours, .. }| is_ours) {
             return Ok(KeptTables::new());
         }
-        let (last, known) = last_inside(runs, &place)?;
+        let (last, known) = last_inside(runs, site)?;
         let found = last.as_ref().map(|last| {
             let kept = Kept {
-                place: &place,
+                site,
                 last,
                 known: known.as_ref(),
             };
@@ -90,9 +104,7 @@ pub fn kept_tables(work: &Work, snapshot: &Snapshot, runs: &Runs) -> Result<Kept
         Ok(found.transpose()?.and_then(Result::ok).unwrap_or_default())
     };
     match find() {
-        Err(RunError::Engine(EngineError::Interrupted)) => {
-            Err(RunError::Engine(EngineError::Interrupted))
-        }
+        Err(error) if error.is_stopped() => Err(RunError::Engine(EngineError::Interrupted)),
         found => Ok(found.unwrap_or_default()),
     }
 }

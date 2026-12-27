@@ -1,25 +1,30 @@
 //! The dictionary that a run leaves with its result.
 
 use crate::prepare::Snapshot;
+use crate::save::Target;
 use ds_output::dictionary::{Dictionary, Written};
 use ds_output::table::tables;
 use ds_project::runs::{self, Record};
-use ds_recipe::formula::Language;
 use ds_recipe::ids::{ColumnId, TableId};
+use std::path::Path;
 
 /// How a workbook keeps the numbers or the days of a column that it would change.
 const TEXT: &str = "text";
 
 /// Writes the dictionary of what `saved` made. The tables are there already, so a problem here is not one of the run.
 /// The next run tries it again, also when it has nothing new.
-pub(crate) fn write(snapshot: &Snapshot, saved: &Record, language: Language) -> runs::Dictionary {
-    let written = saved
-        .destination
-        .file()
-        .map(|place| describe(snapshot, saved).write(place, language));
-    match written {
-        Some(Ok(name)) => runs::Dictionary::Written { name },
-        Some(Err(_)) | None => runs::Dictionary::Failed {},
+pub(crate) fn write(snapshot: &Snapshot, saved: &Record, target: Target<'_>) -> runs::Dictionary {
+    // A server has no place beside it.
+    let (place, folder) = match saved.destination.file() {
+        Some(place) => (place, None),
+        None => (target.beside, target.beside.parent()),
+    };
+    match describe(snapshot, saved).write(place, target.language) {
+        Ok(name) => runs::Dictionary::Written {
+            name,
+            folder: folder.map(Path::to_path_buf),
+        },
+        Err(_) => runs::Dictionary::Failed {},
     }
 }
 

@@ -7,12 +7,13 @@ use crate::truth::{Change, Gate, Next, NextResult};
 use ds_import::limits::Limits;
 use ds_project::runs::Runs;
 use ds_recipe::formula::Language;
+use ds_recipe::place::Place;
 use ds_recipe::recipe::Recipe;
-use ds_run::RunError;
 use ds_run::compare::Accepted;
 use ds_run::prepare::Context;
 use ds_run::save::{Decision, End, Learned, Target, remember, save};
 use ds_run::settle::settle;
+use ds_run::{Password, RunError};
 use std::path::{Path, PathBuf};
 
 /// More questions than this in one run are a circle.
@@ -21,7 +22,7 @@ const MOST_ANSWERS: usize = 12;
 /// The folders of one project.
 pub(super) struct Places {
     files: PathBuf,
-    database: PathBuf,
+    database: Place,
     runs: Runs,
 }
 
@@ -29,7 +30,7 @@ impl Places {
     pub(super) fn new(folder: &Path, first: &Path) -> std::io::Result<Self> {
         let places = Self {
             files: folder.join("files"),
-            database: folder.join("result.sqlite"),
+            database: folder.join("result.sqlite").into(),
             runs: Runs::new(folder.join("runs")),
         };
         std::fs::create_dir_all(&places.files)?;
@@ -213,6 +214,8 @@ impl Run<'_> {
         };
         let target = Target {
             place: &places.database,
+            password: &Password::default(),
+            beside: &places.files,
             runs: &places.runs,
             accepted,
             language: Language::English,

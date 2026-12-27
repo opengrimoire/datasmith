@@ -1,9 +1,10 @@
 //! Commands that save the open project into a database, and what a screen shows about it.
 
 use crate::changes::set_key;
-use crate::destination::{DestinationKind, chosen, place, written};
+use crate::destination::{DestinationKind, chosen, decided, place, written};
 use crate::projects::{FilePath, Nothing};
-use crate::session::{KeyLook, SaveRequest, State, Subject};
+use crate::server::{ServerInput, ServerView};
+use crate::session::{KeyLook, SaveRequest, Session, State, Subject};
 use crate::view::{
     AreaDoubt, BlanksChoice, ColumnKind, Feature, KeyChoice, Language, OthersChoice, RunCause,
     RunOutcome, ThingKind, WayChoice,
@@ -11,9 +12,12 @@ use crate::view::{
 use crate::{App, Folders, Problem, view};
 use ds_output::compared::Other;
 use ds_output::files::Misfit;
+use ds_postgres::{Purpose, connect, never};
 use ds_project::runs::{Cause, Dictionary};
+use ds_project::secrets::Secrets;
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId};
+use ds_recipe::place::Place;
 use ds_recipe::private::{Portion, Private};
 use ds_recipe::recipe::{Action, Destination, Input, Key, Recipe, Way};
 use ds_run::evidence::KeyFacts;
@@ -35,6 +39,8 @@ pub struct SavingView {
     pub place: String,
     /// True when a person chose the place, or a run used it already.
     pub chosen: bool,
+    /// The server, when the tables go to one and a person said which.
+    pub server: Option<ServerView>,
     /// What a run does with a database that is already there.
     pub way: WayChoice,
     /// True when each table has a key or a proposal, so a run can start.
@@ -549,6 +555,27 @@ pub enum DecisionView {
         /// The name.
         name: String,
     },
+    /// The tables of the server must change, and things of other people use them.
+    InTheWay {
+        /// These things.
+        things: Vec<OtherView>,
+    },
+    /// Rows of the server would go away or get another key, and a table of other people refers to them.
+    RowsInUse {
+        /// The name of the table of other people.
+        name: String,
+        /// Its rows, when the user of the connection can read them.
+        rows: Option<u64>,
+    },
+    /// A text has a character that a server cannot have.
+    ZeroByte {
+        /// The table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The column.
+        #[cfg_attr(test, ts(as = "String"))]
+        column: ColumnId,
+    },
     /// A workbook cannot have a table.
     NotInExcel {
         /// The table.
@@ -626,6 +653,8 @@ pub enum DictionaryView {
     Written {
         /// The name of its file.
         name: String,
+        /// Its folder, when it is not with the tables because they are on a server.
+        folder: Option<String>,
     },
     /// It could not be written.
     Failed {},
@@ -634,7 +663,10 @@ pub enum DictionaryView {
 impl From<Dictionary> for DictionaryView {
     fn from(dictionary: Dictionary) -> Self {
         match dictionary {
-            Dictionary::Written { name } => Self::Written { name },
+            Dictionary::Written { name, folder } => Self::Written {
+                name,
+                folder: folder.map(|folder| written(&folder.into())),
+            },
             Dictionary::Failed {} => Self::Failed {},
         }
     }
@@ -1181,6 +1213,17 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             things: things.iter().map(OtherView::from).collect(),
         },
         Decision::NameTaken { name } => DecisionView::NameTaken { name: name.clone() },
+        Decision::InTheWay { things } => DecisionView::InTheWay {
+            things: things.iter().map(OtherView::from).collect(),
+        },
+        Decision::RowsInUse { name, rows } => DecisionView::RowsInUse {
+            name: name.clone(),
+            rows: *rows,
+        },
+        Decision::ZeroByte { table, column } => DecisionView::ZeroByte {
+            table: *table,
+            column: *column,
+        },
         Decision::NotInExcel { table, why } => {
             let (why, column) = match why {
                 Misfit::Name => (ExcelLimit::Name, None),
@@ -1292,16 +1335,30 @@ fn is_ready(state: &State) -> bool {
                 )
             )
     };
-    !tables.is_empty() && tables.iter().all(is_known)
+    !tables.is_empty() && tables.iter().all(is_known) && has_place(state)
+}
+
+/// Nobody can guess a server, so a person has to say which one.
+fn has_place(state: &State) -> bool {
+    DestinationKind::of(&state.snapshot.recipe) != DestinationKind::Postgres
+        || decided(&state.snapshot).is_some()
 }
 
 fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
     let recipe = &state.snapshot.recipe;
     let runs = state.project.runs().last(RUNS)?.into_iter();
+    let kind = DestinationKind::of(recipe);
+    let decided = decided(&state.snapshot);
+    let server = decided.and_then(Place::server);
     Ok(SavingView {
-        kind: DestinationKind::of(recipe),
-        place: place(state, folders).to_string_lossy().into_owned(),
-        chosen: state.snapshot.private.destination.is_some(),
+        kind,
+        place: match (kind, server) {
+            (DestinationKind::Postgres, None) => String::new(),
+            (_, Some(server)) => written(&server.clone().into()),
+            _ => place(state, folders).to_string_lossy().into_owned(),
+        },
+        chosen: decided.is_some(),
+        server: server.map(|server| ServerView::new(server, folders)),
         way: recipe.way().into(),
         ready: is_ready(state),
         tables: usable(state)
@@ -1332,9 +1389,7 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
                 ended: record.ended.map(|ended| ended.to_string()),
                 outcome: record.outcome.into(),
                 cause: record.cause.map(Into::into),
-                kind: record
-                    .files
-                    .map_or(DestinationKind::Sqlite, DestinationKind::of_files),
+                kind: DestinationKind::of_run(&record),
                 destination: written(&record.destination),
                 other_form: record
                     .other_form
@@ -1468,9 +1523,11 @@ fn start(state: &mut State, folders: &Folders, input: &SaveInput) -> Result<(), 
             return Ok(());
         }
     };
-    let place = place(state, folders);
-    if state.snapshot.private.destination != Some(place.clone().into()) {
-        let place = place.clone().into();
+    let beside = place(state, folders);
+    let server = decided(&state.snapshot).and_then(Place::server);
+    let place = server.map_or_else(|| beside.clone().into(), |server| server.clone().into());
+    if state.snapshot.private.destination.as_ref() != Some(&place) {
+        let place = place.clone();
         state
             .project
             .change_private(|private| private.destination = Some(place))?;
@@ -1494,6 +1551,7 @@ fn start(state: &mut State, folders: &Folders, input: &SaveInput) -> Result<(), 
         revision: state.revision,
         snapshot: state.snapshot.clone(),
         place,
+        beside,
         accepted: state.accepted.clone(),
         language: input.language.into(),
     });
@@ -1530,18 +1588,52 @@ impl App {
         self.with(|session| {
             let mut state = session.state();
             let kind = DestinationKind::of(&state.snapshot.recipe);
+            if kind == DestinationKind::Postgres {
+                return Err(Problem::Request);
+            }
             let place = chosen(&input.path, kind)?;
-            state
-                .project
-                .change_private(|private| private.destination = Some(place.into()))?;
-            state.refresh_private();
-            state.changes += 1;
-            // What the last run said about another place is not about this one.
-            state
-                .decision
-                .take_if(|asked| asked.decision.cause() == Cause::Destination);
-            state.save_problem = None;
+            goes_to(&mut state, place.into())?;
             saving(&state, &self.folders)
         })
     }
+
+    /// Looks if a server can be used, and then keeps it with its password. The next run writes there.
+    pub(crate) fn use_server(&self, input: ServerInput) -> Result<SavingView, Problem> {
+        let key = |session: &Session| session.state().snapshot.recipe.id;
+        let project = self.with(|session| Ok(key(session)))?;
+        let secrets = Secrets::new(&self.folders.data);
+        let (server, password) = input.read(&secrets)?;
+        // A server can take long to answer, so nothing waits for it here.
+        connect(&server, &password, Purpose::Destination, never())?.close();
+        self.with(|session| {
+            if key(session) != project {
+                return Err(Problem::Stale);
+            }
+            let mut state = session.state();
+            if DestinationKind::of(&state.snapshot.recipe) != DestinationKind::Postgres {
+                return Err(Problem::Stale);
+            }
+            match password.reveal() {
+                "" => secrets.forget(&server)?,
+                text => secrets.save(&server, text)?,
+            }
+            goes_to(&mut state, server.into())?;
+            saving(&state, &self.folders)
+        })
+    }
+}
+
+/// Remembers where the next run writes.
+fn goes_to(state: &mut State, place: Place) -> Result<(), Problem> {
+    state
+        .project
+        .change_private(|private| private.destination = Some(place))?;
+    state.refresh_private();
+    state.changes += 1;
+    // What the last run said about another place is not about this one.
+    state
+        .decision
+        .take_if(|asked| asked.decision.cause() == Cause::Destination);
+    state.save_problem = None;
+    Ok(())
 }

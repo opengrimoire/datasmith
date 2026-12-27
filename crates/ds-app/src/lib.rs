@@ -16,6 +16,7 @@ mod projects;
 mod proposals;
 mod rules;
 mod saving;
+mod server;
 mod session;
 mod steps;
 mod suggestions;

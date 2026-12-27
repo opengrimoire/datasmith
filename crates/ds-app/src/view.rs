@@ -61,6 +61,53 @@ mirror! {
         /// It has lists inside its lists.
         Lists,
     }
+    /// Why a server cannot be used.
+    ConnectionProblem = ds_postgres::Refusal {
+        /// The place has a name with a character that no name can have, or a port that is not one.
+        Name,
+        /// The shell of this program has settings for Postgres that would change the connection.
+        Environment,
+        /// No computer has this name.
+        NoComputer,
+        /// The computer is there, but nothing listens on this port.
+        NoServer,
+        /// Nothing answered in time.
+        NoAnswer,
+        /// Something answered that is not Postgres, or it hung up.
+        NotPostgres,
+        /// The server has no TLS.
+        NoTls,
+        /// The certificate comes from an authority that this computer does not know.
+        Authority,
+        /// The certificate is for another computer name.
+        OtherComputer,
+        /// The certificate is too old, or not valid for another reason.
+        Certificate,
+        /// The file with the certificate of the authority cannot be read.
+        AuthorityFile,
+        /// The user or the password is wrong.
+        Login,
+        /// The server does not accept this user from this computer, or not with this protection.
+        NotAllowed,
+        /// The server does not have this database.
+        NoDatabase,
+        /// The server has no free connection, or it starts or stops now.
+        Busy,
+        /// The server is older than the oldest version that is supported.
+        TooOld,
+        /// The database keeps its texts in another way than UTF-8.
+        Encoding,
+        /// The server only reads, because it is a copy of another one.
+        ReadOnly,
+        /// The database does not have this schema.
+        NoSchema,
+        /// The user cannot use the schema.
+        NoSchemaRight,
+        /// The user cannot create tables in the schema, or the schema.
+        NoCreateRight,
+        /// The user cannot make tables for the time of the work.
+        NoTemporaryRight,
+    }
     /// Something that some values of a column have.
     Feature = private::Feature {
         /// A number below zero.
@@ -313,6 +360,10 @@ mirror! {
         Workbook,
         /// The result cannot be written.
         Write,
+        /// The server cannot be used, or the work with it did not end.
+        Server,
+        /// Nobody knows if the server kept the result.
+        Unsure,
         /// A step has no values on this computer.
         Step,
         /// The program or the computer.

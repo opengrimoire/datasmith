@@ -14,14 +14,18 @@ const ORDERS: &str =
 const CLIENTS: &str = "Clave;Nombre\nC-1;Ana\nC-2;Luis\nC-3;Eva\n";
 
 /// Orders that refer to their client.
-struct Shop {
-    saving: Saving,
+pub(super) struct Shop {
+    pub(super) saving: Saving,
     orders: TableId,
     clients: TableId,
     relation: RelationId,
 }
 
 impl Shop {
+    pub(super) fn with_orders() -> Self {
+        Self::new(ORDERS, CLIENTS)
+    }
+
     fn new(orders: &str, clients: &str) -> Self {
         let mut saving = Saving::new("orders.csv", orders);
         let test = &mut saving.test;
@@ -50,7 +54,7 @@ impl Shop {
         }
     }
 
-    fn decide(&mut self, choice: WithoutPartner) {
+    pub(super) fn decide(&mut self, choice: WithoutPartner) {
         let recipe = &mut self.saving.test.recipe;
         recipe.set_without_partner(self.relation, choice).unwrap();
     }

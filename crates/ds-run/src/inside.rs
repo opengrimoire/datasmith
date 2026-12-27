@@ -4,11 +4,12 @@ use crate::RunError;
 use crate::compare::Accepted;
 use crate::destination::structure;
 use crate::loads::{Choice, Known, Loads};
-use crate::save::{Book, Decision, Finished};
+use crate::save::{Book, Decision, Finished, RowWriter};
+use crate::site::{self, Site};
 use ds_engine::Work;
 use ds_engine::export::{marked, texts};
 use ds_output::OutputError;
-use ds_output::compared::Compared;
+use ds_output::compared::{Compared, Difference};
 use ds_output::sqlite::{Before, Found, Inside, Mark, Staging, look, sign};
 use ds_output::table::Table;
 use ds_project::runs::{Changed, Record};
@@ -26,7 +27,7 @@ pub(crate) const STAGED: &str = "staged.sqlite";
 /// A database that a run left at its place, and that is still there.
 #[derive(Clone, Copy)]
 pub(crate) struct Kept<'a> {
-    pub(crate) place: &'a Path,
+    pub(crate) site: Site<'a>,
     pub(crate) last: &'a Record,
     /// The files that its tables without a key have.
     pub(crate) known: Option<&'a Known>,
@@ -47,7 +48,59 @@ pub(crate) fn see(place: &Path) -> Result<Option<Option<Mark>>, OutputError> {
 }
 
 /// The tables of a run, as the database has them and as the working data has them.
-type Tables<'a> = (&'a [Table], &'a BTreeMap<TableId, Finished>);
+pub(crate) type Tables<'a> = (&'a [Table], &'a BTreeMap<TableId, Finished>);
+
+/// The transaction of a run, where the rows of the files wait beside the tables of the database. A table is its place
+/// in the list of tables.
+pub(crate) trait Open {
+    /// Counts what is equal and what is not.
+    fn compare(&mut self, table: usize) -> Result<Compared, RunError>;
+
+    /// Finds some cells where the files say something else.
+    fn differences(
+        &mut self,
+        table: usize,
+        only_blank: bool,
+        most: u8,
+    ) -> Result<Vec<Difference>, RunError>;
+
+    /// Gives rows of the database the values of the files.
+    fn update(&mut self, work: &Work, table: usize, blanks: Blanks) -> Result<u64, RunError>;
+
+    /// Adds the rows that are not there.
+    fn insert(&mut self, work: &Work, table: usize) -> Result<u64, RunError>;
+
+    /// The order in which `tables` tables get their rows.
+    fn order(&self, tables: usize) -> Vec<usize>;
+}
+
+impl Open for Inside {
+    fn compare(&mut self, table: usize) -> Result<Compared, RunError> {
+        Ok(self.compare(table)?)
+    }
+
+    fn differences(
+        &mut self,
+        table: usize,
+        only_blank: bool,
+        most: u8,
+    ) -> Result<Vec<Difference>, RunError> {
+        Ok(self.differences(table, only_blank, most)?)
+    }
+
+    fn update(&mut self, work: &Work, table: usize, blanks: Blanks) -> Result<u64, RunError> {
+        self.update::<RunError>(table, blanks, || Ok(work.check()?))
+    }
+
+    fn insert(&mut self, work: &Work, table: usize) -> Result<u64, RunError> {
+        self.insert::<RunError>(table, || Ok(work.check()?))
+    }
+
+    // SQLite looks at the references at the end.
+    fn order(&self, tables: usize) -> Vec<usize> {
+        (0..tables).collect()
+    }
+}
 
 /// What a run changes in one table.
 struct Plan {
@@ -98,6 +151,85 @@ impl Plan {
     }
 }
 
+/// What a run changes in all tables of a database that keeps its rows.
+pub(crate) struct Plans(Vec<(TableId, Plan)>);
+
+impl Plans {
+    /// Compares all tables, or finds the first question.
+    pub(crate) fn new(
+        open: &mut impl Open,
+        (described, finished): Tables<'_>,
+        choices: &BTreeMap<TableId, Choice>,
+        recipe: &Recipe,
+    ) -> Result<Result<Self, Decision>, RunError> {
+        let mut plans = Vec::with_capacity(described.len());
+        for (index, table) in described.iter().enumerate() {
+            let compared = open.compare(index)?;
+            let mut tables = recipe.tables.iter();
+            let own = tables.find(|own| own.id == table.id);
+            let existing = own.ok_or(RunError::Unknown)?.existing;
+            match plan(table.id, compared, recipe.way(), existing) {
+                Ok(mut plan) => {
+                    if let Some(choice) = choices.get(&table.id) {
+                        let rows = finished.get(&table.id).ok_or(RunError::Unknown)?.count.rows;
+                        let known = rows.checked_sub(choice.rows.rows());
+                        plan.known = known.ok_or(RunError::Unknown)?;
+                    }
+                    plans.push((table.id, plan));
+                }
+                Err(decision) => return Ok(Err(with_examples(decision, open, index)?)),
+            }
+        }
+        Ok(Ok(Self(plans)))
+    }
+
+    /// Asks before rows change in a database that somebody changed since the last run. `seen` is a hash of both sides.
+    pub(crate) fn overwrites(&self, accepted: &Accepted, seen: String) -> Option<Decision> {
+        let (table, plan) = self.0.iter().find(|(_, plan)| plan.updated() > 0)?;
+        accepted.open(Decision::Overwrites {
+            table: *table,
+            rows: plan.updated(),
+            hash: seen,
+        })
+    }
+
+    /// Whether the database gets another row or another value.
+    pub(crate) fn has_changes(&self) -> bool {
+        let is_new = |(_, plan): &(TableId, Plan)| plan.compared.new > 0 || plan.updated() > 0;
+        self.0.iter().any(is_new)
+    }
+
+    /// Writes down the counts of each table.
+    pub(crate) fn note(&self, record: &mut Record) -> Result<(), RunError> {
+        for (id, plan) in &self.0 {
+            let mut tables = record.tables.iter_mut();
+            if let Some(table) = tables.find(|table| table.table == *id) {
+                table.changed = Some(plan.changed()?);
+            }
+        }
+        Ok(())
+    }
+
+    /// Changes the tables, and gives the rows that each one must have then.
+    pub(crate) fn write(&self, work: &Work, open: &mut impl Open) -> Result<Vec<u64>, RunError> {
+        let mut after = vec![0; self.0.len()];
+        for index in open.order(self.0.len()) {
+            let (_, plan) = self.0.get(index).ok_or(RunError::Unknown)?;
+            let mut updated = 0;
+            if let Some(blanks) = plan.updates.filter(|_| plan.updated() > 0) {
+                updated = open.update(work, index, blanks)?;
+            }
+            let inserted = open.insert(work, index)?;
+            let changed = plan.changed()?;
+            if updated != changed.updated || inserted != changed.inserted {
+                return Err(RunError::Unknown);
+            }
+            *after.get_mut(index).ok_or(RunError::Unknown)? = changed.total;
+        }
+        Ok(after)
+    }
+}
+
 /// How a run in a database that keeps its rows ended.
 pub(crate) enum Put {
     /// The rows are there.
@@ -108,17 +240,17 @@ pub(crate) enum Put {
     Waits(Decision),
 }
 
-/// Puts the rows of the finished tables into the database, all of them or none. `content` is a hash of what the run
-/// would save, so an answer is only good for it.
+/// Puts the rows of the finished tables into the database at `place`, all of them or none. `content` is a hash of what
+/// the run would save, so an answer is only good for it.
 pub(crate) fn put(
     work: &Work,
     recipe: &Recipe,
     (tables, loads): (Tables<'_>, Loads<'_>),
-    Kept { place, last, known }: Kept<'_>,
+    (place, last, known): (&Path, &Record, Option<&Known>),
     (accepted, content): (&Accepted, &str),
     book: &mut Book<'_>,
 ) -> Result<Put, RunError> {
-    let (described, finished) = tables;
+    let (described, _) = tables;
     let mut choices = BTreeMap::new();
     // Other programs can still write until the first look at the database, so it comes as late as possible.
     let early = if loads.is_empty() {
@@ -129,7 +261,7 @@ pub(crate) fn put(
     // The mark is only good while nothing is open.
     let mark = see(place)?.ok_or(OutputError::Changed)?;
     let is_known = mark.is_some() && mark.as_ref().map(Mark::as_str) == last.mark.as_deref();
-    let mut before = Before::new(place)?;
+    let mut before = site::Before::File(Before::new(place)?);
     let staged = if let Some(staged) = early {
         staged
     } else {
@@ -139,54 +271,28 @@ pub(crate) fn put(
         }
         stage(work, tables, &choices)?
     };
+    let site::Before::File(before) = before else {
+        return Err(RunError::Unknown);
+    };
     let mut inside = staged.begin(before)?;
     let seen = format!("{content} {}", mark.as_ref().map_or("", Mark::as_str));
-    let mut plans = Vec::with_capacity(described.len());
-    for (index, table) in described.iter().enumerate() {
-        let compared = inside.compare(index)?;
-        let mut tables = recipe.tables.iter();
-        let own = tables.find(|own| own.id == table.id);
-        let existing = own.ok_or(RunError::Unknown)?.existing;
-        match plan(table.id, compared, recipe.way(), existing) {
-            Ok(mut plan) => {
-                if let Some(choice) = choices.get(&table.id) {
-                    let rows = finished.get(&table.id).ok_or(RunError::Unknown)?.count.rows;
-                    let known = rows.checked_sub(choice.rows.rows());
-                    plan.known = known.ok_or(RunError::Unknown)?;
-                }
-                plans.push((table.id, plan));
-            }
-            Err(decision) => return Ok(Put::Waits(with_examples(decision, &mut inside, index)?)),
-        }
+    let plans = match Plans::new(&mut inside, tables, &choices, recipe)? {
+        Ok(plans) => plans,
+        Err(decision) => return Ok(Put::Waits(decision)),
+    };
+    if !is_known && let Some(decision) = plans.overwrites(accepted, seen) {
+        return Ok(Put::Waits(decision));
     }
-    let overwrites = plans.iter().find(|(_, plan)| plan.updated() > 0);
-    if let Some((table, plan)) = overwrites.filter(|_| !is_known) {
-        let decision = accepted.open(Decision::Overwrites {
-            table: *table,
-            rows: plan.updated(),
-            hash: seen,
-        });
-        if let Some(decision) = decision {
-            return Ok(Put::Waits(decision));
-        }
-    }
-    let is_new = |(_, plan): &(TableId, Plan)| plan.compared.new > 0 || plan.updated() > 0;
-    let changes = plans.iter().any(is_new);
-    for (id, plan) in &plans {
-        let mut records = book.record.tables.iter_mut();
-        if let Some(record) = records.find(|record| record.table == *id) {
-            record.changed = Some(plan.changed()?);
-        }
-    }
+    plans.note(&mut book.record)?;
     book.record.loaded = loads.after(known, &choices)?;
     loads.close()?;
-    if !changes {
+    if !plans.has_changes() {
         // The files count as loaded now, also when a person left out all their rows.
         book.record.number = known.map(|known| known.number);
         return Ok(Put::Nothing);
     }
-    let after = write(work, &mut inside, &plans)?;
-    book.record.structure = structure(described);
+    let after = plans.write(work, &mut inside)?;
+    book.record.structure = structure(described, Site::File(place));
     // After a crash, a database with this number has the rows, and one without it does not.
     book.record.number = Some(inside.number());
     book.write()?;
@@ -210,30 +316,40 @@ fn stage(
     let mut staging = Staging::new(&work.folder().join(STAGED))?;
     for table in described {
         let ready = finished.get(&table.id).ok_or(RunError::Unknown)?;
-        let mut rows = staging.table(table)?;
-        let expected = if let Some(choice) = choices.get(&table.id) {
-            let mut place = 0;
-            let mut number = choice.first;
-            texts::<RunError>(work, &ready.name, &ready.kinds, |cells| {
-                if choice.rows.has(place) {
-                    rows.numbered(number, cells, None)?;
-                    number += 1;
-                }
-                place += 1;
-                Ok(())
-            })?;
-            choice.rows.rows()
-        } else {
-            marked::<RunError>(work, &ready.name, &ready.kinds, |cells, unsaid| {
-                Ok(rows.row(cells, unsaid)?)
-            })?;
-            ready.count.rows
-        };
-        if rows.finish()? != expected {
-            return Err(RunError::Unknown);
-        }
+        fill_some(work, ready, choices.get(&table.id), staging.table(table)?)?;
     }
     Ok(staging.finish()?)
+}
+
+/// Writes the rows that the database can need: the chosen ones, or all of a table with its own key.
+pub(crate) fn fill_some(
+    work: &Work,
+    ready: &Finished,
+    choice: Option<&Choice>,
+    mut rows: impl RowWriter,
+) -> Result<(), RunError> {
+    let expected = if let Some(choice) = choice {
+        let mut place = 0;
+        let mut number = choice.first;
+        texts::<RunError>(work, &ready.name, &ready.kinds, |cells| {
+            if choice.rows.has(place) {
+                rows.numbered(number, cells)?;
+                number += 1;
+            }
+            place += 1;
+            Ok(())
+        })?;
+        choice.rows.rows()
+    } else {
+        marked::<RunError>(work, &ready.name, &ready.kinds, |cells, unsaid| {
+            rows.row(cells, unsaid)
+        })?;
+        ready.count.rows
+    };
+    if rows.finish()? != expected {
+        return Err(RunError::Unknown);
+    }
+    Ok(())
 }
 
 /// Decides what happens with a table, or asks.
@@ -276,39 +392,17 @@ fn plan(
 /// Shows a person some of the cells that a question of [`plan`] is about.
 fn with_examples(
     mut decision: Decision,
-    inside: &mut Inside,
+    open: &mut impl Open,
     index: usize,
 ) -> Result<Decision, RunError> {
     match &mut decision {
         Decision::OtherValues { examples, .. } => {
-            *examples = inside.differences(index, false, EXAMPLES)?;
+            *examples = open.differences(index, false, EXAMPLES)?;
         }
         Decision::BlankValues { examples, .. } => {
-            *examples = inside.differences(index, true, EXAMPLES)?;
+            *examples = open.differences(index, true, EXAMPLES)?;
         }
         _ => {}
     }
     Ok(decision)
-}
-
-/// Changes the tables, and gives the rows that each one must have then.
-fn write(
-    work: &Work,
-    inside: &mut Inside,
-    plans: &[(TableId, Plan)],
-) -> Result<Vec<u64>, RunError> {
-    let mut after = Vec::with_capacity(plans.len());
-    for (index, (_, plan)) in plans.iter().enumerate() {
-        let mut updated = 0;
-        if let Some(blanks) = plan.updates.filter(|_| plan.updated() > 0) {
-            updated = inside.update::<RunError>(index, blanks, || Ok(work.check()?))?;
-        }
-        let inserted = inside.insert::<RunError>(index, || Ok(work.check()?))?;
-        let changed = plan.changed()?;
-        if updated != changed.updated || inserted != changed.inserted {
-            return Err(RunError::Unknown);
-        }
-        after.push(changed.total);
-    }
-    Ok(after)
 }

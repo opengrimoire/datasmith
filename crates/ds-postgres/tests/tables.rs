@@ -140,7 +140,10 @@ impl Shop {
         }
         fill(&mut inside, Blanks::Empty)?;
         let after: Vec<u64> = tables.iter().map(|(_, rows)| rows.len() as u64).collect();
-        inside.finish(&after)?.commit()
+        let ready = inside.finish(&after)?;
+        let mark = ready.mark().to_owned();
+        ready.commit()?;
+        Ok(mark)
     }
 
     fn people(&self) -> Vec<String> {
@@ -556,6 +559,24 @@ fn two_runs_at_the_same_time_do_not_mix() {
         .run("DELETE FROM public.people WHERE code = 'A-3'");
     assert_eq!(staging.lock().err(), Some(PostgresError::InUse));
     assert_eq!(shop.people().len(), 2);
+}
+
+#[test]
+fn a_schema_that_is_missing_is_made_by_one_run_and_stays_out_when_it_fails() {
+    let Some(mut shop) = Shop::new() else { return };
+    shop.home.schema = "a \"new\" one".to_owned();
+    let tables = [(people(), three())];
+    let schemas = "SELECT nspname::text FROM pg_namespace WHERE nspname LIKE 'a %'";
+    let first = shop.inside(Aim::All, &tables).unwrap();
+    assert_eq!(
+        shop.inside(Aim::All, &tables).err(),
+        Some(PostgresError::InUse)
+    );
+    first.leave();
+    assert!(shop.database.texts(schemas).is_empty());
+    let mark = shop.replace(&tables).unwrap();
+    assert_eq!(shop.database.texts(schemas), [shop.home.schema.as_str()]);
+    assert_eq!(shop.before().mark(), Some(&*mark));
 }
 
 #[test]

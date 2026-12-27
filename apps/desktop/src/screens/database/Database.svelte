@@ -9,7 +9,7 @@
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import Trouble from "../../lib/ui/Trouble.svelte";
   import KeyTroubles from "../run/KeyTroubles.svelte";
-  import { fileName } from "../run/words.ts";
+  import { placeName } from "../run/words.ts";
   import Details from "./Details.svelte";
   import How from "./How.svelte";
   import Proposals from "./Proposals.svelte";
@@ -21,6 +21,8 @@
   const t = $derived(preferences.t);
   const saving = new Saving(() => project);
   const keys = $derived(saving.view?.tables ?? []);
+  /** True while a person writes another server. */
+  let isConnecting = $state(false);
   const chosen = $derived(place.isDetailed ? place.table : null);
 
   function show(table: string): void {
@@ -60,20 +62,23 @@
     </section>
     <Relations tables={project.tables} {place} />
     {#if saving.view !== null}
+      {const { kind, place: saved, server } = $derived(saving.view)}
       <section>
         <h2 class="text-[0.9375rem] leading-[1.375rem] font-semibold">{t.database.where}</h2>
-        <p>
+        {#if saved !== ""}
           <button
             type="button"
             title={t.run.choosePlace}
-            onclick={() => saving.choosePlace()}
+            onclick={() => (kind === "postgres" ? (isConnecting = true) : saving.choosePlace())}
             class="rounded text-left font-semibold break-all text-accent underline decoration-dotted underline-offset-4 hover:decoration-solid"
           >
-            {fileName(saving.view.place)}
+            {placeName(kind, saved)}
           </button>
-        </p>
-        <p class="text-[0.78125rem] leading-4 break-all text-text-3">{saving.view.place}</p>
-        <How view={saving.view} tables={saving.tables} onkey={show} />
+          <p class="text-[0.78125rem] leading-4 break-all text-text-3">
+            {server === null ? saved : t.database.server.about(server.schema, server.user)}
+          </p>
+        {/if}
+        <How view={saving.view} tables={saving.tables} onkey={show} bind:isConnecting />
       </section>
     {/if}
   </div>

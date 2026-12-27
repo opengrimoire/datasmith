@@ -15,7 +15,7 @@
   import NewColumns from "../files/NewColumns.svelte";
   import Decision from "./Decision.svelte";
   import KeyTroubles from "./KeyTroubles.svelte";
-  import { fileName } from "./words.ts";
+  import { isDatabase, pageOf, placeName } from "./words.ts";
 
   const { project, place }: { project: ProjectView; place: Place } = $props();
 
@@ -28,7 +28,10 @@
   const t = $derived(preferences.t);
   const next = new Saving(() => project);
   const saving = $derived(next.view);
-  const database = $derived(saving === null ? "" : fileName(saving.place));
+  const database = $derived.by(() => {
+    if (saving === null) return "";
+    return saving.place === "" ? t.database.server.none : placeName(saving.kind, saving.place);
+  });
   /** Rows that a key does not tell apart. It is a question before the run starts. */
   const repeats = $derived(next.tables.some(({ key }) => (key.repeated ?? 0) > 0));
   const isSaving = $derived(project.status.work?.saving === true);
@@ -43,6 +46,12 @@
     if (decision === null || decision.type === "questions") return null;
     return decision.type === "key" && repeats ? null : decision;
   });
+
+  /** Lets the person choose another place. A server has a form for it. */
+  function choosePlace(): void {
+    if (saving?.kind === "postgres") place.tab = "database";
+    else next.choosePlace();
+  }
 
   /** Starts a run, with what the person says to the question of the last one. */
   function save(say: Say | null): void {
@@ -96,13 +105,15 @@
         <button
           type="button"
           title={t.run.choosePlace}
-          onclick={() => next.choosePlace()}
+          onclick={choosePlace}
           class={[WORD, "text-left break-all"]}
         >
           {database}
         </button>
       </h1>
-      <p class="text-[0.78125rem] leading-4 break-all text-text-3">{saving.place}</p>
+      {#if saving.kind !== "postgres"}
+        <p class="text-[0.78125rem] leading-4 break-all text-text-3">{saving.place}</p>
+      {/if}
     </header>
 
     <KeyTroubles saving={next} {project} {place} />
@@ -117,7 +128,7 @@
         kind={saving.kind}
         canAnswer={saving.asked !== null}
         onsave={save}
-        onplace={() => next.choosePlace()}
+        onplace={choosePlace}
         onnumber={useNumber}
       />
     {/if}
@@ -132,6 +143,9 @@
           <span class="text-problem">{t.run.questions(project.questions)}</span>
           <Button kind="quiet" onclick={() => place.openQuestion()}>{t.run.answer}</Button>
         </p>
+      {/if}
+      {#if saving.place === ""}
+        <Button kind="quiet" onclick={choosePlace}>{t.database.server.choose}</Button>
       {/if}
     </div>
 
@@ -156,7 +170,7 @@
                     {t.run.outcomes[run.outcome]}
                   </span>
                   <span class="break-all text-text-2" title={run.destination}>
-                    {fileName(run.destination)}
+                    {placeName(run.kind, run.destination)}
                   </span>
                 </p>
                 {#if run.cause !== null}<p class="text-text-2">{t.run.causes[run.cause]}</p>{/if}
@@ -169,7 +183,7 @@
                     {/if}
                     {#if table.newNumbers}
                       <p class="text-text-2">
-                        {run.kind === "sqlite" ? t.run.newNumbers : t.run.newNumbersOfFiles}
+                        {isDatabase(run.kind) ? t.run.newNumbers : t.run.newNumbersOfFiles}
                       </p>
                     {/if}
                     {#if table.guarded > 0}
@@ -186,7 +200,7 @@
                 {#if run.dictionary?.type === "failed"}
                   <p class="text-problem">{t.run.noDictionary}</p>
                 {:else if run.dictionary?.type === "written" && index === 0}
-                  <p class="text-text-2">{t.run.dictionary(run.dictionary.name)}</p>
+                  <p class="text-text-2">{t.run.dictionary(pageOf(run.dictionary))}</p>
                 {/if}
               </div>
             </li>

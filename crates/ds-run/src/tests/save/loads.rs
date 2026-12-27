@@ -17,7 +17,7 @@ const MIXED: &str =
 
 impl Saving {
     /// A database whose rows have a number, and stay from now on.
-    fn numbered(way: Way) -> Self {
+    pub(super) fn numbered(way: Way) -> Self {
         let mut saving = Self::new("ventas.csv", PLAIN);
         let recipe = &mut saving.test.recipe;
         let id = ColumnId(recipe.take_id());

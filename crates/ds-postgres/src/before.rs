@@ -4,7 +4,7 @@ use crate::error::PostgresError;
 use crate::schema::{at, literal, quoted, stored, text};
 use crate::session::{Access, Session};
 use crate::staging::{Aim, Staging};
-use crate::state::State;
+use crate::state::{self, State};
 use ds_output::OutputError;
 use ds_output::sqlite::Prints;
 use ds_output::table::Table;
@@ -63,6 +63,14 @@ impl Before {
     #[must_use]
     pub fn number(&self) -> Option<u32> {
         self.state.number()
+    }
+
+    /// Whether the tables are there as the recipe wants them.
+    #[must_use]
+    pub fn fits(&self, tables: &[Table]) -> bool {
+        let schema = &self.home.schema;
+        let mut tables = tables.iter();
+        tables.all(|table| state::fits(&self.state, table, schema))
     }
 
     /// The highest number above zero in a column of a table. It is zero when there is none, also without the column.
@@ -183,12 +191,16 @@ impl Before {
         session.commit()?;
         session.begin(Access::Write)?;
         session.run(&format!("SET LOCAL lock_timeout = {}", literal(PATIENCE)))?;
-        let sql = "SELECT pg_try_advisory_xact_lock($1::text::int4, n.oid::int4) FROM pg_namespace AS n \
-                   WHERE n.nspname = $2";
+        // The name and not its number, because the schema can still be missing.
+        let sql = "SELECT pg_try_advisory_xact_lock($1::text::int4, hashtext($2)), \
+                   EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $2)";
         let rows = session.rows(sql, &[&LOCK.to_string(), &home.schema])?;
         let row = rows.first().ok_or(PostgresError::Changed)?;
         if !row.try_get::<bool, _>(0)? {
             return Err(PostgresError::InUse);
+        }
+        if !row.try_get::<bool, _>(1)? {
+            session.run(&format!("CREATE SCHEMA {}", quoted(&home.schema)))?;
         }
         Ok(Staging::new(session, home, mark, aim))
     }
@@ -213,8 +225,7 @@ fn texts(row: &PgRow, from: usize) -> Result<Vec<Option<&str>>, PostgresError> {
 pub fn was_saved(mut session: Session, home: &Home, number: u32) -> Result<bool, PostgresError> {
     session.begin(Access::Write)?;
     session.run("SET LOCAL lock_timeout = '30s'")?;
-    let sql = "SELECT pg_advisory_xact_lock($1::text::int4, n.oid::int4)::text FROM pg_namespace AS n \
-               WHERE n.nspname = $2";
+    let sql = "SELECT pg_advisory_xact_lock($1::text::int4, hashtext($2))::text";
     session.rows(sql, &[&LOCK.to_string(), &home.schema])?;
     let state = State::read(&mut session, &home.schema, &home.project)?;
     session.roll_back()?;

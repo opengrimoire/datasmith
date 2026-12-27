@@ -4,6 +4,7 @@ use ds_engine::EngineError;
 use ds_engine::rows::Problem;
 use ds_import::ReadError;
 use ds_output::OutputError;
+use ds_postgres::PostgresError;
 use ds_recipe::ids::StepId;
 
 /// Why a file or a table cannot be prepared.
@@ -45,6 +46,12 @@ pub enum RunError {
     /// The destination.
     #[error(transparent)]
     Output(#[from] OutputError),
+    /// The destination on a server.
+    #[error(transparent)]
+    Server(#[from] PostgresError),
+    /// The connection ended while the server saved, so nobody knows yet if it did.
+    #[error("the server did not say if it saved the tables")]
+    Unsure,
     /// The destination is a file that the project reads.
     #[error("the destination is a file of the project")]
     IsSource,
@@ -65,7 +72,9 @@ impl RunError {
     pub const fn is_stopped(self) -> bool {
         matches!(
             self,
-            Self::Read(ReadError::Stopped) | Self::Engine(EngineError::Interrupted)
+            Self::Read(ReadError::Stopped)
+                | Self::Engine(EngineError::Interrupted)
+                | Self::Server(PostgresError::Stopped)
         )
     }
 

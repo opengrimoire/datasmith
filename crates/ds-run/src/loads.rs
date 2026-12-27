@@ -8,13 +8,14 @@ use crate::RunError;
 use crate::compare::Accepted;
 use crate::destination::structure;
 use crate::save::{Decision, Files, Finished};
+use crate::site::{Before, Site, is_changed};
 use crate::tables::Areas;
 use ds_engine::Work;
 use ds_engine::export::texts;
 use ds_engine::prints::{self, ByFile, Chosen, Numbers, Prints, Summary, Writer};
 use ds_import::json::PLACE;
 use ds_output::OutputError;
-use ds_output::sqlite::{self, Before};
+use ds_output::sqlite;
 use ds_output::table::Table;
 use ds_project::runs::{Loaded, LoadedFile, Record, SavedTable};
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, TableId};
@@ -22,7 +23,6 @@ use ds_recipe::recipe::{
     self, Action, FileFormat, Input, InputColumn, Key, Misfits, Recipe, WithoutPartner,
 };
 use std::collections::BTreeMap;
-use std::path::Path;
 
 /// What the runs before put in the tables without a key of their own.
 #[derive(Clone, Debug)]
@@ -233,8 +233,8 @@ impl Numbering {
 }
 
 /// The table as the last run left it, when each of its values can be compared with the ones of this run.
-fn as_before(table: &Table, last: &SavedTable) -> Option<Table> {
-    let now = structure(std::slice::from_ref(table));
+fn as_before(table: &Table, last: &SavedTable, site: Site<'_>) -> Option<Table> {
+    let now = structure(std::slice::from_ref(table), site);
     let now = &now.first()?.columns;
     if now.len() != last.columns.len() {
         return None;
@@ -288,11 +288,12 @@ impl<'a> Loads<'a> {
     /// one of the old database keeps its number, because other programs can know it.
     pub(crate) fn number(
         &self,
-        place: &Path,
+        site: Site<'_>,
         (described, finished): (&[Table], &BTreeMap<TableId, Finished>),
         (last, known): (Option<&Record>, Option<&Known>),
     ) -> Result<BTreeMap<TableId, Numbering>, RunError> {
         let mut all = BTreeMap::new();
+        let mut open = None;
         for table in described.iter().filter(|table| table.generated.is_some()) {
             let ready = finished.get(&table.id).ok_or(RunError::Unknown)?;
             let rows = i64::try_from(ready.count.rows).map_err(|_| OutputError::Value)?;
@@ -312,14 +313,15 @@ impl<'a> Loads<'a> {
                 );
                 continue;
             };
-            let mut database = Before::new(place)?;
+            let database = match &mut open {
+                Some(database) => database,
+                None => open.insert(site.before()?),
+            };
             let highest = database.highest(&before.name, column)?;
             let highest = highest.max(known.of(table.id).map_or(0, |known| known.highest));
             let first = highest.checked_add(1).ok_or(OutputError::Value)?;
-            let numbers = match as_before(table, before) {
-                Some(before) => {
-                    self.known_numbers(&mut database, (table, &before), ready, first)?
-                }
+            let numbers = match as_before(table, before, site) {
+                Some(before) => self.known_numbers(database, (table, &before), ready, first)?,
                 None => None,
             };
             let new = numbers.as_ref().map(Numbers::new_rows);
@@ -335,6 +337,9 @@ impl<'a> Loads<'a> {
                 },
             );
         }
+        if let Some(database) = open {
+            database.leave();
+        }
         Ok(all)
     }
 
@@ -349,7 +354,7 @@ impl<'a> Loads<'a> {
         let load = self.tables.get(&table.id).and_then(Option::as_ref);
         let without = load.map_or(&[][..], |load| &load.without);
         let there = match there(self.work, database, before, without) {
-            Err(RunError::Output(OutputError::Changed)) => return Ok(None),
+            Err(error) if is_changed(&error) => return Ok(None),
             there => there?,
         };
         let own = match load {
@@ -521,7 +526,7 @@ fn there<'a>(
     without: &[ColumnId],
 ) -> Result<Prints<'a>, RunError> {
     let mut writer = Writer::new(work, &format!("{}_there", table.id))?;
-    before.rows::<RunError>(table, without, |number, row| {
+    before.rows(table, without, |number, row| {
         Ok(writer.add(Some(number), row)?)
     })?;
     Ok(writer.finish()?)

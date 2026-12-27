@@ -880,12 +880,47 @@ export const es: Catalog = {
     kind: "Guardar como:",
     kinds: {
       sqlite: { label: "Base de datos SQLite", note: "Un archivo para aplicaciones y desarrolladores." },
+      postgres: {
+        label: "Base de datos Postgres",
+        note: "Tablas en un servidor que muchas personas pueden usar.",
+      },
       excel: { label: "Libro de Excel", note: "Una hoja para cada tabla." },
       csv: { label: "Archivos CSV", note: "Una carpeta con un archivo de texto para cada tabla." },
       parquet: {
         label: "Archivos Parquet",
         note: "Una carpeta con un archivo para cada tabla, para herramientas de datos.",
       },
+    },
+    server: {
+      none: "un servidor Postgres",
+      choose: "Elegir el servidor",
+      about: (schema, user) => `Esquema ${schema}, usuario ${user}`,
+      host: "Servidor",
+      port: "Puerto",
+      badPort: "Un número del 1 al 65535.",
+      database: "Base de datos",
+      schema: "Esquema",
+      schemaNote: "Se crea si no existe.",
+      user: "Usuario",
+      password: "Contraseña",
+      passwordNote:
+        "Se guarda en un archivo de esta computadora que solo tu usuario puede abrir. No está cifrada.",
+      passwordKept: "Vacía conserva la guardada.",
+      protection: "Protección de la conexión:",
+      protections: {
+        checked: {
+          label: "Cifrada, y se comprueba el servidor",
+          note: "Nadie entre las dos computadoras puede leer o cambiar los datos.",
+        },
+        unchecked: {
+          label: "Solo cifrada",
+          note: "Otra computadora puede hacerse pasar por el servidor.",
+        },
+        off: { label: "Ninguna", note: "Solo para un servidor en esta computadora." },
+      },
+      authority: "Archivo con el certificado de la autoridad",
+      connect: "Conectar",
+      connecting: "Conectando",
     },
     how: "Cuando la base de datos ya existe:",
     ways: {
@@ -1073,6 +1108,18 @@ export const es: Catalog = {
       return parts.filter((part) => part !== "").join(" ");
     },
     saveAnyway: "Guardar de todos modos",
+    otherServer: (name) =>
+      `${name} ya tiene tablas de este proyecto, y esta computadora no fue la última en guardarlas. Al guardar quedan iguales a estos archivos.`,
+    inTheWay: (name, others) => {
+      const found = lists.format(others.map(({ kind, name }) => `${things[kind]} ${name}`));
+      return `Las columnas cambiaron, así que hay que hacer de nuevo las tablas en ${name}. Otras personas hicieron algo que depende de ellas: ${found}. La aplicación no lo elimina. Elimínalo ahí primero, o elige otro esquema.`;
+    },
+    rowsInUse: (table, count) =>
+      `La tabla ${table}, que este proyecto no hizo, necesita ${count === null ? "filas" : rows(count)} que ya no están en los archivos. No se quitó nada. Cámbiala ahí primero, o conserva las filas que no están en los archivos.`,
+    otherWay: "Cambiar cómo se guarda",
+    zeroByte: (table, column) =>
+      `${column} en ${table} tiene un carácter oculto que Postgres no puede guardar. Limpia los caracteres ocultos de esta columna.`,
+    seeTable: "Ver la tabla",
     nameTaken: (name, thing) =>
       `Este proyecto necesita el nombre ${thing} en ${name}, y otras personas ya lo usan ahí para otra cosa.`,
     seeFile: "Ver el archivo",
@@ -1146,6 +1193,8 @@ export const es: Catalog = {
       destination: "En ese lugar ya había algo diferente.",
       workbook: "Una de las tablas no cabe en Excel.",
       write: "No se pudo escribir el resultado.",
+      server: "El servidor no dejó terminar.",
+      unsure: "La conexión se perdió al final, así que no se sabe si las tablas se guardaron.",
       step: "Un paso no pudo terminar.",
       program: "La aplicación se cerró antes del final, o algo falló en ella.",
     },
@@ -1230,6 +1279,48 @@ export const es: Catalog = {
     resources: "Faltó memoria o espacio en el disco. Tus archivos no cambiaron.",
     stopped: "Detenido.",
     internal: "Algo falló en la aplicación. Tus archivos no cambiaron.",
+  },
+  connectionProblems: {
+    name: "El servidor, la base de datos, el esquema o el usuario tiene un signo que no se puede usar.",
+    environment:
+      "Esta computadora tiene ajustes para Postgres (PGOPTIONS, PGHOSTADDR o PGSSL...) que cambiarían la conexión. Quítalos y abre la aplicación de nuevo.",
+    noComputer: "Ninguna computadora tiene este nombre. Revisa el servidor.",
+    noServer:
+      "La computadora responde, pero no en este puerto. Revisa el puerto y que Postgres esté funcionando.",
+    noAnswer: "El servidor no respondió. Revisa su nombre y tu red.",
+    notPostgres: "Lo que responde ahí no es Postgres. Revisa el puerto.",
+    noTls:
+      "El servidor no ofrece una conexión cifrada. Si está en esta computadora, elige “Ninguna” como protección.",
+    authority:
+      "Esta computadora no conoce la autoridad que firmó el certificado del servidor. Pide el archivo de esa autoridad a quien administra el servidor.",
+    otherComputer:
+      "El certificado del servidor es para otro nombre. Escribe el servidor como dice el certificado.",
+    certificate: "El certificado del servidor no es válido. Quizá ya venció.",
+    authorityFile: "El archivo de la autoridad no se puede leer, o no tiene un certificado.",
+    login: "El servidor no acepta este usuario y contraseña.",
+    notAllowed: "El servidor no deja que este usuario se conecte desde esta computadora.",
+    noDatabase: "El servidor no tiene una base de datos con este nombre.",
+    busy: "El servidor tiene demasiadas conexiones. Inténtalo más tarde.",
+    tooOld: "Esta versión de Postgres es demasiado antigua. Debe ser la 14 o una más nueva.",
+    encoding: "La base de datos no usa UTF-8, así que perdería letras. Elige otra base de datos.",
+    readOnly: "Este servidor solo deja leer. Elige el servidor principal.",
+    noSchema: "La base de datos no tiene un esquema con este nombre.",
+    noSchemaRight: "Este usuario no puede usar este esquema.",
+    noCreateRight:
+      "Este usuario no puede hacer tablas ahí. Pide el permiso CREATE a quien administra el servidor.",
+    noTemporaryRight:
+      "Este usuario no puede hacer tablas temporales. Pide el permiso TEMPORARY a quien administra el servidor.",
+  },
+  serverProblems: {
+    lost: "Se perdió la conexión con el servidor. Nada cambió. Inténtalo de nuevo.",
+    unsure:
+      "La conexión se perdió al final, así que no se sabe si las tablas se guardaron. La aplicación lo revisa la próxima vez.",
+    in_use: "Alguien más está cambiando estas tablas. Nada cambió. Inténtalo más tarde.",
+    changed: "Alguien cambió la base de datos durante el trabajo. No se reemplazó nada. Inténtalo de nuevo.",
+    denied: "Este usuario no tiene permiso para cambiar estas tablas. Nada cambió.",
+    full: "El servidor ya no tiene espacio o memoria. Nada cambió.",
+    too_large: "Una fila es demasiado grande para Postgres. Quita columnas o divide la tabla.",
+    other: "El servidor no aceptó las tablas. Nada cambió.",
   },
   destinationProblems: {
     no_folder: "La carpeta donde se guarda no está. Elige otro lugar.",

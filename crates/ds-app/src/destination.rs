@@ -3,8 +3,10 @@
 use crate::session::State;
 use crate::{Folders, Problem};
 use ds_output::names::{file_stem, names};
+use ds_project::runs::Record;
 use ds_recipe::place::Place;
 use ds_recipe::recipe::{Destination, FilesFormat, Recipe, Way};
+use ds_run::prepare::Snapshot;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -25,14 +27,26 @@ pub enum DestinationKind {
     Csv,
     /// A folder with a Parquet file for each table.
     Parquet,
+    /// A schema of a database on a Postgres server.
+    Postgres,
 }
 
 impl DestinationKind {
     /// What a recipe makes. One that never saved makes a database.
     pub(crate) const fn of(recipe: &Recipe) -> Self {
-        match recipe.files() {
-            None => Self::Sqlite,
-            Some(format) => Self::of_files(format),
+        match recipe.destination {
+            None | Some(Destination::Sqlite { .. }) => Self::Sqlite,
+            Some(Destination::Postgres { .. }) => Self::Postgres,
+            Some(Destination::Files { format }) => Self::of_files(format),
+        }
+    }
+
+    /// What a run made.
+    pub(crate) const fn of_run(record: &Record) -> Self {
+        match (record.files, &record.destination) {
+            (Some(format), _) => Self::of_files(format),
+            (None, Place::Server(_)) => Self::Postgres,
+            (None, Place::File(_)) => Self::Sqlite,
         }
     }
 
@@ -50,7 +64,7 @@ impl DestinationKind {
         match self {
             Self::Sqlite => Some("sqlite"),
             Self::Excel => Some("xlsx"),
-            Self::Csv | Self::Parquet => None,
+            Self::Csv | Self::Parquet | Self::Postgres => None,
         }
     }
 }
@@ -59,6 +73,7 @@ impl From<DestinationKind> for Destination {
     fn from(kind: DestinationKind) -> Self {
         let format = match kind {
             DestinationKind::Sqlite => return Self::Sqlite { way: Way::Replace },
+            DestinationKind::Postgres => return Self::Postgres { way: Way::Replace },
             DestinationKind::Excel => FilesFormat::Excel,
             DestinationKind::Csv => FilesFormat::Csv,
             DestinationKind::Parquet => FilesFormat::Parquet,
@@ -95,7 +110,9 @@ fn fitted(place: &Path, kind: DestinationKind) -> PathBuf {
         // A database can have any ending.
         DestinationKind::Sqlite => ending.is_some_and(|ending| ending != "xlsx"),
         DestinationKind::Excel => ending.as_deref() == Some("xlsx"),
-        DestinationKind::Csv | DestinationKind::Parquet => bare(place) == place,
+        DestinationKind::Csv | DestinationKind::Parquet | DestinationKind::Postgres => {
+            bare(place) == place
+        }
     };
     if fits {
         return place.to_path_buf();
@@ -109,12 +126,20 @@ fn file_name(project: &str) -> String {
     file_stem(&name)
 }
 
-/// Where the tables go: the place that a person chose, or beside the first file.
+/// The place that a person chose, or that a run used. A place of another kind does not count.
+pub(crate) fn decided(snapshot: &Snapshot) -> Option<&Place> {
+    let is_server = DestinationKind::of(&snapshot.recipe) == DestinationKind::Postgres;
+    let place = snapshot.private.destination.as_ref()?;
+    (place.server().is_some() == is_server).then_some(place)
+}
+
+/// The file or the folder for the tables: the one that a person chose, or one beside the first file. A server gets the
+/// second one, for what it cannot keep.
 pub(crate) fn place(state: &State, folders: &Folders) -> PathBuf {
     let private = &state.snapshot.private;
     let recipe = &state.snapshot.recipe;
     let kind = DestinationKind::of(recipe);
-    if let Some(place) = private.destination.as_ref().and_then(Place::file) {
+    if let Some(place) = decided(&state.snapshot).and_then(Place::file) {
         return fitted(place, kind);
     }
     let mut files = recipe.sources.iter();

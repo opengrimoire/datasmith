@@ -6,6 +6,7 @@ use crate::destination::{asks_to_replace, last_inside, structure};
 use crate::inside::STAGED;
 use crate::loads::{Loads, Numbering};
 use crate::save::{Book, Decision, Finished, Target, fill};
+use crate::site::Site;
 use ds_engine::Work;
 use ds_output::OutputError;
 use ds_output::sqlite::{Before, Found, Old, Staging, has_others, look};
@@ -18,7 +19,7 @@ use std::path::Path;
 /// The tables of the project in a database that also has something of other people. It is `None` when there is nothing
 /// else, and when no run knows what it left there: nobody can say then what belongs to whom.
 pub(crate) fn beside_others(runs: &Runs, place: &Path) -> Result<Option<Vec<Old>>, RunError> {
-    let (Some(last), Some(_)) = last_inside(runs, place)? else {
+    let (Some(last), Some(_)) = last_inside(runs, Site::File(place))? else {
         return Ok(None);
     };
     let old: Vec<Old> = last.structure.iter().map(as_old).collect();
@@ -72,7 +73,7 @@ pub(crate) fn make_again(
     let Found::Database(mark) = look(place)? else {
         return Err(OutputError::Changed.into());
     };
-    if let Some(decision) = asks_to_replace(&mark, last, (place, target))? {
+    if let Some(decision) = asks_to_replace(mark.as_str(), last, (Site::File(place), target))? {
         return Ok(Some(decision));
     }
     let mut again = staged.again(Before::new(place)?, old)?;
@@ -91,7 +92,7 @@ pub(crate) fn make_again(
             return Ok(decision);
         }
     }
-    book.record.structure = structure(described);
+    book.record.structure = structure(described, Site::File(place));
     // After a crash, a database with this number has the new tables, and one without it does not.
     book.record.number = Some(again.number());
     book.write()?;

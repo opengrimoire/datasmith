@@ -251,7 +251,7 @@ impl Recipe {
     #[must_use]
     pub fn way(&self) -> Way {
         match self.destination {
-            Some(Destination::Sqlite { way }) => way,
+            Some(Destination::Sqlite { way } | Destination::Postgres { way }) => way,
             Some(Destination::Files { .. }) | None => Way::default(),
         }
     }
@@ -261,8 +261,14 @@ impl Recipe {
     pub const fn files(&self) -> Option<FilesFormat> {
         match self.destination {
             Some(Destination::Files { format }) => Some(format),
-            Some(Destination::Sqlite { .. }) | None => None,
+            Some(Destination::Sqlite { .. } | Destination::Postgres { .. }) | None => None,
         }
+    }
+
+    /// True when the tables go to a server.
+    #[must_use]
+    pub const fn is_on_server(&self) -> bool {
+        matches!(self.destination, Some(Destination::Postgres { .. }))
     }
 
     /// Says what a run does with the rows that the destination has. Without a destination, the recipe gets a database in
@@ -272,10 +278,11 @@ impl Recipe {
     ///
     /// When the destination is files, which have only one way.
     pub fn set_way(&mut self, way: Way) -> Result<(), NotThere> {
-        if self.files().is_some() {
-            return Err(NotThere);
-        }
-        self.set_destination(Destination::Sqlite { way });
+        self.set_destination(match self.destination {
+            Some(Destination::Files { .. }) => return Err(NotThere),
+            Some(Destination::Postgres { .. }) => Destination::Postgres { way },
+            Some(Destination::Sqlite { .. }) | None => Destination::Sqlite { way },
+        });
         Ok(())
     }
 
@@ -701,6 +708,17 @@ mod tests {
         assert!(recipe.tables[0].existing.is_open());
         let expected = Destination::Sqlite { way: Way::Update };
         assert_eq!(recipe.destination, Some(expected));
+    }
+
+    #[test]
+    fn a_server_stays_a_server_with_another_way() {
+        let mut recipe = flat();
+        recipe.set_destination(Destination::Postgres { way: Way::Replace });
+        recipe.set_way(Way::Add).expect("a database");
+        assert!(recipe.is_on_server());
+        assert_eq!(recipe.way(), Way::Add);
+        let text = serde_json::to_string(&recipe.destination).expect("a destination");
+        assert_eq!(text, r#"{"type":"postgres","way":"add"}"#);
     }
 
     #[test]

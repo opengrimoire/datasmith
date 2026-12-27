@@ -299,13 +299,23 @@
       case "destination":
         return cause.changed
           ? t.run.changedDatabase(database, cause.othersStay)
-          : kind === "sqlite"
-            ? t.run.otherDatabase(database)
-            : t.run.otherFile(database);
+          : kind === "postgres"
+            ? t.run.otherServer(database)
+            : kind === "sqlite"
+              ? t.run.otherDatabase(database)
+              : t.run.otherFile(database);
       case "others":
         return t.run.others(database, cause.things);
       case "nameTaken":
         return t.run.nameTaken(database, cause.name);
+      case "inTheWay":
+        return t.run.inTheWay(database, cause.things);
+      case "rowsInUse":
+        return t.run.rowsInUse(cause.name, cause.rows);
+      case "zeroByte": {
+        const column = table?.columns.find((column) => column.id === cause.column)?.name ?? "";
+        return t.run.zeroByte(name, column);
+      }
       case "notInExcel": {
         const column = table?.columns.find((column) => column.id === cause.column)?.name ?? "";
         return t.run.notInExcel(name, cause.why, column);
@@ -544,7 +554,12 @@
         <Button onclick={() => openDetails(id)}>{t.clean.rename}</Button>
       {/if}
       <Button onclick={() => (place.tab = "database")}>{t.run.otherKind}</Button>
-    {:else if decision.type === "nameTaken" || decision.type === "strangeFile"}
+    {:else if decision.type === "rowsInUse"}
+      <Button onclick={() => (place.tab = "database")}>{t.run.otherWay}</Button>
+    {:else if decision.type === "zeroByte"}
+      {const id = $derived(decision.table)}
+      <Button onclick={() => place.open(id)}>{t.run.seeTable}</Button>
+    {:else if decision.type === "nameTaken" || decision.type === "strangeFile" || decision.type === "inTheWay"}
       <Button onclick={onplace}>{t.run.otherPlace}</Button>
     {:else if decision.type === "destination"}
       <Button kind="danger" onclick={() => onsave("accept")}>

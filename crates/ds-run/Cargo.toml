@@ -16,6 +16,7 @@ ds-engine.workspace = true
 ds-import.workspace = true
 ds-model.workspace = true
 ds-output.workspace = true
+ds-postgres.workspace = true
 ds-project.workspace = true
 ds-recipe.workspace = true
 jiff.workspace = true
@@ -24,6 +25,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+ds-postgres = { workspace = true, features = ["testing"] }
 sqlx = { workspace = true, features = ["sqlite-bundled"] }
 tempfile.workspace = true
 tokio.workspace = true

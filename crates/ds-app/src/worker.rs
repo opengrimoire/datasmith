@@ -20,7 +20,10 @@ use ds_engine::fit::{changed, with_state};
 use ds_engine::lookup::alone;
 use ds_engine::rows::{Rows, order, rows, taken, taken_by};
 use ds_import::Limits;
+use ds_postgres::Password;
+use ds_project::project::ProjectError;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
+use ds_recipe::place::Place;
 use ds_recipe::private::FolderFile;
 use ds_recipe::recipe::{Action, AreaDoubt, FileFormat, Step, Way};
 use ds_run::evidence::{Keys, keys, same_key};
@@ -119,6 +122,14 @@ struct TrialTask {
     stages: Option<Arc<Vec<Rows>>>,
 }
 
+/// The password for a server. A file needs none.
+fn password(shared: &Shared, place: Option<&Place>) -> Result<Password, ProjectError> {
+    let server = place.and_then(Place::server);
+    let password = server.map(|server| shared.secrets.read(server));
+    let password = password.transpose()?.flatten();
+    Ok(password.map(Password::new).unwrap_or_default())
+}
+
 /// Works until the project closes.
 pub(crate) fn run(shared: &Shared, base: &Work) {
     while let Some((task, work, run)) = next(shared, base) {
@@ -139,8 +150,11 @@ pub(crate) fn run(shared: &Shared, base: &Work) {
             } => {
                 let runs = lock(&shared.state).project.runs();
                 let mut see = |ready| see(shared, revision, &snapshot, ready);
+                // A password that cannot be read is a problem of the run, which says it.
+                let password = password(shared, snapshot.private.destination.as_ref());
+                let password = password.unwrap_or_default();
                 let result = run.work(|run| {
-                    let kept = kept_tables(&work, &snapshot, &runs)?;
+                    let kept = kept_tables(&work, &snapshot, &runs, &password)?;
                     let areas = Areas { kept, ..areas };
                     prepare(run, &work, &snapshot, areas, context(), &mut see)
                 });
@@ -148,14 +162,18 @@ pub(crate) fn run(shared: &Shared, base: &Work) {
             }
             Task::Save(request) => {
                 let runs = lock(&shared.state).project.runs();
-                let target = Target {
-                    place: &request.place,
-                    runs: &runs,
-                    accepted: &request.accepted,
-                    language: request.language,
-                };
-                let saved = |run: &Run| save(run, &work, &request.snapshot, context(), target);
-                let result = run.work(saved);
+                let result = run.work(|run| {
+                    let password = password(shared, Some(&request.place));
+                    let target = Target {
+                        place: &request.place,
+                        password: &password.map_err(|_| RunError::Record)?,
+                        beside: &request.beside,
+                        runs: &runs,
+                        accepted: &request.accepted,
+                        language: request.language,
+                    };
+                    save(run, &work, &request.snapshot, context(), target)
+                });
                 finish_save(shared, &request, result);
             }
             Task::Trial(task) => {

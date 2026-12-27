@@ -270,8 +270,9 @@ impl Inside {
                     ));
                 }
                 if self.aim == Aim::All {
+                    let stays = if names.key.is_empty() { "false" } else { &same };
                     goes.push(format!(
-                        "NOT EXISTS (SELECT 1 FROM {staged} AS s WHERE {same})"
+                        "NOT EXISTS (SELECT 1 FROM {staged} AS s WHERE {stays})"
                     ));
                 }
                 let sql = format!(
@@ -500,13 +501,14 @@ impl Inside {
             return Ok(0);
         }
         let names = self.names(table)?;
+        let main = &names.main;
         if names.key.is_empty() {
-            // Such a table always has a generated number.
-            return Err(CHANGED);
+            // Nothing tells its rows apart, so only the ones that this run wrote stay.
+            let sql = format!("DELETE FROM {main} WHERE xmin <> pg_current_xact_id()::xid");
+            return self.count(&sql);
         }
         let sql = format!(
-            "DELETE FROM {} AS m WHERE NOT EXISTS (SELECT 1 FROM {} AS s WHERE {})",
-            names.main,
+            "DELETE FROM {main} AS m WHERE NOT EXISTS (SELECT 1 FROM {} AS s WHERE {})",
             names.staged,
             names.same_key()
         );
@@ -652,16 +654,22 @@ impl Finished {
         self.number
     }
 
-    /// Makes the change final, and gives the mark that the tables have now.
+    /// The mark that the tables have after [`Finished::commit`].
+    #[must_use]
+    pub fn mark(&self) -> &str {
+        &self.mark
+    }
+
+    /// Makes the change final.
     ///
     /// # Errors
     ///
     /// When the server refuses it, and then nothing changed. After [`PostgresError::Lost`] and
     /// [`PostgresError::Stopped`], [`crate::was_saved`] can tell if it changed.
-    pub fn commit(mut self) -> Result<String, PostgresError> {
+    pub fn commit(mut self) -> Result<(), PostgresError> {
         self.session.commit()?;
         self.session.close();
-        Ok(self.mark)
+        Ok(())
     }
 
     /// Ends without a change.

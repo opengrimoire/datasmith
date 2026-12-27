@@ -3,6 +3,7 @@ import type {
   ColumnAsk,
   ColumnKind,
   ColumnNotice,
+  ConnectionProblem,
   DateFormat,
   Encoding,
   Evidence,
@@ -11,6 +12,7 @@ import type {
   RuleKind,
   RunCause,
   RunOutcome,
+  ServerProblem,
   ThingKind,
   WhyOut,
 } from "../api/generated/commands.ts";
@@ -896,9 +898,41 @@ export const en = {
     kind: "Save as:",
     kinds: {
       sqlite: { label: "SQLite database", note: "One file for apps and developers." },
+      postgres: { label: "Postgres database", note: "Tables in a server that many people can use." },
       excel: { label: "Excel workbook", note: "A sheet for each table." },
       csv: { label: "CSV files", note: "A folder with a text file for each table." },
       parquet: { label: "Parquet files", note: "A folder with a file for each table, for data tools." },
+    },
+    server: {
+      none: "a Postgres server",
+      choose: "Choose the server",
+      about: (schema: string, user: string) => `Schema ${schema}, user ${user}`,
+      host: "Server",
+      port: "Port",
+      badPort: "A number from 1 to 65535.",
+      database: "Database",
+      schema: "Schema",
+      schemaNote: "It is made if it is missing.",
+      user: "User",
+      password: "Password",
+      passwordNote:
+        "It is kept in a file of this computer that only your user can open. It is not encrypted.",
+      passwordKept: "Empty keeps the saved one.",
+      protection: "Protection of the connection:",
+      protections: {
+        checked: {
+          label: "Encrypted, and the server is checked",
+          note: "Nobody between both computers can read or change the data.",
+        },
+        unchecked: {
+          label: "Encrypted only",
+          note: "Another computer can pretend to be the server.",
+        },
+        off: { label: "None", note: "Only for a server on this computer." },
+      },
+      authority: "File with the certificate of the authority",
+      connect: "Connect",
+      connecting: "Connecting",
     },
     how: "When the database is already there:",
     ways: {
@@ -1085,6 +1119,18 @@ export const en = {
       return parts.filter((part) => part !== "").join(" ");
     },
     saveAnyway: "Save anyway",
+    otherServer: (name: string) =>
+      `${name} already has tables of this project, and this computer did not save them last. Saving makes them match these files.`,
+    inTheWay: (name: string, others: readonly OtherView[]) => {
+      const found = lists.format(others.map(({ kind, name }) => `the ${things[kind]} ${name}`));
+      return `The columns changed, so the tables in ${name} must be made again. Other people made something that depends on them: ${found}. The app does not remove it. Remove it there first, or choose another schema.`;
+    },
+    rowsInUse: (table: string, count: number | null) =>
+      `The table ${table}, which this project did not make, needs ${count === null ? "rows" : rows(count)} that the files do not have anymore. Nothing was removed. Change it there first, or keep the rows that are not in the files.`,
+    otherWay: "Change how it is saved",
+    zeroByte: (table: string, column: string) =>
+      `${column} in ${table} has a hidden character that Postgres cannot keep. Clean the hidden characters of this column.`,
+    seeTable: "See the table",
     nameTaken: (name: string, thing: string) =>
       `This project needs the name ${thing} in ${name}, and other people already use it there for something else.`,
     seeFile: "See the file",
@@ -1162,6 +1208,8 @@ export const en = {
       destination: "The place already had something different.",
       workbook: "Excel cannot have one of the tables.",
       write: "The result could not be written.",
+      server: "The server did not let the run finish.",
+      unsure: "The connection was lost at the end, so it is not known whether the tables were saved.",
       step: "A step could not finish.",
       program: "The app closed before the end, or something failed in it.",
     } satisfies Record<RunCause, string>,
@@ -1244,6 +1292,46 @@ export const en = {
     stopped: "Stopped.",
     internal: "Something went wrong in the app. Your files were not changed.",
   },
+  connectionProblems: {
+    name: "The server, the database, the schema or the user has a sign that cannot be used.",
+    environment:
+      "This computer has settings for Postgres (PGOPTIONS, PGHOSTADDR or PGSSL...) that would change the connection. Remove them and open the app again.",
+    noComputer: "No computer has this name. Check the server.",
+    noServer: "The computer answers, but not on this port. Check the port, and that Postgres is running.",
+    noAnswer: "The server did not answer. Check its name and your network.",
+    notPostgres: "What answers there is not Postgres. Check the port.",
+    noTls:
+      "The server does not offer an encrypted connection. If it is on this computer, choose “None” as protection.",
+    authority:
+      "This computer does not know the authority that signed the certificate of the server. Ask who manages the server for the file of that authority.",
+    otherComputer:
+      "The certificate of the server is for another name. Write the server as the certificate does.",
+    certificate: "The certificate of the server is not valid. Perhaps it is too old.",
+    authorityFile: "The file of the authority cannot be read, or it has no certificate.",
+    login: "The server does not accept this user and password.",
+    notAllowed: "The server does not let this user connect from this computer.",
+    noDatabase: "The server has no database with this name.",
+    busy: "The server has too many connections. Try again later.",
+    tooOld: "This version of Postgres is too old. It must be 14 or newer.",
+    encoding: "The database does not use UTF-8, so it would lose letters. Choose another database.",
+    readOnly: "This server only lets people read. Choose the main server.",
+    noSchema: "The database has no schema with this name.",
+    noSchemaRight: "This user cannot use this schema.",
+    noCreateRight: "This user cannot make tables there. Ask who manages the server for the right CREATE.",
+    noTemporaryRight:
+      "This user cannot make temporary tables. Ask who manages the server for the right TEMPORARY.",
+  } satisfies Record<ConnectionProblem, string>,
+  serverProblems: {
+    lost: "The connection to the server was lost. Nothing was changed. Try again.",
+    unsure:
+      "The connection was lost at the end, so it is not known whether the tables were saved. The app looks again in the next run.",
+    in_use: "Somebody else is changing these tables. Nothing was changed. Try again later.",
+    changed: "Somebody changed the database during the work. Nothing was replaced. Try again.",
+    denied: "This user does not have the right to change these tables. Nothing was changed.",
+    full: "The server has no space or memory left. Nothing was changed.",
+    too_large: "A row is too large for Postgres. Remove columns or split the table.",
+    other: "The server did not accept the tables. Nothing was changed.",
+  } satisfies Record<ServerProblem, string>,
   destinationProblems: {
     no_folder: "The folder where it is saved is not there. Choose another place.",
     not_a_database: "The place has a file that is not a database. Choose another name.",

@@ -233,6 +233,12 @@ impl Stopper {
         self.handle.interrupt();
     }
 
+    /// Whether the work must stop, for something that waits outside of the engine.
+    #[must_use]
+    pub fn is_stopped(&self) -> bool {
+        self.signal.stopped.load(Ordering::Acquire)
+    }
+
     /// Cells that are converted or rows that are given, and all of them in the present step. It is zero of zero when there are none.
     #[must_use]
     pub fn progress(&self) -> (u64, u64) {
