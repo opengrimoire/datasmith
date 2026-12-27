@@ -4,7 +4,7 @@ use super::{DOS, cells, date, float, name_en, whole};
 use crate::case::{Case, Cents, all_saved, planted, some_removed, table};
 use crate::cases::Make;
 use crate::random::Random;
-use crate::truth::{Counts, Gate, Kind, NoPartner, Question};
+use crate::truth::{Counts, Gate, Kind, NoPartner, Question, Relation};
 use crate::words::{CIUDADES, Day, PRODUCTOS, money, persona};
 use crate::write::sheet::{Cell, Sheet, Workbook};
 use crate::write::text::{Encoding, csv, encode};
@@ -31,6 +31,11 @@ pub(super) const CASES: &[(&str, Make)] = &[
     ("ferreteria-enero-febrero", hardware_store),
     ("cooperativa-de-miel", honey),
     ("estimaciones-de-obra", public_works),
+    ("driving-school-lessons", driving_lessons),
+    ("science-fair-scores", science_fair),
+    ("churchyard-records", churchyard),
+    ("casa-de-empeno", pawn_shop),
+    ("vivero-comunitario", nursery),
 ];
 
 fn enrolments(random: &mut Random) -> Case {
@@ -2596,5 +2601,828 @@ fn public_works(random: &mut Random) -> Case {
         key: code(MISTYPED),
         value: Some(WORKS[MISTYPED].2.into()),
     })
+    .canaries([mark])
+}
+
+fn driving_lessons(random: &mut Random) -> Case {
+    const INSTRUCTORS: [(i64, &str); 5] = [
+        (318_442, "Gary Holt"),
+        (327_905, "Nadia Pearce"),
+        (341_268, "Steve Marsh"),
+        (356_610, "Linda Croft"),
+        (372_187, "Owen Blake"),
+    ];
+    /// Each car with its model and its gearbox. The last one is the spare car.
+    const CARS: [(&str, &str, &str); 6] = [
+        ("QX19 HTA", "Pico 1.2", "Manual"),
+        ("QX21 KLE", "Pico 1.2", "Manual"),
+        ("QX21 MRB", "Lumo", "Automatic"),
+        ("QX22 DVN", "Tarn", "Manual"),
+        ("QX23 PWS", "Lumo", "Automatic"),
+        ("QX17 GCY", "Tarn", "Automatic"),
+    ];
+    const LEARNERS: usize = 31;
+    /// The learner who changed the phone after the first lesson.
+    const NEW_PHONE: usize = 12;
+    const OLD_PHONE: &str = "07700 900871";
+    let mark = planted(random);
+    let learners: Vec<(String, String, String)> = (0..LEARNERS)
+        .map(|number| {
+            let name = if number == 20 {
+                format!("Jo {mark}")
+            } else {
+                name_en(random)
+            };
+            let phone = format!("07700 900{:03}", 104 + number * 17);
+            (format!("L{:04}", 231 + number * 2), name, phone)
+        })
+        .collect();
+    let mut lines = vec![line![
+        "Lesson",
+        "Date",
+        "Start",
+        "Learner no",
+        "Learner",
+        "Mobile",
+        "ADI no",
+        "Instructor",
+        "Car",
+        "Model",
+        "Gearbox",
+        "Hours",
+        "Charge",
+        "Paid by"
+    ]];
+    let mut lesson_rows = Vec::new();
+    for number in 0..236 {
+        let lesson = 8_401 + whole(number);
+        let day = Day::new(2026, 1, 5).plus(whole(number / 3));
+        let start = format!(
+            "{:02}:{}",
+            9 + number % 3 * 3 + random.index(2),
+            random.pick(&["00", "15", "30"])
+        );
+        // Every learner comes three times or more.
+        let learner = if number < LEARNERS * 3 {
+            number % LEARNERS
+        } else {
+            random.index(LEARNERS)
+        };
+        let (learner_no, name, phone) = &learners[learner];
+        let shown_phone = if number == NEW_PHONE {
+            OLD_PHONE
+        } else {
+            phone.as_str()
+        };
+        // A learner has a usual instructor, and an instructor has a usual car. On some days it is another one.
+        let usual = learner % INSTRUCTORS.len();
+        let place = if number % 7 == 3 {
+            (usual + 1 + random.index(3)) % INSTRUCTORS.len()
+        } else {
+            usual
+        };
+        let (instructor_no, instructor) = INSTRUCTORS[place];
+        let car = if number % 9 == 4 {
+            number / 9 % CARS.len()
+        } else {
+            place
+        };
+        let (plate, model, gearbox) = CARS[car];
+        let halves = random.between(2, 4);
+        let price = if gearbox == "Manual" { 1_850 } else { 2_000 };
+        let discount = if random.chance(20) { 500 } else { 0 };
+        let charge = halves * price - discount;
+        let paid_by = random.pick(&["Card", "Cash", "Transfer"]);
+        lines.push(line![
+            lesson,
+            day.day_first(),
+            start,
+            learner_no,
+            name,
+            shown_phone,
+            instructor_no,
+            instructor,
+            plate,
+            model,
+            gearbox,
+            money(halves * 50, '.', None),
+            money(charge, '.', None),
+            paid_by
+        ]);
+        lesson_rows.push(row![
+            lesson,
+            day,
+            format!("{start}:00"),
+            learner_no,
+            instructor_no,
+            plate,
+            Cents(halves * 50),
+            Cents(charge),
+            paid_by
+        ]);
+    }
+    let read = lesson_rows.len();
+    let learner_rows = learners
+        .iter()
+        .map(|(number, name, phone)| row![number, name, phone])
+        .collect();
+    let instructor_rows = INSTRUCTORS
+        .iter()
+        .map(|(number, name)| row![number, name])
+        .collect();
+    let car_rows = CARS
+        .iter()
+        .map(|(plate, model, gearbox)| row![plate, model, gearbox])
+        .collect();
+    let learner_columns = [
+        ("Learner no", Kind::Text),
+        ("Learner", Kind::Text),
+        ("Mobile", Kind::Text),
+    ];
+    let instructor_columns = [("ADI no", Kind::Integer), ("Instructor", Kind::Text)];
+    let car_columns = [
+        ("Car", Kind::Text),
+        ("Model", Kind::Text),
+        ("Gearbox", Kind::Text),
+    ];
+    let lesson_columns = [
+        ("Lesson", Kind::Integer),
+        ("Date", Kind::Date),
+        ("Start", Kind::Time),
+        ("Learner no", Kind::Text),
+        ("ADI no", Kind::Integer),
+        ("Car", Kind::Text),
+        ("Hours", Kind::Decimal),
+        ("Charge", Kind::Decimal),
+        ("Paid by", Kind::Text),
+    ];
+    Case::new(
+        "driving-school-lessons",
+        Gate::SeveralTables,
+        "en",
+        "A driving school exports its diary: the learner, the instructor and the car repeat in each lesson, and one learner has an old phone.",
+    )
+    .file("lessons.csv", text_file(&lines, Encoding::Utf8))
+    .table(
+        table("learners", &learner_columns)
+            .key(&["Learner no"])
+            .rows(learner_rows),
+    )
+    .table(
+        table("instructors", &instructor_columns)
+            .also("ADI no", Kind::Text)
+            .key(&["ADI no"])
+            .rows(instructor_rows),
+    )
+    .table(table("cars", &car_columns).key(&["Car"]).rows(car_rows))
+    .table(
+        table("lessons", &lesson_columns)
+            .also("Lesson", Kind::Text)
+            .also("ADI no", Kind::Text)
+            .key(&["Lesson"])
+            .relation("Learner no", "learners", "Learner no")
+            .relation("ADI no", "instructors", "ADI no")
+            .relation("Car", "cars", "Car")
+            .rows(lesson_rows),
+    )
+    .counts(all_saved(read))
+    .question(Question::Exception {
+        column: "Mobile".into(),
+        key: learners[NEW_PHONE].0.clone(),
+        value: Some(learners[NEW_PHONE].2.clone()),
+    })
+    .canaries([mark])
+}
+
+fn science_fair(random: &mut Random) -> Case {
+    const JUDGES: [(&str, &str, &str); 9] = [
+        ("AK", "Anita Kerr", "Water company"),
+        ("BW", "Ben Waters", "Retired teacher"),
+        ("DF", "Donna Finch", "Hospital"),
+        ("HT", "Hugh Tate", "Observatory"),
+        ("JM", "Joan Mills", "Retired teacher"),
+        ("LP", "Leo Price", "Hospital"),
+        ("NR", "Nora Rush", "Botanic garden"),
+        ("SV", "Sam Vale", "Engineering firm"),
+        ("TY", "Tess York", "Water company"),
+    ];
+    const CAUSES: [&str; 7] = ["Light", "Salt", "Music", "Heat", "Soap", "Sugar", "Wind"];
+    const EFFECTS: [&str; 7] = [
+        "bean plants",
+        "bread mould",
+        "ice",
+        "paper bridges",
+        "rust",
+        "snails",
+        "yeast",
+    ];
+    const PROJECTS: usize = 46;
+    let mark = planted(random);
+    let mut judge_sheet = vec![cells(&["Initials", "Judge", "Works at"])];
+    let mut judge_rows = Vec::new();
+    for (initials, name, employer) in JUDGES {
+        judge_sheet.push(cells(&[initials, name, employer]));
+        judge_rows.push(row![initials, name, employer]);
+    }
+    let mut project_sheet = vec![cells(&["No", "Title", "Student", "School", "Category"])];
+    let mut project_rows = Vec::new();
+    let mut score_sheet = vec![cells(&[
+        "Project", "Judge", "Method", "Results", "Display", "Comment",
+    ])];
+    let mut score_rows = Vec::new();
+    for position in 0..PROJECTS {
+        let number = whole(position) + 1;
+        let title = format!(
+            "{} and {}",
+            CAUSES[position % CAUSES.len()],
+            EFFECTS[position / CAUSES.len()]
+        );
+        let student = if position == 33 {
+            format!("Ellie {mark}")
+        } else {
+            name_en(random)
+        };
+        let school = random.pick(&[
+            "Elm Park Primary",
+            "Holy Cross",
+            "Ridgeway Middle",
+            "St Anne's",
+            "Weir Street",
+        ]);
+        let category = random.pick(&["Biology", "Chemistry", "Physics"]);
+        project_sheet.push(vec![
+            Cell::whole(number),
+            title.as_str().into(),
+            student.as_str().into(),
+            school.into(),
+            category.into(),
+        ]);
+        project_rows.push(row![number, title, student, school, category]);
+        // Three different judges see each project.
+        for step in [0, 2, 5] {
+            let judge = JUDGES[(position + step) % JUDGES.len()].0;
+            let (method, results, display) = (
+                random.between(3, 10),
+                random.between(2, 10),
+                random.between(4, 10),
+            );
+            let comment = random.chance(25).then(|| {
+                random.pick(&[
+                    "Clear graphs",
+                    "Good control",
+                    "Too few trials",
+                    "Well told",
+                ])
+            });
+            score_sheet.push(vec![
+                Cell::whole(number),
+                judge.into(),
+                Cell::whole(method),
+                Cell::whole(results),
+                Cell::whole(display),
+                comment.map_or(Cell::Empty, Cell::from),
+            ]);
+            score_rows.push(row![number, judge, method, results, display, comment]);
+        }
+    }
+    let read = judge_rows.len() + project_rows.len() + score_rows.len();
+    let workbook = Workbook {
+        sheets: vec![
+            Sheet::new("Projects", project_sheet),
+            Sheet::new("Judges", judge_sheet),
+            Sheet::new("Scores", score_sheet),
+        ],
+        system_1904: false,
+    };
+    let judge_columns = [
+        ("Initials", Kind::Text),
+        ("Judge", Kind::Text),
+        ("Works at", Kind::Text),
+    ];
+    let project_columns = [
+        ("No", Kind::Integer),
+        ("Title", Kind::Text),
+        ("Student", Kind::Text),
+        ("School", Kind::Text),
+        ("Category", Kind::Text),
+    ];
+    let score_columns = [
+        ("Project", Kind::Integer),
+        ("Judge", Kind::Text),
+        ("Method", Kind::Integer),
+        ("Results", Kind::Integer),
+        ("Display", Kind::Integer),
+        ("Comment", Kind::Text),
+    ];
+    Case::new(
+        "science-fair-scores",
+        Gate::SeveralTables,
+        "en",
+        "The organizers of a science fair keep the projects, the judges and the scores in one workbook.",
+    )
+    .file("science fair.xlsx", xlsx::write(&workbook))
+    .table(
+        table("judges", &judge_columns)
+            .key(&["Initials"])
+            .rows(judge_rows),
+    )
+    .table(
+        table("projects", &project_columns)
+            .also("No", Kind::Text)
+            .key(&["No"])
+            .rows(project_rows),
+    )
+    .table(
+        table("scores", &score_columns)
+            .also("Project", Kind::Text)
+            .key(&["Project", "Judge"])
+            .relation("Project", "projects", "No")
+            .relation("Judge", "judges", "Initials")
+            .rows(score_rows),
+    )
+    .counts(all_saved(read))
+    .canaries([mark])
+}
+
+fn churchyard(random: &mut Random) -> Case {
+    const SECTIONS: [(&str, &str); 4] = [
+        ("A", "Church side"),
+        ("B", "Yew walk"),
+        ("C", "Lower field"),
+        ("D", "Garden of rest"),
+    ];
+    const PLOTS_OF_A_SECTION: usize = 30;
+    /// Plots of an old section that is not in the list.
+    const UNLISTED: [&str; 2] = ["E-01", "E-04"];
+    const YEARS: [i64; 3] = [50, 75, 99];
+    let mark = planted(random);
+    let mut plot_lines = vec![line!["Plot", "Section", "Type", "Remarks"]];
+    let mut plot_rows = Vec::new();
+    let mut plots = Vec::new();
+    for (letter, section) in SECTIONS {
+        for number in 1..=PLOTS_OF_A_SECTION {
+            let plot = format!("{letter}-{number:02}");
+            let kind = random.pick(&["Ashes", "Double", "Single"]);
+            let remarks = random
+                .chance(15)
+                .then(|| random.pick(&["Kerb broken", "Next to the path", "Stone leaning"]));
+            plot_lines.push(line![plot, section, kind, remarks.unwrap_or_default()]);
+            plot_rows.push(row![plot, section, kind, remarks]);
+            plots.push(plot);
+        }
+    }
+    let mut order: Vec<usize> = (0..plots.len()).collect();
+    random.shuffle(&mut order);
+    let mut deed_lines = vec![line![
+        "Deed no", "Plot", "Holder", "Address", "Granted", "Years", "Fee"
+    ]];
+    let mut deed_rows = Vec::new();
+    for number in 0..74 {
+        let deed = 1_187 + whole(number);
+        // The last deeds are for plots that went to another member of the family.
+        let plot = &plots[order[number % 65]];
+        let holder = name_en(random);
+        let address = format!(
+            "{} {}",
+            random.between(1, 90),
+            random.pick(&["Bell Lane", "Mill Cottages", "Priory Close", "West Street"])
+        );
+        let granted = Day::new(1971, 4, 6).plus(whole(number) * 265 + random.between(0, 200));
+        let years = YEARS[random.index(YEARS.len())];
+        let fee = random.between(8, 160) * 500;
+        deed_lines.push(line![
+            deed,
+            plot,
+            holder,
+            address,
+            granted.day_first(),
+            years,
+            money(fee, '.', None)
+        ]);
+        deed_rows.push(row![
+            deed,
+            plot,
+            holder,
+            address,
+            granted,
+            years,
+            Cents(fee)
+        ]);
+    }
+    let mut burial_lines = vec![line!["Entry", "Name", "Age", "Buried", "Plot", "Minister"]];
+    let mut burial_rows = Vec::new();
+    for number in 0..157 {
+        let entry = 602 + whole(number);
+        let name = if number == 88 {
+            format!("Edith {mark}")
+        } else {
+            name_en(random)
+        };
+        let age = random.between(19, 101);
+        let buried = Day::new(1968, 2, 13).plus(whole(number) * 134 + random.between(0, 120));
+        // Nobody wrote the plot of some old burials.
+        let plot = match number {
+            4 | 31 => Some(UNLISTED[0]),
+            17 => Some(UNLISTED[1]),
+            9 | 26 | 40 => None,
+            _ => Some(plots[random.index(plots.len())].as_str()),
+        };
+        let minister = random.pick(&["Rev. Archer", "Rev. Coombes", "Rev. Hale", "Rev. Lyle"]);
+        burial_lines.push(line![
+            entry,
+            name,
+            age,
+            buried.day_first(),
+            plot.unwrap_or_default(),
+            minister
+        ]);
+        burial_rows.push(row![entry, name, age, buried, plot, minister]);
+    }
+    let read = plot_rows.len() + deed_rows.len() + burial_rows.len();
+    // The person wants an entry for the old plots. It does not come from a row of the files.
+    for plot in UNLISTED {
+        plot_rows.push(row![plot, None::<String>, None::<String>, None::<String>]);
+    }
+    let plot_columns = [
+        ("Plot", Kind::Text),
+        ("Section", Kind::Text),
+        ("Type", Kind::Text),
+        ("Remarks", Kind::Text),
+    ];
+    let deed_columns = [
+        ("Deed no", Kind::Integer),
+        ("Plot", Kind::Text),
+        ("Holder", Kind::Text),
+        ("Address", Kind::Text),
+        ("Granted", Kind::Date),
+        ("Years", Kind::Integer),
+        ("Fee", Kind::Decimal),
+    ];
+    let burial_columns = [
+        ("Entry", Kind::Integer),
+        ("Name", Kind::Text),
+        ("Age", Kind::Integer),
+        ("Buried", Kind::Date),
+        ("Plot", Kind::Text),
+        ("Minister", Kind::Text),
+    ];
+    Case::new(
+        "churchyard-records",
+        Gate::SeveralTables,
+        "en",
+        "A parish has lists of its plots, deeds and burials, and some old burials are in a section that is not in the list.",
+    )
+    .file("plots.csv", text_file(&plot_lines, Encoding::Utf8))
+    .file("deeds.csv", text_file(&deed_lines, Encoding::Utf8))
+    .file("burials.csv", text_file(&burial_lines, Encoding::Utf8))
+    .table(
+        table("plots", &plot_columns)
+            .key(&["Plot"])
+            .rows(plot_rows),
+    )
+    .table(
+        table("deeds", &deed_columns)
+            .also("Deed no", Kind::Text)
+            .key(&["Deed no"])
+            .relation("Plot", "plots", "Plot")
+            .rows(deed_rows),
+    )
+    .table(
+        table("burials", &burial_columns)
+            .also("Entry", Kind::Text)
+            .key(&["Entry"])
+            .relation("Plot", "plots", "Plot")
+            .rows(burial_rows),
+    )
+    .counts(all_saved(read))
+    .question(Question::NoPartner {
+        column: "Plot".into(),
+        choice: NoPartner::AddEntry,
+    })
+    .canaries([mark])
+}
+
+fn pawn_shop(random: &mut Random) -> Case {
+    const CLIENTS: usize = 68;
+    const TICKETS: usize = 132;
+    let mark = planted(random);
+    let client = |number: usize| 1_015 + whole(number) * 4;
+    let ticket = |number: usize| format!("{:06}", 4_512 + number);
+    let mut client_lines = vec![line!["No. cliente", "Nombre", "Teléfono", "Alta"]];
+    let mut client_rows = Vec::new();
+    for number in 0..CLIENTS {
+        let person = persona(random, number);
+        let name = if number == 51 {
+            format!("{} {mark}", person.nombre)
+        } else {
+            person.completo()
+        };
+        let since = Day::new(2019, 2, 4).plus(whole(number) * 35 + random.between(0, 30));
+        client_lines.push(line![
+            client(number),
+            name,
+            person.telefono,
+            since.day_first()
+        ]);
+        client_rows.push(row![client(number), name, person.telefono, since]);
+    }
+    let mut ticket_sheet = vec![cells(&[
+        "Boleta",
+        "Fecha",
+        "Cliente",
+        "Prenda",
+        "Avalúo",
+        "Préstamo",
+        "Vence",
+    ])];
+    let mut ticket_rows = Vec::new();
+    for number in 0..TICKETS {
+        let day = Day::new(2025, 11, 3).plus(whole(number / 2));
+        let who = client(random.index(CLIENTS));
+        let item = random.pick(&[
+            "Anillo de oro",
+            "Bicicleta",
+            "Cadena de plata",
+            "Consola de juegos",
+            "Guitarra",
+            "Laptop",
+            "Taladro",
+            "Televisión",
+        ]);
+        let value = random.between(8, 240) * 5_000;
+        let loan = value / 100 * random.between(45, 70);
+        let due = day.plus(random.between(1, 3) * 30);
+        ticket_sheet.push(vec![
+            ticket(number).into(),
+            date(day, "dd/mm/yyyy"),
+            Cell::whole(who),
+            item.into(),
+            Cell::cents(value),
+            Cell::cents(loan),
+            date(due, "dd/mm/yyyy"),
+        ]);
+        ticket_rows.push(row![
+            ticket(number),
+            day,
+            who,
+            item,
+            Cents(value),
+            Cents(loan),
+            due
+        ]);
+    }
+    let mut payment_lines = vec![line!["Recibo", "Fecha", "Boleta", "Concepto", "Importe"]];
+    let mut payment_rows = Vec::new();
+    let mut set_aside = 0;
+    for number in 0..214 {
+        let receipt = 30_118 + whole(number);
+        let day = Day::new(2026, 1, 12).plus(whole(number / 5));
+        // Three payments are for tickets of an older book, which nobody gave to the person.
+        let known = number % 80 != 22;
+        let shown = if known {
+            ticket(random.index(TICKETS))
+        } else {
+            format!("{:06}", 3_906 + number)
+        };
+        let reason = random.pick(&["Abono", "Desempeño", "Refrendo"]);
+        let amount = random.between(90, 4_800) * 100 + random.between(0, 1) * 50;
+        payment_lines.push(line![
+            receipt,
+            day.day_first(),
+            shown,
+            reason,
+            money(amount, '.', Some(','))
+        ]);
+        if known {
+            payment_rows.push(row![receipt, day, shown, reason, Cents(amount)]);
+        } else {
+            set_aside += 1;
+        }
+    }
+    let saved = client_rows.len() + ticket_rows.len() + payment_rows.len();
+    let client_columns = [
+        ("No. cliente", Kind::Integer),
+        ("Nombre", Kind::Text),
+        ("Teléfono", Kind::Text),
+        ("Alta", Kind::Date),
+    ];
+    let ticket_columns = [
+        ("Boleta", Kind::Text),
+        ("Fecha", Kind::Date),
+        ("Cliente", Kind::Integer),
+        ("Prenda", Kind::Text),
+        ("Avalúo", Kind::Decimal),
+        ("Préstamo", Kind::Decimal),
+        ("Vence", Kind::Date),
+    ];
+    let payment_columns = [
+        ("Recibo", Kind::Integer),
+        ("Fecha", Kind::Date),
+        ("Boleta", Kind::Text),
+        ("Concepto", Kind::Text),
+        ("Importe", Kind::Decimal),
+    ];
+    Case::new(
+        "casa-de-empeno",
+        Gate::SeveralTables,
+        "es",
+        "Una casa de empeño tiene sus clientes, sus boletas y sus pagos, y algunos pagos son de boletas anteriores.",
+    )
+    .file(
+        "clientes.csv",
+        text_file(&client_lines, Encoding::Windows1252),
+    )
+    .file("boletas.xlsx", one_sheet("Boletas", ticket_sheet))
+    .file(
+        "pagos.csv",
+        text_file(&payment_lines, Encoding::Windows1252),
+    )
+    .table(
+        table("clientes", &client_columns)
+            .also("No. cliente", Kind::Text)
+            .key(&["No. cliente"])
+            .rows(client_rows),
+    )
+    .table(
+        table("boletas", &ticket_columns)
+            .also("Cliente", Kind::Text)
+            .key(&["Boleta"])
+            .relation("Cliente", "clientes", "No. cliente")
+            .rows(ticket_rows),
+    )
+    .table(
+        table("pagos", &payment_columns)
+            .also("Recibo", Kind::Text)
+            .key(&["Recibo"])
+            .relation("Boleta", "boletas", "Boleta")
+            .rows(payment_rows),
+    )
+    .counts(Counts {
+        read: saved + set_aside,
+        saved,
+        set_aside,
+        ..Counts::default()
+    })
+    .question(Question::Identifier {
+        column: "Teléfono".into(),
+        text: true,
+    })
+    .question(Question::Identifier {
+        column: "Boleta".into(),
+        text: true,
+    })
+    .question(Question::NoPartner {
+        column: "Boleta".into(),
+        choice: NoPartner::SetAside,
+    })
+    .canaries([mark])
+}
+
+fn nursery(random: &mut Random) -> Case {
+    const SPECIES: [(&str, &str, &str, &str); 13] = [
+        ("AHU", "Ahuehuete", "Taxodium mucronatum", "Ribera"),
+        ("CAP", "Capulín", "Prunus serotina", "Fruto"),
+        ("COL", "Colorín", "Erythrina coralloides", "Ornato"),
+        ("ENC", "Encino", "Quercus rugosa", "Bosque"),
+        ("FRE", "Fresno", "Fraxinus uhdei", "Sombra"),
+        ("GUA", "Guaje", "Leucaena leucocephala", "Cerca viva"),
+        ("HUI", "Huizache", "Vachellia farnesiana", "Suelo"),
+        ("JAC", "Jacaranda", "Jacaranda mimosifolia", "Ornato"),
+        ("MEZ", "Mezquite", "Prosopis laevigata", "Suelo"),
+        ("PIN", "Pino", "Pinus montezumae", "Bosque"),
+        ("PIR", "Pirul", "Schinus molle", "Sombra"),
+        ("TEJ", "Tejocote", "Crataegus mexicana", "Fruto"),
+        ("TEP", "Tepozán", "Buddleja cordata", "Suelo"),
+    ];
+    let mark = planted(random);
+    let mut species_sheet = vec![cells(&[
+        "Clave",
+        "Nombre común",
+        "Nombre científico",
+        "Uso",
+    ])];
+    let mut species_rows = Vec::new();
+    let mut lots: Vec<(&str, i64)> = Vec::new();
+    for (number, (code, name, latin, purpose)) in SPECIES.into_iter().enumerate() {
+        species_sheet.push(cells(&[code, name, latin, purpose]));
+        species_rows.push(row![code, name, latin, purpose]);
+        // The lots of each species start again from 1. The first species has the most.
+        let last = if number == 0 { 6 } else { random.between(2, 5) };
+        lots.extend((1..=last).map(|lot| (code, lot)));
+    }
+    let mut lot_sheet = vec![cells(&[
+        "Especie",
+        "Lote",
+        "Siembra",
+        "Semillas",
+        "Germinadas",
+    ])];
+    let mut lot_rows = Vec::new();
+    for &(code, lot) in &lots {
+        let sown = Day::new(2024, 9, 2).plus(lot * 60 + random.between(0, 40));
+        let seeds = random.between(16, 60) * 25;
+        let sprouted = seeds * random.between(55, 92) / 100;
+        lot_sheet.push(vec![
+            code.into(),
+            Cell::whole(lot),
+            date(sown, "dd/mm/yyyy"),
+            Cell::whole(seeds),
+            Cell::whole(sprouted),
+        ]);
+        lot_rows.push(row![code, lot, sown, seeds, sprouted]);
+    }
+    let mut delivery_sheet = vec![cells(&[
+        "Vale",
+        "Fecha",
+        "Especie",
+        "Lote",
+        "Plantas",
+        "Entregado a",
+    ])];
+    let mut delivery_rows = Vec::new();
+    for number in 0..164 {
+        let voucher = format!("V-{:03}", 1 + number);
+        let day = Day::new(2026, 1, 19).plus(whole(number / 2));
+        let (code, lot) = lots[random.index(lots.len())];
+        let plants = random.between(1, 12) * 5;
+        let receiver = match number {
+            73 => format!("Ejido {mark}"),
+            _ if number % 4 == 1 => random
+                .pick(&["Escuela primaria", "Ejido La Cañada", "Parque municipal"])
+                .to_owned(),
+            _ => persona(random, number).completo(),
+        };
+        delivery_sheet.push(vec![
+            voucher.as_str().into(),
+            date(day, "dd/mm/yyyy"),
+            code.into(),
+            Cell::whole(lot),
+            Cell::whole(plants),
+            receiver.as_str().into(),
+        ]);
+        delivery_rows.push(row![voucher, day, code, lot, plants, receiver]);
+    }
+    let read = species_rows.len() + lot_rows.len() + delivery_rows.len();
+    let workbook = Workbook {
+        sheets: vec![
+            Sheet::new("Especies", species_sheet),
+            Sheet::new("Lotes", lot_sheet),
+            Sheet::new("Entregas", delivery_sheet),
+        ],
+        system_1904: false,
+    };
+    let species_columns = [
+        ("Clave", Kind::Text),
+        ("Nombre común", Kind::Text),
+        ("Nombre científico", Kind::Text),
+        ("Uso", Kind::Text),
+    ];
+    let lot_columns = [
+        ("Especie", Kind::Text),
+        ("Lote", Kind::Integer),
+        ("Siembra", Kind::Date),
+        ("Semillas", Kind::Integer),
+        ("Germinadas", Kind::Integer),
+    ];
+    let delivery_columns = [
+        ("Vale", Kind::Text),
+        ("Fecha", Kind::Date),
+        ("Especie", Kind::Text),
+        ("Lote", Kind::Integer),
+        ("Plantas", Kind::Integer),
+        ("Entregado a", Kind::Text),
+    ];
+    let mut deliveries = table("entregas", &delivery_columns)
+        .also("Lote", Kind::Text)
+        .key(&["Vale"])
+        .rows(delivery_rows);
+    // The number of a lot only has a meaning together with its species.
+    let both = vec!["Especie".to_owned(), "Lote".to_owned()];
+    deliveries.relations.push(Relation {
+        columns: both.clone(),
+        to_table: "lotes".into(),
+        to_columns: both,
+    });
+    Case::new(
+        "vivero-comunitario",
+        Gate::SeveralTables,
+        "es",
+        "Un vivero numera los lotes de cada especie desde el 1, y cada entrega dice la especie y el lote.",
+    )
+    .file("vivero.ods", ods::write(&workbook))
+    .table(
+        table("especies", &species_columns)
+            .key(&["Clave"])
+            .rows(species_rows),
+    )
+    .table(
+        table("lotes", &lot_columns)
+            .also("Lote", Kind::Text)
+            .key(&["Especie", "Lote"])
+            .relation("Especie", "especies", "Clave")
+            .rows(lot_rows),
+    )
+    .table(deliveries)
+    .counts(all_saved(read))
     .canaries([mark])
 }
