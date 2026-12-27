@@ -36,6 +36,9 @@ pub struct ColumnDetail {
     pub name: String,
     /// Its type.
     pub kind: ColumnKind,
+    /// The table that has the steps below. It is another one when the column moved to a table of its own.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub home: TableId,
     /// The step that gives the type.
     pub type_step: Option<TypeStep>,
     /// The step that says which words mean that there is no value.
@@ -215,12 +218,17 @@ impl App {
             let made = made.iter().flat_map(|columns| columns.iter());
             let column = column.or_else(|| made.into_iter().find(find));
             let column = column.ok_or(Problem::NotThere)?;
+            // The steps that read the values of a moved column are still in the table that has the rows of the file.
+            let recipe = &state.snapshot.recipe;
+            let home = table_of(&state, recipe.home(table.id, input.column))?;
+            let first = state.snapshot.checked.tables.get(&home.id);
+            let first = first.ok_or(Problem::NotThere)?;
             let private = &state.snapshot.private;
             let mut type_step = None;
             let mut missing_step = None;
             for Step {
                 id, open, action, ..
-            } in table.steps.iter().filter(|step| !step.off)
+            } in home.steps.iter().filter(|step| !step.off)
             {
                 match action {
                     Action::SetType {
@@ -251,13 +259,13 @@ impl App {
                     _ => {}
                 }
             }
-            let studies = overview::studies(&state, table);
+            let studies = overview::studies(&state, home);
             let shown = studies.get(&column.id).map(|study| {
                 let (summary, guess) = (&study.summary, &study.guess);
                 let now = type_step.as_ref();
                 let now = now.map_or(Reading::Text {}, |step| step.to.clone());
                 // The first header says best what the column is about.
-                let header = states.start.iter().find(find).map_or("", |one| &one.name);
+                let header = first.start.iter().find(find).map_or("", |one| &one.name);
                 let choices = readings(header, summary, guess, context().this_year);
                 let common = summary.common.iter();
                 Shown {
@@ -281,6 +289,7 @@ impl App {
                 id: column.id,
                 name: column.name.clone(),
                 kind: column.kind.into(),
+                home: home.id,
                 type_step,
                 missing_step,
                 shown,

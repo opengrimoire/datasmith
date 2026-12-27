@@ -124,3 +124,49 @@ fn removing_the_step_brings_the_columns_back() {
     let project = settled(&app);
     assert_eq!(table(&project, "Customers")["count"]["rows"], 2);
 }
+
+#[test]
+fn a_moved_column_is_still_read_in_the_table_that_it_left() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = customers(home.path());
+        let part = table(&project, "Customers")["id"].clone();
+    let city = named(&table(&project, "Customers")["columns"], "City")["id"].clone();
+    let words = json!({ "type": "setMissing", "table": part, "column": city, "words": ["Lima"] });
+    change(&app, &words);
+    let project = settled(&app);
+
+    let column = json!({ "table": part, "column": city });
+    let detail = call(&app, "column", column);
+    assert_eq!(detail["home"], project["tables"][0]["id"], "{detail}");
+    assert_eq!(detail["missingStep"]["words"], json!(["Lima"]));
+    assert_eq!(detail["shown"]["values"], 5);
+    let step = detail["missingStep"]["id"].clone();
+    change(
+        &app,
+        &json!({ "type": "accept", "table": detail["home"], "step": step }),
+    );
+
+    let to = json!({ "type": "integer", "mark": "point", "unit": null });
+    change(
+        &app,
+        &json!({
+            "type": "setType", "table": part, "column": city, "to": to, "misfits": "setAside", "settles": true,
+        }),
+    );
+    settled(&app);
+    let read = |text: &str| {
+        let input = json!({ "table": part, "column": city, "text": text });
+        call(&app, "try_text", input)["state"].clone()
+    };
+    assert_eq!(
+        (read("12"), read("Quito")),
+        (json!("value"), json!("misfit"))
+    );
+
+    // Its rows stand for many rows of the file, so a repair needs the other table.
+    let project = settled(&app);
+    let cell = json!({
+        "revision": project["status"]["revision"], "table": part, "view": { "type": "all" }, "row": 0, "column": city,
+    });
+    assert_eq!(app.call("cell", cell).unwrap_err(), Problem::MadeByStep);
+}

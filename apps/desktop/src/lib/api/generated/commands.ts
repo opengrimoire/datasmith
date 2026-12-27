@@ -423,6 +423,10 @@ name: string,
  */
 kind: ColumnKind, 
 /**
+ * The table that has the steps below. It is another one when the column moved to a table of its own.
+ */
+home: string, 
+/**
  * The step that gives the type.
  */
 typeStep: TypeStep | null, 

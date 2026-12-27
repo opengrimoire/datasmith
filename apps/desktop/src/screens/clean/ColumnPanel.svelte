@@ -135,7 +135,8 @@
   }
 
   function accept(step: string): void {
-    void workbench.change({ type: "accept", table: table.id, step });
+    if (detail === null) return;
+    void workbench.change({ type: "accept", table: detail.home, step });
   }
 
   async function setWords(words: string[]): Promise<boolean> {

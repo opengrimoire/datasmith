@@ -344,7 +344,7 @@ fn apply(change: Change, recipe: &mut Recipe, keep: &mut Keep<'_>) -> Result<(),
             settles,
         } => {
             let to = to.choice(keep)?;
-            let before = open_steps(recipe, table);
+            let before = open_steps(recipe, recipe.home(table, column));
             let id = recipe.set_type(table, column, to, misfits.into())?;
             if !settles && before.contains(&id) {
                 let mut steps = recipe.tables.iter_mut().flat_map(|table| &mut table.steps);
@@ -452,7 +452,7 @@ pub(crate) fn set_key(recipe: &mut Recipe, table: TableId, key: KeyChoice) -> Re
 }
 
 /// The place of the repairs of a column in the steps, and the steps after it. A new step goes to the same place where
-/// the recipe puts it.
+/// the recipe puts it. For a column that moved to a table of its own, they are the steps of the table that it left.
 fn around_repairs(
     state: &State,
     table: TableId,
@@ -460,8 +460,9 @@ fn around_repairs(
 ) -> Result<(usize, Vec<Step>), Problem> {
     let mut trial = Recipe::clone(&state.snapshot.recipe);
     let step = trial.replace(table, column, ValueId(0))?;
+    let home = trial.home(table, column);
     let mut tables = trial.tables.into_iter();
-    let table = tables.find(|known| known.id == table);
+    let table = tables.find(|known| known.id == home);
     let mut steps = table.ok_or(Problem::NotThere)?.steps;
     let place = steps.iter().position(|known| known.id == step);
     let place = place.ok_or(Problem::NotThere)?;
@@ -469,9 +470,10 @@ fn around_repairs(
     Ok((place, after))
 }
 
-/// The types that the steps of a table bring from other columns.
-fn types_of(state: &State, table: TableId) -> Result<&Types, Problem> {
-    let states = state.snapshot.checked.tables.get(&table);
+/// The types that the steps before a column bring from other columns.
+fn types_of(state: &State, table: TableId, column: ColumnId) -> Result<&Types, Problem> {
+    let home = state.snapshot.recipe.home(table, column);
+    let states = state.snapshot.checked.tables.get(&home);
     states.map(|states| &states.found).ok_or(Problem::NotThere)
 }
 
@@ -481,7 +483,7 @@ fn try_text(state: &State, input: &TryTextInput) -> Result<PageCell, Problem> {
     let program = Program::of(
         &after,
         input.column,
-        types_of(state, input.table)?,
+        types_of(state, input.table, input.column)?,
         &state.snapshot.private,
     )
     .map_err(|_| Problem::NeedsValues)?;
@@ -496,7 +498,7 @@ fn try_text(state: &State, input: &TryTextInput) -> Result<PageCell, Problem> {
 /// The repairs of a column that are there.
 fn repairs(state: &State, table: TableId, column: ColumnId) -> Result<Vec<Pair>, Problem> {
     let (place, _) = around_repairs(state, table, column)?;
-    let now = table_of(state, table)?;
+    let now = table_of(state, state.snapshot.recipe.home(table, column))?;
     match now.steps.get(place).map(|step| &step.action) {
         Some(Action::Replace {
             column: known,
@@ -520,6 +522,10 @@ fn opened(
     let Found::Rows(listed, true) = find(state, table, view)? else {
         return Err(Problem::Stale);
     };
+    // One row of the other table stands for many rows of the file. They are repaired where they are.
+    if state.snapshot.recipe.home(table, column) != table {
+        return Err(Problem::MadeByStep);
+    }
     let (place, _) = around_repairs(state, table, column)?;
     let snapshot = state.snapshot.clone();
     let (plan, before) = plan_after(snapshot.decisions(), &state.areas, table, steps)?;
@@ -556,7 +562,7 @@ fn open_cell(session: &Session, input: &CellInput) -> Result<OpenedCell, Problem
     let program = Program::of(
         &after,
         input.column,
-        types_of(&state, input.table)?,
+        types_of(&state, input.table, input.column)?,
         &state.snapshot.private,
     )
     .map_err(|_| Problem::NeedsValues)?;
