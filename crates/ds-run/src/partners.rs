@@ -63,7 +63,7 @@ pub(crate) fn partners(
     };
     let rows: Vec<u64> = relations.iter().map(|(_, rows)| *rows).collect();
     measured.table.relations = decided(&rows, ended.there);
-    let files = own_files(&recipe, id, ended);
+    let files = own_files(recipe, id, ended);
     for (place, area) in files.iter().enumerate() {
         let read = read.iter().find(|read| read.area == *area);
         let files = &read.ok_or(RunError::Unknown)?.files;
