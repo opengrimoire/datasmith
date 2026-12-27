@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The file where the rows wait. The working data of a project belongs to one program at a time.
-const STAGED: &str = "staged.sqlite";
+pub(crate) const STAGED: &str = "staged.sqlite";
 
 /// A database that a run left at its place, and that is still there.
 #[derive(Clone, Copy)]

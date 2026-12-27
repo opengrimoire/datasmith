@@ -56,6 +56,8 @@ pub enum Asked {
     Overwrites(TableId),
     /// All rows of a file, also the ones that a table without a key has already.
     RowsThere(TableId),
+    /// What happens with things of other people in the database.
+    Others,
 }
 
 /// Answers of a person that are only good for what they saw.
@@ -148,6 +150,7 @@ impl Accepted {
             Asked::LongNumbers
             | Asked::Overwrites(_)
             | Asked::RowsThere(_)
+            | Asked::Others
             | Asked::Letters(_)
             | Asked::FewRows(_)
             | Asked::RowsOutside(_)

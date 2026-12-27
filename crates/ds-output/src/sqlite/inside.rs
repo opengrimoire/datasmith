@@ -115,6 +115,16 @@ impl Staged {
     /// [`OutputError::InUse`] when another program changed it after the first look, or works with it now, and others
     /// when it cannot be read.
     pub fn begin(self, before: Before) -> Result<Inside, OutputError> {
+        let mut inside = self.lock(before)?;
+        if !has_structure(&mut inside.open, &inside.tables)? {
+            return Err(OutputError::Changed);
+        }
+        inside.alone = inside.lost()?;
+        Ok(inside)
+    }
+
+    /// Starts the transaction, and only looks if another program changed the database after the first look.
+    pub(super) fn lock(self, before: Before) -> Result<Inside, OutputError> {
         let Self { file, tables } = self;
         let Before {
             mut open,
@@ -128,9 +138,6 @@ impl Staged {
         if version(&mut open)? != seen {
             return Err(OutputError::InUse);
         }
-        if !has_structure(&mut open, &tables)? {
-            return Err(OutputError::Changed);
-        }
         let [old] = open.numbers(
             "SELECT user_version & 0x7fffffff FROM pragma_user_version".to_owned(),
             SqliteArguments::default(),
@@ -142,19 +149,14 @@ impl Staged {
         } else {
             random
         };
-        let mut inside = Self::inside(open, file, tables, number);
-        inside.alone = inside.lost()?;
-        Ok(inside)
-    }
-
-    const fn inside(open: Open, file: TempPath, tables: Vec<Table>, number: u32) -> Inside {
-        Inside {
+        Ok(Inside {
             open,
             _file: file,
             tables,
             number,
             alone: Vec::new(),
-        }
+            is_empty: false,
+        })
     }
 }
 
@@ -180,12 +182,14 @@ pub struct Compared {
 /// A transaction in the database of a person. Without [`Self::commit`], nothing changes.
 pub struct Inside {
     // The order matters: the connection closes before the file is removed.
-    open: Open,
+    pub(super) open: Open,
     _file: TempPath,
-    tables: Vec<Table>,
+    pub(super) tables: Vec<Table>,
     number: u32,
     /// The references to nothing that each table had before.
     alone: Vec<u64>,
+    /// True when the tables are new, so no row can be there already.
+    is_empty: bool,
 }
 
 impl Inside {
@@ -193,6 +197,12 @@ impl Inside {
     #[must_use]
     pub const fn number(&self) -> u32 {
         self.number
+    }
+
+    /// Says that the tables are new. All their references have to be right then.
+    pub(super) fn starts_empty(&mut self) {
+        self.is_empty = true;
+        self.alone = vec![0; self.tables.len()];
     }
 
     /// Compares the rows of a table with the ones of the database. `table` is its place in the order of [`Staging`].
@@ -266,7 +276,7 @@ impl Inside {
             columns.push((quoted(name), "s.n".to_owned()));
         }
         let (to, from): (Vec<_>, Vec<_>) = columns.into_iter().unzip();
-        let which = if own.has_own_key() {
+        let which = if own.has_own_key() && !self.is_empty {
             let same = names.same_key();
             format!(" AND NOT EXISTS (SELECT 1 FROM main.{main} AS m WHERE {same})")
         } else {

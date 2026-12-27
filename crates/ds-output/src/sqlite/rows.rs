@@ -18,12 +18,7 @@ const MOST_BYTES: usize = 1 << 20;
 /// Errors of SQLite can have values, so only their number is used.
 impl From<sqlx::Error> for OutputError {
     fn from(error: sqlx::Error) -> Self {
-        let code = error
-            .as_database_error()
-            .and_then(|error| error.code()?.parse::<i32>().ok())
-            // The higher bits have details.
-            .map(|code| code & 0xff);
-        match (code, error) {
+        match (code(&error), error) {
             (Some(5 | 6), _) => Self::InUse,
             (Some(3 | 8 | 14), _) => Self::Denied,
             (Some(13), _) => Self::Full,
@@ -34,6 +29,13 @@ impl From<sqlx::Error> for OutputError {
             _ => Self::Write,
         }
     }
+}
+
+/// The number of an error of SQLite.
+fn code(error: &sqlx::Error) -> Option<i32> {
+    let code = error.as_database_error()?.code()?.parse::<i32>().ok()?;
+    // The higher bits have details.
+    Some(code & 0xff)
 }
 
 /// A connection that closes completely before it goes away. Windows does not remove a file that is open.
@@ -69,6 +71,18 @@ impl Open {
     pub(super) fn say(&mut self, sql: &str) -> Result<(), OutputError> {
         self.run(sql.to_owned(), SqliteArguments::default())?;
         Ok(())
+    }
+
+    /// Runs a statement without values, and gives false when SQLite does not understand it or a rule of the database is
+    /// against it. Everything else that can go wrong is an error.
+    pub(super) fn accepts(&mut self, sql: &str) -> Result<bool, OutputError> {
+        let connection = self.connection.as_mut().ok_or(OutputError::Write)?;
+        let query = sqlx::query(AssertSqlSafe(sql.to_owned()));
+        match self.runtime.block_on(query.execute(connection)) {
+            Ok(_) => Ok(true),
+            Err(error) if matches!(code(&error), Some(1 | 19)) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub(super) fn rows(

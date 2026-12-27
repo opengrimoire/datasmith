@@ -1170,11 +1170,23 @@ canRepeat: boolean, } | { "type": "needsKey",
 /**
  * The table.
  */
-table: string, } | { "type": "destination", 
+table: string, } | { "type": "others", 
+/**
+ * These things.
+ */
+things: Array<OtherView>, } | { "type": "nameTaken", 
+/**
+ * The name.
+ */
+name: string, } | { "type": "destination", 
 /**
  * True when this project wrote it, and somebody changed it after that.
  */
-changed: boolean, };
+changed: boolean, 
+/**
+ * True when only the tables of this project change.
+ */
+othersStay: boolean, };
 
 /**
  * Why a database cannot be saved.
@@ -1924,6 +1936,23 @@ cells: number,
  * Why it looks like the main one.
  */
 alike: Alike, };
+
+/**
+ * Something that other people made in the database and that does not fit the new tables.
+ */
+export type OtherView = { 
+/**
+ * What it is.
+ */
+kind: ThingKind, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * True when it goes away. Otherwise it stays, and does not work as before.
+ */
+isLost: boolean, };
 
 /**
  * What happens with rows that have other values in the database.
@@ -3544,6 +3573,11 @@ table: string,
  * The column.
  */
 column: string, };
+
+/**
+ * What a thing of other people in a database is.
+ */
+export type ThingKind = "table" | "view" | "index" | "trigger";
 
 /**
  * The number of a trial.

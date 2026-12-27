@@ -4,6 +4,7 @@
 //! must take, or with an error. Its record says which.
 
 use crate::added::{NewColumn, new_columns};
+use crate::again::{beside_others, make_again};
 use crate::compare::{Accepted, Asked, has_other_form, letters, other_way, sheets, size};
 use crate::destination::{
     asks_about_numbers, asks_to_replace, describe, differs, last_inside, last_saved, structure,
@@ -29,7 +30,9 @@ use ds_engine::rows::{Rows, keep_finished};
 use ds_engine::{Work, cache};
 use ds_import::ReadError;
 use ds_output::OutputError;
-use ds_output::sqlite::{Found, Mark, Writer, look, remove_temporary, resolve, sign, unfinished};
+use ds_output::sqlite::{
+    Found, Mark, Other, TableWriter, Writer, look, remove_temporary, resolve, sign, unfinished,
+};
 use ds_output::table::Table;
 use ds_project::runs::{Cause, Outcome, Record, RunId, Runs, TableCount};
 use ds_recipe::check::ColumnType;
@@ -539,12 +542,26 @@ pub enum Decision {
         /// The table.
         table: TableId,
     },
+    /// Things that other people made in the database do not fit the new tables.
+    Others {
+        /// These things.
+        things: Box<[Other]>,
+        /// What a person saw.
+        hash: String,
+    },
+    /// The database has something of other people with the name of a new table or index.
+    NameTaken {
+        /// The name.
+        name: String,
+    },
     /// The destination has a database that this project did not write, or that somebody changed after the last run.
     Destination {
         /// What to accept.
         mark: String,
         /// True when a run of this project wrote to this place before.
         changed: bool,
+        /// True when only the tables of the project change, and what other people made stays.
+        others_stay: bool,
     },
 }
 
@@ -594,6 +611,7 @@ impl Decision {
             Self::FewSaved { table, hash, .. } => Some((Asked::FewSaved(*table), hash)),
             Self::LongNumbers { hash, .. } => Some((Asked::LongNumbers, hash)),
             Self::Overwrites { table, hash, .. } => Some((Asked::Overwrites(*table), hash)),
+            Self::Others { hash, .. } => Some((Asked::Others, hash)),
             Self::RowsThere {
                 table,
                 can_repeat: true,
@@ -632,11 +650,14 @@ impl Decision {
             | Self::BlankValues { .. }
             | Self::RowsThere { .. }
             | Self::NeedsKey { .. }
+            | Self::NameTaken { .. }
             | Self::Destination { .. } => None,
         }
     }
 
-    fn cause(&self) -> Cause {
+    /// What kind of reason it is, without anything from the files.
+    #[must_use]
+    pub fn cause(&self) -> Cause {
         match self {
             Self::Questions(_) => Cause::Questions,
             Self::File { .. } => Cause::File,
@@ -668,6 +689,8 @@ impl Decision {
             | Self::BlankValues { .. }
             | Self::Overwrites { .. }
             | Self::RowsThere { .. }
+            | Self::Others { .. }
+            | Self::NameTaken { .. }
             | Self::Destination { .. } => Cause::Destination,
         }
     }
@@ -804,7 +827,7 @@ fn job(
     let mark = there.as_ref().and_then(|(_, mark)| mark.as_ref());
     if there.is_some() && kept.is_none() {
         let mark = mark.ok_or(OutputError::InUse)?;
-        if let Some(decision) = asks_to_replace(mark, last.as_ref(), target) {
+        if let Some(decision) = asks_to_replace(mark, last.as_ref(), (place, target))? {
             return Ok(End::Waits(decision));
         }
     }
@@ -820,6 +843,7 @@ fn job(
                 return Ok(End::Waits(Decision::Destination {
                     mark: mark.to_owned(),
                     changed: true,
+                    others_stay: beside_others(target.runs, place)?.is_some(),
                 }));
             }
             kept = None;
@@ -939,13 +963,28 @@ fn job(
         table.new_numbers = numbering.is_some_and(|numbering| numbering.is_new);
     }
     book.record.loaded = loads.all(&numbering);
+    let beside = match &there {
+        Some(_) => beside_others(target.runs, place)?,
+        None => None,
+    };
+    if let Some(old) = beside {
+        let known = (last.as_ref(), target, &*content);
+        let waits = make_again(work, tables, (loads, numbering), (place, old), known, book)?;
+        return Ok(match waits {
+            Some(decision) => End::Waits(decision),
+            None => End::Saved(Saved {
+                tables: counts(&finished),
+                learned: read.learned(&finished, looks),
+            }),
+        });
+    }
     // Its name is in the record before the file is there, so a crash cannot leave a file that nobody knows.
     let temporary = unfinished(place)?;
     book.record.temporary = Some(temporary.clone());
     book.write()?;
     let mut writer = Writer::new(place, &temporary)?;
     if let Found::Database(mark) = writer.before()
-        && let Some(decision) = asks_to_replace(mark, last.as_ref(), target)
+        && let Some(decision) = asks_to_replace(mark, last.as_ref(), (place, target))?
     {
         return Ok(End::Waits(decision));
     }
@@ -1441,20 +1480,30 @@ fn write(
 ) -> Result<(), RunError> {
     for table in described {
         let ready = finished.get(&table.id).ok_or(RunError::Unknown)?;
-        let mut rows = writer.table(table)?;
-        let mut numbers = numbering.get_mut(&table.id);
-        let mut position = 0;
-        texts::<RunError>(work, &ready.name, &ready.kinds, |cells| {
-            match &mut numbers {
-                Some(numbers) => rows.numbered(numbers.at(position)?, cells, None)?,
-                None => rows.row(cells, None)?,
-            }
-            position += 1;
-            Ok(())
-        })?;
-        if rows.finish()? != ready.count.rows {
-            return Err(RunError::Unknown);
+        let numbers = numbering.get_mut(&table.id);
+        fill(work, ready, numbers, writer.table(table)?)?;
+    }
+    Ok(())
+}
+
+/// Writes all rows of a finished table, with their numbers when the table has generated ones.
+pub(crate) fn fill(
+    work: &Work,
+    ready: &Finished,
+    mut numbers: Option<&mut Numbering>,
+    mut rows: TableWriter<'_>,
+) -> Result<(), RunError> {
+    let mut position = 0;
+    texts::<RunError>(work, &ready.name, &ready.kinds, |cells| {
+        match &mut numbers {
+            Some(numbers) => rows.numbered(numbers.at(position)?, cells, None)?,
+            None => rows.row(cells, None)?,
         }
+        position += 1;
+        Ok(())
+    })?;
+    if rows.finish()? != ready.count.rows {
+        return Err(RunError::Unknown);
     }
     Ok(())
 }

@@ -240,7 +240,7 @@ fn a_database_that_no_run_knows_is_only_made_again() {
     let mut saving = Saving::numbered(Way::Add);
     saving.write("ventas.csv", LATER);
     saving.change_by_hand("PRAGMA user_version = 7");
-    let Decision::Destination { mark, changed } = saving.waits() else {
+    let Decision::Destination { mark, changed, .. } = saving.waits() else {
         panic!("another decision")
     };
     assert!(changed);
@@ -332,7 +332,7 @@ fn a_database_that_somebody_changed_gives_no_number_two_times() {
         let mut saving = Saving::numbered(Way::Replace);
         saving.change_by_hand(sql);
         saving.write("ventas.csv", PLAIN.replace("A-1;", "A-9;"));
-        let Decision::Destination { mark, changed } = saving.waits() else {
+        let Decision::Destination { mark, changed, .. } = saving.waits() else {
             panic!("another decision")
         };
         assert!(changed);

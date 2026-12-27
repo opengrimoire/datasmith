@@ -181,6 +181,20 @@ fn number(place: &Path, sql: &str) -> i64 {
     })
 }
 
+/// Changes a database as another program does it.
+fn run(place: &Path, sql: &str) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let options = SqliteConnectOptions::new().filename(place);
+        let mut connection = options.connect().await.unwrap();
+        let sql = AssertSqlSafe(sql.to_owned());
+        sqlx::raw_sql(sql).execute(&mut connection).await.unwrap();
+        connection.close().await.unwrap();
+    });
+}
+
 /// The files below a folder that have a text. Windows does not let anybody read the empty file that locks a project.
 fn files_with(folder: &Path, text: &str) -> Vec<String> {
     let mut found = Vec::new();

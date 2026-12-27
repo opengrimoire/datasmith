@@ -109,14 +109,22 @@ fn columns(table: &Table, reference: &Reference) -> String {
 pub(super) fn indexes(table: &Table) -> Vec<String> {
     let references = table.references.iter();
     let index = |reference: &Reference| {
-        let name = quoted(reference.index.as_deref()?);
-        let columns = columns(table, reference);
-        Some(format!(
-            "CREATE INDEX {name} ON {} ({columns})",
-            quoted(&table.name)
-        ))
+        let name = reference.index.as_deref()?;
+        let columns = reference.columns.iter();
+        let columns = columns.filter_map(|place| Some(&table.columns.get(*place)?.name));
+        Some(index_on(name, &table.name, columns))
     };
     references.filter_map(index).collect()
+}
+
+/// The statement that creates an index. SQLite keeps this text, so it also says if an index is one of these.
+pub(super) fn index_on<'a>(
+    name: &str,
+    table: &str,
+    columns: impl Iterator<Item = &'a String>,
+) -> String {
+    let (name, table) = (quoted(name), quoted(table));
+    format!("CREATE INDEX {name} ON {table} ({})", list(columns))
 }
 
 /// The statement that creates a table. SQLite has no comments of its own, but it keeps this text with the ones inside.

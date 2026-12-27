@@ -6,9 +6,11 @@ import type {
   DateFormat,
   Encoding,
   Evidence,
+  OtherView,
   RuleKind,
   RunCause,
   RunOutcome,
+  ThingKind,
 } from "../api/generated/commands.ts";
 
 const numbers = new Intl.NumberFormat("en-US");
@@ -37,6 +39,14 @@ const kinds: Record<ColumnKind["type"], string> = {
   dateTime: "Date and time",
   time: "Time",
   boolean: "Yes or no",
+};
+
+/** What other people can make in a database. */
+const things: Record<ThingKind, string> = {
+  table: "table",
+  view: "view",
+  index: "index",
+  trigger: "trigger",
 };
 
 const formats: Record<DateFormat, string> = {
@@ -1001,8 +1011,26 @@ export const en = {
     useFiles: "Use the values of the files",
     keepDatabase: "Keep the values of the database",
     emptyDatabase: "Leave them empty",
-    changedDatabase: (name: string) =>
-      `Somebody changed ${name} after the last time. Saving replaces those changes.`,
+    changedDatabase: (name: string, stays: boolean) =>
+      stays
+        ? `Somebody changed ${name} after the last time. Saving makes the tables of this project again, without those changes. Everything else in the database stays.`
+        : `Somebody changed ${name} after the last time. Saving replaces those changes.`,
+    others: (name: string, others: readonly OtherView[]) => {
+      const named = (isLost: boolean) => {
+        const found = others.filter((other) => other.isLost === isLost);
+        return lists.format(found.map(({ kind, name }) => `the ${things[kind]} ${name}`));
+      };
+      const [stops, lost] = [named(false), named(true)];
+      const parts = [
+        `The new tables do not fit everything that other people made in ${name}.`,
+        stops === "" ? "" : `This stays, but does not work as before: ${stops}.`,
+        lost === "" ? "" : `This is removed: ${lost}.`,
+      ];
+      return parts.filter((part) => part !== "").join(" ");
+    },
+    saveAnyway: "Save anyway",
+    nameTaken: (name: string, thing: string) =>
+      `This project needs the name ${thing} in ${name}, and other people already use it there for something else.`,
     seeFile: "See the file",
     seeFolder: "See the folder",
     rows: (name: string, kinds: string) =>

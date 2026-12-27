@@ -293,7 +293,13 @@
       case "needsKey":
         return t.run.needsKey(database, name);
       case "destination":
-        return cause.changed ? t.run.changedDatabase(database) : t.run.otherDatabase(database);
+        return cause.changed
+          ? t.run.changedDatabase(database, cause.othersStay)
+          : t.run.otherDatabase(database);
+      case "others":
+        return t.run.others(database, cause.things);
+      case "nameTaken":
+        return t.run.nameTaken(database, cause.name);
       // Rust never puts a file of a folder into another one.
       case "inFolder":
         return file;
@@ -513,6 +519,11 @@
       <Button onclick={onplace}>{t.run.otherPlace}</Button>
     {:else if decision.type === "structure"}
       <Button kind="danger" onclick={() => onsave("accept")}>{t.run.makeAgain}</Button>
+      <Button onclick={onplace}>{t.run.otherPlace}</Button>
+    {:else if decision.type === "others"}
+      <Button kind="danger" onclick={() => onsave("accept")}>{t.run.saveAnyway}</Button>
+      <Button onclick={onplace}>{t.run.otherPlace}</Button>
+    {:else if decision.type === "nameTaken"}
       <Button onclick={onplace}>{t.run.otherPlace}</Button>
     {:else if decision.type === "destination"}
       <Button kind="danger" onclick={() => onsave("accept")}>{t.run.replace}</Button>

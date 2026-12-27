@@ -5,6 +5,7 @@ import type {
   DateFormat,
   Encoding,
   Evidence,
+  ThingKind,
 } from "../api/generated/commands.ts";
 import type { Catalog, Texts } from "./en.ts";
 
@@ -34,6 +35,14 @@ const kinds: Record<ColumnKind["type"], string> = {
   dateTime: "Fecha y hora",
   time: "Hora",
   boolean: "Sí o no",
+};
+
+/** What other people can make in a database. */
+const things: Record<ThingKind, string> = {
+  table: "la tabla",
+  view: "la vista",
+  index: "el índice",
+  trigger: "el disparador",
 };
 
 const formats: Record<DateFormat, string> = {
@@ -990,8 +999,26 @@ export const es: Catalog = {
     useFiles: "Usar los valores de los archivos",
     keepDatabase: "Conservar los valores de la base de datos",
     emptyDatabase: "Dejarlos vacíos",
-    changedDatabase: (name) =>
-      `Alguien cambió ${name} después de la última vez. Al guardar se reemplazan esos cambios.`,
+    changedDatabase: (name, stays) =>
+      stays
+        ? `Alguien cambió ${name} después de la última vez. Al guardar se hacen de nuevo las tablas de este proyecto, sin esos cambios. Todo lo demás en la base de datos se queda.`
+        : `Alguien cambió ${name} después de la última vez. Al guardar se reemplazan esos cambios.`,
+    others: (name, others) => {
+      const named = (isLost: boolean) => {
+        const found = others.filter((other) => other.isLost === isLost);
+        return lists.format(found.map(({ kind, name }) => `${things[kind]} ${name}`));
+      };
+      const [stops, lost] = [named(false), named(true)];
+      const parts = [
+        `Las tablas nuevas no son compatibles con todo lo que otras personas hicieron en ${name}.`,
+        stops === "" ? "" : `Esto se queda, pero no funciona como antes: ${stops}.`,
+        lost === "" ? "" : `Esto se elimina: ${lost}.`,
+      ];
+      return parts.filter((part) => part !== "").join(" ");
+    },
+    saveAnyway: "Guardar de todos modos",
+    nameTaken: (name, thing) =>
+      `Este proyecto necesita el nombre ${thing} en ${name}, y otras personas ya lo usan ahí para otra cosa.`,
     seeFile: "Ver el archivo",
     seeFolder: "Ver la carpeta",
     rows: (name, kinds) => `${name} tiene filas de un tipo que no tenía la última vez: ${kinds}.`,

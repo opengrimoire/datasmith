@@ -5,6 +5,7 @@ use crate::steps::{AloneRows, ConditionInput, Kept, conditions_of};
 use ds_engine::rows::Reason;
 use ds_import::layout::Start;
 use ds_model::{ColumnQuestion, ColumnWarning, spellings};
+use ds_output::sqlite;
 use ds_project::runs;
 use ds_recipe::cells;
 use ds_recipe::check::{self, ColumnType};
@@ -87,6 +88,17 @@ mirror! {
         Keep,
         /// The database loses it.
         Empty,
+    }
+    /// What a thing of other people in a database is.
+    ThingKind = sqlite::Kind {
+        /// A table.
+        Table,
+        /// A view.
+        View,
+        /// An index.
+        Index,
+        /// A trigger.
+        Trigger,
     }
     /// What happens with rows that refer to a row of another table that is not there.
     PartnerChoice = recipe::WithoutPartner {

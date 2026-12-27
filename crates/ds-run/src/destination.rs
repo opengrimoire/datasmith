@@ -1,5 +1,6 @@
 //! What the place of a run has now, and what the last run left there.
 
+use crate::again::beside_others;
 use crate::error::RunError;
 use crate::inside::Kept;
 use crate::loads::Known;
@@ -56,14 +57,18 @@ pub(crate) fn last_inside(
 pub(crate) fn asks_to_replace(
     mark: &Mark,
     last: Option<&Record>,
-    target: Target<'_>,
-) -> Option<Decision> {
+    (place, target): (&Path, Target<'_>),
+) -> Result<Option<Decision>, RunError> {
     let is_known = last.is_some_and(|last| last.mark.as_deref() == Some(mark.as_str()));
     let is_accepted = target.accepted.database.as_deref() == Some(mark.as_str());
-    (!is_known && !is_accepted).then(|| Decision::Destination {
+    if is_known || is_accepted {
+        return Ok(None);
+    }
+    Ok(Some(Decision::Destination {
         mark: mark.as_str().to_owned(),
         changed: last.is_some(),
-    })
+        others_stay: beside_others(target.runs, place)?.is_some(),
+    }))
 }
 
 /// What is not the same in a database that keeps its rows and in the tables of a run.

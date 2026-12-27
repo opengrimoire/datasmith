@@ -3,10 +3,12 @@
 //! There are two ways to save. [`Writer`] fills a new file beside the destination, [`Writer::finish`] checks it, and
 //! [`Ready::replace`] gives it the name of the destination in one step. [`Staging`] takes the rows into a file of the
 //! project, and [`Staged::begin`] opens one transaction in the database that is there, for a database that keeps its
-//! rows. A failure at any moment leaves the old database as it was.
+//! rows. [`Staged::again`] does the same for new tables beside things of other people. A failure at any moment leaves
+//! the old database as it was.
 
 mod inside;
 mod keys;
+mod others;
 mod place;
 mod prints;
 mod rows;
@@ -15,6 +17,7 @@ mod writer;
 
 pub use inside::{Compared, Inside, Staged, Staging, has_tables};
 pub use keys::keys;
+pub use others::{Again, Kind, Old, Other, has_others};
 pub use place::{Found, Mark, Sign, look, remove_temporary, resolve, sign, unfinished};
 pub use prints::{Before, Prints};
 pub use rows::TableWriter;

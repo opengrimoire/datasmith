@@ -20,6 +20,7 @@ mod inside;
 mod later;
 mod loads;
 mod lookup;
+mod others;
 mod relations;
 mod renamed;
 mod shape;
@@ -197,7 +198,7 @@ fn a_database_of_somebody_else_needs_an_answer_for_exactly_this_database() {
     let mut saving = Saving::new("ventas.csv", PLAIN);
     saving.saves();
     saving.change_by_hand("CREATE TABLE mine (a TEXT)");
-    let Decision::Destination { mark, changed } = saving.waits() else {
+    let Decision::Destination { mark, changed, .. } = saving.waits() else {
         panic!("another decision")
     };
     assert!(changed);
@@ -208,8 +209,10 @@ fn a_database_of_somebody_else_needs_an_answer_for_exactly_this_database() {
     };
     saving.accepted.database = Some(mark);
     saving.saves();
-    let found = saving.rows("SELECT name FROM sqlite_schema WHERE type = 'table'");
-    assert_eq!(found, [cells(["ventas_csv"])]);
+    let found = saving.rows("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name");
+    // Only the tables of the project are new.
+    let names = [["mine"], ["more"], ["ventas_csv"]];
+    assert_eq!(found, names.map(cells));
 }
 
 #[test]

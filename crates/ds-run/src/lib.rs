@@ -1,6 +1,7 @@
 //! From the files of a project to its tables. The app and the runner use the same path.
 
 mod added;
+mod again;
 pub mod compare;
 mod destination;
 pub mod error;

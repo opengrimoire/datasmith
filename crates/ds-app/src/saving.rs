@@ -3,9 +3,13 @@
 use crate::changes::set_key;
 use crate::projects::{FilePath, Nothing};
 use crate::session::{KeyLook, SaveRequest, State, Subject};
-use crate::view::{AreaDoubt, ColumnKind, Feature, KeyChoice, RunCause, RunOutcome, WayChoice};
+use crate::view::{
+    AreaDoubt, ColumnKind, Feature, KeyChoice, RunCause, RunOutcome, ThingKind, WayChoice,
+};
 use crate::{App, Folders, Problem, view};
 use ds_output::names::names;
+use ds_output::sqlite::Other;
+use ds_project::runs::Cause;
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId};
 use ds_recipe::private::{Portion, Private};
@@ -83,6 +87,29 @@ pub enum KeyView {
         /// The name of its column, when it is decided.
         name: Option<String>,
     },
+}
+
+/// Something that other people made in the database and that does not fit the new tables.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct OtherView {
+    /// What it is.
+    pub kind: ThingKind,
+    /// Its name.
+    pub name: String,
+    /// True when it goes away. Otherwise it stays, and does not work as before.
+    pub is_lost: bool,
+}
+
+impl From<&Other> for OtherView {
+    fn from(other: &Other) -> Self {
+        Self {
+            kind: other.kind.into(),
+            name: other.name.clone(),
+            is_lost: other.is_lost,
+        }
+    }
 }
 
 /// Something that a run needs from a person.
@@ -463,10 +490,23 @@ pub enum DecisionView {
         #[cfg_attr(test, ts(as = "String"))]
         table: TableId,
     },
+    /// Things that other people made in the database do not fit the new tables. A person can accept it.
+    Others {
+        /// These things.
+        things: Vec<OtherView>,
+    },
+    /// Other people made something in the database with a name that this project needs.
+    NameTaken {
+        /// The name.
+        name: String,
+    },
     /// The place has another database. A person can accept to replace it.
     Destination {
         /// True when this project wrote it, and somebody changed it after that.
         changed: bool,
+        /// True when only the tables of this project change.
+        #[serde(rename = "othersStay")]
+        others_stay: bool,
     },
 }
 
@@ -1011,7 +1051,18 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             can_repeat: *can_repeat,
         },
         Decision::NeedsKey { table } => DecisionView::NeedsKey { table: *table },
-        Decision::Destination { changed, .. } => DecisionView::Destination { changed: *changed },
+        Decision::Others { things, .. } => DecisionView::Others {
+            things: things.iter().map(OtherView::from).collect(),
+        },
+        Decision::NameTaken { name } => DecisionView::NameTaken { name: name.clone() },
+        Decision::Destination {
+            changed,
+            others_stay,
+            ..
+        } => DecisionView::Destination {
+            changed: *changed,
+            others_stay: *others_stay,
+        },
     }
 }
 
@@ -1380,7 +1431,7 @@ impl App {
             // What the last run said about another place is not about this one.
             state
                 .decision
-                .take_if(|asked| matches!(asked.decision, Decision::Destination { .. }));
+                .take_if(|asked| asked.decision.cause() == Cause::Destination);
             state.save_problem = None;
             saving(&state, &self.folders)
         })

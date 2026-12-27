@@ -1,8 +1,8 @@
 //! Saving a project into its database, through the commands.
 
 use crate::{
-    add_all, app, balances, call, change, files_with, named, number, page, repair, saving, settled,
-    start, step_of, write,
+    add_all, app, balances, call, change, files_with, named, number, page, repair, run, saving,
+    settled, start, step_of, write,
 };
 use ds_app::{App, DestinationProblem, Problem};
 use serde_json::{Value, json};
@@ -153,7 +153,7 @@ fn a_database_of_somebody_else_is_only_replaced_after_an_answer() {
     let asked = saving(&app);
     assert_eq!(
         asked["decision"],
-        json!({ "type": "destination", "changed": false })
+        json!({ "type": "destination", "changed": false, "othersStay": false })
     );
     assert_eq!(asked["runs"][0]["outcome"], "needsDecision");
     assert_eq!(asked["runs"][0]["cause"], "destination");
@@ -453,4 +453,37 @@ fn a_chosen_way_stays_after_a_save_and_says_what_changed() {
     let place = home.path().join("orders_of_2026.sqlite");
     let sql = "SELECT count(*) FROM orders WHERE customer = 'Planted'";
     assert_eq!(number(&place, sql), 1);
+}
+
+#[test]
+fn a_view_of_somebody_else_that_would_break_is_shown_with_its_name() {
+    let home = tempfile::tempdir().unwrap();
+    let app = app(home.path());
+    let file = write(home.path(), "orders.csv", &orders(40));
+    let project = project(&app, &[file]);
+    saving(&app);
+    start(&app, false);
+    saving(&app);
+    let place = home.path().join("orders_of_2026.sqlite");
+    run(&place, "CREATE VIEW totals AS SELECT customer FROM orders");
+
+    let rename = json!({ "type": "renameColumn", "table": project["tables"][0]["id"], "column": project["tables"][0]["columns"][1]["id"], "name": "Client" });
+    change(&app, &rename);
+    saving(&app);
+    start(&app, false);
+    let asked = saving(&app);
+    let expected = json!({ "type": "destination", "changed": true, "othersStay": true });
+    assert_eq!(asked["decision"], expected);
+    start(&app, true);
+    let asked = saving(&app);
+    let things = json!([{ "kind": "view", "name": "totals", "isLost": false }]);
+    assert_eq!(
+        asked["decision"],
+        json!({ "type": "others", "things": things })
+    );
+
+    // The question is about this place only.
+    let other = home.path().join("other.sqlite");
+    let moved = call(&app, "save_to", json!({ "path": other }));
+    assert_eq!(moved["decision"], Value::Null);
 }
