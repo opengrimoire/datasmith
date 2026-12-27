@@ -188,18 +188,22 @@ fn fill(
 }
 
 /// Looks if the place has the files that a run wrote.
-pub(crate) fn has_result(record: &Record, format: FilesFormat) -> Result<bool, OutputError> {
-    let found = look(&record.destination, format, &record.names)?;
+pub(crate) fn has_result(
+    record: &Record,
+    (place, format): (&Path, FilesFormat),
+) -> Result<bool, OutputError> {
+    let found = look(place, format, &record.names)?;
     Ok(matches!(&found, Found::Files(mark) if record.mark.as_deref() == Some(mark.as_str())))
 }
 
 /// Gives an old folder its name again when a crash came before the new one got it.
 pub(crate) fn recover(record: &Record) {
     if let Some(aside) = &record.aside
+        && let Some(place) = record.destination.file()
         && record.outcome != Outcome::Saved
     {
         // The record keeps the name, so the next time tries it again.
-        let _ = put_back(&record.destination, &aside.place);
+        let _ = put_back(place, &aside.place);
     }
 }
 

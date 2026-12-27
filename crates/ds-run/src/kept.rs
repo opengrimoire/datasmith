@@ -11,6 +11,7 @@ use ds_output::sqlite::{Mark, keys, resolve};
 use ds_project::runs::Runs;
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::TableId;
+use ds_recipe::place::Place;
 use ds_recipe::recipe::Way;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -67,7 +68,8 @@ pub fn kept_tables(work: &Work, snapshot: &Snapshot, runs: &Runs) -> Result<Kept
     if snapshot.recipe.way() == Way::Replace || snapshot.recipe.relations.is_empty() {
         return Ok(KeptTables::new());
     }
-    let Some(place) = &snapshot.private.destination else {
+    let destination = snapshot.private.destination.as_ref();
+    let Some(place) = destination.and_then(Place::file) else {
         return Ok(KeptTables::new());
     };
     let find = || -> Result<KeptTables, RunError> {

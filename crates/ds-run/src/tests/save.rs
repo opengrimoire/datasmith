@@ -409,7 +409,7 @@ fn a_crash_leaves_a_record_that_the_next_start_completes() {
         .with_file_name(".datasmith-00000000000000aa.unfinished");
     fs::write(&orphan, "half").unwrap();
     for (temporary, mark) in [(Some(orphan), None), (None, Some(mark.as_str().to_owned()))] {
-        let mut record = Record::new(Timestamp::now(), place.clone());
+        let mut record = Record::new(Timestamp::now(), place.clone().into());
         record.temporary = temporary;
         record.mark = mark;
         saving.runs.start(&record).unwrap();

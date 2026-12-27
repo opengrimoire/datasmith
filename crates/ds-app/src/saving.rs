@@ -1469,8 +1469,8 @@ fn start(state: &mut State, folders: &Folders, input: &SaveInput) -> Result<(), 
         }
     };
     let place = place(state, folders);
-    if state.snapshot.private.destination.as_ref() != Some(&place) {
-        let place = place.clone();
+    if state.snapshot.private.destination != Some(place.clone().into()) {
+        let place = place.clone().into();
         state
             .project
             .change_private(|private| private.destination = Some(place))?;
@@ -1533,7 +1533,7 @@ impl App {
             let place = chosen(&input.path, kind)?;
             state
                 .project
-                .change_private(|private| private.destination = Some(place))?;
+                .change_private(|private| private.destination = Some(place.into()))?;
             state.refresh_private();
             state.changes += 1;
             // What the last run said about another place is not about this one.

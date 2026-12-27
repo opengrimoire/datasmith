@@ -2,6 +2,7 @@
 //! files and what the files looked like the last time.
 
 use crate::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId, ValueId};
+use crate::place::Place;
 use crate::reading::Stored;
 use crate::reading::text::Encoding;
 use crate::recipe::AreaDoubt;
@@ -34,7 +35,7 @@ pub struct Private {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub looks: BTreeMap<AreaId, Looks>,
     /// Where the tables go.
-    pub destination: Option<PathBuf>,
+    pub destination: Option<Place>,
 }
 
 /// It says how much there is, and never what.
@@ -399,6 +400,7 @@ mod tests {
     use super::{Pair, Private, Value};
     use crate::ids::{AreaId, SourceId, ValueId};
     use crate::reading::Stored;
+    use std::path::PathBuf;
 
     #[test]
     fn the_debug_text_has_no_values() {
@@ -412,7 +414,7 @@ mod tests {
             }]),
         );
         private.places.insert(SourceId(2), "/planted".into());
-        private.destination = Some("/planted".into());
+        private.destination = Some(PathBuf::from("/planted").into());
         let values: Vec<&Value> = private.values.values().collect();
         let text = format!("{private:?} {values:?} {:?}", Value::Text("planted".into()));
         assert!(!text.contains("planted"), "{text}");
@@ -427,6 +429,12 @@ mod tests {
         let private: Private = serde_json::from_str(&old).unwrap();
         assert!(private.tables.is_empty());
         assert!(private.shapes[&AreaId(2)].shares.is_empty());
+        assert_eq!(serde_json::to_string(&private).unwrap(), old);
+        // A place was always a path before it could be a server.
+        let old = old.replace(":null", r#":"/shop.sqlite""#);
+        let private: Private = serde_json::from_str(&old).unwrap();
+        let place = PathBuf::from("/shop.sqlite").into();
+        assert_eq!(private.destination, Some(place));
         assert_eq!(serde_json::to_string(&private).unwrap(), old);
     }
 }

@@ -8,6 +8,7 @@ use crate::project::ProjectError;
 use crate::store::storage;
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{ColumnId, SourceId, TableId};
+use ds_recipe::place::Place;
 use ds_recipe::recipe::FilesFormat;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -243,8 +244,8 @@ pub struct Record {
     pub cause: Option<Cause>,
     /// The version of the program.
     pub version: String,
-    /// The place of the database.
-    pub destination: PathBuf,
+    /// The place of the tables.
+    pub destination: Place,
     /// The kind of files that the run writes. A database has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<FilesFormat>,
@@ -300,7 +301,7 @@ pub enum Dictionary {
 impl Record {
     /// A run that starts now.
     #[must_use]
-    pub fn new(started: Timestamp, destination: PathBuf) -> Self {
+    pub fn new(started: Timestamp, destination: Place) -> Self {
         Self {
             format: FORMAT,
             started,
@@ -382,10 +383,15 @@ impl Runs {
 
     /// The last run that saved in each place. Without it, nobody knows whose database is there.
     fn last_saved(&self) -> Result<BTreeSet<RunId>, ProjectError> {
-        let mut places = BTreeSet::new();
+        let mut places: Vec<Place> = Vec::new();
         let mut runs = self.last(usize::MAX)?;
         runs.retain(|(_, run)| {
-            run.outcome == Outcome::Saved && places.insert(run.destination.clone())
+            let is_known = |place: &Place| place.is_same(&run.destination);
+            if run.outcome != Outcome::Saved || places.iter().any(is_known) {
+                return false;
+            }
+            places.push(run.destination.clone());
+            true
         });
         Ok(runs.into_iter().map(|(id, _)| id).collect())
     }
@@ -434,6 +440,7 @@ impl Runs {
 mod tests {
     use super::{KEPT, Outcome, Record, Runs};
     use jiff::Timestamp;
+    use std::path::PathBuf;
 
     #[test]
     fn the_last_runs_come_first_also_when_the_clock_goes_back() {
@@ -442,7 +449,7 @@ mod tests {
         assert!(runs.last(5).unwrap().is_empty());
         for second in [100, 200, 50] {
             let started = Timestamp::from_second(second).unwrap();
-            runs.start(&Record::new(started, "/a.sqlite".into()))
+            runs.start(&Record::new(started, PathBuf::from("/a.sqlite").into()))
                 .unwrap();
         }
         let last = runs.last(2).unwrap();
@@ -460,7 +467,7 @@ mod tests {
         let runs = Runs::new(folder.path().join("runs"));
         for second in 0..=KEPT {
             let started = Timestamp::from_second(second.try_into().unwrap()).unwrap();
-            runs.start(&Record::new(started, "/a.sqlite".into()))
+            runs.start(&Record::new(started, PathBuf::from("/a.sqlite").into()))
                 .unwrap();
         }
         let last = runs.last(KEPT * 2).unwrap();
@@ -474,12 +481,12 @@ mod tests {
     fn the_last_run_that_saved_stays() {
         let folder = tempfile::tempdir().unwrap();
         let runs = Runs::new(folder.path().join("runs"));
-        let mut saved = Record::new(Timestamp::UNIX_EPOCH, "/a.sqlite".into());
+        let mut saved = Record::new(Timestamp::UNIX_EPOCH, PathBuf::from("/a.sqlite").into());
         saved.outcome = Outcome::Saved;
         runs.start(&saved).unwrap();
         runs.start(&saved).unwrap();
         for _ in 0..=KEPT {
-            let mut run = Record::new(Timestamp::UNIX_EPOCH, "/a.sqlite".into());
+            let mut run = Record::new(Timestamp::UNIX_EPOCH, PathBuf::from("/a.sqlite").into());
             run.outcome = Outcome::NothingNew;
             runs.start(&run).unwrap();
         }
@@ -494,8 +501,11 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let folder = tempfile::tempdir().unwrap();
         let runs = Runs::new(folder.path().join("runs"));
-        runs.start(&Record::new(Timestamp::UNIX_EPOCH, "/a.sqlite".into()))
-            .unwrap();
+        runs.start(&Record::new(
+            Timestamp::UNIX_EPOCH,
+            PathBuf::from("/a.sqlite").into(),
+        ))
+        .unwrap();
         for entry in std::fs::read_dir(folder.path().join("runs")).unwrap() {
             let mode = entry.unwrap().metadata().unwrap().permissions().mode();
             assert_eq!(mode & 0o077, 0);

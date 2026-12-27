@@ -13,9 +13,13 @@ const TEXT: &str = "text";
 /// Writes the dictionary of what `saved` made. The tables are there already, so a problem here is not one of the run.
 /// The next run tries it again, also when it has nothing new.
 pub(crate) fn write(snapshot: &Snapshot, saved: &Record, language: Language) -> runs::Dictionary {
-    match describe(snapshot, saved).write(&saved.destination, language) {
-        Ok(name) => runs::Dictionary::Written { name },
-        Err(_) => runs::Dictionary::Failed {},
+    let written = saved
+        .destination
+        .file()
+        .map(|place| describe(snapshot, saved).write(place, language));
+    match written {
+        Some(Ok(name)) => runs::Dictionary::Written { name },
+        Some(Err(_)) | None => runs::Dictionary::Failed {},
     }
 }
 

@@ -9,6 +9,7 @@ pub mod file;
 pub mod formula;
 pub mod ids;
 pub mod names;
+pub mod place;
 pub mod private;
 pub mod program;
 pub mod reading;

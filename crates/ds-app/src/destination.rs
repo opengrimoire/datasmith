@@ -3,6 +3,7 @@
 use crate::session::State;
 use crate::{Folders, Problem};
 use ds_output::names::{file_stem, names};
+use ds_recipe::place::Place;
 use ds_recipe::recipe::{Destination, FilesFormat, Recipe, Way};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
@@ -113,7 +114,7 @@ pub(crate) fn place(state: &State, folders: &Folders) -> PathBuf {
     let private = &state.snapshot.private;
     let recipe = &state.snapshot.recipe;
     let kind = DestinationKind::of(recipe);
-    if let Some(place) = &private.destination {
+    if let Some(place) = private.destination.as_ref().and_then(Place::file) {
         return fitted(place, kind);
     }
     let mut files = recipe.sources.iter();
@@ -148,7 +149,11 @@ pub(crate) fn chosen(path: &Path, kind: DestinationKind) -> Result<PathBuf, Prob
 }
 
 /// A place as a person writes it. Windows starts the real place of a file with `\\?\`, which nobody types.
-pub(crate) fn written(place: &Path) -> String {
+pub(crate) fn written(place: &Place) -> String {
+    let place = match place {
+        Place::File(place) => place,
+        Place::Server(server) => return format!("{} ({})", server.database, server.host),
+    };
     let text = place.to_string_lossy();
     match text.strip_prefix(r"\\?\") {
         Some(rest) => match rest.strip_prefix(r"UNC\") {
@@ -177,7 +182,7 @@ mod tests {
 
     #[test]
     fn a_place_is_shown_as_a_person_writes_it() {
-        let shown = |place: &str| written(Path::new(place));
+        let shown = |place: &str| written(&Path::new(place).to_path_buf().into());
         assert_eq!(shown(r"\\?\C:\Sales\a.sqlite"), r"C:\Sales\a.sqlite");
         assert_eq!(
             shown(r"\\?\UNC\server\all\a.sqlite"),

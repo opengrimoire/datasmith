@@ -793,7 +793,7 @@ pub fn save(
     tidy(target.runs)?;
     let real = resolve(target.place);
     let place = real.clone().unwrap_or_else(|_| target.place.to_path_buf());
-    let record = Record::new(Timestamp::now(), place);
+    let record = Record::new(Timestamp::now(), place.into());
     let id = target.runs.start(&record).map_err(|_| RunError::Record)?;
     let mut book = Book {
         runs: target.runs,
@@ -811,8 +811,8 @@ pub fn save(
         }
         // This run did not write down what the tables are, but the one that saved them did.
         Ok(End::NothingNew(_)) => {
-            let saved = last_saved(target.runs, &book.record.destination);
-            let saved = saved.ok().flatten();
+            let place = book.record.destination.file();
+            let saved = place.and_then(|place| last_saved(target.runs, place).ok().flatten());
             let written = saved.map(|saved| dictionary::write(snapshot, &saved, target.language));
             book.record.dictionary = written;
         }
@@ -1574,14 +1574,16 @@ pub(crate) fn fill(
 
 /// Looks if the destination has what a run wrote. Its number stays when somebody changed the database since then.
 fn has_result(record: &Record) -> Result<bool, OutputError> {
+    // Only a run of a newer version writes to a server.
+    let place = record.destination.file().ok_or(OutputError::Denied)?;
     if let Some(format) = record.files {
-        return written::has_result(record, format);
+        return written::has_result(record, (place, format));
     }
     if let Some(number) = record.number {
-        let sign = sign(&record.destination)?;
+        let sign = sign(place)?;
         return Ok(sign.is_some_and(|sign| sign.is_ours && sign.number == number));
     }
-    let found = look(&record.destination)?;
+    let found = look(place)?;
     Ok(matches!(&found, Found::Database(mark) if record.mark.as_deref() == Some(mark.as_str())))
 }
 

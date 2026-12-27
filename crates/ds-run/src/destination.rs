@@ -18,7 +18,8 @@ use std::path::Path;
 pub(crate) fn last_saved(runs: &Runs, place: &Path) -> Result<Option<Record>, RunError> {
     let runs = runs.last(usize::MAX).map_err(|_| RunError::Record)?;
     let mut runs = runs.into_iter().map(|(_, run)| run);
-    Ok(runs.find(|run| run.outcome == Outcome::Saved && run.destination == place))
+    let is_there = |run: &Record| run.destination.file() == Some(place);
+    Ok(runs.find(|run| run.outcome == Outcome::Saved && is_there(run)))
 }
 
 /// The run that left a database which keeps its rows, and what the runs before put in its tables without a key.
