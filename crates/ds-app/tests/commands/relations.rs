@@ -44,8 +44,15 @@ fn column(table: &Value, name: &str) -> Value {
 fn relate(project: &Value) -> Value {
     json!({
         "type": "relate", "table": orders(project)["id"], "columns": [id(project, "Client")],
-        "to": clients(project)["id"],
+        "to": clients(project)["id"], "key": [column(clients(project), "Code")],
     })
+}
+
+/// What the rows of a table are known by.
+fn named_key(saving: &Value, table: &Value) -> Value {
+    let mut tables = saving["tables"].as_array().unwrap().iter();
+    let found = tables.find(|known| known["table"] == table["id"]);
+    found.unwrap().clone()
 }
 
 fn choose(relation: &Value, choice: &str) -> Value {
@@ -133,6 +140,7 @@ fn a_relation_that_cannot_work_is_refused() {
     let back = json!({
         "type": "relate", "table": clients(&project)["id"],
         "columns": [column(clients(&project), "Code")], "to": orders(&project)["id"],
+        "key": [id(&project, "Order")],
     });
     refused(&app, &back);
     let same = settled(&app);
@@ -190,17 +198,16 @@ fn a_relation_by_hand_also_makes_a_text_of_a_number() {
     let kind = |table: &Value, name: &str| named(&table["columns"], name)["kind"]["type"].clone();
     assert_eq!(kind(&members, "Member no"), "raw");
     assert_eq!(kind(&fees, "Person"), "integer");
-    let key = json!({
-        "type": "setKey", "table": members["id"],
-        "key": { "type": "columns", "columns": [column(&members, "Member no")] },
-    });
-    change(&app, &key);
+    // The relation also decides what names each member.
     let relate = json!({
         "type": "relate", "table": fees["id"], "columns": [column(&fees, "Person")],
-        "to": members["id"],
+        "to": members["id"], "key": [column(&members, "Member no")],
     });
     change(&app, &relate);
     let fees = table(&settled(&app), "fees");
+    let known = &named_key(&saving(&app), &members);
+    assert_eq!(known["key"]["columns"], relate["key"]);
+    assert_eq!(known["chosen"], true);
     assert_eq!(kind(&fees, "Person"), "text");
     assert_eq!(fees["relations"][0]["broken"], false);
 }

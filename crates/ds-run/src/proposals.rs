@@ -148,6 +148,15 @@ impl Proposal {
                     recipe.set_key(reference.to, Some(Key::Columns { columns }))?;
                 }
                 let columns = reference.columns.clone();
+                // A relation that is already there is nothing that a person can still accept.
+                let mut relations = recipe.relations.iter();
+                let is_there = relations.any(|known| {
+                    (known.from, known.to) == (reference.table, reference.to)
+                        && known.columns == columns
+                });
+                if is_there {
+                    return Err(NotThere);
+                }
                 recipe.relate_as_text(checked, reference.table, columns, reference.to)?;
             }
         }

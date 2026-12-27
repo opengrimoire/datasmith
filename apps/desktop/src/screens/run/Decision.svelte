@@ -18,7 +18,7 @@
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { editStep } from "../../lib/project/edit.ts";
   import { isStepKind } from "../../lib/project/input.ts";
-  import { type RelationNames, namesOf } from "../../lib/project/relations.ts";
+  import { type RelationNames, choiceTexts, namesOf } from "../../lib/project/relations.ts";
   import { chooseOne, lookedIn } from "../../lib/project/repeated.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import { problemText } from "../../lib/text/problem.ts";
@@ -304,12 +304,7 @@
   /** The answers that a relation allows about rows that refer to nothing. */
   function choicesOf(id: string): { choice: PartnerChoice; label: string }[] {
     const choices = table?.relations.find((relation) => relation.id === id)?.choices ?? [];
-    const { columns, to } = related(id);
-    const labels: Record<PartnerChoice, string> = {
-      setAside: t.run.setThemAside,
-      empty: t.run.makeEmpty(t.common.list(columns)),
-      add: t.run.addThere(to),
-    };
+    const labels = choiceTexts(t, related(id));
     return choices.map((choice) => ({ choice, label: labels[choice] }));
   }
 

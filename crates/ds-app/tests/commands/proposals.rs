@@ -144,6 +144,14 @@ fn a_proposal_with_exceptions_goes_alone_and_then_asks() {
     let after = decide(&app, "accept_proposals", &project, &[&split["number"]]);
     // The other one is about the same thing, so it keeps its number.
     assert_eq!(proposals(&after), &vec![relation.clone()]);
+    // An accepted one leaves the list at once, not only after the next search.
+    let one = json!({
+        "revision": after["status"]["revision"],
+        "proposals": [relation["number"]],
+    });
+    let answer = call(&app, "accept_proposals", one);
+    assert_eq!(proposals(&answer).len(), 0);
+    call(&app, "undo", json!({}));
     let place = home.path().join("shop.sqlite");
     saving(&app);
     call(&app, "save_to", json!({ "path": place }));

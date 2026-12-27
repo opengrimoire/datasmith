@@ -164,6 +164,7 @@
     }
     if (view.type === "after") return t.clean.until(stepOf(view.step));
     if (view.type === "alone") return t.lookup.aloneIn(stepOf(view.step));
+    if (view.type === "sameKey") return t.clean.sameKey;
     const by = view.by;
     if (by.type === "reading") return t.steps.byReading[by.choice];
     if (by.type === "step") return stepOf(by.step);
@@ -332,7 +333,7 @@
           {columns}
           {files}
           open={place.column}
-          chosen={form === null ? [] : columnsOf(form.input, form.columns ?? table.columns)}
+          chosen={form === null ? place.about : columnsOf(form.input, form.columns ?? table.columns)}
           empty={view.type === "all" ? t.clean.noRows : t.clean.empty}
           onopen={open}
           onheader={(column: string, anchor: Anchor) => {

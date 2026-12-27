@@ -1,4 +1,4 @@
-import type { RelationView, TableView } from "../api/generated/commands.ts";
+import type { PartnerChoice, RelationView, TableView } from "../api/generated/commands.ts";
 import type { Catalog } from "../text/en.ts";
 
 /** The names of the columns of a relation, and of the table that they refer to. */
@@ -29,4 +29,13 @@ export function withoutPartnerText(
   if (relation === undefined) return "";
   const { columns, to } = namesOf(relation, table, tables);
   return t.steps.noPartner(t.common.list(columns), to);
+}
+
+/** The answers about rows that refer to nothing, in words. */
+export function choiceTexts(t: Catalog, { columns, to }: RelationNames): Record<PartnerChoice, string> {
+  return {
+    setAside: t.run.setThemAside,
+    empty: t.run.makeEmpty(t.common.list(columns)),
+    add: t.run.addThere(to),
+  };
 }

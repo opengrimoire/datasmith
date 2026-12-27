@@ -45,7 +45,7 @@ fn name(index: usize) -> String {
 }
 
 /// The condition that all columns have a value.
-fn filled(columns: &[usize]) -> String {
+pub(crate) fn filled(columns: &[usize]) -> String {
     let parts: Vec<String> = columns
         .iter()
         .map(|index| format!("{} IS NOT NULL", name(*index)))

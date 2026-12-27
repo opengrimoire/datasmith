@@ -4,29 +4,18 @@
 -->
 <script lang="ts">
   import { call } from "../../lib/api/client.ts";
-  import type {
-    KeyChoice,
-    ProjectView,
-    RunView,
-    Say,
-    SavingView,
-    TableKeyView,
-    TableView,
-  } from "../../lib/api/generated/commands.ts";
-  import type { System } from "../../lib/api/system.ts";
+  import type { ProjectView, RunView, Say } from "../../lib/api/generated/commands.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
+  import { Saving, useNumber } from "../../lib/project/saving.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import { Attempt } from "../../lib/ui/attempt.svelte.ts";
   import Button from "../../lib/ui/Button.svelte";
-  import { dependOn } from "../../lib/ui/depend.ts";
-  import { Latest } from "../../lib/ui/latest.svelte.ts";
-  import Menu from "../../lib/ui/Menu.svelte";
   import Trouble from "../../lib/ui/Trouble.svelte";
-  import TableTrouble from "../clean/TableTrouble.svelte";
   import NewColumns from "../files/NewColumns.svelte";
   import Decision from "./Decision.svelte";
-  import { fileName, keyColumns, keyText } from "./words.ts";
+  import KeyTroubles from "./KeyTroubles.svelte";
+  import { fileName } from "./words.ts";
 
   const { project, place }: { project: ProjectView; place: Place } = $props();
 
@@ -36,18 +25,11 @@
   const PARTS = ["saved", "joined", "setAside", "removed"] as const;
 
   const t = $derived(preferences.t);
-  const changes = $derived(project.status.changes);
-  const answer = new Latest<SavingView>();
-  const saving = $derived(answer.value);
+  const next = new Saving(() => project);
+  const saving = $derived(next.view);
   const database = $derived(saving === null ? "" : fileName(saving.place));
-  const tables = $derived(
-    (saving?.tables ?? []).flatMap((key) => {
-      const table = project.tables.find((table) => table.id === key.table);
-      return table === undefined ? [] : { table, key };
-    }),
-  );
   /** Rows that a key does not tell apart. It is a question before the run starts. */
-  const repeats = $derived(tables.some(({ key }) => key.repeated !== null && key.repeated > 0));
+  const repeats = $derived(next.tables.some(({ key }) => (key.repeated ?? 0) > 0));
   const isSaving = $derived(project.status.work?.saving === true);
   /** Starts a run. The window says that it saves only after the answer. */
   const starting = new Attempt();
@@ -61,22 +43,6 @@
     return decision.type === "key" && repeats ? null : decision;
   });
 
-  let menu = $state.raw<{ table: TableView; anchor: Element } | null>(null);
-
-  $effect(() => {
-    dependOn(changes);
-    void ask();
-  });
-
-  async function ask(): Promise<void> {
-    await answer.ask(() => call("saving", {}));
-    // The first question starts to look for the keys, and the project says when they are known.
-    const tables = answer.value?.tables ?? [];
-    if (tables.some((one) => one.key === null && one.problem === null)) {
-      await workbench.look();
-    }
-  }
-
   /** Starts a run, with what the person says to the question of the last one. */
   function save(say: Say | null): void {
     const number = t.run.numberName;
@@ -87,37 +53,10 @@
     );
   }
 
-  function choosePlace(): void {
-    const now = saving?.place;
-    if (now === undefined) return;
-    void workbench.choose(
-      (system: System) => system.chooseDestination(now),
-      (path: string) => workbench.tell(() => call("save_to", { path })),
-    );
-  }
-
-  function setKey(table: string, key: KeyChoice): void {
-    void workbench.change({ type: "setKey", table, key });
-  }
-
-  function useNumber(table: string): void {
-    setKey(table, { type: "generated", name: t.run.numberName });
-  }
-
-  function openMenu(table: TableView, event: MouseEvent): void {
-    if (event.currentTarget instanceof Element) menu = { table, anchor: event.currentTarget };
-  }
-
   function pressed(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
     event.preventDefault();
     if (canSave) save(null);
-  }
-
-  /** The columns that a repeated key has, in words. */
-  function repeated(table: TableView, key: TableKeyView): string {
-    const columns = key.key === null ? [] : keyColumns(table, key.key);
-    return t.run.repeated(key.repeated ?? 0, table.name, t.common.list(columns));
   }
 
   /** Where the rows of a table ended. Parts without rows do not appear. */
@@ -135,8 +74,8 @@
 <svelte:window onkeydown={pressed} />
 
 <div class="flex h-full flex-col gap-6 overflow-y-auto px-6 pt-5 pb-6">
-  {#if answer.problem !== null}
-    <Trouble problem={answer.problem} onretry={() => void ask()} />
+  {#if next.problem !== null}
+    <Trouble problem={next.problem} onretry={() => void next.ask()} />
   {/if}
   {#if saving !== null}
     <header>
@@ -145,7 +84,7 @@
         <button
           type="button"
           title={t.run.choosePlace}
-          onclick={choosePlace}
+          onclick={() => next.choosePlace()}
           class={[WORD, "text-left break-all"]}
         >
           {database}
@@ -154,38 +93,8 @@
       <p class="text-[0.78125rem] leading-4 break-all text-text-3">{saving.place}</p>
     </header>
 
-    <ul class="max-w-3xl border-t border-rule">
-      {#each tables as { table, key } (table.id)}
-        <li class="flex flex-col items-start gap-2 border-b border-rule py-2.5">
-          <p>
-            <span class="font-semibold break-words">{table.name}</span>,
-            {#if key.key !== null}
-              {key.key.type === "generated" ? t.run.gets : t.run.knownBy}
-              <button
-                type="button"
-                aria-haspopup="menu"
-                title={t.run.changeKey(table.name)}
-                onclick={(event: MouseEvent) => openMenu(table, event)}
-                class={WORD}
-              >
-                {keyText(t, table, key.key)}
-              </button>{#if key.key.type === "generated"}{t.run.getsWhy}{/if}
-            {:else if key.problem === null}
-              <span class="text-text-2">{t.run.looking}</span>
-            {/if}
-          </p>
-          {#if key.problem !== null}
-            <TableTrouble problem={key.problem} {project} {place} />
-          {/if}
-          {#if key.repeated !== null && key.repeated > 0}
-            <div class="flex flex-col items-start gap-2 border-l-2 border-problem pl-3">
-              <p>{repeated(table, key)}</p>
-              <Button onclick={() => useNumber(table.id)}>{t.run.useNumber}</Button>
-            </div>
-          {/if}
-        </li>
-      {/each}
-    </ul>
+    <KeyTroubles saving={next} {project} {place} />
+    {#if next.isLooking}<p class="text-text-2" role="status">{t.run.looking}</p>{/if}
 
     {#if decision !== null}
       <Decision
@@ -195,7 +104,7 @@
         {database}
         canAnswer={saving.asked !== null}
         onsave={save}
-        onplace={choosePlace}
+        onplace={() => next.choosePlace()}
         onnumber={useNumber}
       />
     {/if}
@@ -255,20 +164,3 @@
     {/if}
   {/if}
 </div>
-
-{#if menu !== null}
-  {const { table, anchor } = $derived(menu)}
-  <Menu
-    label={t.run.changeKey(table.name)}
-    {anchor}
-    onclose={() => (menu = null)}
-    actions={[
-      { label: t.run.number, act: () => useNumber(table.id) },
-      ...table.columns.map((column, place) => ({
-        label: column.name,
-        apart: place === 0,
-        act: () => setKey(table.id, { type: "columns", columns: [column.id] }),
-      })),
-    ]}
-  />
-{/if}

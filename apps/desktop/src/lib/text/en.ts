@@ -146,6 +146,7 @@ export const en = {
     rename: "Change the name of the project",
     files: "Files",
     clean: "Clean",
+    database: "Database",
     run: "Run",
     questions: (count: number) => some(count, "open question", "open questions"),
     leaving: "The database is not saved yet",
@@ -290,6 +291,7 @@ export const en = {
     allRows: "All rows",
     empty: "There are no rows here.",
     noRows: "The table has no rows.",
+    sameKey: "Rows that cannot be told apart",
     of: (name: string, kind: "fits" | "doesNotFit" | "missing") =>
       ({
         fits: `Values of ${name} that fit`,
@@ -804,14 +806,67 @@ export const en = {
         : `${some(values, "value", "values")}, ${n(different)} different`,
     longest: (letters: number) => `The longest has ${some(letters, "letter", "letters")}`,
   },
+  database: {
+    proposals: "Proposed changes",
+    tables: "Tables",
+    looking: "Looking for what belongs together",
+    acceptAll: (count: number, all: number): string =>
+      count === all ? `Accept all ${n(count)}` : `Accept the ${n(count)} without a doubt`,
+    accept: "Accept",
+    refuse: "Keep as it is",
+    same: (table: string, into: string) =>
+      `${table} and ${into} have the same columns. Their rows can be in one table, ${into}.`,
+    split: (count: number, columns: string, table: string, key: string, name: string) =>
+      `In ${table}, ${columns} ${count === 1 ? "is" : "are"} the same each time that ${key} is the same. ${count === 1 ? "It" : "They"} can go to a table of their own, ${name}.`,
+    fewer: (things: number, all: number, name: string) =>
+      `${name} would have ${rows(things)}, and now ${rows(all)} repeat that information.`,
+    conflicts: (count: number, key: string) =>
+      `${rows(count)} ${count === 1 ? "says" : "say"} something else than other rows with the same ${key}. The app asks which one is right.`,
+    filled: (count: number, key: string) =>
+      `${rows(count)} ${count === 1 ? "has" : "have"} an empty cell where other rows with the same ${key} have a value.`,
+    withoutKey: (count: number, key: string) =>
+      `${rows(count)} ${count === 1 ? "has" : "have"} no ${key}, so ${count === 1 ? "it" : "they"} would be set aside.`,
+    relation: (table: string, to: string, columns: string) =>
+      `Each row of ${table} belongs to one row of ${to}, through ${columns}.`,
+    allFound: (different: number, to: string): string =>
+      different === 1 ? `Its only value is in ${to}.` : `All ${n(different)} different values are in ${to}.`,
+    someFound: (different: number, missing: number, count: number, to: string) =>
+      `${n(different - missing)} of ${n(different)} different values are in ${to}. ${n(missing)} ${missing === 1 ? "is" : "are"} not, in ${rows(count)}.`,
+    becomesText: (column: string, table: string) =>
+      `${column} of ${table} would be a text, as in the other table.`,
+    isKey: "Each row is known by it",
+    newNumber: "New number",
+    refersTo: (table: string) => `→ ${table}`,
+    allColumns: (count: number) => `Show all ${n(count)} columns`,
+    details: (table: string) => `Change ${table}`,
+    name: "Name",
+    knownBy: "Each row is known by",
+    changeKey: "Choose other columns",
+    useColumns: "Use these columns",
+    fixedKey: (table: string) => `Its rows come from ${table}, and this is what tells them apart there.`,
+    connect: "Connect with another table",
+    connectWith: "Table to connect with",
+    keyThere: (table: string) => `Each row of ${table} is known by`,
+    sameHere: (table: string) => `${table} says it in`,
+    connectNow: "Connect",
+    own: "Move columns to a new table",
+    ownName: "Name of the new table",
+    ownKey: "Each row there is known by",
+    ownColumns: (key: string) => `Columns that depend only on ${key}`,
+    ownNow: "Move",
+    relations: "How the tables belong together",
+    without: (table: string) => `When a row has a value that is not in ${table}:`,
+    ask: "Ask me",
+    alone: (count: number) => `${rows(count)} ${count === 1 ? "has" : "have"} such a value now.`,
+    broken: "It does nothing, because one of its columns or the key of the other table changed.",
+    remove: "Remove",
+    removeRelation: (table: string, to: string) => `Remove the connection of ${table} with ${to}`,
+    where: "Where it is saved",
+  },
   run: {
     title: (tables: number): string =>
       tables === 1 ? "Save this table in the database" : "Save these tables in the database",
     choosePlace: "Change where the database is saved",
-    knownBy: "each row is known by",
-    gets: "each row gets",
-    getsWhy: ", to tell it apart from the others",
-    changeKey: (table: string) => `Change what each row of ${table} is known by`,
     looking: "Looking for what makes each row different",
     number: "a new number",
     numberName: "number",
@@ -982,9 +1037,10 @@ export const en = {
       misfits: "Some values did not fit.",
       rule: "Some rows did not pass a rule.",
       key: "Some rows could not be told apart.",
+      tables: "Some rows did not fit with another table.",
       destination: "The place had another database.",
       write: "The database could not be written.",
-      step: "Some values of the steps were not on this computer.",
+      step: "A step could not finish.",
       program: "The app closed before the end, or something failed in it.",
     } satisfies Record<RunCause, string>,
     counts: {

@@ -169,6 +169,9 @@ pub enum Change {
         /// The other table.
         #[cfg_attr(test, ts(as = "String"))]
         to: TableId,
+        /// The columns there that name each row. They become the key of the other table.
+        #[cfg_attr(test, ts(as = "Vec<String>"))]
+        key: Vec<ColumnId>,
     },
     /// Takes a relation away.
     Unrelate {
@@ -396,7 +399,17 @@ fn apply(change: Change, recipe: &mut Recipe, keep: &mut Keep<'_>) -> Result<(),
             step,
             choice,
         } => recipe.set_conflicts(table, step, choice.into())?,
-        Change::Relate { table, columns, to } => {
+        Change::Relate {
+            table,
+            columns,
+            to,
+            key,
+        } => {
+            let other = recipe.tables.iter().find(|known| known.id == to);
+            let key = Key::Columns { columns: key };
+            if other.ok_or(Problem::NotThere)?.key.as_ref() != Some(&key) {
+                recipe.set_key(to, Some(key))?;
+            }
             let checked = check(recipe).map_err(|_| Problem::DoesNotFit)?;
             let relation = recipe.relate_as_text(&checked, table, columns, to)?;
             works(recipe, Place::Relation(relation))?;

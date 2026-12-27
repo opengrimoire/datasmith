@@ -140,6 +140,7 @@ export const es: Catalog = {
     rename: "Cambiar el nombre del proyecto",
     files: "Archivos",
     clean: "Limpiar",
+    database: "Base de datos",
     run: "Guardar",
     questions: (count) => some(count, "pregunta abierta", "preguntas abiertas"),
     leaving: "La base de datos todavía no se guarda",
@@ -284,6 +285,7 @@ export const es: Catalog = {
     allRows: "Todas las filas",
     empty: "Aquí no hay filas.",
     noRows: "La tabla no tiene filas.",
+    sameKey: "Filas que no se distinguen entre sí",
     of: (name, kind) =>
       ({
         fits: `Valores de ${name} que coinciden`,
@@ -790,14 +792,69 @@ export const es: Catalog = {
         : `${some(values, "valor", "valores")}, ${some(different, "distinto", "distintos")}`,
     longest: (letters) => `El más largo tiene ${some(letters, "letra", "letras")}`,
   },
+  database: {
+    proposals: "Cambios propuestos",
+    tables: "Tablas",
+    looking: "Buscando qué datos van juntos",
+    acceptAll: (count, all) =>
+      count === all ? `Aceptar los ${n(count)}` : `Aceptar los ${n(count)} sin dudas`,
+    accept: "Aceptar",
+    refuse: "Dejar como está",
+    same: (table, into) =>
+      `${table} y ${into} tienen las mismas columnas. Sus filas pueden estar en una sola tabla, ${into}.`,
+    split: (count, columns, table, key, name) =>
+      `En ${table}, ${columns} ${count === 1 ? "es igual" : "son iguales"} cada vez que ${key} es igual. ${count === 1 ? "Puede" : "Pueden"} ir en una tabla propia, ${name}.`,
+    fewer: (things, all, name) =>
+      `${name} tendría ${rows(things)}, y ahora ${rows(all)} repiten esa información.`,
+    conflicts: (count, key) =>
+      `${rows(count)} ${count === 1 ? "dice" : "dicen"} algo distinto que otras filas con el mismo valor en ${key}. La app pregunta cuál es correcto.`,
+    filled: (count, key) =>
+      `${rows(count)} ${count === 1 ? "tiene" : "tienen"} una celda vacía donde otras filas con el mismo valor en ${key} tienen un dato.`,
+    withoutKey: (count, key) =>
+      `${rows(count)} no ${count === 1 ? "tiene" : "tienen"} valor en ${key}, así que ${count === 1 ? "quedaría apartada" : "quedarían apartadas"}.`,
+    relation: (table, to, columns) =>
+      `Cada fila de ${table} pertenece a una fila de ${to}, por medio de ${columns}.`,
+    allFound: (different, to) =>
+      different === 1
+        ? `Su único valor está en ${to}.`
+        : `Los ${n(different)} valores distintos están en ${to}.`,
+    someFound: (different, missing, count, to) =>
+      `${n(different - missing)} de ${n(different)} valores distintos están en ${to}. ${n(missing)} no ${missing === 1 ? "está" : "están"}, en ${rows(count)}.`,
+    becomesText: (column, table) => `${column} de ${table} sería un texto, como en la otra tabla.`,
+    isKey: "Cada fila se reconoce por esta columna",
+    newNumber: "Número nuevo",
+    refersTo: (table) => `→ ${table}`,
+    allColumns: (count) => `Mostrar las ${n(count)} columnas`,
+    details: (table) => `Cambiar ${table}`,
+    name: "Nombre",
+    knownBy: "Cada fila se reconoce por",
+    changeKey: "Elegir otras columnas",
+    useColumns: "Usar estas columnas",
+    fixedKey: (table) => `Sus filas vienen de ${table}, y esto es lo que las distingue ahí.`,
+    connect: "Conectar con otra tabla",
+    connectWith: "Tabla con la que se conecta",
+    keyThere: (table) => `Cada fila de ${table} se reconoce por`,
+    sameHere: (table) => `${table} lo dice en`,
+    connectNow: "Conectar",
+    own: "Pasar columnas a una tabla nueva",
+    ownName: "Nombre de la tabla nueva",
+    ownKey: "Ahí, cada fila se reconoce por",
+    ownColumns: (key) => `Columnas que solo dependen de ${key}`,
+    ownNow: "Pasar",
+    relations: "Cómo se relacionan las tablas",
+    without: (table) => `Cuando una fila tiene un valor que no está en ${table}:`,
+    ask: "Preguntarme",
+    alone: (count) => `${rows(count)} ${count === 1 ? "tiene" : "tienen"} un valor así ahora.`,
+    broken:
+      "No hace nada, porque cambió una de sus columnas o lo que distingue a las filas de la otra tabla.",
+    remove: "Quitar",
+    removeRelation: (table, to) => `Quitar la conexión de ${table} con ${to}`,
+    where: "Dónde se guarda",
+  },
   run: {
     title: (tables) =>
       tables === 1 ? "Guardar esta tabla en la base de datos" : "Guardar estas tablas en la base de datos",
     choosePlace: "Cambiar dónde se guarda la base de datos",
-    knownBy: "cada fila se reconoce por",
-    gets: "cada fila recibe",
-    getsWhy: ", para distinguirla de las demás",
-    changeKey: (table) => `Cambiar cómo se reconoce cada fila de ${table}`,
     looking: "Buscando qué distingue a cada fila",
     number: "un número nuevo",
     numberName: "número",
@@ -962,9 +1019,10 @@ export const es: Catalog = {
       misfits: "Algunos valores no coincidían.",
       rule: "Algunas filas no cumplían una regla.",
       key: "Algunas filas no se podían distinguir.",
+      tables: "Algunas filas no coincidían con otra tabla.",
       destination: "En ese lugar había otra base de datos.",
       write: "No se pudo escribir la base de datos.",
-      step: "Algunos valores de los pasos no estaban en esta computadora.",
+      step: "Un paso no pudo terminar.",
       program: "La aplicación se cerró antes del final, o algo falló en ella.",
     },
     counts: {

@@ -251,6 +251,8 @@ mirror! {
         Rule,
         /// Rows have the same key.
         Key,
+        /// Rows do not fit with another table.
+        Tables,
         /// The place has another database.
         Destination,
         /// The database cannot be written.
@@ -684,6 +686,8 @@ pub enum View {
         #[cfg_attr(test, ts(as = "String"))]
         step: StepId,
     },
+    /// The rows that the key of the table does not tell apart.
+    SameKey {},
     /// The rows that something took.
     Taken {
         /// Who took them.

@@ -24,7 +24,7 @@ use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
 use ds_recipe::private::FolderFile;
 use ds_recipe::reading::text::TextFormat;
 use ds_recipe::recipe::{Action, AreaDoubt, Step};
-use ds_run::evidence::{Keys, keys};
+use ds_run::evidence::{Keys, keys, same_key};
 use ds_run::files::{FoundArea, Opened, RawRow};
 use ds_run::prepare::{Context, Ready, Snapshot, prepare};
 use ds_run::propose::{Draft, DraftTable, KnownSource};
@@ -964,6 +964,10 @@ fn look(
             }
         }
         View::Alone { step } => alone(work, &plan, rows, step)?.order,
+        View::SameKey {} => match same_key(work, snapshot, areas, table, stages)? {
+            Some(order) => order,
+            None => return Ok(None),
+        },
         View::Cells { column, kind } => with_state(work, &plan, rows, column, kind.states())?,
         // The rows of a trial are in the trial.
         View::Trial { .. } => return Ok(None),

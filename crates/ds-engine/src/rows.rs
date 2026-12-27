@@ -2,6 +2,7 @@
 
 use crate::borders::MADE;
 use crate::duplicates::{Compare, conditions, duplicates};
+use crate::facts::filled;
 use crate::filter::{Sql, condition, sql_type};
 use crate::pages::{POSITION, column, count};
 use crate::source::{HIDDEN, KIND};
@@ -488,6 +489,62 @@ pub fn order(work: &Work, plan: &Plan<'_>, rows: &Rows, steps: usize) -> Result<
 /// When the engine fails or the work was stopped.
 pub fn staying(work: &Work, rows: &Rows) -> Result<Order, Problem> {
     listed(work, rows, &format!("{GONE} = 0"), rows.kept)
+}
+
+/// Writes the order of the rows that have the same values in some columns as another row. Equal rows stand together.
+/// Rows without one of the values are not in it.
+///
+/// `finished` is the table that [`finish`] wrote from the same rows, and the columns are places in it.
+///
+/// # Errors
+///
+/// When the engine fails or the work was stopped.
+pub fn alike(
+    work: &Work,
+    rows: &Rows,
+    finished: &str,
+    columns: &[usize],
+) -> Result<Order, Problem> {
+    if columns.is_empty() {
+        return Err(EngineError::Query.into());
+    }
+    let all = staying(work, rows)?;
+    let (names, same): (Vec<_>, Vec<_>) = columns
+        .iter()
+        .map(|place| {
+            let name = column(*place);
+            (name.clone(), format!("t.{name} = g.{name}"))
+        })
+        .unzip();
+    let names = names.join(", ");
+    let groups = format!(
+        "SELECT {names}, min({POSITION}) AS first, count(*) AS alike FROM {} WHERE {}
+         GROUP BY {names} HAVING count(*) > 1",
+        quote::name(finished),
+        filled(columns),
+    );
+    let expected: u64 = work
+        .connection()
+        .query_row(
+            &format!("SELECT CAST(coalesce(sum(alike), 0) AS UBIGINT) FROM ({groups})"),
+            [],
+            |row| row.get(0),
+        )
+        .map_err(EngineError::from)?;
+    let sql = format!(
+        "SELECT CAST(row_number() OVER (ORDER BY g.first, t.{POSITION}) - 1 AS UBIGINT) AS {POSITION},
+                i.{PART}, i.{ORIGIN}
+         FROM ({groups}) AS g JOIN {} AS t ON {} JOIN {} AS i ON i.{POSITION} = t.{POSITION}
+         ORDER BY 1",
+        quote::name(finished),
+        same.join(" AND "),
+        quote::name(&all.table),
+    );
+    let table = write(work, "i", &sql.into(), expected)?;
+    Ok(Order {
+        table,
+        rows: expected,
+    })
 }
 
 /// The largest number of a reason that already took rows after some steps.

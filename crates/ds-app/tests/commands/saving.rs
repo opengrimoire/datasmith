@@ -206,6 +206,14 @@ fn rows_without_a_key_get_a_number_and_repeated_keys_are_a_question() {
     );
     let counted = saving(&app);
     assert_eq!(counted["tables"][0]["repeated"], 38);
+    // The rows with the same key stand together, in the order of the first one.
+    let project = settled(&app);
+    let same = page(&app, &project, table, &json!({ "type": "sameKey" }));
+    let rows = same["rows"].as_array().unwrap();
+    let first = |row: &Value| row["cells"][0]["text"].clone();
+    assert_eq!(rows.len(), 40);
+    assert!(rows[..20].iter().all(|row| first(row) == "red"));
+    assert!(rows[20..].iter().all(|row| first(row) == "blue"));
     start(&app, false);
     let asked = saving(&app);
     let question = json!({ "type": "key", "table": table["id"], "rows": 38 });
@@ -218,6 +226,9 @@ fn rows_without_a_key_get_a_number_and_repeated_keys_are_a_question() {
     );
     let ready = saving(&app);
     assert_eq!(ready["decision"], Value::Null);
+    let project = settled(&app);
+    let none = page(&app, &project, table, &json!({ "type": "sameKey" }));
+    assert_eq!(none["rows"], json!([]));
     start(&app, false);
     let saved = saving(&app);
     assert_eq!(saved["runs"][0]["outcome"], "saved", "{saved}");

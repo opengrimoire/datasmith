@@ -567,8 +567,9 @@ impl Decision {
             Self::InFolder { why, .. } => why.cause(),
             Self::Misfits { .. } => Cause::Misfits,
             Self::Rule { .. } => Cause::Rule,
-            Self::Key { .. } | Self::NotUnique { .. } | Self::NoPartner { .. } => Cause::Key,
-            Self::Several { .. } | Self::Conflicts { .. } | Self::TooLarge { .. } => Cause::Step,
+            Self::Key { .. } | Self::NotUnique { .. } => Cause::Key,
+            Self::NoPartner { .. } | Self::Conflicts { .. } => Cause::Tables,
+            Self::Several { .. } | Self::TooLarge { .. } => Cause::Step,
             Self::Destination { .. } => Cause::Destination,
         }
     }

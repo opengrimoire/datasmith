@@ -5,7 +5,7 @@ use crate::files::{read_note, write_note};
 use crate::prepare::Snapshot;
 use crate::tables::{Areas, chain, finish_read, finished, finished_name};
 use ds_engine::facts;
-use ds_engine::rows::keep_finished;
+use ds_engine::rows::{Order, Rows, alike, keep_finished};
 use ds_engine::{Work, cache};
 use ds_model::structure::{
     self, ColumnFacts, Evidence, Overlap, Place, Repetition, Spread, TableFacts, Versions,
@@ -194,6 +194,40 @@ pub(crate) fn key(
     Ok(found)
 }
 
+/// Finds the rows that the key of a table does not tell apart. `None` when no columns are the key.
+///
+/// # Errors
+///
+/// When the work was stopped, or the table has a problem.
+pub fn same_key(
+    work: &Work,
+    snapshot: &Snapshot,
+    areas: &Areas,
+    table: TableId,
+    stages: &[Rows],
+) -> Result<Option<Order>, RunError> {
+    let mut areas = areas.clone();
+    let mut tables = snapshot.recipe.tables.iter();
+    let known = tables.find(|known| known.id == table);
+    let known = known.ok_or(RunError::Unknown)?;
+    let Some(found) = key(work, snapshot, &mut areas, known, &mut Vec::new())? else {
+        return Ok(None);
+    };
+    let decisions = snapshot.decisions();
+    let states = snapshot.checked.tables.get(&table);
+    let places = places(&states.ok_or(RunError::Unknown)?.last, &found.columns)?;
+    let name = finished(work, decisions, &areas, (table, stages))?;
+    let rows = stages.last().ok_or(RunError::Unknown)?;
+    Ok(Some(alike(work, rows, &name, &places)?))
+}
+
+/// The places of the columns of a key.
+fn places(columns: &[Column], key: &[ColumnId]) -> Result<Vec<usize>, RunError> {
+    let place = |id: &ColumnId| columns.iter().position(|column| column.id == *id);
+    let places: Option<_> = key.iter().map(place).collect();
+    places.ok_or(RunError::Unknown)
+}
+
 /// Looks for the key in a finished table.
 fn look(
     work: &Work,
@@ -253,9 +287,7 @@ pub(crate) fn repeated(
     columns: &[Column],
     key: &[ColumnId],
 ) -> Result<u64, RunError> {
-    let place = |id: &ColumnId| columns.iter().position(|column| column.id == *id);
-    let places: Option<Vec<usize>> = key.iter().map(place).collect();
-    let found = facts::spread(work, table, &places.ok_or(RunError::Unknown)?)?;
+    let found = facts::spread(work, table, &places(columns, key)?)?;
     Ok(found.filled - found.different)
 }
 

@@ -15,7 +15,7 @@ use crate::export::texts;
 use crate::fit::{fit, with_state};
 use crate::lookup::Finished;
 use crate::preview::page;
-use crate::rows::{Problem, Reason, Rows, finish, order, reasons, rows, taken, taken_by};
+use crate::rows::{Problem, Reason, Rows, alike, finish, order, reasons, rows, taken, taken_by};
 use crate::source::{Shape, SourceRow, SourceWriter};
 use crate::table::{Part, Plan};
 use crate::work::tests::Temporary;
@@ -295,6 +295,36 @@ fn a_filter_is_true_or_false_also_for_an_empty_cell() {
     assert_eq!(names(false, not()), ["Ana", HOSTILE]);
     assert_eq!(names(true, Condition::Empty { column: NAME }), ["-"]);
     assert_eq!(names(false, Condition::NotEmpty { column: NAME }), ["-"]);
+}
+
+#[test]
+fn rows_with_the_same_values_stand_together() {
+    const ROWS: Cells<'static> = &[
+        (DATA, false, "Ana", "1", Stored::Text),
+        (DATA, false, "Luis", "2", Stored::Text),
+        (DATA, false, "Eva", "3", Stored::Text),
+        (DATA, false, "", "4", Stored::Text),
+        (DATA, false, "Luis", "5", Stored::Text),
+        (DATA, false, "", "4", Stored::Text),
+        (DATA, false, "Ana", "2", Stored::Text),
+    ];
+    let test = Test::new(&[ROWS], vec![amounts(Misfits::SetAside)], Vec::new());
+    let (work, plan, rows) = (test.data.get(), test.plan(), test.rows());
+    let finished = finish(work, &plan, &rows).unwrap();
+    let same = |columns: &[usize]| {
+        let order = alike(work, &rows, &finished, columns).unwrap();
+        let page = page(work, &plan, &order, 1, 0..100, &[NAME, AMOUNT]).unwrap();
+        assert_eq!(page.len() as u64, order.rows);
+        let text = |cell: &Option<String>| cell.clone().unwrap_or_default();
+        let line = |row: Vec<Option<String>>| row.iter().map(text).collect::<Vec<_>>().join(" ");
+        page.into_iter()
+            .map(|row| line(row.cells.into_iter().map(|cell| cell.text).collect()))
+            .collect::<Vec<_>>()
+    };
+    // Rows without a value are not the same thing.
+    assert_eq!(same(&[0]), ["Ana 1", "Ana 2", "Luis 2", "Luis 5"]);
+    assert_eq!(same(&[1]), ["Luis 2", "Ana 2", " 4", " 4"]);
+    assert_eq!(same(&[0, 1]), [""; 0]);
 }
 
 #[test]

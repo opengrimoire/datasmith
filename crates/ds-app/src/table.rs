@@ -178,6 +178,7 @@ pub(crate) fn steps_of(table: &Table, view: View) -> Result<usize, Problem> {
             by: Taker::Reading { .. },
         } => Ok(0),
         View::All {}
+        | View::SameKey {}
         | View::Cells { .. }
         | View::Taken {
             by: Taker::Required { .. } | Taker::NoPartner { .. },

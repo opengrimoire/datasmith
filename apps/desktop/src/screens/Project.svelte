@@ -19,6 +19,7 @@
   import IconButton from "../lib/ui/IconButton.svelte";
   import Trouble from "../lib/ui/Trouble.svelte";
   import Clean from "./clean/Clean.svelte";
+  import Database from "./database/Database.svelte";
   import Steps from "./clean/Steps.svelte";
   import FileList from "./files/FileList.svelte";
   import Files from "./files/Files.svelte";
@@ -30,7 +31,7 @@
 
   const place = new Place(() => project);
   const t = $derived(preferences.t);
-  const tabs = $derived<Tab[]>(project.tables.length > 0 ? ["files", "clean", "run"] : ["files"]);
+  const tabs = $derived<Tab[]>(project.tables.length > 0 ? ["files", "clean", "database", "run"] : ["files"]);
 
   const isSaving = $derived(workbench.work?.saving === true);
 
@@ -62,7 +63,8 @@
 
   /** Questions that a tab has. */
   function questions(tab: Tab): number {
-    return { files: project.drafts.length, clean: project.questions, run: 0 }[tab];
+    const { drafts, proposals } = project;
+    return { files: drafts.length, clean: project.questions, database: proposals.length, run: 0 }[tab];
   }
 
   /** True when the person writes in a field, where the keys belong to the text. */
@@ -71,9 +73,20 @@
     return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
   }
 
-  /** True when something stands beside the table. */
+  /** True when something stands beside the table or the database. */
   function isOpen(): boolean {
+    if (place.tab === "database") return place.isDetailed;
     return place.form !== null || place.unites || place.column !== null;
+  }
+
+  function closeBeside(): void {
+    if (place.tab === "database") place.isDetailed = false;
+    else place.column = null;
+  }
+
+  function showDetails(table: string): void {
+    place.choose(table);
+    place.isDetailed = true;
   }
 
   function pressed(event: KeyboardEvent): void {
@@ -89,7 +102,7 @@
     } else if (control && event.key === "Enter" && place.tab !== "run" && tabs.includes("run")) {
       place.tab = "run";
     } else if (event.key === "Escape" && !writes(event) && isOpen()) {
-      place.column = null;
+      closeBeside();
     } else {
       return;
     }
@@ -134,7 +147,9 @@
       {#if place.tab === "files"}
         <FileList {project} {place} />
       {:else if place.tab === "run"}
-        <Sums {project} {place} />
+        <Sums {project} onchoose={(table: string) => place.open(table)} />
+      {:else if place.tab === "database"}
+        <Sums {project} chosen={place.table?.id ?? null} onchoose={showDetails} />
       {:else if place.table !== null}
         <Steps table={place.table} tables={project.tables} {place} />
       {/if}
@@ -202,6 +217,8 @@
         <Files {project} {place} />
       {:else if place.tab === "run"}
         <Run {project} {place} />
+      {:else if place.tab === "database"}
+        <Database {project} {place} />
       {:else if place.table !== null}
         <Clean {project} table={place.table} {place} />
       {/if}

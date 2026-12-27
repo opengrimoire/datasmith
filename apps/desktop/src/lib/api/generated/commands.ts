@@ -283,7 +283,11 @@ columns: Array<string>,
 /**
  * The other table.
  */
-to: string, } | { "type": "unrelate", 
+to: string, 
+/**
+ * The columns there that name each row. They become the key of the other table.
+ */
+key: Array<string>, } | { "type": "unrelate", 
 /**
  * The relation.
  */
@@ -2387,7 +2391,7 @@ export type RuleKind = "notEmpty" | "unique" | "range" | "list" | "like" | "emai
 /**
  * What a run needed, or what was wrong.
  */
-export type RunCause = "questions" | "file" | "shape" | "misfits" | "rule" | "key" | "destination" | "write" | "step" | "program";
+export type RunCause = "questions" | "file" | "shape" | "misfits" | "rule" | "key" | "tables" | "destination" | "write" | "step" | "program";
 
 /**
  * How a run ended.
@@ -3607,7 +3611,7 @@ step: string, } | { "type": "alone",
 /**
  * The step.
  */
-step: string, } | { "type": "taken", 
+step: string, } | { "type": "sameKey", } | { "type": "taken", 
 /**
  * Who took them.
  */

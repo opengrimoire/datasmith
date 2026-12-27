@@ -55,6 +55,8 @@ pub enum Cause {
     Rule,
     /// Rows have the same key.
     Key,
+    /// Rows do not fit with the rows of another table.
+    Tables,
     /// The destination has something that this project did not write.
     Destination,
     /// The destination cannot be written.

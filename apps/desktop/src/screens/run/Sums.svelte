@@ -4,10 +4,16 @@
 -->
 <script lang="ts">
   import type { ProjectView } from "../../lib/api/generated/commands.ts";
-  import type { Place } from "../../lib/project/place.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
 
-  const { project, place }: { project: ProjectView; place: Place } = $props();
+  interface Props {
+    project: ProjectView;
+    /** The table that the person looks at. */
+    chosen?: string | null;
+    onchoose: (table: string) => void;
+  }
+
+  const { project, chosen = null, onchoose }: Props = $props();
   const t = $derived(preferences.t);
   /** The sum, or `null` while a table is not counted. */
   const saved = $derived(
@@ -24,8 +30,9 @@
       <button
         type="button"
         title={table.name}
-        onclick={() => place.open(table.id)}
-        class="min-w-0 flex-1 truncate rounded text-left"
+        aria-current={table.id === chosen ? "true" : undefined}
+        onclick={() => onchoose(table.id)}
+        class={["min-w-0 flex-1 truncate rounded text-left", table.id === chosen && "font-semibold"]}
       >
         {table.name}
       </button>

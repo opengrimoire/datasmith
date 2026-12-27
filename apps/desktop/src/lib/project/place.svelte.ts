@@ -4,7 +4,7 @@ import { StepForm } from "./form.svelte.ts";
 import type { FormKind } from "./input.ts";
 
 /** The parts of a project that the window can show. */
-export type Tab = "files" | "clean" | "run";
+export type Tab = "files" | "clean" | "database" | "run";
 /** A file: one that is not in the project yet, or one that is. */
 export type Chosen = { type: "draft"; id: number } | { type: "source"; id: string };
 
@@ -24,9 +24,13 @@ export class Place {
   #file = $state.raw<Chosen | null>(null);
   #table = $state<string | null>(null);
   #column = $state<string | null>(null);
+  /** The columns whose repeated values are visible. */
+  #key = $state.raw<readonly string[]>([]);
   #view = $state.raw<View>(ALL);
   #form = $state.raw<StepForm | null>(null);
   #unites = $state<string | null>(null);
+  /** True while the details of the visible table are open beside the database. */
+  isDetailed = $state(false);
 
   constructor(project: () => ProjectView) {
     this.#project = project;
@@ -135,15 +139,39 @@ export class Place {
     this.#view = view;
   }
 
-  /** Shows a table from its beginning. */
-  open(table: string): void {
+  /** Makes a table the visible one, and stays where the person is. */
+  choose(table: string): void {
     if (table !== this.table?.id) {
       this.closeForm();
       this.#column = null;
       this.#view = ALL;
     }
     this.#table = table;
+  }
+
+  /** Shows a table from its beginning. */
+  open(table: string): void {
+    this.choose(table);
     this.#tab = "clean";
+  }
+
+  /** Shows the rows that a key does not tell apart. */
+  showSameKey(table: string, key: readonly string[]): void {
+    this.open(table);
+    this.view = { type: "sameKey" };
+    this.#key = key;
+  }
+
+  /** The columns that the visible rows are about, in the order of the table. */
+  get about(): string[] {
+    const { table, view } = this;
+    let columns: readonly string[] = [];
+    if (view.type === "sameKey") columns = this.#key;
+    if (view.type === "taken" && view.by.type === "noPartner") {
+      const { relation } = view.by;
+      columns = table?.relations.find((one) => one.id === relation)?.columns ?? [];
+    }
+    return (table?.columns ?? []).flatMap(({ id }) => (columns.includes(id) ? [id] : []));
   }
 
   /** Shows what the first open question is about. */
@@ -174,6 +202,7 @@ function exists(table: TableView, view: View): boolean {
   const hasRelation = (id: string): boolean => table.relations.some((relation) => relation.id === id);
   switch (view.type) {
     case "all":
+    case "sameKey":
       return true;
     case "trial":
       return false;

@@ -104,3 +104,15 @@ test("another table opens from its beginning", () => {
   expect(place.view.type).toBe("all");
   expect(place.column).toBeNull();
 });
+
+test("the rows that a key does not tell apart show its columns", () => {
+  const now = project({ tables: [table("t1", ["c1", "c2", "c3"], [])] });
+  const place = new Place(() => now);
+  expect(place.about).toEqual([]);
+  place.showSameKey("t1", ["c3", "c1", "c9"]);
+  expect(place.tab).toBe("clean");
+  expect(place.view.type).toBe("sameKey");
+  expect(place.about).toEqual(["c1", "c3"]);
+  place.view = { type: "all" };
+  expect(place.about).toEqual([]);
+});
