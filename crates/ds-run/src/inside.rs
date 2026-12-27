@@ -11,7 +11,7 @@ use ds_output::sqlite::{Compared, Found, Inside, Mark, Staging, look, sign};
 use ds_output::table::Table;
 use ds_project::runs::{Changed, Record};
 use ds_recipe::ids::TableId;
-use ds_recipe::recipe::{Blanks, Destination, Existing, Others, Recipe, Way};
+use ds_recipe::recipe::{Blanks, Existing, Others, Recipe, Way};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -23,13 +23,6 @@ const STAGED: &str = "staged.sqlite";
 pub(crate) struct Kept<'a> {
     pub(crate) place: &'a Path,
     pub(crate) last: &'a Record,
-}
-
-/// How the recipe saves.
-pub(crate) fn way(recipe: &Recipe) -> Way {
-    recipe
-        .destination
-        .map_or_else(Way::default, |Destination::Sqlite { way }| way)
 }
 
 /// What is at a place that keeps its rows. The mark is `None` when a program has the database open: nobody can say then
@@ -124,7 +117,7 @@ pub(crate) fn put(
         let mut tables = recipe.tables.iter();
         let own = tables.find(|own| own.id == table.id);
         let existing = own.ok_or(RunError::Unknown)?.existing;
-        match plan(table.id, compared, way(recipe), existing) {
+        match plan(table.id, compared, recipe.way(), existing) {
             Ok(plan) => plans.push((table.id, plan)),
             Err(decision) => return Ok(Put::Waits(decision)),
         }

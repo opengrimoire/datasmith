@@ -33,6 +33,8 @@ pub struct Reference<'a> {
     pub other: &'a Finished,
     /// Its key, in the order of the columns.
     pub key: &'a [ColumnId],
+    /// The table with the keys that a database has already, from [`crate::kept::KeptKeys`].
+    pub kept: Option<&'a str>,
 }
 
 impl Reference<'_> {
@@ -170,7 +172,7 @@ fn lost(
         // Each key counts one time, so a row never becomes two.
         others.push_str(&format!(
             " LEFT JOIN {} AS o{place} ON {}",
-            keys(reference.other, reference.key)?,
+            keys(reference)?,
             same.join(" AND ")
         ));
     }
@@ -181,16 +183,30 @@ fn lost(
     write(work, LOST, &sql.into(), rows.kept)
 }
 
-/// The different complete keys of a table, as a table of a query.
-fn keys(other: &Finished, key: &[ColumnId]) -> Result<String, EngineError> {
+/// The different complete keys of the other table and of the database, as a table of a query.
+fn keys(reference: &Reference<'_>) -> Result<String, EngineError> {
+    let Reference {
+        other, key, kept, ..
+    } = reference;
     let names = key.iter().map(|id| other.name(*id));
     let names = names.collect::<Result<Vec<_>, _>>()?;
     let filled = names.iter().map(|name| format!("{name} IS NOT NULL"));
+    let filled = filled.collect::<Vec<_>>().join(" AND ");
+    let mut from = quote::name(&other.table);
+    if let Some(kept) = kept {
+        let own = names.join(", ");
+        let places = names.iter().enumerate();
+        let places =
+            places.map(|(place, name)| format!("{} AS {name}", quote::name(&column(place))));
+        from = format!(
+            "(SELECT {own} FROM {from} UNION ALL SELECT {} FROM {})",
+            places.collect::<Vec<_>>().join(", "),
+            quote::name(kept)
+        );
+    }
     Ok(format!(
-        "(SELECT DISTINCT {}, true AS there FROM {} WHERE {})",
+        "(SELECT DISTINCT {}, true AS there FROM {from} WHERE {filled})",
         names.join(", "),
-        quote::name(&other.table),
-        filled.collect::<Vec<_>>().join(" AND ")
     ))
 }
 
@@ -247,9 +263,10 @@ fn set_aside(
     Ok((rows, taken))
 }
 
-/// Gives a table a row for each key that other tables refer to and that it does not have. The new rows only have their
-/// key, and come after the others in the order of the rows that refer to them. `others` are final tables with the
-/// columns that refer, and `all` is the number of rows that the steps of the table read.
+/// Gives a table a row for each key that other tables refer to and that neither it nor the database has. The new rows
+/// only have their key, and come after the others in the order of the rows that refer to them. `others` are final tables
+/// with the columns that refer, `in_database` is a table of [`crate::kept::KeptKeys`], and `all` is the number of rows
+/// that the steps of the table read.
 ///
 /// The answer has the new table and the number of new rows.
 ///
@@ -261,6 +278,7 @@ pub fn with_missing(
     (own, key): (&Finished, &[ColumnId]),
     (all, kept): (u64, u64),
     others: &[(&Finished, &[ColumnId])],
+    in_database: Option<&str>,
 ) -> Result<(Finished, u64), EngineError> {
     let places: Vec<String> = (0..key.len()).map(|place| format!("k{place}")).collect();
     let mut found = Vec::with_capacity(others.len());
@@ -283,9 +301,19 @@ pub fn with_missing(
         same.push(format!("o.{} = f.{name}", own.name(*id)?));
     }
     let names = places.join(", ");
+    let in_database = in_database.map_or_else(String::new, |table| {
+        let same = places.iter().enumerate();
+        let same =
+            same.map(|(place, name)| format!("a.{} = f.{name}", quote::name(&column(place))));
+        format!(
+            " AND NOT EXISTS (SELECT 1 FROM {} AS a WHERE {})",
+            quote::name(table),
+            same.collect::<Vec<_>>().join(" AND ")
+        )
+    });
     let sql = format!(
         "SELECT CAST(row_number() OVER (ORDER BY place) - 1 AS UBIGINT) AS {POSITION}, {names} FROM \
-         (SELECT min(place) AS place, {names} FROM ({}) AS f WHERE NOT EXISTS (SELECT 1 FROM {} AS o WHERE {}) \
+         (SELECT min(place) AS place, {names} FROM ({}) AS f WHERE NOT EXISTS (SELECT 1 FROM {} AS o WHERE {}){in_database} \
          GROUP BY {names}) ORDER BY {POSITION}",
         found.join(" UNION ALL "),
         quote::name(&own.table),

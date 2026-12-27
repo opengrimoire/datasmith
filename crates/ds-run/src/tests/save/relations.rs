@@ -7,7 +7,7 @@ use crate::save::{Decision, End};
 use crate::tables::Areas;
 use ds_recipe::check::check;
 use ds_recipe::ids::{ColumnId, RelationId, TableId};
-use ds_recipe::recipe::{Key, WithoutPartner};
+use ds_recipe::recipe::{Key, Way, WithoutPartner};
 
 const ORDERS: &str =
     "Folio;Cliente;Importe\nA-1;C-1;1,50\nA-2;C-2;2,00\nA-3;C-9;3,25\nA-4;C-1;4,00\nA-5;;5,75\n";
@@ -234,4 +234,88 @@ fn the_app_sees_the_same_rows_before_a_run() {
     let mut wanted = vec![(shop.orders, 5, 0), (shop.clients, 4, 1)];
     wanted.sort_unstable();
     assert_eq!(last, wanted);
+}
+
+/// The database has the clients of `CLIENTS`. The next files only have one of them, and one that nobody knows.
+fn later(way: Way, choice: WithoutPartner) -> Shop {
+    let mut shop = Shop::new(&ORDERS.replace("C-9", "C-3"), CLIENTS);
+    shop.decide(choice);
+    let recipe = &mut shop.saving.test.recipe;
+    let folio = check(recipe).unwrap().tables[&shop.orders].last[0].id;
+    let key = Some(Key::Columns {
+        columns: vec![folio],
+    });
+    recipe.set_key(shop.orders, key).unwrap();
+    shop.saving.saves();
+    shop.saving.test.recipe.set_way(way);
+    let clients = "Clave;Nombre\nC-1;Ana\nC-4;Leo\n";
+    shop.saving.write("clients.csv", clients);
+    shop.saving.write("orders.csv", LATER);
+    shop
+}
+
+const LATER: &str =
+    "Folio;Cliente;Importe\nA-6;C-2;6,25\nA-7;C-4;7,50\nA-8;C-3;8,75\nA-9;C-1;9,00\n";
+
+#[test]
+fn a_reference_finds_a_row_that_only_the_database_has() {
+    for way in [Way::Add, Way::Update] {
+        let shop = later(way, WithoutPartner::SetAside);
+        shop.saving.saves();
+        assert_eq!(shop.count(shop.orders), [4, 4, 0, 4, 0]);
+        assert_eq!(shop.count(shop.clients), [2, 2, 0, 2, 0]);
+        let clients = ["C-1|Ana", "C-2|Luis", "C-3|Eva", "C-4|Leo"];
+        assert_eq!(shop.of_clients(), clients);
+        let orders = ["A-6|C-2", "A-7|C-4", "A-8|C-3", "A-9|C-1"];
+        assert_eq!(shop.of_orders()[5..], orders);
+        let wrong = "SELECT CAST(count(*) AS TEXT) FROM pragma_foreign_key_check";
+        assert_eq!(shop.rows(wrong), ["0"]);
+        shop.saving.has_all();
+    }
+}
+
+#[test]
+fn a_new_database_only_has_the_rows_of_the_files() {
+    let shop = later(Way::Replace, WithoutPartner::Empty);
+    shop.saving.saves();
+    assert_eq!(shop.of_clients(), ["C-1|Ana", "C-4|Leo"]);
+    let expected = ["A-6|-", "A-7|C-4", "A-8|-", "A-9|C-1"];
+    assert_eq!(shop.of_orders(), expected);
+}
+
+#[test]
+fn a_row_is_only_made_when_the_database_does_not_have_it() {
+    let shop = later(Way::Add, WithoutPartner::Add);
+    shop.saving.write("orders.csv", LATER.replace("C-1", "C-8"));
+    shop.saving.saves();
+    assert_eq!(shop.count(shop.clients), [2, 2, 0, 3, 1]);
+    let expected = ["C-1|Ana", "C-2|Luis", "C-3|Eva", "C-4|Leo", "C-8|-"];
+    assert_eq!(shop.of_clients(), expected);
+    shop.saving.has_all();
+}
+
+#[test]
+fn a_database_with_another_key_cannot_be_kept() {
+    let mut shop = later(Way::Add, WithoutPartner::Empty);
+    let checked = check(&shop.saving.test.recipe).unwrap();
+    let name = checked.tables[&shop.clients].last[1].id;
+    let recipe = &mut shop.saving.test.recipe;
+    recipe.unrelate(shop.relation).unwrap();
+    recipe
+        .set_key(
+            shop.clients,
+            Some(Key::Columns {
+                columns: vec![name],
+            }),
+        )
+        .unwrap();
+    let client = checked.tables[&shop.orders].last[1].id;
+    recipe
+        .relate(shop.orders, vec![client], shop.clients)
+        .unwrap();
+
+    let question = shop.saving.waits();
+    let is_right = matches!(&question, Decision::Structure { table: Some(table), longer: None, .. }
+        if *table == shop.clients);
+    assert!(is_right, "{question:?}");
 }

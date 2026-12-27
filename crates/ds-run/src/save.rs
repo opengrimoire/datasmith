@@ -11,7 +11,8 @@ use crate::destination::{
 use crate::evidence::repeated;
 use crate::files::{FoundArea, Placed};
 use crate::folder::Needs;
-use crate::inside::{Kept, Put, put, see, way};
+use crate::inside::{Kept, Put, put, see};
+use crate::kept;
 use crate::looks::{Unlike, other_look};
 use crate::partners::partners;
 use crate::prepare::{Context, Snapshot, open, wanted};
@@ -745,7 +746,7 @@ fn job(
     if places.any(|source| same(source) || around(source)) {
         return Err(RunError::IsSource);
     }
-    let there = match (way(&snapshot.recipe), look_or_see(snapshot, place)?) {
+    let there = match (snapshot.recipe.way(), look_or_see(snapshot, place)?) {
         (_, None) => None,
         (way, Some(mark)) => Some((way != Way::Replace, mark)),
     };
@@ -793,6 +794,24 @@ fn job(
         files: areas.collect(),
         ..Areas::default()
     };
+    // Someone can change a row of the database after this moment. The database proves all references at the end.
+    let mut kept = kept;
+    if let Some(database) = kept {
+        match kept::read(work, snapshot, database)? {
+            Ok(tables) => areas.kept = tables,
+            Err(table) => {
+                let mark = mark.ok_or(OutputError::InUse)?.as_str();
+                if target.accepted.database.as_deref() != Some(mark) {
+                    return Ok(End::Waits(Decision::Structure {
+                        table: Some(table),
+                        longer: None,
+                        mark: mark.to_owned(),
+                    }));
+                }
+                kept = None;
+            }
+        }
+    }
     let accepted = (target.accepted, &mut *book);
     let of_files = (&mut areas, &*read.files);
     let prepared = prepare(run, work, (snapshot, context), of_files, accepted)?;
@@ -870,7 +889,7 @@ fn counts(finished: &BTreeMap<TableId, Finished>) -> Vec<(TableId, Count)> {
 
 /// What is at the place. The mark is only unknown when the recipe keeps the rows of the database.
 fn look_or_see(snapshot: &Snapshot, place: &Path) -> Result<Option<Option<Mark>>, OutputError> {
-    if way(&snapshot.recipe) != Way::Replace {
+    if snapshot.recipe.way() != Way::Replace {
         return see(place);
     }
     Ok(match look(place)? {

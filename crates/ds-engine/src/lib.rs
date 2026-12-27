@@ -13,6 +13,7 @@ mod filter;
 pub mod fit;
 mod groups;
 pub mod inputs;
+pub mod kept;
 pub mod lookup;
 pub mod pages;
 pub mod preview;

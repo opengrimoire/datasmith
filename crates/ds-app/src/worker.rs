@@ -23,9 +23,10 @@ use ds_import::Limits;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
 use ds_recipe::private::FolderFile;
 use ds_recipe::reading::text::TextFormat;
-use ds_recipe::recipe::{Action, AreaDoubt, Step};
+use ds_recipe::recipe::{Action, AreaDoubt, Step, Way};
 use ds_run::evidence::{Keys, keys, same_key};
 use ds_run::files::{FoundArea, Opened, RawRow};
+use ds_run::kept::kept_tables;
 use ds_run::prepare::{Context, Ready, Snapshot, prepare};
 use ds_run::propose::{Draft, DraftTable, KnownSource};
 use ds_run::run::Run;
@@ -137,9 +138,13 @@ pub(crate) fn run(shared: &Shared, base: &Work) {
                 snapshot,
                 areas,
             } => {
+                let runs = lock(&shared.state).project.runs();
                 let mut see = |ready| see(shared, revision, &snapshot, ready);
-                let result =
-                    run.work(|run| prepare(run, &work, &snapshot, areas, context(), &mut see));
+                let result = run.work(|run| {
+                    let kept = kept_tables(&work, &snapshot, &runs)?;
+                    let areas = Areas { kept, ..areas };
+                    prepare(run, &work, &snapshot, areas, context(), &mut see)
+                });
                 finish_tables(shared, revision, result);
             }
             Task::Save(request) => {
@@ -898,6 +903,12 @@ fn finish_save(shared: &Shared, request: &SaveRequest, result: Result<End, RunEr
     let mut state = lock(&shared.state);
     state.current = None;
     state.changes += 1;
+    // Rows can refer to the ones that are in the database now.
+    let recipe = &state.snapshot.recipe;
+    let has_new = matches!(result, Ok(End::Saved(_)));
+    if has_new && !recipe.relations.is_empty() && recipe.way() != Way::Replace {
+        state.prepare = true;
+    }
     match result {
         Ok(End::Saved(Saved { learned, .. }) | End::NothingNew(learned)) => {
             if let Err(problem) = state.learn(&request.snapshot, learned) {

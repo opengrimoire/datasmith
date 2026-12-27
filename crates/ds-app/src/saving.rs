@@ -1091,11 +1091,7 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
     Ok(SavingView {
         place: place(state, folders).to_string_lossy().into_owned(),
         chosen: state.snapshot.private.destination.is_some(),
-        way: match recipe.destination {
-            Some(Destination::Sqlite { way }) => way,
-            None => Way::Replace,
-        }
-        .into(),
+        way: recipe.way().into(),
         ready: is_ready(state),
         tables: usable(state)
             .tables

@@ -27,7 +27,7 @@ impl Saving {
     }
 
     /// Saves, and the database had everything already.
-    fn has_all(&self) {
+    pub(super) fn has_all(&self) {
         let before = fs::read(&self.place).unwrap();
         let (_, result) = self.save();
         assert!(matches!(result, Ok(End::NothingNew(_))), "{result:?}");

@@ -71,7 +71,7 @@ impl Open {
         Ok(())
     }
 
-    fn rows(
+    pub(super) fn rows(
         &mut self,
         sql: String,
         arguments: SqliteArguments,

@@ -6,12 +6,14 @@
 //! rows. A failure at any moment leaves the old database as it was.
 
 mod inside;
+mod keys;
 mod place;
 mod rows;
 mod schema;
 mod writer;
 
 pub use inside::{Compared, Inside, Staged, Staging, has_tables};
+pub use keys::keys;
 pub use place::{Found, Mark, Sign, look, remove_temporary, resolve, sign, unfinished};
 pub use rows::TableWriter;
 pub use schema::stored;

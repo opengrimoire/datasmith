@@ -1,6 +1,7 @@
 //! Rows that refer to a row of another table.
 
 use super::*;
+use crate::kept::KeptKeys;
 use crate::lookup::Finished;
 use crate::quote;
 use crate::relations::{Alone, Reference, Related, relate, with_missing};
@@ -104,6 +105,7 @@ impl Tables {
                 without_partner: customer,
                 other: &self.customers,
                 key: &[ID],
+                kept: None,
             },
             Reference {
                 relation: TO_CITY,
@@ -111,6 +113,7 @@ impl Tables {
                 without_partner: city,
                 other: &self.cities,
                 key: &[ZONE],
+                kept: None,
             },
         ];
         relate(self.test.data.get(), &self.orders, &self.rows, &references).unwrap()
@@ -189,7 +192,7 @@ fn a_missing_key_can_get_a_row_of_its_own() {
     let own = (&tables.customers, &[ID][..]);
     let from = [(&found.finished, &[CUSTOMER][..])];
     // The order of Leo waits because of its city, so nobody needs Leo.
-    let (customers, added) = with_missing(work, own, (3, 3), &from).unwrap();
+    let (customers, added) = with_missing(work, own, (3, 3), &from, None).unwrap();
     assert_eq!(added, 1);
     assert_eq!(
         tables.lines(&customers),
@@ -203,7 +206,7 @@ fn a_missing_key_can_get_a_row_of_its_own() {
         (&more, &[ORDER][..]),
         (&more, &[ORDER][..]),
     ];
-    let (customers, added) = with_missing(work, own, (3, 3), &from).unwrap();
+    let (customers, added) = with_missing(work, own, (3, 3), &from, None).unwrap();
     assert_eq!(added, 2);
     assert_eq!(tables.lines(&customers)[3..], ["Eva|-", "Leo|-"]);
     let marks = super::marks(work, &customers.table, &[ColumnType::Text; 2]);
@@ -220,6 +223,7 @@ fn nothing_is_written_again_when_every_row_has_a_partner() {
         without_partner: None,
         other: &tables.orders,
         key: &[CUSTOMER],
+        kept: None,
     }];
     let found = relate(work, &tables.orders, &tables.rows, &references).unwrap();
     assert_eq!(found.alone, [(TO_CUSTOMER, 0)]);
@@ -227,7 +231,7 @@ fn nothing_is_written_again_when_every_row_has_a_partner() {
     assert_eq!(found.rows.kept, 5);
     let own = (&tables.customers, &[ID][..]);
     let from = [(&tables.customers, &[ID][..])];
-    let (same, added) = with_missing(work, own, (3, 3), &from).unwrap();
+    let (same, added) = with_missing(work, own, (3, 3), &from, None).unwrap();
     assert_eq!((same.table, added), (tables.customers.table.clone(), 0));
 }
 
@@ -276,4 +280,68 @@ fn the_rows_that_refer_to_nothing_are_listed_with_their_source_table() {
     let places: Vec<_> = places.collect();
     let customers = (TO_CUSTOMER, 3, vec![(0, 2), (1, 1), (1, 2)]);
     assert_eq!(places, [customers, (TO_CITY, 1, vec![(1, 1)])]);
+}
+
+#[test]
+fn a_row_can_refer_to_a_key_that_only_the_database_has() {
+    let tables = tables();
+    let work = tables.test.data.get();
+    let kept = |keys: &[&str]| {
+        let mut own = KeptKeys::new(work, &[ColumnType::Text]).unwrap();
+        for key in keys {
+            own.add(&[Some(key)]).unwrap();
+        }
+        own.finish().unwrap()
+    };
+    let known = kept(&["Eva", "Ana"]);
+    // The name says the content, so the same keys do not repeat the work.
+    assert_eq!(kept(&["Eva", "Ana"]), known);
+    assert_ne!(kept(&["Eva"]), known);
+    let relation = |choice| {
+        let references = [Reference {
+            relation: TO_CUSTOMER,
+            columns: &[CUSTOMER],
+            without_partner: choice,
+            other: &tables.customers,
+            key: &[ID],
+            kept: Some(&known),
+        }];
+        relate(work, &tables.orders, &tables.rows, &references).unwrap()
+    };
+    assert_eq!(relation(None).alone, [(TO_CUSTOMER, 1)]);
+    let found = relation(Some(WithoutPartner::Add));
+    let own = (&tables.customers, &[ID][..]);
+    let from = [(&found.finished, &[CUSTOMER][..])];
+    let (customers, added) = with_missing(work, own, (3, 3), &from, Some(&known)).unwrap();
+    assert_eq!(added, 1);
+    assert_eq!(tables.lines(&customers)[3..], ["Leo|-"]);
+}
+
+#[test]
+fn a_key_of_a_database_needs_the_exact_text_of_its_type() {
+    let tables = tables();
+    let work = tables.test.data.get();
+    let kinds = [
+        ColumnType::DateTime,
+        ColumnType::Decimal { scale: 2 },
+        ColumnType::Integer,
+    ];
+    let mut keys = KeptKeys::new(work, &kinds).unwrap();
+    let mut add = |cells: [&str; 3]| keys.add(&cells.map(Some)).unwrap();
+    add(["2026-01-31T13:05:00", "1.50", "7"]);
+    add(["2026-01-31 13:05:00", "1.5", "007"]);
+    let table = keys.finish().unwrap();
+    let mut found = Vec::new();
+    crate::export::texts::<EngineError>(work, &table, &kinds, |cells| {
+        found.push(
+            cells
+                .iter()
+                .map(|cell| cell.unwrap_or("-"))
+                .collect::<Vec<_>>()
+                .join("|"),
+        );
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(found, ["2026-01-31T13:05:00|1.50|7", "-|-|-"]);
 }

@@ -27,6 +27,8 @@ pub struct Areas {
     /// The tables that steps made, by the stage that reads them. After a change they are the old ones until the table is
     /// calculated again, so only a page of rows can use them before that.
     pub borders: BTreeMap<(TableId, usize), Border>,
+    /// The keys that a database has already, when it keeps its rows, by the table that others refer to.
+    pub kept: BTreeMap<TableId, String>,
 }
 
 impl Areas {
@@ -34,7 +36,8 @@ impl Areas {
     pub fn made(&self) -> impl Iterator<Item = String> {
         let borders = self.borders.values();
         let borders = borders.flat_map(|border| [border.base.clone(), border.lineage.clone()]);
-        self.finished.values().cloned().chain(borders)
+        let copies = self.finished.values().chain(self.kept.values());
+        copies.cloned().chain(borders)
     }
 }
 

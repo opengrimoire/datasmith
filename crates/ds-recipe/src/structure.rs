@@ -247,6 +247,13 @@ impl Recipe {
         Ok(())
     }
 
+    /// What a run does with the rows that the destination has.
+    #[must_use]
+    pub fn way(&self) -> Way {
+        self.destination
+            .map_or_else(Way::default, |Destination::Sqlite { way }| way)
+    }
+
     /// Says what a run does with the rows that the destination has. What a person said about the rows of each table was
     /// an answer about another way, so it goes away. Without a destination, the recipe gets a database in one file.
     pub fn set_way(&mut self, chosen: Way) {

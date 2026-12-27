@@ -4,6 +4,7 @@
 //! `2026-01-31T13:05:00`.
 
 use crate::column::array;
+use crate::kept::exact;
 use crate::pages::{POSITION, column, count};
 use crate::rows::UNSAID;
 use crate::work::Work;
@@ -65,15 +66,7 @@ fn read<E: From<EngineError>>(
     let mut cells: Vec<String> = columns
         .iter()
         .enumerate()
-        .map(|(index, kind)| {
-            let text = format!("CAST({} AS VARCHAR)", quote::name(&column(index)));
-            // The engine writes a space where the recipe and the databases have a letter.
-            if *kind == ColumnType::DateTime {
-                format!("replace({text}, ' ', 'T')")
-            } else {
-                text
-            }
-        })
+        .map(|(index, kind)| exact(&quote::name(&column(index)), *kind))
         .collect();
     if with_marks {
         cells.push(format!(

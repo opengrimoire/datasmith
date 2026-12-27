@@ -172,7 +172,7 @@ fn number(place: &Path, sql: &str) -> i64 {
         .build()
         .unwrap();
     runtime.block_on(async {
-        let options = SqliteConnectOptions::new().filename(place).read_only(true);
+        let options = SqliteConnectOptions::new().filename(place);
         let mut connection = options.connect().await.unwrap();
         let sql = AssertSqlSafe(sql.to_owned());
         let found = sqlx::query_scalar(sql).fetch_one(&mut connection).await;

@@ -28,7 +28,7 @@ pub struct Ended {
 }
 
 /// The columns of the key that a relation can refer to.
-fn key(recipe: &Recipe, table: TableId) -> Option<&[ColumnId]> {
+pub(crate) fn key(recipe: &Recipe, table: TableId) -> Option<&[ColumnId]> {
     let table = recipe.tables.iter().find(|known| known.id == table)?;
     match table.key.as_ref()? {
         Key::Columns { columns } => Some(columns),
@@ -81,6 +81,7 @@ pub fn end_all(
                 without_partner: relation.without_partner,
                 other: &all.get(&relation.to)?.table,
                 key: key(recipe, relation.to)?,
+                kept: areas.kept.get(&relation.to).map(String::as_str),
             })
         });
         let references: Vec<Reference<'_>> = references.collect();
@@ -122,7 +123,8 @@ pub fn end_all(
         };
         let last = own.stages.last().ok_or(RunError::Unknown)?;
         let rows = (last.all(), last.kept);
-        let (table, added) = with_missing(work, (&own.table, key), rows, &others)?;
+        let kept = areas.kept.get(id).map(String::as_str);
+        let (table, added) = with_missing(work, (&own.table, key), rows, &others, kept)?;
         if let Some(own) = all.get_mut(id) {
             own.table = table;
             own.count.added = added;

@@ -1,10 +1,10 @@
 //! Tables that refer to each other, through the commands.
 
 use crate::steps::{id, texts};
-use crate::{add_all, app, balances, call, change, named, saving, settled, start, write};
+use crate::{add_all, app, balances, call, change, named, number, saving, settled, start, write};
 use ds_app::{App, Problem};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const ORDERS: &str = "Order,Client,Amount\n\
     A-101,C-1,10.50\nA-102,C-2,20.25\nA-103,C-9,30.75\nA-104,C-1,40.50\nA-105,C-8,50.25\n";
@@ -210,4 +210,42 @@ fn a_relation_by_hand_also_makes_a_text_of_a_number() {
     assert_eq!(known["chosen"], true);
     assert_eq!(kind(&fees, "Person"), "text");
     assert_eq!(fees["relations"][0]["broken"], false);
+}
+
+#[test]
+fn the_screen_knows_the_rows_that_only_the_database_has() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = shop(home.path());
+    let key = json!({
+        "type": "setKey", "table": orders(&project)["id"],
+        "key": { "type": "columns", "columns": [column(orders(&project), "Order")] },
+    });
+    change(&app, &key);
+    change(&app, &relate(&settled(&app)));
+    let relation = orders(&settled(&app))["relations"][0].clone();
+    change(&app, &choose(&relation, "setAside"));
+    saving(&app);
+    start(&app, false);
+    let after = saving(&app);
+    assert_eq!(after["runs"][0]["outcome"], "saved", "{after}");
+    let place = PathBuf::from(after["place"].as_str().unwrap());
+    let by_hand = "INSERT INTO clients VALUES ('C-9', 'Leo Paz') RETURNING 1";
+    assert_eq!(number(&place, by_hand), 1);
+
+    change(&app, &json!({ "type": "setWay", "way": "add" }));
+    let project = settled(&app);
+    assert_eq!(orders(&project)["relations"][0]["alone"], 1);
+    assert_eq!(orders(&project)["count"]["saved"], 4);
+    saving(&app);
+    start(&app, false);
+    let after = saving(&app);
+    assert_eq!(after["runs"][0]["outcome"], "saved", "{after}");
+    let found = "SELECT count(*) FROM orders JOIN clients ON client = code";
+    assert_eq!(number(&place, found), 4);
+    // The run showed the same rows, and nothing changed for the screen.
+    assert_eq!(orders(&settled(&app))["count"]["saved"], 4);
+
+    // Without the rows of the database, only the files count.
+    change(&app, &json!({ "type": "setWay", "way": "replace" }));
+    assert_eq!(orders(&settled(&app))["relations"][0]["alone"], 2);
 }
