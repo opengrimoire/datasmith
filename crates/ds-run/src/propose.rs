@@ -82,7 +82,8 @@ pub fn study(
     choices: RowChoices,
     this_year: u16,
 ) -> Result<Vec<ColumnStudy>, RunError> {
-    let decided = serde_json::to_vec(&(choices, this_year)).map_err(|_| RunError::Unknown)?;
+    let decided = serde_json::to_vec(&(choices, this_year, &loaded.numbers))
+        .map_err(|_| RunError::Unknown)?;
     let note = cache::name("p", &[loaded.source.as_bytes(), &decided]);
     if let Some(known) = read_note(work, &note)? {
         return Ok(known);
@@ -132,6 +133,8 @@ fn profiles(
             different(work, column, choices, |text, stored, rows| {
                 profile.add_many(text, stored, rows);
             })?;
+            let shown = loaded.numbers.get(index).copied().unwrap_or_default();
+            profile.numbers.shown_scale = shown.decimals();
             done.push((index, profile));
         }
     };

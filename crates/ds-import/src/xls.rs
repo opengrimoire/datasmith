@@ -1,10 +1,10 @@
-//! What an old Excel file (XLS) shows and `calamine` does not say: the hidden rows, and the codes such as `00042`.
+//! What an old Excel file (XLS) shows and `calamine` does not say: the hidden rows, and the formats of numbers.
 //!
 //! The file is a small file system: a table of sectors, a folder, and streams. The stream `Workbook` is a list of
 //! records. Only five kinds of records matter here.
 
 use crate::error::ReadError;
-use crate::sheet::code_digits;
+use crate::sheet::NumberFormat;
 use std::collections::{BTreeSet, HashMap};
 
 /// What a sheet shows.
@@ -12,8 +12,8 @@ use std::collections::{BTreeSet, HashMap};
 pub struct Shown {
     /// The hidden rows, from 1.
     pub hidden: BTreeSet<u64>,
-    /// The digits of the cells that show a number as a code, by row and column from 0.
-    pub codes: HashMap<(u32, u32), usize>,
+    /// The formats that change how a number is read, by row and column from 0.
+    pub formats: HashMap<(u32, u16), NumberFormat>,
 }
 
 const HEADER: usize = 512;
@@ -182,7 +182,7 @@ fn format(content: &[u8], is_old: bool) -> Option<(u16, String)> {
     } else {
         content.get(5..)?
     };
-    // Codes only have simple letters. The others can be wrong here, because only codes matter.
+    // The marks and the zeros are simple letters. The others can be wrong here, because they do not matter.
     let wide = !is_old && content.get(4)? & 1 == 1;
     let step = if wide { 2 } else { 1 };
     let text = letters
@@ -209,7 +209,7 @@ pub fn shown(bytes: &[u8]) -> Result<Vec<Shown>, ReadError> {
             0x002f => return Err(ReadError::Password),
             0x041e => {
                 if let Some((id, text)) = format(content, is_old) {
-                    formats.insert(id, code_digits(&text));
+                    formats.insert(id, NumberFormat::of(&text));
                 }
             }
             0x00e0 => styles.push(short(content, 2).ok_or(ReadError::Broken)?),
@@ -217,9 +217,12 @@ pub fn shown(bytes: &[u8]) -> Result<Vec<Shown>, ReadError> {
             _ => {}
         }
     }
-    let digits: Vec<usize> = styles
+    let shown: Vec<NumberFormat> = styles
         .iter()
-        .map(|format| formats.get(format).copied().unwrap_or(0))
+        .map(|format| {
+            let own = formats.get(format).copied();
+            own.unwrap_or_else(|| NumberFormat::built_in(*format))
+        })
         .collect();
     // Two sheets at one place would make a small file cost much work.
     let places: BTreeSet<usize> = starts.iter().copied().collect();
@@ -228,16 +231,18 @@ pub fn shown(bytes: &[u8]) -> Result<Vec<Shown>, ReadError> {
     }
     Ok(starts
         .iter()
-        .map(|&start| sheet(&stream, start, &digits))
+        .map(|&start| sheet(&stream, start, &shown))
         .collect())
 }
 
-fn sheet(stream: &[u8], start: usize, digits: &[usize]) -> Shown {
+fn sheet(stream: &[u8], start: usize, formats: &[NumberFormat]) -> Shown {
     let mut shown = Shown::default();
     let mut add = |row: u16, column: usize, style: Option<u16>| {
-        let found = style.and_then(|style| digits.get(style as usize));
-        if let (Some(&count @ 1..), Ok(column)) = (found, u32::try_from(column)) {
-            shown.codes.insert((u32::from(row), column), count);
+        let found = style.and_then(|style| formats.get(style as usize));
+        if let (Some(&format), Ok(column)) = (found, u16::try_from(column))
+            && format != NumberFormat::default()
+        {
+            shown.formats.insert((u32::from(row), column), format);
         }
     };
     for (kind, content) in records(stream, start) {

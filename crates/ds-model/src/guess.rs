@@ -536,7 +536,13 @@ fn choose_number(guess: &mut ColumnGuess, hint: Hint, profile: &ColumnProfile, h
         (false, false) if groups == 0 => Mark::Point,
         (false, false) => two_ways_mark(guess, profile, habits),
     };
-    let scale = scale(&profile.numbers, mark);
+    // Somebody who shows `150.00` expects cents, also when this month has none. The name of a thing has no decimals.
+    let shown = if matches!(hint, Hint::Identifier | Hint::Year) {
+        0
+    } else {
+        numbers.shown_scale
+    };
+    let scale = scale(&profile.numbers, mark).max(shown);
     let unit = unit(numbers);
 
     // More digits than an exact decimal can hold.
@@ -740,6 +746,23 @@ mod tests {
     use ds_recipe::reading::date::DateFormat;
     use ds_recipe::reading::number::{Mark, Unit};
     use ds_recipe::reading::{Reading, Stored};
+
+    #[test]
+    fn whole_amounts_that_show_cents_have_decimals() {
+        let guess = |header: &str| {
+            let mut profile = ColumnProfile::default();
+            for value in ["150", "300", "450", "1200", "75"] {
+                profile.add_many(value, Stored::Number, 1);
+            }
+            profile.numbers.shown_scale = 2;
+            guess_columns(&[(header, &profile)], 2026).remove(0).reading
+        };
+        assert!(matches!(
+            guess("Importe"),
+            Reading::Decimal { scale: 2, .. }
+        ));
+        assert!(!matches!(guess("Folio"), Reading::Decimal { .. }));
+    }
 
     fn profile(values: &[&str]) -> ColumnProfile {
         let mut profile = ColumnProfile::default();

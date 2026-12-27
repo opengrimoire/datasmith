@@ -10,7 +10,9 @@ pub use draft::{DraftFile, DraftFolder, FileState, Unfit, Wanted, draft};
 use crate::RunError;
 use crate::added::new_columns;
 use crate::compare::{Accepted, has_other_form, letters, sheets, size};
-use crate::files::{FoundArea, KindCount, Letters, Loaded, Opened, Placed, known, note_area};
+use crate::files::{
+    FoundArea, KindCount, Letters, Loaded, Opened, Placed, ShownNumbers, known, note_area,
+};
 use crate::prepare::{Context, Snapshot, opened_as};
 use crate::renamed::{Missing, no_columns};
 use crate::run::Run;
@@ -115,6 +117,14 @@ fn merge(
             None => kinds.push(*count),
         }
     }
+    // The last column has the name of the file.
+    let mut numbers = vec![ShownNumbers::default(); headers.len() + 1];
+    for (_, found) in files {
+        for (place, shown) in found.places.iter().zip(&mut numbers) {
+            let own = place.and_then(|place| found.loaded.numbers.get(place));
+            shown.add(own.copied().unwrap_or_default());
+        }
+    }
     let doubts = files.iter().flat_map(|(_, found)| &found.loaded.doubts);
     let doubts: BTreeSet<AreaDoubt> = doubts.copied().collect();
     let in_sheet = |place: usize| {
@@ -147,6 +157,7 @@ fn merge(
                 .collect(),
             with_stored: shape.with_stored,
             kinds,
+            numbers,
             doubts: doubts.into_iter().collect(),
         },
         places,

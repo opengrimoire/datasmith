@@ -1000,6 +1000,7 @@ fn cell(row: &Row, place: usize) -> &Cell {
     static EMPTY: Cell = Cell {
         text: String::new(),
         stored: Stored::Text,
+        decimals: 0,
     };
     row.cells.get(place).unwrap_or(&EMPTY)
 }

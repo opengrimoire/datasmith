@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// Version of the rules. Results of another version are not found, so they are looked for again.
-const VERSION: u8 = 5;
+const VERSION: u8 = 6;
 
 /// Columns that say something about a thing, and not about each row. They can move to a table of these things.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,6 +195,7 @@ struct Seen<'a> {
     finished: &'a str,
     columns: Vec<(ColumnId, &'a str, ColumnType)>,
     key: Option<&'a KeyFacts>,
+    is_decided: bool,
     refused: &'a [Refused],
 }
 
@@ -238,6 +239,7 @@ pub fn proposals(
                 .map(|column| (column.id, column.name.as_str(), column.kind))
                 .collect(),
             key: known.key.as_ref(),
+            is_decided: known.table.key.is_some(),
             refused: &known.table.refused,
         })
         .collect();
@@ -285,7 +287,13 @@ fn look(
     let facts: Result<Vec<TableFacts>, RunError> = tables
         .iter()
         .zip(names)
-        .map(|(known, name)| describe(work, &known.table.name, name, (known.rows, known.columns)))
+        .map(|(known, name)| {
+            let rows = (known.rows, known.columns);
+            Ok(TableFacts {
+                is_decided: known.table.key.is_some(),
+                ..describe(work, &known.table.name, name, rows)?
+            })
+        })
         .collect();
     let facts = facts?;
     let mut evidence = Tables { work, names };

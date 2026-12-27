@@ -11,6 +11,8 @@ pub struct Cell {
     pub text: String,
     /// What the file knew about it.
     pub stored: Stored,
+    /// Decimals that a number always shows. In the format `0.00`, 150 is shown as `150.00`.
+    pub decimals: u8,
 }
 
 /// It says the kind and the length, and never the text.
@@ -26,6 +28,7 @@ impl Cell {
         Self {
             text: text.into(),
             stored: Stored::Text,
+            decimals: 0,
         }
     }
 
@@ -34,7 +37,15 @@ impl Cell {
         Self {
             text: text.into(),
             stored,
+            decimals: 0,
         }
+    }
+
+    /// The same cell with the decimals that it shows.
+    #[must_use]
+    pub const fn showing(mut self, decimals: u8) -> Self {
+        self.decimals = decimals;
+        self
     }
 
     /// True when a person sees nothing in the cell.

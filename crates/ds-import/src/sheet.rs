@@ -139,14 +139,15 @@ impl Book {
                 let mut reader = book
                     .worksheet_cells_reader(sheet)
                     .map_err(|error| xlsx_error(&error))?;
-                let codes: Vec<usize> = reader
+                let formats: Vec<NumberFormat> = reader
                     .styles()
                     .iter()
                     .map(|style| {
                         style
                             .number_format
                             .as_ref()
-                            .map_or(0, |format| code_digits(&format.format_code))
+                            .map(|format| NumberFormat::of(&format.format_code))
+                            .unwrap_or_default()
                     })
                     .collect();
                 let mut rows = Rows::new(limits, hidden);
@@ -156,8 +157,8 @@ impl Book {
                         .map_err(|error| xlsx_error(&error))?;
                     let Some((cell, style)) = next else { break };
                     let (row, column) = cell.get_position();
-                    let digits = codes.get(style).copied().unwrap_or(0);
-                    let value = excel_cell(cell.get_value(), digits);
+                    let format = formats.get(style).copied().unwrap_or_default();
+                    let value = excel_cell(cell.get_value(), format);
                     if rows
                         .add(u64::from(row) + 1, column as usize, value, &mut sink)?
                         .is_break()
@@ -183,9 +184,9 @@ impl Book {
                 for (row, column, value) in range.used_cells() {
                     let row = u64::from(first_row) + row as u64;
                     let column = first_column as usize + column;
-                    let place = u32::try_from(row).ok().zip(u32::try_from(column).ok());
-                    let digits = place.and_then(|place| shown.codes.get(&place));
-                    let value = excel_cell(&borrowed(value), digits.copied().unwrap_or(0));
+                    let place = u32::try_from(row).ok().zip(u16::try_from(column).ok());
+                    let format = place.and_then(|place| shown.formats.get(&place));
+                    let value = excel_cell(&borrowed(value), format.copied().unwrap_or_default());
                     if rows.add(row + 1, column, value, &mut sink)?.is_break() {
                         return Ok(());
                     }
@@ -295,23 +296,87 @@ fn borrowed(value: &Data) -> DataRef<'_> {
     }
 }
 
-/// The digits of a format such as `00000`, which shows a code. Zero for any other format.
-pub fn code_digits(format: &str) -> usize {
-    let format = format.trim_matches('"');
-    if format.len() > 1 && format.bytes().all(|byte| byte == b'0') {
-        format.len()
+/// What the format of a cell says about its number.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NumberFormat {
+    /// The digits of a format such as `00000`, which shows a code. Zero for any other format.
+    code_digits: u8,
+    /// The decimals that a format such as `#,##0.00` always shows.
+    decimals: u8,
+}
+
+impl NumberFormat {
+    /// Reads the code of a format.
+    pub fn of(format: &str) -> Self {
+        let code = format.trim_matches('"');
+        if code.len() > 1 && code.bytes().all(|byte| byte == b'0') {
+            return Self {
+                code_digits: u8::try_from(code.len()).unwrap_or(0),
+                decimals: 0,
+            };
+        }
+        // Text between quotes, colors between brackets, and the letter after these marks are only decoration.
+        let mut marks = String::new();
+        let mut letters = format.chars();
+        while let Some(letter) = letters.next() {
+            match letter {
+                ';' => break,
+                '"' => drop(letters.find(|&letter| letter == '"')),
+                '[' => drop(letters.find(|&letter| letter == ']')),
+                '\\' | '_' | '*' => drop(letters.next()),
+                _ => marks.push(letter),
+            }
+        }
+        // The number of a share or of a scientific format has more decimals than it shows.
+        let is_plain = !marks.contains(['%', 'E', 'e', '/']);
+        let decimals = marks.split_once('.').filter(|_| is_plain);
+        let decimals = decimals.map_or(0, |(_, end)| {
+            end.bytes().take_while(|&byte| byte == b'0').count()
+        });
+        Self {
+            code_digits: 0,
+            decimals: u8::try_from(decimals).unwrap_or(0),
+        }
+    }
+
+    /// The formats that a program knows by their number, so an old file does not write them.
+    pub const fn built_in(number: u16) -> Self {
+        let decimals = match number {
+            2 | 4 | 7 | 8 | 39 | 40 | 43 | 44 => 2,
+            _ => 0,
+        };
+        Self {
+            code_digits: 0,
+            decimals,
+        }
+    }
+}
+
+/// The decimals of a number that is shown as `$ 1,250.00`. Zero when the mark can separate groups.
+pub fn shown_decimals(text: &str) -> u8 {
+    let Some((start, end)) = text.trim().rsplit_once(['.', ',']) else {
+        return 0;
+    };
+    let digits = end.bytes().take_while(u8::is_ascii_digit).count();
+    let after = end.get(digits..).unwrap_or_default();
+    let is_plain = start.bytes().any(|byte| byte.is_ascii_digit())
+        && !after.contains(['%', '/', ':'])
+        && !after.starts_with(['E', 'e'])
+        && matches!(digits, 1 | 2);
+    if is_plain {
+        u8::try_from(digits).unwrap_or(0)
     } else {
         0
     }
 }
 
-fn excel_cell(value: &DataRef<'_>, code_digits: usize) -> Cell {
+fn excel_cell(value: &DataRef<'_>, format: NumberFormat) -> Cell {
     match value {
         DataRef::Empty => Cell::default(),
         DataRef::String(text) => Cell::text(text.clone()),
         DataRef::SharedString(text) => Cell::text(*text),
-        DataRef::Int(number) => number_cell(*number as f64, code_digits),
-        DataRef::Float(number) => number_cell(*number, code_digits),
+        DataRef::Int(number) => number_cell(*number as f64, format),
+        DataRef::Float(number) => number_cell(*number, format),
         DataRef::Bool(value) => Cell::new(value.to_string(), Stored::Boolean),
         DataRef::Error(error) => Cell::new(error.to_string(), Stored::Error),
         DataRef::DateTime(value) => {
@@ -344,12 +409,13 @@ pub fn number_text(number: f64) -> String {
     if text == "-0" { "0".to_owned() } else { text }
 }
 
-fn number_cell(number: f64, code_digits: usize) -> Cell {
+fn number_cell(number: f64, format: NumberFormat) -> Cell {
     let text = number_text(number);
-    if code_digits > 0 && text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Cell::text(format!("{text:0>code_digits$}"));
+    let digits = usize::from(format.code_digits);
+    if digits > 0 && text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Cell::text(format!("{text:0>digits$}"));
     }
-    Cell::new(text, Stored::Number)
+    Cell::new(text, Stored::Number).showing(format.decimals)
 }
 
 fn moment_cell(value: f64, day: (u16, u8, u8), clock: (u8, u8, u8), thousandth: u16) -> Cell {
@@ -539,7 +605,8 @@ fn count_bytes(input: &mut impl BufRead, allowed: u64) -> Result<u64, ReadError>
 #[cfg(test)]
 mod tests {
     use super::{
-        check_archive, clock, code_digits, duration_cell, iso_cell, number_cell, number_text,
+        NumberFormat, check_archive, clock, duration_cell, iso_cell, number_cell, number_text,
+        shown_decimals,
     };
     use crate::cell::Stored;
     use crate::error::ReadError;
@@ -591,12 +658,46 @@ mod tests {
 
     #[test]
     fn a_format_of_zeros_shows_a_code() {
-        assert_eq!(
-            (code_digits("00000"), code_digits("0"), code_digits("0.00")),
-            (5, 0, 0)
-        );
-        let cell = number_cell(42.0, 5);
+        let digits = |format| NumberFormat::of(format).code_digits;
+        assert_eq!((digits("00000"), digits("0"), digits("0.00")), (5, 0, 0));
+        let cell = number_cell(42.0, NumberFormat::of("00000"));
         assert_eq!((cell.text.as_str(), cell.stored), ("00042", Stored::Text));
+    }
+
+    #[test]
+    fn a_format_can_always_show_decimals() {
+        for (format, decimals) in [
+            ("0.00", 2),
+            ("#,##0.00", 2),
+            ("_-\"$\"* #,##0.00_-;\\-\"$\"* #,##0.00_-", 2),
+            ("[$€-40A] #,##0.0;[Red]-#,##0.00", 1),
+            ("0.000", 3),
+            ("General", 0),
+            ("0.##", 0),
+            ("0.00%", 0),
+            ("0.00E+00", 0),
+            ("0 \"kg.00\"", 0),
+        ] {
+            assert_eq!(NumberFormat::of(format).decimals, decimals, "{format}");
+        }
+        let cell = number_cell(150.0, NumberFormat::of("0.00"));
+        assert_eq!((cell.text.as_str(), cell.decimals), ("150", 2));
+    }
+
+    #[test]
+    fn a_shown_number_has_decimals_when_its_mark_is_sure() {
+        for (text, decimals) in [
+            ("150.00", 2),
+            ("$ 1.250,00", 2),
+            ("1,250.5 euros", 1),
+            ("1.5E+06", 0),
+            ("1,250", 0),
+            ("150", 0),
+            ("15.00%", 0),
+            ("", 0),
+        ] {
+            assert_eq!(shown_decimals(text), decimals, "{text}");
+        }
     }
 
     #[test]

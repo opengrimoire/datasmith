@@ -36,6 +36,8 @@ pub struct TableFacts {
     pub rows: u64,
     /// The columns.
     pub columns: Vec<ColumnFacts>,
+    /// True when a person already said how the table names its rows.
+    pub is_decided: bool,
 }
 
 /// Columns of a table: the place of the table, and the places of its columns.
@@ -551,6 +553,15 @@ pub fn splits<E: Evidence>(
         }
     }
     // Two columns that decide each other are two names of the same thing. The better name stays.
+    let decides = |by: usize, other: usize| {
+        let mut deciding = deciding.iter();
+        deciding.any(|(known, _, decided)| *known == by && decided.contains_key(&other))
+    };
+    let twins: BTreeSet<(usize, usize)> = deciding
+        .iter()
+        .flat_map(|(by, _, decided)| decided.keys().map(|other| (*by, *other)))
+        .filter(|&(by, other)| decides(other, by))
+        .collect();
     let better = |one: usize, other: usize| {
         let rank = |place: usize| table.columns.get(place).map(|column| rank(place, column));
         rank(one) < rank(other)
@@ -579,14 +590,18 @@ pub fn splits<E: Evidence>(
             .columns
             .get(*by)
             .is_some_and(|column| hint(&column.header) == Hint::Identifier);
-        // One date or one amount can repeat by chance, so a person says if it is a thing of its own. For one text, only
-        // the name of the column says that it is not a detail of something else, such as the state of a city.
+        // One date or one amount can repeat by chance, so a person says if it is a thing of its own. One text can be a
+        // detail of something else, such as the state of a city. It is not when the name of the column says so, or when
+        // it is another name of the same thing, such as the code and the name of a club.
         let is_text = |(column, _): &(usize, u64)| {
             let reading = table.columns.get(*column).map(|column| &column.reading);
             reading == Some(&Reading::Text)
         };
         let is_alone = columns.len() < 2;
-        if columns.is_empty() || (is_alone && !named && is_text(&columns[0])) {
+        let is_detail = |column: &(usize, u64)| {
+            is_alone && !named && is_text(column) && !twins.contains(&(*by, column.0))
+        };
+        if columns.first().is_none_or(is_detail) {
             continue;
         }
         // Each member has one fee and one category, so all payments of a member agree about both. Only the members say

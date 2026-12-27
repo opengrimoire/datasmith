@@ -120,6 +120,7 @@ pub(crate) fn describe(
         name: name.to_owned(),
         rows,
         columns: columns.collect(),
+        is_decided: false,
     })
 }
 

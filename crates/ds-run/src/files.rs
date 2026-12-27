@@ -8,7 +8,7 @@ use crate::propose::Draft;
 use ds_engine::source::{Shape, SourceRow, SourceWriter};
 use ds_engine::{EngineError, Work, cache};
 use ds_import::area::{self, Found, Search, Sketch};
-use ds_import::cell::{Cell, Row};
+use ds_import::cell::{Cell, Row, Stored};
 use ds_import::layout::{Doubt, Start, Table};
 use ds_import::source::Content;
 use ds_import::text::Evidence;
@@ -64,8 +64,39 @@ pub struct Loaded {
     pub with_stored: bool,
     /// The rows by their kind.
     pub kinds: Vec<KindCount>,
+    /// The numbers of each column and how their cells show them, in the order of the columns.
+    pub numbers: Vec<ShownNumbers>,
     /// What the reading was not sure about.
     pub doubts: Vec<AreaDoubt>,
+}
+
+/// How the cells of a spreadsheet show the numbers of a column.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownNumbers {
+    /// Cells with a number.
+    pub all: u64,
+    /// The ones that always show decimals.
+    pub with_decimals: u64,
+    /// The decimals that they show, at most.
+    pub scale: u8,
+}
+
+impl ShownNumbers {
+    /// Adds the numbers of another file.
+    pub(crate) fn add(&mut self, other: Self) {
+        self.all += other.all;
+        self.with_decimals += other.with_decimals;
+        self.scale = self.scale.max(other.scale);
+    }
+
+    /// The decimals that most cells show.
+    pub(crate) fn decimals(self) -> usize {
+        if self.with_decimals * 2 > self.all {
+            usize::from(self.scale)
+        } else {
+            0
+        }
+    }
 }
 
 impl Loaded {
@@ -783,6 +814,7 @@ impl Opened {
             places,
             with_stored: is_book,
             kinds: Vec::new(),
+            numbers: vec![ShownNumbers::default(); table.columns.len()],
             doubts,
         })
     }
@@ -981,6 +1013,18 @@ fn write(
     }
     let extra = (kind == RowKind::Broken).then(|| extra(row, &loaded.places));
     let empty = Cell::default();
+    if kind == RowKind::Data {
+        for (place, shown) in loaded.places.iter().zip(&mut loaded.numbers) {
+            let cell = row.cells.get(*place).unwrap_or(&empty);
+            if cell.stored == Stored::Number {
+                shown.add(ShownNumbers {
+                    all: 1,
+                    with_decimals: u64::from(cell.decimals > 0),
+                    scale: cell.decimals,
+                });
+            }
+        }
+    }
     let cells = loaded.places.iter().map(|place| {
         let cell = row.cells.get(*place).unwrap_or(&empty);
         (cell.text.as_str(), cell.stored)
@@ -1017,7 +1061,7 @@ fn all_there(work: &Work, tables: &[Loaded]) -> Result<bool, RunError> {
 
 /// A number that changes when the same file gives other notes, for example after a fix of a guess. Notes of another
 /// version are not found, so they are written again.
-const NOTES: u8 = 7;
+const NOTES: u8 = 8;
 
 fn note_name(name: &str) -> String {
     format!("{NOTES} {name}")

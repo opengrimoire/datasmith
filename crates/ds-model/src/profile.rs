@@ -50,6 +50,9 @@ pub struct Numbers {
     /// Decimals of the numbers that a spreadsheet stored, at most. They always have a point, and say nothing about how
     /// people write the other values of the column.
     pub stored_scale: usize,
+    /// Decimals that the format of most cells shows, also when every number is whole.
+    #[serde(default)]
+    pub shown_scale: usize,
     /// Digits of the longest number.
     pub most_digits: usize,
     /// Digits of the shortest number.
@@ -115,6 +118,7 @@ impl Numbers {
         self.point_scale = self.point_scale.max(other.point_scale);
         self.comma_scale = self.comma_scale.max(other.comma_scale);
         self.stored_scale = self.stored_scale.max(other.stored_scale);
+        self.shown_scale = self.shown_scale.max(other.shown_scale);
         self.most_digits = self.most_digits.max(other.most_digits);
         self.leading_zero += other.leading_zero;
         self.percent += other.percent;

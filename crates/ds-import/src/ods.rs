@@ -3,7 +3,7 @@
 use crate::cell::{Cell, Row, Stored};
 use crate::error::ReadError;
 use crate::limits::Limits;
-use crate::sheet::{Merge, Sheet, clock, iso_cell, number_text};
+use crate::sheet::{Merge, Sheet, clock, iso_cell, number_text, shown_decimals};
 use crate::xml::{Piece, Tag, Xml};
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -426,9 +426,10 @@ impl Open {
                 if digits && self.shown.len() > 1 && self.shown.starts_with('0') {
                     return Cell::text(self.shown);
                 }
+                let decimals = shown_decimals(&self.shown);
                 value.parse().map_or_else(
                     |_| Cell::text(self.shown),
-                    |number| Cell::new(number_text(number), Stored::Number),
+                    |number| Cell::new(number_text(number), Stored::Number).showing(decimals),
                 )
             }
             "date" => iso_cell(&value),

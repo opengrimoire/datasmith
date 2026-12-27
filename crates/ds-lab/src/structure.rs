@@ -195,6 +195,7 @@ fn facts(table: &Table) -> TableFacts {
         name: table.name.clone(),
         rows: table.rows.len() as u64,
         columns: columns.collect(),
+        is_decided: false,
     }
 }
 
@@ -539,6 +540,153 @@ mod tests {
         // Here each member has its own fee.
         let own = of(payments(40, |member| 350 + member));
         assert_eq!(own, [(1, 3, true)]);
+    }
+
+    #[test]
+    fn a_code_and_its_name_are_a_question_and_a_city_and_its_state_are_nothing() {
+        let columns = [
+            ("Entry", Kind::Integer),
+            ("Swimmer no", Kind::Integer),
+            ("Name", Kind::Text),
+            ("Club", Kind::Text),
+            ("Club name", Kind::Text),
+        ];
+        let of = |clubs: usize, names: usize| {
+            let row = |n: usize| {
+                let swimmer = n % 48;
+                let club = swimmer % clubs;
+                vec![
+                    (n + 5_000).to_string(),
+                    (swimmer * 3 + 100).to_string(),
+                    "n".repeat(swimmer + 1),
+                    ["DOL", "MAR", "ORC", "RAY", "SEA"][club].to_owned(),
+                    ["Dolphins", "Marlins", "Orcas", "Rays", "Seals"][club % names].to_owned(),
+                ]
+            };
+            let tables = [table(&columns, (0..192).map(row))];
+            let Ok(found) = splits(0, &facts(&tables[0]), &[], &mut Memory(&tables));
+            let found = found.into_iter();
+            found
+                .map(|split| (split.key, split.columns.len(), split.is_clear))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(of(5, 5), [(3, 1, false), (1, 2, true)]);
+        // Two clubs have the same name here, as two cities have the same state.
+        assert_eq!(of(5, 3), [(1, 3, true)]);
+    }
+
+    /// The relations that the default keys of some tables with names allow, as headers, with what is clear.
+    fn related(tables: &[(&str, Table)], is_decided: bool) -> Vec<(String, String, bool)> {
+        let tables: Vec<Table> = tables
+            .iter()
+            .map(|(name, table)| Table {
+                name: (*name).to_owned(),
+                ..table.clone()
+            })
+            .collect();
+        let mut all: Vec<_> = tables.iter().map(facts).collect();
+        all.iter_mut()
+            .for_each(|facts| facts.is_decided = is_decided);
+        let keys: Vec<Option<Key>> = (0..all.len())
+            .map(|place| {
+                let Ok(found) = key(place, &all[place], &mut Memory(&tables));
+                found.filter(|key| key.repeated == 0)
+            })
+            .collect();
+        let Ok(found) = relations(&all, &keys, &mut Memory(&tables));
+        let header = |place: &Place| {
+            let table = &tables[place.table];
+            format!("{}.{}", table.name, table.columns[place.columns[0]].header)
+        };
+        found
+            .iter()
+            .map(|found| (header(&found.from), header(&found.to), found.is_clear))
+            .collect()
+    }
+
+    fn relation(from: &str, to: &str, is_clear: bool) -> (String, String, bool) {
+        (from.to_owned(), to.to_owned(), is_clear)
+    }
+
+    fn account(n: usize) -> String {
+        format!("AC{:03}", n * 7 + 1)
+    }
+
+    fn person(n: usize) -> String {
+        let letter = |n: usize| (b'a' + n as u8) as char;
+        format!("Person {}{}", letter(n / 26), letter(n % 26))
+    }
+
+    fn customers() -> Table {
+        let columns = [("Account", Kind::Text), ("Customer", Kind::Text)];
+        table(&columns, (0..30).map(|n| vec![account(n), person(n)]))
+    }
+
+    #[test]
+    fn the_table_that_refers_says_how_the_other_one_names_its_rows() {
+        let hour = |n: usize| format!("{:02}:00 a {:02}:00", n + 6, n + 7);
+        let columns = [("Horario", Kind::Text), ("Programa", Kind::Text)];
+        let programs = table(&columns, (0..11).map(|n| vec![hour(n), person(n)]));
+        let columns = [("Folio", Kind::Text), ("Programa", Kind::Text)];
+        let row = |n: usize| vec![format!("F-{n:04}"), person(n * 5 % 11)];
+        let spots = table(&columns, (0..80).map(row));
+        let tables = [("programas", programs), ("spots", spots)];
+        let found = [relation("spots.Programa", "programas.Programa", true)];
+        assert_eq!(related(&tables, false), found);
+        // The key that a person chose stays.
+        assert_eq!(related(&tables, true), []);
+    }
+
+    #[test]
+    fn a_code_stays_the_key_when_other_tables_use_it() {
+        let columns = [
+            ("Order", Kind::Text),
+            ("Account", Kind::Text),
+            ("Customer", Kind::Text),
+        ];
+        let row = |n: usize| {
+            let customer = n * 7 % 30;
+            vec![format!("O-{n:04}"), account(customer), person(customer)]
+        };
+        let orders = table(&columns, (0..90).map(row));
+        let tables = [("customers", customers()), ("orders", orders)];
+        let found = [relation("orders.Account", "customers.Account", true)];
+        assert_eq!(related(&tables, false), found);
+        // Without any reference there is no reason for another key.
+        assert_eq!(related(&[("customers", customers())], false), []);
+    }
+
+    #[test]
+    fn the_same_mail_in_two_lists_is_never_clear() {
+        let list = |code: &str, all: usize, mails: usize| {
+            let columns = [(code, Kind::Text), ("Email", Kind::Text)];
+            let row = |n: usize| {
+                let mail = format!("{}@example.org", person(n % mails).replace(' ', ""));
+                vec![format!("{code}{:03}", n * 3 + 1), mail]
+            };
+            table(&columns, (0..all).map(row))
+        };
+        let customers = || ("customers", list("C", 40, 40));
+        assert_eq!(
+            related(&[customers(), ("newsletter", list("N", 30, 30))], false),
+            []
+        );
+        assert_eq!(
+            related(&[customers(), ("visits", list("V", 90, 30))], false),
+            [relation("visits.Email", "customers.Email", false)]
+        );
+    }
+
+    #[test]
+    fn short_codes_are_a_question() {
+        let letter = |n: usize| ((b'A' + n as u8) as char).to_string();
+        let columns = [("Section", Kind::Text), ("Room", Kind::Text)];
+        let sections = table(&columns, (0..5).map(|n| vec![letter(n), person(n)]));
+        let columns = [("Exam", Kind::Integer), ("Grade", Kind::Text)];
+        let row = |n: usize| vec![(n + 700).to_string(), letter(n * 3 % 5)];
+        let exams = table(&columns, (0..60).map(row));
+        let found = related(&[("sections", sections), ("exams", exams)], false);
+        assert_eq!(found, [relation("exams.Grade", "sections.Section", false)]);
     }
 
     #[test]

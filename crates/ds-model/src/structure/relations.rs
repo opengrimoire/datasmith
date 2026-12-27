@@ -1,7 +1,7 @@
 //! Proposes relations between tables.
 
 use super::{
-    ColumnFacts, EMPTY_WORDS, Evidence, Key, Overlap, Place, Relation, TableFacts, can_name,
+    ColumnFacts, EMPTY_WORDS, Evidence, Key, Overlap, Place, Relation, TableFacts, can_name, rank,
 };
 use ds_recipe::reading::Reading;
 use ds_recipe::words::{plain, words};
@@ -92,7 +92,8 @@ pub fn relations<E: Evidence>(
         let is_clear = match name {
             Name::Thing => true,
             Name::Part | Name::Equal => false,
-            Name::None => has_letters,
+            // Grades from A to E are not the sections from A to E.
+            Name::None => has_letters && is_special(table, &from.columns),
         };
         let is_weak = !counts
             && is_special(table, &from.columns)
@@ -113,6 +114,114 @@ pub fn relations<E: Evidence>(
     let mut found = best(tables, found, weak);
     let groups = groups(tables, keys, &found, evidence)?;
     found.extend(best(tables, groups, Vec::new()));
+    let others = other_names(tables, keys, &found, evidence)?;
+    found.extend(others);
+    Ok(found)
+}
+
+/// Relations to a column that names each row of a table and that is not its proposed key.
+///
+/// One table alone cannot say if a program is known by its name or by its hour. The table that refers to it can. This
+/// is only for tables that nothing refers to by their key, and chance never decides here. The relation decides the key,
+/// so it is only clear when a header has the name of the table.
+fn other_names<E: Evidence>(
+    tables: &[TableFacts],
+    keys: &[Option<Key>],
+    known: &[Relation],
+    evidence: &mut E,
+) -> Result<Vec<Relation>, E::Error> {
+    let mut found = Vec::new();
+    let mut compared = 0;
+    for (table, (target, key)) in tables.iter().zip(keys).enumerate() {
+        let is_used = known.iter().any(|known| known.to.table == table);
+        if target.is_decided || target.rows < 2 || is_used {
+            continue;
+        }
+        // A table has one key, so all its relations go to the same column.
+        let mut best = Vec::new();
+        let mut best_order = None;
+        for (place, column) in target.columns.iter().enumerate() {
+            let is_key = key.as_ref().is_some_and(|key| key.columns == [place]);
+            if is_key || !can_name(column) {
+                continue;
+            }
+            let to = Place {
+                table,
+                columns: vec![place],
+            };
+            let spread = evidence.spread(&to)?;
+            if spread.filled != target.rows || spread.different != target.rows {
+                continue;
+            }
+            let relations = to_name((tables, keys), known, &to, &mut compared, evidence)?;
+            let is_clear = relations.iter().any(|relation| relation.is_clear);
+            let order = (is_clear, relations.len(), Reverse(rank(place, column)));
+            if !relations.is_empty() && best_order.is_none_or(|best| best < order) {
+                best = relations;
+                best_order = Some(order);
+            }
+        }
+        found.append(&mut best);
+    }
+    // Two tables with the same names refer to each other, and one column refers to one table.
+    let found = found.into_iter().map(|relation| Candidate {
+        relation,
+        is_guess: false,
+    });
+    Ok(best(tables, found.collect(), Vec::new()))
+}
+
+/// The relations to one column that names the rows of its table. `compared` counts the looks at the values.
+fn to_name<E: Evidence>(
+    (tables, keys): (&[TableFacts], &[Option<Key>]),
+    known: &[Relation],
+    to: &Place,
+    compared: &mut usize,
+    evidence: &mut E,
+) -> Result<Vec<Relation>, E::Error> {
+    let mut found = Vec::new();
+    let target = tables.get(to.table);
+    let column = to.columns.first();
+    let column = target.zip(column).and_then(|(target, &column)| {
+        let facts = target.columns.get(column)?;
+        Some((target, facts))
+    });
+    let Some((target, to_column)) = column else {
+        return Ok(found);
+    };
+    for (table_place, table) in tables.iter().enumerate() {
+        let own = keys.get(table_place).and_then(Option::as_ref);
+        for (place, column) in table.columns.iter().enumerate() {
+            let from = Place {
+                table: table_place,
+                columns: vec![place],
+            };
+            let is_free = table_place != to.table && !known.iter().any(|known| known.from == from);
+            if !is_free || !fits(column, to_column) {
+                continue;
+            }
+            let name = name((table, &from.columns), (target, &to.columns));
+            let is_own = own.is_some_and(|own| own.columns == from.columns);
+            let counts = is_own && matches!(name, Name::Equal | Name::None);
+            let named = name != Name::None;
+            if counts || !(named || column.has_letters) || *compared >= MOST_OVERLAPS {
+                continue;
+            }
+            *compared += 1;
+            let overlap = evidence.overlap(&from, to)?;
+            let is_clear = names_table(&column.header, &target.name);
+            // Two lists with the same notes or mails, one time each, are only alike.
+            let repeats = evidence.spread(&from)?.filled > overlap.different;
+            if (is_clear || repeats) && is_relation(table, &from.columns, overlap, named) {
+                found.push(Relation {
+                    from,
+                    to: to.clone(),
+                    overlap,
+                    is_clear,
+                });
+            }
+        }
+    }
     Ok(found)
 }
 
@@ -454,5 +563,6 @@ fn is_relation(table: &TableFacts, from: &[usize], overlap: Overlap, named: bool
     } else {
         90
     };
-    is_special(table, from) && partners >= 5 && partners * 100 >= overlap.different * least
+    let is_known = has_letters(table, from) || is_special(table, from);
+    is_known && partners >= 5 && partners * 100 >= overlap.different * least
 }
