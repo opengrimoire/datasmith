@@ -46,8 +46,10 @@ fn steps(table: &recipe::Table) -> impl DoubleEndedIterator<Item = &Action> {
     steps.map(|step| &step.action)
 }
 
-/// True when each row of the table comes from one file, and no row of another file changes it.
-fn has_rows_of_files(table: &recipe::Table) -> bool {
+/// True when each row of the table comes from one file, and no row of another file changes it. When it is false, a
+/// run can only add to the table with columns as its key.
+#[must_use]
+pub fn has_rows_of_files(table: &recipe::Table) -> bool {
     !steps(table).any(|action| {
         let compares_some =
             matches!(action, Action::Duplicates { columns, .. } if !columns.is_empty());

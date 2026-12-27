@@ -28,7 +28,9 @@ pub mod suggest;
 pub mod tables;
 
 pub use added::NewColumn;
+pub use ds_output::sqlite::Difference;
 pub use error::RunError;
+pub use loads::has_rows_of_files;
 pub use looks::{Reason, Unlike};
 pub use renamed::{Same, new_headers};
 pub use shares::More;

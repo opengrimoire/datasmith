@@ -362,3 +362,49 @@ fn a_process_that_dies_in_the_transaction_changes_nothing() {
     put(&place, ROWS, None).unwrap();
     assert_eq!(all(&place).len(), 4);
 }
+
+#[test]
+fn a_question_shows_the_first_cells_that_are_different() {
+    let folder = tempfile::tempdir().unwrap();
+    let place = folder.path().join("a.sqlite");
+    let mut own = table(vec![
+        column("code", ColumnType::Text),
+        column("price", ColumnType::Decimal { scale: 2 }),
+        column("paid", ColumnType::Boolean),
+    ]);
+    own.key = vec![0];
+    let old: [&[Option<&str>]; 3] = [
+        &[Some("a"), Some("1.50"), Some("true")],
+        &[Some("b"), Some("2.00"), Some("true")],
+        &[Some("c"), Some("3.00"), None],
+    ];
+    save(&place, &own, &old).unwrap();
+    // Another program wrote bytes that are no text.
+    with(&place, async |connection| {
+        let sql = "PRAGMA ignore_check_constraints = ON; UPDATE sales SET price = CAST(x'ff' AS TEXT) WHERE code = 'c'";
+        sqlx::raw_sql(sql).execute(connection).await.unwrap();
+    });
+    let rows: [Row<'_>; 4] = [
+        (&[Some("new"), Some("9.00"), None], None),
+        (&[Some("c"), Some("3.00"), None], None),
+        (&[Some("b"), Some("2.10"), Some("false")], None),
+        (&[Some("a"), Some("1.50"), None], None),
+    ];
+    let mut inside = staged(&place, &[(&own, &rows)])
+        .begin(Before::new(&place).unwrap())
+        .unwrap();
+    let mut seen = |only_blank, most| -> Vec<String> {
+        let found = inside.differences(0, only_blank, most).unwrap();
+        let all = found.into_iter().map(|one| {
+            let [database, files] = [one.database, one.files].map(Option::unwrap_or_default);
+            format!("{} {database} > {files}", one.key[0].1)
+        });
+        all.collect()
+    };
+    assert_eq!(
+        seen(false, 3),
+        ["c \u{fffd} > 3.00", "b 2.00 > 2.10", "a true > "]
+    );
+    assert_eq!(seen(false, 1).len(), 1);
+    assert_eq!(seen(true, 3), ["a true > "]);
+}

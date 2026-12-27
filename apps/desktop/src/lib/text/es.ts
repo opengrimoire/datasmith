@@ -859,6 +859,20 @@ export const es: Catalog = {
     remove: "Quitar",
     removeRelation: (table, to) => `Quitar la conexión de ${table} con ${to}`,
     where: "Dónde se guarda",
+    how: "Cuando la base de datos ya existe:",
+    ways: {
+      replace: { label: "Hacer sus tablas de nuevo", note: "Solo tienen lo que hay ahora en los archivos." },
+      add: { label: "Agregar las filas nuevas", note: "Lo que la base de datos ya tiene no cambia." },
+      update: {
+        label: "Agregar las filas nuevas y actualizar las demás",
+        note: "Las filas que no están en los archivos se quedan.",
+      },
+    },
+    onlyNew: (table) =>
+      `Ninguna columna dice cuál es cada fila de ${table}, así que se agregan las nuevas y las demás no se actualizan.`,
+    otherValues: (table) => `Cuando una fila de ${table} tiene otros valores en los archivos:`,
+    blankValues: (table) =>
+      `Cuando una celda de ${table} está vacía en los archivos y la base de datos tiene un valor:`,
   },
   run: {
     title: (tables) =>
@@ -1061,6 +1075,11 @@ export const es: Catalog = {
     withoutTables: "Guardar sin las nuevas",
     withoutSheets: (count) => (count === 1 ? "Guardar sin la hoja nueva" : "Guardar sin las hojas nuevas"),
     replace: "Reemplazarla",
+    replaceTables: "Hacer las tablas de nuevo",
+    column: "Columna",
+    databaseValue: "En la base de datos",
+    filesValue: "En los archivos",
+    empty: "vacía",
     otherPlace: "Elegir otro lugar",
     last: "Guardados anteriores",
     nothingNew: "La base de datos ya está al día con estos archivos y pasos.",
@@ -1082,7 +1101,7 @@ export const es: Catalog = {
       rule: "Algunas filas no cumplían una regla.",
       key: "Algunas filas no se podían distinguir.",
       tables: "Algunas filas no coincidían con otra tabla.",
-      destination: "En ese lugar había otra base de datos.",
+      destination: "La base de datos ya tenía algo diferente.",
       write: "No se pudo escribir la base de datos.",
       step: "Un paso no pudo terminar.",
       program: "La aplicación se cerró antes del final, o algo falló en ella.",

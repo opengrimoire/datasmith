@@ -31,7 +31,8 @@ use ds_engine::{Work, cache};
 use ds_import::ReadError;
 use ds_output::OutputError;
 use ds_output::sqlite::{
-    Found, Mark, Other, TableWriter, Writer, look, remove_temporary, resolve, sign, unfinished,
+    Difference, Found, Mark, Other, TableWriter, Writer, look, remove_temporary, resolve, sign,
+    unfinished,
 };
 use ds_output::table::Table;
 use ds_project::runs::{Cause, Outcome, Record, RunId, Runs, TableCount};
@@ -501,6 +502,8 @@ pub enum Decision {
         table: TableId,
         /// These rows.
         rows: u64,
+        /// One cell of each of the first ones.
+        examples: Vec<Difference>,
     },
     /// Cells of the files are empty where the database has a value, and nobody said yet what happens then.
     BlankValues {
@@ -508,6 +511,8 @@ pub enum Decision {
         table: TableId,
         /// Rows with such a cell.
         rows: u64,
+        /// The first of these cells.
+        examples: Vec<Difference>,
     },
     /// Somebody changed the database after the last run, and this run would change some of its rows.
     Overwrites {

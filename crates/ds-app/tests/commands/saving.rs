@@ -437,8 +437,15 @@ fn a_chosen_way_stays_after_a_save_and_says_what_changed() {
     write(home.path(), "orders.csv", &next);
     start(&app, false);
     let asked = saving(&app);
-    let expected = json!({ "type": "otherValues", "table": table, "rows": 1 });
-    assert_eq!(asked["decision"], expected, "{asked}");
+    let decision = &asked["decision"];
+    assert_eq!(decision["type"], "otherValues", "{asked}");
+    assert_eq!([&decision["table"], &decision["rows"]], [&table, &json!(1)]);
+    let example = &decision["examples"][0];
+    assert_eq!(example["key"][0]["value"], "P-0007");
+    assert_eq!(
+        [&example["database"], &example["files"]],
+        ["Planted7", "Planted"]
+    );
     change(
         &app,
         &json!({ "type": "setOthers", "table": table, "choice": "update" }),
@@ -486,4 +493,30 @@ fn a_view_of_somebody_else_that_would_break_is_shown_with_its_name() {
     let other = home.path().join("other.sqlite");
     let moved = call(&app, "save_to", json!({ "path": other }));
     assert_eq!(moved["decision"], Value::Null);
+}
+
+#[test]
+fn how_a_database_keeps_its_rows_is_shown_for_each_table() {
+    let home = tempfile::tempdir().unwrap();
+    let app = app(home.path());
+    let file = write(home.path(), "orders.csv", &orders(4));
+    let project = project(&app, &[file]);
+    let table = project["tables"][0]["id"].clone();
+    let before = saving(&app)["tables"][0].clone();
+    assert_eq!(before["joins"], json!(false));
+    assert_eq!([&before["others"], &before["blanks"]], [&json!(null); 2]);
+
+    change(&app, &json!({ "type": "setWay", "way": "update" }));
+    change(
+        &app,
+        &json!({ "type": "setOthers", "table": table, "choice": "keep" }),
+    );
+    change(
+        &app,
+        &json!({ "type": "setBlanks", "table": table, "choice": "empty" }),
+    );
+    let after = saving(&app);
+    assert_eq!(after["way"], "update");
+    assert_eq!(after["tables"][0]["others"], "keep");
+    assert_eq!(after["tables"][0]["blanks"], "empty");
 }

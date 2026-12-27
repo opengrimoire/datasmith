@@ -25,6 +25,7 @@
   import { stepText } from "../../lib/text/step.ts";
   import { isNumber, show } from "../../lib/table/format.ts";
   import Button from "../../lib/ui/Button.svelte";
+  import Differences from "./Differences.svelte";
 
   interface Props {
     decision: DecisionView;
@@ -401,6 +402,9 @@
 
 <section class="flex max-w-[68ch] flex-col items-start gap-2 border-l-2 border-problem pl-3">
   <p role="status">{more === null ? text : `${text}${becomes(more)}`}</p>
+  {#if table !== undefined && (decision.type === "otherValues" || decision.type === "blankValues")}
+    <Differences examples={decision.examples} {table} />
+  {/if}
   <div class="flex flex-wrap gap-1">
     {#if same !== null}
       <Button kind="main" onclick={() => onsave("yes")}>{t.run.isSame}</Button>
@@ -526,7 +530,9 @@
     {:else if decision.type === "nameTaken"}
       <Button onclick={onplace}>{t.run.otherPlace}</Button>
     {:else if decision.type === "destination"}
-      <Button kind="danger" onclick={() => onsave("accept")}>{t.run.replace}</Button>
+      <Button kind="danger" onclick={() => onsave("accept")}>
+        {decision.othersStay ? t.run.replaceTables : t.run.replace}
+      </Button>
       <Button onclick={onplace}>{t.run.otherPlace}</Button>
     {:else}
       <Button onclick={() => place.openQuestion()}>{t.run.answer}</Button>

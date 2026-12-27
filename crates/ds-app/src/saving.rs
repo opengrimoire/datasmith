@@ -4,7 +4,8 @@ use crate::changes::set_key;
 use crate::projects::{FilePath, Nothing};
 use crate::session::{KeyLook, SaveRequest, State, Subject};
 use crate::view::{
-    AreaDoubt, ColumnKind, Feature, KeyChoice, RunCause, RunOutcome, ThingKind, WayChoice,
+    AreaDoubt, BlanksChoice, ColumnKind, Feature, KeyChoice, OthersChoice, RunCause, RunOutcome,
+    ThingKind, WayChoice,
 };
 use crate::{App, Folders, Problem, view};
 use ds_output::names::names;
@@ -17,7 +18,7 @@ use ds_recipe::recipe::{Action, Destination, Input, Key, Recipe, Way};
 use ds_run::evidence::KeyFacts;
 use ds_run::save::Decision;
 use ds_run::settle::settle;
-use ds_run::{More, RunError, Same, Unlike};
+use ds_run::{Difference, More, RunError, Same, Unlike, has_rows_of_files};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -69,6 +70,12 @@ pub struct TableKeyView {
     pub repeated: Option<u64>,
     /// Why nobody can count them.
     pub problem: Option<Problem>,
+    /// True when a step puts rows of several files together. A run can only add to the table with columns as its key.
+    pub joins: bool,
+    /// What happens with rows that have other values in the database, when a person decided it.
+    pub others: Option<OthersChoice>,
+    /// What happens with a value of the database when the cell of the files is empty, when a person decided it.
+    pub blanks: Option<BlanksChoice>,
 }
 
 /// A key.
@@ -108,6 +115,48 @@ impl From<&Other> for OtherView {
             kind: other.kind.into(),
             name: other.name.clone(),
             is_lost: other.is_lost,
+        }
+    }
+}
+
+/// A cell that is not the same in the database and in the files.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct DifferenceView {
+    /// The values that name its row.
+    pub key: Vec<NamedCell>,
+    /// The column of the cell.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub column: ColumnId,
+    /// Its value in the database.
+    pub database: Option<String>,
+    /// Its value in the files.
+    pub files: Option<String>,
+}
+
+/// The value of a column that names a row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct NamedCell {
+    /// The column.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub column: ColumnId,
+    /// The value.
+    pub value: String,
+}
+
+impl From<&Difference> for DifferenceView {
+    fn from(found: &Difference) -> Self {
+        let named = |(column, value): &(ColumnId, String)| NamedCell {
+            column: *column,
+            value: value.clone(),
+        };
+        Self {
+            key: found.key.iter().map(named).collect(),
+            column: found.column,
+            database: found.database.clone(),
+            files: found.files.clone(),
         }
     }
 }
@@ -446,6 +495,8 @@ pub enum DecisionView {
         table: TableId,
         /// How many rows.
         rows: u64,
+        /// One cell of each of the first ones.
+        examples: Vec<DifferenceView>,
     },
     /// The files have empty cells where the database has a value. The table needs a choice.
     BlankValues {
@@ -454,6 +505,8 @@ pub enum DecisionView {
         table: TableId,
         /// How many rows.
         rows: u64,
+        /// The first of these cells.
+        examples: Vec<DifferenceView>,
     },
     /// Somebody changed the database after the last run, and this run changes rows of it. A person can accept it.
     Overwrites {
@@ -1020,13 +1073,23 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             table: *table,
             longer: *longer,
         },
-        Decision::OtherValues { table, rows } => DecisionView::OtherValues {
+        Decision::OtherValues {
+            table,
+            rows,
+            examples,
+        } => DecisionView::OtherValues {
             table: *table,
             rows: *rows,
+            examples: examples.iter().map(Into::into).collect(),
         },
-        Decision::BlankValues { table, rows } => DecisionView::BlankValues {
+        Decision::BlankValues {
+            table,
+            rows,
+            examples,
+        } => DecisionView::BlankValues {
             table: *table,
             rows: *rows,
+            examples: examples.iter().map(Into::into).collect(),
         },
         Decision::Overwrites { table, rows, .. } => DecisionView::Overwrites {
             table: *table,
@@ -1130,6 +1193,9 @@ fn key_view(state: &State, table: &ds_recipe::recipe::Table) -> TableKeyView {
             Some(Err(error)) => Some((*error).into()),
             _ => None,
         },
+        joins: !has_rows_of_files(table),
+        others: table.existing.others.map(Into::into),
+        blanks: table.existing.blanks.map(Into::into),
     }
 }
 

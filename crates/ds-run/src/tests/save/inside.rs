@@ -1,6 +1,7 @@
 //! Runs that keep the rows of the database: they add new ones, and change others by their key.
 
 use super::{PLAIN, Saving, cells};
+use crate::Difference;
 use crate::save::{Decision, End, tidy};
 use ds_project::runs::{Cause, Changed, Outcome};
 use ds_recipe::recipe::{Action, Blanks, Key, Misfits, Others, Way};
@@ -85,7 +86,19 @@ fn rows_with_other_values_wait_for_a_choice() {
     let mut saving = Saving::kept(Way::Add);
     let table = saving.test.recipe.tables[0].id;
     saving.write("ventas.csv", NEXT.replace("A-3;Eva", "A-3;Iris"));
-    assert_eq!(saving.waits(), Decision::OtherValues { table, rows: 1 });
+    let columns = saving.columns();
+    let example = Difference {
+        key: vec![(columns[0], "A-3".to_owned())],
+        column: columns[1],
+        database: Some("Eva".to_owned()),
+        files: Some("Iris".to_owned()),
+    };
+    let expected = Decision::OtherValues {
+        table,
+        rows: 1,
+        examples: vec![example],
+    };
+    assert_eq!(saving.waits(), expected);
     let asked = saving.test.recipe.clone();
     saving.test.recipe.set_others(table, Others::Keep).unwrap();
     saving.saves();
@@ -114,7 +127,19 @@ fn an_empty_cell_erases_a_value_only_when_a_person_says_so() {
         .replace("A-3;Eva", "A-3;")
         .replace("A-4;Ana;4,00", "A-4;Ana;4,50");
     saving.write("ventas.csv", next);
-    assert_eq!(saving.waits(), Decision::BlankValues { table, rows: 1 });
+    let columns = saving.columns();
+    let example = Difference {
+        key: vec![(columns[0], "A-3".to_owned())],
+        column: columns[1],
+        database: Some("Eva".to_owned()),
+        files: None,
+    };
+    let expected = Decision::BlankValues {
+        table,
+        rows: 1,
+        examples: vec![example],
+    };
+    assert_eq!(saving.waits(), expected);
     let asked = saving.test.recipe.clone();
     saving.test.recipe.set_blanks(table, Blanks::Keep).unwrap();
     saving.saves();

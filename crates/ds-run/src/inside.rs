@@ -16,6 +16,9 @@ use ds_recipe::recipe::{Blanks, Existing, Others, Recipe, Way};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// Rows that a question shows.
+const EXAMPLES: u8 = 3;
+
 /// The file where the rows wait. The working data of a project belongs to one program at a time.
 pub(crate) const STAGED: &str = "staged.sqlite";
 
@@ -152,7 +155,7 @@ pub(crate) fn put(
                 }
                 plans.push((table.id, plan));
             }
-            Err(decision) => return Ok(Put::Waits(decision)),
+            Err(decision) => return Ok(Put::Waits(with_examples(decision, &mut inside, index)?)),
         }
     }
     let overwrites = plans.iter().find(|(_, plan)| plan.updated() > 0);
@@ -248,6 +251,7 @@ fn plan(
             return Err(Decision::OtherValues {
                 table,
                 rows: compared.changed,
+                examples: Vec::new(),
             });
         }
         None | Some(Others::Keep) => None,
@@ -255,6 +259,7 @@ fn plan(
             return Err(Decision::BlankValues {
                 table,
                 rows: compared.blanks,
+                examples: Vec::new(),
             });
         }
         // Without a blank cell, both answers do the same.
@@ -265,6 +270,24 @@ fn plan(
         known: 0,
         updates,
     })
+}
+
+/// Shows a person some of the cells that a question of [`plan`] is about.
+fn with_examples(
+    mut decision: Decision,
+    inside: &mut Inside,
+    index: usize,
+) -> Result<Decision, RunError> {
+    match &mut decision {
+        Decision::OtherValues { examples, .. } => {
+            *examples = inside.differences(index, false, EXAMPLES)?;
+        }
+        Decision::BlankValues { examples, .. } => {
+            *examples = inside.differences(index, true, EXAMPLES)?;
+        }
+        _ => {}
+    }
+    Ok(decision)
 }
 
 /// Changes the tables, and gives the rows that each one must have then.

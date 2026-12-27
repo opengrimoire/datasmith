@@ -11,6 +11,7 @@
   import KeyTroubles from "../run/KeyTroubles.svelte";
   import { fileName } from "../run/words.ts";
   import Details from "./Details.svelte";
+  import How from "./How.svelte";
   import Proposals from "./Proposals.svelte";
   import Relations from "./Relations.svelte";
   import Structure from "./Structure.svelte";
@@ -72,6 +73,7 @@
           </button>
         </p>
         <p class="text-[0.78125rem] leading-4 break-all text-text-3">{saving.view.place}</p>
+        <How view={saving.view} tables={saving.tables} onkey={show} />
       </section>
     {/if}
   </div>

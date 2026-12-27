@@ -11,7 +11,10 @@ use super::schema::{create, quoted, stored};
 use super::writer::alone;
 use crate::OutputError;
 use crate::table::Table;
+use ds_recipe::check::ColumnType;
+use ds_recipe::ids::ColumnId;
 use ds_recipe::recipe::Blanks;
+use sqlx::Row;
 use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions};
 use std::fs::{self, File};
 use std::io;
@@ -20,6 +23,9 @@ use tempfile::TempPath;
 
 /// Rows that one statement changes. SQLite keeps them in memory in the meantime, and a stop waits for them.
 const STEP: u64 = 20_000;
+
+/// Letters of a value that a question shows.
+const LONGEST_SHOWN: u8 = 120;
 
 /// Takes the rows of all tables into a file of the project.
 pub struct Staging {
@@ -179,6 +185,19 @@ pub struct Compared {
     pub unsaid: u64,
 }
 
+/// A cell that is not the same in the database and in the files, to show it to a person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Difference {
+    /// The columns that name the row, with their values.
+    pub key: Vec<(ColumnId, String)>,
+    /// The column of the cell.
+    pub column: ColumnId,
+    /// Its value in the database, if it has one.
+    pub database: Option<String>,
+    /// Its value in the files, if they have one.
+    pub files: Option<String>,
+}
+
 /// A transaction in the database of a person. Without [`Self::commit`], nothing changes.
 pub struct Inside {
     // The order matters: the connection closes before the file is removed.
@@ -252,6 +271,91 @@ impl Inside {
             changed,
             unsaid,
         })
+    }
+
+    /// Gives the first cells that are not the same, at most `most` and one of each row. With `only_blank`, these are
+    /// the ones that are blank in the files and have a value in the database.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn differences(
+        &mut self,
+        table: usize,
+        only_blank: bool,
+        most: u8,
+    ) -> Result<Vec<Difference>, OutputError> {
+        let own = self.table(table)?.clone();
+        let names = Names::of(&own, table);
+        let pairs = format!(
+            "staged.{} AS s JOIN main.{} AS m ON {}",
+            names.staged,
+            names.main,
+            names.same_key()
+        );
+        let which = |[other, blank, _]: &[String; 3]| {
+            if only_blank {
+                blank.clone()
+            } else {
+                format!("({other} OR {blank})")
+            }
+        };
+        let sql = format!(
+            "SELECT CAST(s.rowid AS TEXT) FROM {pairs} WHERE {} ORDER BY s.rowid LIMIT {most}",
+            which(&names.conditions())
+        );
+        let rows = self.open.texts(sql, SqliteArguments::default())?;
+        let mut found = Vec::with_capacity(rows.len());
+        for row in rows {
+            let row: i64 = row.parse().map_err(|_| OutputError::Write)?;
+            let mut key = Vec::with_capacity(names.key.len());
+            for place in &names.key {
+                let column = own.columns.get(*place).ok_or(OutputError::Write)?;
+                let value = shown(&format!("s.c{place}"), column.kind);
+                let sql = format!("SELECT {value}, NULL FROM {pairs} WHERE s.rowid = ?");
+                let (value, _) = self.two(sql, row)?.ok_or(OutputError::Write)?;
+                key.push((column.id, value.unwrap_or_default()));
+            }
+            for (place, column) in own.columns.iter().enumerate() {
+                let Some(name) = names.columns.get(place) else {
+                    return Err(OutputError::Write);
+                };
+                if names.key.contains(&place) {
+                    continue;
+                }
+                let sql = format!(
+                    "SELECT {}, {} FROM {pairs} WHERE s.rowid = ? AND {}",
+                    shown(&format!("m.{name}"), column.kind),
+                    shown(&format!("s.c{place}"), column.kind),
+                    which(&differs(place, name)),
+                );
+                if let Some((database, files)) = self.two(sql, row)? {
+                    found.push(Difference {
+                        key,
+                        column: column.id,
+                        database,
+                        files,
+                    });
+                    break;
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// The two texts of the first row, if there is one. Other programs can write bytes that are no text.
+    fn two(&mut self, sql: String, row: i64) -> Result<Option<Two>, OutputError> {
+        let mut arguments = SqliteArguments::default();
+        add(&mut arguments, row)?;
+        let rows = self.open.rows(sql, arguments)?;
+        let Some(first) = rows.first() else {
+            return Ok(None);
+        };
+        let text = |place: usize| -> Result<Option<String>, OutputError> {
+            let bytes: Option<Vec<u8>> = first.try_get(place)?;
+            Ok(bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+        };
+        Ok(Some((text(0)?, text(1)?)))
     }
 
     /// Adds the rows whose key is not in the database, and gives their number. Of a table without a key of its own, it
@@ -418,6 +522,9 @@ impl Inside {
     }
 }
 
+/// The two texts of a row. They can be missing.
+type Two = (Option<String>, Option<String>);
+
 /// The names of a table in both files.
 struct Names {
     main: String,
@@ -457,26 +564,39 @@ impl Names {
         let own: Vec<(usize, &String)> = columns
             .filter(|(place, _)| !self.key.contains(place))
             .collect();
-        let of = |condition: &dyn Fn(usize, &str) -> String| {
-            let parts = own.iter().map(|(place, name)| condition(*place, name));
-            any(&parts.collect::<Vec<_>>())
-        };
-        [
-            of(&|n, name| format!("(s.c{n} IS NOT NULL AND m.{name} IS NOT s.c{n})")),
-            of(&|n, name| {
-                format!(
-                    "(s.c{n} IS NULL AND m.{name} IS NOT NULL AND NOT {})",
-                    unsaid(n)
-                )
-            }),
-            of(&|n, name| {
-                format!(
-                    "(s.c{n} IS NULL AND m.{name} IS NOT NULL AND {})",
-                    unsaid(n)
-                )
-            }),
-        ]
+        let mut parts: [Vec<String>; 3] = Default::default();
+        for (place, name) in own {
+            for (all, one) in parts.iter_mut().zip(differs(place, name)) {
+                all.push(one);
+            }
+        }
+        parts.map(|parts| any(&parts))
     }
+}
+
+/// The three conditions of [`Names::conditions`] for one column.
+fn differs(n: usize, name: &str) -> [String; 3] {
+    let is_blank = format!("s.c{n} IS NULL AND m.{name} IS NOT NULL");
+    let unsaid = unsaid(n);
+    [
+        format!("(s.c{n} IS NOT NULL AND m.{name} IS NOT s.c{n})"),
+        format!("({is_blank} AND NOT {unsaid})"),
+        format!("({is_blank} AND {unsaid})"),
+    ]
+}
+
+/// The start of a value, as the app shows it. The bytes of its text, because another program can write anything.
+fn shown(value: &str, kind: ColumnType) -> String {
+    let text = match kind {
+        ColumnType::Boolean => {
+            format!("CASE {value} WHEN 1 THEN 'true' WHEN 0 THEN 'false' ELSE {value} END")
+        }
+        ColumnType::Decimal { scale } => format!(
+            "CASE WHEN typeof({value}) IN ('real', 'integer') THEN printf('%.{scale}f', {value}) ELSE {value} END"
+        ),
+        _ => value.to_owned(),
+    };
+    format!("CAST(substr(CAST({text} AS TEXT), 1, {LONGEST_SHOWN}) AS BLOB)")
 }
 
 /// The condition that the files say nothing about an empty cell.

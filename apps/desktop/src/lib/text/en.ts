@@ -872,6 +872,20 @@ export const en = {
     remove: "Remove",
     removeRelation: (table: string, to: string) => `Remove the connection of ${table} with ${to}`,
     where: "Where it is saved",
+    how: "When the database is already there:",
+    ways: {
+      replace: { label: "Make its tables again", note: "They only have what the files have now." },
+      add: { label: "Add the new rows", note: "What the database has does not change." },
+      update: {
+        label: "Add the new rows and update the others",
+        note: "Rows that are not in the files stay.",
+      },
+    },
+    onlyNew: (table: string) =>
+      `No columns say which row of ${table} is which, so new rows are added and the others are not updated.`,
+    otherValues: (table: string) => `When a row of ${table} has other values in the files:`,
+    blankValues: (table: string) =>
+      `When a cell of ${table} is empty in the files and the database has a value:`,
   },
   run: {
     title: (tables: number): string =>
@@ -1077,6 +1091,11 @@ export const en = {
     withoutSheets: (count: number): string =>
       count === 1 ? "Save without the new sheet" : "Save without the new sheets",
     replace: "Replace it",
+    replaceTables: "Make the tables again",
+    column: "Column",
+    databaseValue: "In the database",
+    filesValue: "In the files",
+    empty: "empty",
     otherPlace: "Choose another place",
     last: "Saved before",
     nothingNew: "The database is already up to date with these files and steps.",
@@ -1098,7 +1117,7 @@ export const en = {
       rule: "Some rows did not pass a rule.",
       key: "Some rows could not be told apart.",
       tables: "Some rows did not fit with another table.",
-      destination: "The place had another database.",
+      destination: "The database already had something different.",
       write: "The database could not be written.",
       step: "A step could not finish.",
       program: "The app closed before the end, or something failed in it.",

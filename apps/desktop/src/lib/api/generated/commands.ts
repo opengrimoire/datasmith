@@ -1122,7 +1122,11 @@ table: string,
 /**
  * How many rows.
  */
-rows: number, } | { "type": "blankValues", 
+rows: number, 
+/**
+ * One cell of each of the first ones.
+ */
+examples: Array<DifferenceView>, } | { "type": "blankValues", 
 /**
  * The table.
  */
@@ -1130,7 +1134,11 @@ table: string,
 /**
  * How many rows.
  */
-rows: number, } | { "type": "overwrites", 
+rows: number, 
+/**
+ * The first of these cells.
+ */
+examples: Array<DifferenceView>, } | { "type": "overwrites", 
 /**
  * The table.
  */
@@ -1192,6 +1200,27 @@ othersStay: boolean, };
  * Why a database cannot be saved.
  */
 export type DestinationProblem = "no_folder" | "not_a_database" | "in_use" | "changed" | "denied" | "is_source" | "write";
+
+/**
+ * A cell that is not the same in the database and in the files.
+ */
+export type DifferenceView = { 
+/**
+ * The values that name its row.
+ */
+key: Array<NamedCell>, 
+/**
+ * The column of the cell.
+ */
+column: string, 
+/**
+ * Its value in the database.
+ */
+database: string | null, 
+/**
+ * Its value in the files.
+ */
+files: string | null, };
 
 /**
  * A command without an answer.
@@ -1880,6 +1909,19 @@ value: string,
  * The type of the column then.
  */
 kind: ColumnKind, };
+
+/**
+ * The value of a column that names a row.
+ */
+export type NamedCell = { 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The value.
+ */
+value: string, };
 
 /**
  * A command without an input.
@@ -3388,7 +3430,19 @@ repeated: number | null,
 /**
  * Why nobody can count them.
  */
-problem: Problem | null, };
+problem: Problem | null, 
+/**
+ * True when a step puts rows of several files together. A run can only add to the table with columns as its key.
+ */
+joins: boolean, 
+/**
+ * What happens with rows that have other values in the database, when a person decided it.
+ */
+others: OthersChoice | null, 
+/**
+ * What happens with a value of the database when the cell of the files is empty, when a person decided it.
+ */
+blanks: BlanksChoice | null, };
 
 /**
  * Some rows of a table.
