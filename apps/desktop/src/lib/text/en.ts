@@ -988,6 +988,15 @@ export const en = {
       `In ${table}, ${some(count, "row has", "rows have")} an empty cell in the files where the database has a value.`,
     overwrites: (name: string, table: string, count: number) =>
       `Somebody changed ${name} after the last time. Saving gives other values to ${rows(count)} of ${table}.`,
+    rowsThere: (file: string, table: string, count: number, there: number) =>
+      `${table} already has ${n(there)} of the ${rows(count)} of ${file}. Nothing says if they are the same ones, or others with equal values.`,
+    loadedBefore: (file: string, table: string, count: number, there: number) =>
+      `${file} gives other rows than the last time. ${table} already has ${n(there)} of the ${n(count)}, and the old ones stay there.`,
+    addOthers: (count: number) => (count === 0 ? "Add none of them" : `Add the other ${n(count)}`),
+    addAll: (count: number) => (count === 1 ? "Add it" : `Add all ${n(count)}`),
+    needsKey: (name: string, table: string) =>
+      `A step of ${table} puts rows of several files together. To add to ${name}, the app must know which columns name each row.`,
+    chooseKey: "Choose the columns",
     overwrite: "Save the values of the files",
     useFiles: "Use the values of the files",
     keepDatabase: "Keep the values of the database",

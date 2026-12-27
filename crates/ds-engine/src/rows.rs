@@ -6,6 +6,7 @@ use crate::facts::filled;
 use crate::filter::{Sql, condition, sql_type};
 use crate::kept::KEPT;
 use crate::pages::{POSITION, column, count};
+use crate::prints::PRINTS;
 use crate::source::{HIDDEN, KIND};
 use crate::splits::{self, Moved};
 use crate::table::{Maker, Plan, prepare};
@@ -779,14 +780,14 @@ fn places(when: &[(usize, Sql)]) -> Sql {
     sql
 }
 
-/// Removes the finished tables, the ones that a step made, and the keys of databases, that are not in the list. Each one
-/// is a complete copy, and it can be made again.
+/// Removes the finished tables, the ones that a step made, the keys of databases, and the prints of a run, that are not
+/// in the list. Each one is a complete copy, and it can be made again.
 ///
 /// # Errors
 ///
 /// When the engine fails.
 pub fn keep_finished(work: &Work, tables: &[String]) -> Result<(), EngineError> {
-    let prefixes = [FINISHED, MADE, KEPT].map(|prefix| format!("{prefix}_"));
+    let prefixes = [FINISHED, MADE, KEPT, PRINTS].map(|prefix| format!("{prefix}_"));
     for table in work.tables()? {
         let is_copy = prefixes.iter().any(|prefix| table.starts_with(prefix));
         if is_copy && !tables.contains(&table) {

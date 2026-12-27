@@ -5,6 +5,7 @@
 //! on writing to a file that nobody sees anymore.
 
 use super::place::{resolve, shared};
+use super::prints::{Before, version};
 use super::rows::{Open, TableWriter, add};
 use super::schema::{create, quoted, stored};
 use super::writer::alone;
@@ -54,21 +55,23 @@ impl Staging {
 
     /// Takes the rows of a table. Its columns have the types of the database, so equal values are equal here too.
     ///
+    /// Nothing says which row of the database is the same as one of a table without a key of its own, so all the rows
+    /// that such a table gets here are new ones, with the numbers that they will have.
+    ///
     /// # Errors
     ///
-    /// When the table has no key of its own, or the disk is full.
+    /// When the disk is full.
     pub fn table(&mut self, table: &Table) -> Result<TableWriter<'_>, OutputError> {
-        if table.key.is_empty() || table.generated.is_some() {
-            return Err(OutputError::Write);
-        }
         let name = staged(self.tables.len());
+        let number = table.generated.as_ref().map_or("", |_| "n INTEGER, ");
         let columns = table.columns.iter().enumerate().map(|(place, column)| {
             let kind = stored(column.kind, column.digits);
             format!("c{place} {kind}, ")
         });
         let columns: String = columns.collect();
-        self.open
-            .say(&format!("CREATE TABLE {name} ({columns}unsaid TEXT)"))?;
+        self.open.say(&format!(
+            "CREATE TABLE {name} ({number}{columns}unsaid TEXT)"
+        ))?;
         self.tables.push(table.clone());
         TableWriter::new(&mut self.open, &mut self.written, table, Some(name))
     }
@@ -103,20 +106,28 @@ pub struct Staged {
 }
 
 impl Staged {
-    /// Opens the database and starts the transaction. Other programs can read it until the end, but not change it.
+    /// Starts the transaction in a database whose rows were read before. Other programs can read it until the end, but
+    /// not change it.
     ///
     /// # Errors
     ///
-    /// [`OutputError::Changed`] when the database does not have these tables with exactly this structure, and others
-    /// when it cannot be opened or another program works with it.
-    pub fn begin(self, place: &Path) -> Result<Inside, OutputError> {
+    /// [`OutputError::Changed`] when the database does not have these tables with exactly this structure,
+    /// [`OutputError::InUse`] when another program changed it after the first look, or works with it now, and others
+    /// when it cannot be read.
+    pub fn begin(self, before: Before) -> Result<Inside, OutputError> {
         let Self { file, tables } = self;
-        let mut open = Open::new(&shared(&resolve(place)?))?;
+        let Before {
+            mut open,
+            version: seen,
+        } = before;
         let mut name = SqliteArguments::default();
         let path = file.to_str().ok_or(OutputError::Write)?;
         add(&mut name, path.to_owned())?;
         open.run("ATTACH ? AS staged".to_owned(), name)?;
         open.say("BEGIN IMMEDIATE")?;
+        if version(&mut open)? != seen {
+            return Err(OutputError::InUse);
+        }
         if !has_structure(&mut open, &tables)? {
             return Err(OutputError::Changed);
         }
@@ -192,6 +203,16 @@ impl Inside {
     pub fn compare(&mut self, table: usize) -> Result<Compared, OutputError> {
         let own = self.table(table)?;
         let names = Names::of(own, table);
+        if !own.has_own_key() {
+            let sql = format!("SELECT count(*) FROM staged.{}", names.staged);
+            let [rows] = self.open.numbers(sql, SqliteArguments::default())?;
+            return Ok(Compared {
+                before: self.count(table)?,
+                rows,
+                new: rows,
+                ..Compared::default()
+            });
+        }
         let [other, blank, unsaid] = names.conditions();
         let Names { main, staged, .. } = &names;
         let is_there = format!("m.{} IS NOT NULL", names.first_key()?);
@@ -223,7 +244,8 @@ impl Inside {
         })
     }
 
-    /// Adds the rows whose key is not in the database, and gives their number. `go_on` can stop the work.
+    /// Adds the rows whose key is not in the database, and gives their number. Of a table without a key of its own, it
+    /// adds all. `go_on` can stop the work.
     ///
     /// # Errors
     ///
@@ -233,17 +255,28 @@ impl Inside {
         table: usize,
         go_on: impl FnMut() -> Result<(), E>,
     ) -> Result<u64, E> {
-        let names = Names::of(self.table(table)?, table);
+        let own = self.table(table)?;
+        let names = Names::of(own, table);
         let Names { main, staged, .. } = &names;
-        let own = names.columns.join(", ");
-        let from: Vec<String> = (0..names.columns.len())
-            .map(|n| format!("s.c{n}"))
+        let columns = names.columns.iter().enumerate();
+        let mut columns: Vec<(String, String)> = columns
+            .map(|(place, name)| (name.clone(), format!("s.c{place}")))
             .collect();
+        if let Some(name) = &own.generated {
+            columns.push((quoted(name), "s.n".to_owned()));
+        }
+        let (to, from): (Vec<_>, Vec<_>) = columns.into_iter().unzip();
+        let which = if own.has_own_key() {
+            let same = names.same_key();
+            format!(" AND NOT EXISTS (SELECT 1 FROM main.{main} AS m WHERE {same})")
+        } else {
+            String::new()
+        };
         let sql = format!(
-            "INSERT INTO main.{main} ({own}) SELECT {} FROM staged.{staged} AS s WHERE s.rowid > ? AND s.rowid <= ? \
-             AND NOT EXISTS (SELECT 1 FROM main.{main} AS m WHERE {}) ORDER BY s.rowid",
+            "INSERT INTO main.{main} ({}) SELECT {} FROM staged.{staged} AS s WHERE s.rowid > ? AND s.rowid <= ?{which} \
+             ORDER BY s.rowid",
+            to.join(", "),
             from.join(", "),
-            names.same_key(),
         );
         self.in_steps(table, &sql, go_on)
     }
@@ -260,6 +293,9 @@ impl Inside {
         go_on: impl FnMut() -> Result<(), E>,
     ) -> Result<u64, E> {
         let own = self.table(table)?;
+        if !own.has_own_key() {
+            return Ok(0);
+        }
         let names = Names::of(own, table);
         let [other, blank, _] = names.conditions();
         let Names { main, staged, .. } = &names;

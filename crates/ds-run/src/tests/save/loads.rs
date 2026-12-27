@@ -1,0 +1,266 @@
+//! Runs that keep the rows of a database whose table has no key of its own.
+
+use super::{PLAIN, Saving, cells};
+use crate::compare::Accepted;
+use crate::save::{Decision, tidy};
+use ds_project::runs::{Cause, Outcome};
+use ds_recipe::ids::ColumnId;
+use ds_recipe::recipe::{Action, Case, Clean, Kept, Key, NewColumn, Way};
+use std::fs;
+
+/// The file of the next month, with only new rows.
+const LATER: &str = "Folio;Cliente;Importe\nA-5;Luz;5,00\nA-6;Leo;6,00\n";
+
+/// A file with two rows of the last one, and two new rows.
+const MIXED: &str =
+    "Folio;Cliente;Importe\nA-3;Eva;3,25\nA-4;Ana;4,00\nA-5;Luz;5,00\nA-6;Leo;6,00\n";
+
+impl Saving {
+    /// A database whose rows have a number, and stay from now on.
+    fn numbered(way: Way) -> Self {
+        let mut saving = Self::new("ventas.csv", PLAIN);
+        let recipe = &mut saving.test.recipe;
+        let id = ColumnId(recipe.take_id());
+        let column = NewColumn {
+            id,
+            name: "Número".to_owned(),
+        };
+        let key = Some(Key::Generated { column });
+        recipe.set_key(recipe.tables[0].id, key).unwrap();
+        saving.saves();
+        saving.test.recipe.set_way(way);
+        saving
+    }
+
+    fn numbers(&self) -> Vec<String> {
+        let sql = "SELECT numero || ' ' || folio FROM ventas_csv ORDER BY numero";
+        let rows = self.rows(sql).into_iter().flatten().flatten();
+        rows.collect()
+    }
+
+    /// The rows of the file, how many are there, and if it was loaded before, as the run asks about them.
+    fn asks(&self) -> (Decision, [u64; 2], bool) {
+        let decision = self.waits();
+        let Decision::RowsThere {
+            rows,
+            there,
+            was_loaded,
+            ..
+        } = decision
+        else {
+            panic!("{decision:?}")
+        };
+        (decision, [rows, there], was_loaded)
+    }
+
+    fn inserted_and_there(&self) -> [u64; 2] {
+        let changed = self.last().tables[0].changed.unwrap();
+        [changed.inserted, changed.there]
+    }
+}
+
+#[test]
+fn new_rows_get_the_next_numbers() {
+    for way in [Way::Add, Way::Update] {
+        let saving = Saving::numbered(way);
+        saving.has_all();
+        saving.change_by_hand("INSERT INTO ventas_csv VALUES (50, 'Z-1', 'Zoe', 9.5)");
+        saving.write("ventas.csv", LATER);
+        saving.saves();
+        assert_eq!(saving.inserted_and_there(), [2, 0]);
+        let expected = [
+            "1 A-1", "2 A-2", "3 A-3", "4 A-4", "50 Z-1", "51 A-5", "52 A-6",
+        ];
+        assert_eq!(saving.numbers(), expected);
+        // The same files a second time, and an older file again.
+        saving.has_all();
+        saving.write("ventas.csv", PLAIN);
+        saving.has_all();
+        // A number that the app gave never names another row.
+        saving.change_by_hand("DELETE FROM ventas_csv WHERE numero > 4");
+        let last = "Folio;Cliente;Importe\nA-7;Sol;7,00\nA-8;Eva;8,00\n";
+        saving.write("ventas.csv", last);
+        saving.saves();
+        assert_eq!(saving.numbers()[4..], ["53 A-7", "54 A-8"]);
+    }
+}
+
+#[test]
+fn rows_that_can_be_there_need_an_answer() {
+    let mut saving = Saving::numbered(Way::Add);
+    saving.write("ventas.csv", MIXED);
+    let (decision, counts, was_loaded) = saving.asks();
+    assert_eq!((counts, was_loaded), ([4, 2], false));
+
+    // Only the ones that are not there.
+    assert!(saving.accepted.leave_out(&decision));
+    saving.saves();
+    assert_eq!(saving.inserted_and_there(), [2, 2]);
+    let expected = ["1 A-1", "2 A-2", "3 A-3", "4 A-4", "5 A-5", "6 A-6"];
+    assert_eq!(saving.numbers(), expected);
+    saving.accepted = Accepted::default();
+    saving.has_all();
+
+    // All of them, because they are other sales with the same values.
+    let mut saving = Saving::numbered(Way::Add);
+    saving.write("ventas.csv", MIXED);
+    let (decision, ..) = saving.asks();
+    assert!(saving.accepted.leave_out(&decision));
+    assert!(saving.accepted.accept(&decision));
+    saving.saves();
+    assert_eq!(saving.inserted_and_there(), [4, 0]);
+    assert_eq!(saving.numbers()[4..], ["5 A-3", "6 A-4", "7 A-5", "8 A-6"]);
+    saving.has_all();
+}
+
+#[test]
+fn equal_rows_of_a_file_are_counted() {
+    let mut saving = Saving::numbered(Way::Add);
+    let twice = "Folio;Cliente;Importe\nA-1;Ana;1,50\nA-1;Ana;1,50\nA-1;Ana;1,50\n";
+    saving.write("ventas.csv", twice);
+    let (decision, counts, _) = saving.asks();
+    assert_eq!(counts, [3, 1]);
+    assert!(saving.accepted.leave_out(&decision));
+    saving.saves();
+    assert_eq!(saving.numbers()[4..], ["5 A-1", "6 A-1"]);
+}
+
+#[test]
+fn a_file_whose_rows_were_all_left_out_counts_as_loaded() {
+    let mut saving = Saving::numbered(Way::Add);
+    let part = "Folio;Cliente;Importe\nA-2;Luis;2,00\nA-4;Ana;4,00\n";
+    saving.write("ventas.csv", part);
+    let (decision, counts, _) = saving.asks();
+    assert_eq!(counts, [2, 2]);
+    assert!(saving.accepted.leave_out(&decision));
+    saving.has_all();
+    saving.accepted = Accepted::default();
+    saving.has_all();
+    saving.write("ventas.csv", LATER);
+    saving.saves();
+    saving.write("ventas.csv", part);
+    saving.has_all();
+}
+
+#[test]
+fn a_loaded_file_that_gives_other_rows_needs_an_answer() {
+    let mut saving = Saving::numbered(Way::Add);
+    let recipe = &mut saving.test.recipe;
+    let table = recipe.tables[0].id;
+    let columns = Vec::new();
+    let keep = Kept::First {};
+    // The file has no equal rows, so the step changes nothing.
+    recipe
+        .add_step(table, Action::Duplicates { columns, keep })
+        .unwrap();
+    saving.has_all();
+    // Without equal rows, a new file only gives what is not there, and nobody is asked.
+    saving.write("ventas.csv", MIXED);
+    saving.saves();
+    assert_eq!(saving.inserted_and_there(), [2, 2]);
+    // The steps now give other values, and the database would keep both.
+    let client = saving.columns()[1];
+    let recipe = &mut saving.test.recipe;
+    let how = Clean {
+        spaces: false,
+        accents: false,
+        case: Some(Case::Upper),
+    };
+    let columns = vec![client];
+    recipe
+        .add_step(table, Action::Clean { columns, how })
+        .unwrap();
+    let (decision, counts, was_loaded) = saving.asks();
+    assert_eq!((counts, was_loaded), ([4, 0], true));
+    assert!(saving.accepted.leave_out(&decision));
+    saving.saves();
+    assert_eq!(saving.inserted_and_there(), [4, 0]);
+}
+
+#[test]
+fn an_older_copy_of_the_database_gets_the_rows_that_it_does_not_have() {
+    let saving = Saving::numbered(Way::Add);
+    let copy = fs::read(&saving.place).unwrap();
+    saving.write("ventas.csv", LATER);
+    saving.saves();
+    let all = saving.numbers();
+    fs::write(&saving.place, copy).unwrap();
+    saving.saves();
+    assert_eq!(saving.numbers(), all);
+    saving.has_all();
+}
+
+#[test]
+fn a_crash_does_not_change_which_files_are_loaded() {
+    // The run ended just after the rows were there, or just before.
+    for has_rows in [true, false] {
+        let saving = Saving::numbered(Way::Add);
+        let old = fs::read(&saving.place).unwrap();
+        saving.write("ventas.csv", LATER);
+        saving.saves();
+        let all = saving.numbers();
+        let (id, mut record) = saving.runs.last(1).unwrap().remove(0);
+        record.outcome = Outcome::Started;
+        (record.mark, record.ended) = (None, None);
+        saving.runs.write(&id, &record).unwrap();
+        if !has_rows {
+            fs::write(&saving.place, old).unwrap();
+        }
+        tidy(&saving.runs).unwrap();
+        if has_rows {
+            assert_eq!(saving.last().outcome, Outcome::Saved);
+            saving.has_all();
+        } else {
+            assert_eq!(saving.last().cause, Some(Cause::Program));
+            saving.saves();
+        }
+        assert_eq!(saving.numbers(), all);
+    }
+}
+
+#[test]
+fn a_table_that_joins_rows_of_files_needs_a_key() {
+    let mut saving = Saving::numbered(Way::Add);
+    let client = saving.columns()[1];
+    let recipe = &mut saving.test.recipe;
+    let table = recipe.tables[0].id;
+    let (columns, keep) = (vec![client], Kept::First {});
+    recipe
+        .add_step(table, Action::Duplicates { columns, keep })
+        .unwrap();
+    assert_eq!(saving.waits(), Decision::NeedsKey { table });
+    // A database that is made again has no old rows.
+    saving.test.recipe.set_way(Way::Replace);
+    saving.saves();
+    assert_eq!(saving.numbers(), ["1 A-1", "2 A-2", "3 A-3"]);
+}
+
+#[test]
+fn a_database_that_no_run_knows_is_only_made_again() {
+    let mut saving = Saving::numbered(Way::Add);
+    saving.write("ventas.csv", LATER);
+    saving.change_by_hand("PRAGMA user_version = 7");
+    let Decision::Destination { mark, changed } = saving.waits() else {
+        panic!("another decision")
+    };
+    assert!(changed);
+    saving.accepted.database = Some(mark);
+    saving.saves();
+    assert_eq!(saving.numbers(), ["1 A-5", "2 A-6"]);
+    saving.write("ventas.csv", PLAIN);
+    saving.saves();
+    assert_eq!(saving.numbers()[2..], ["3 A-1", "4 A-2", "5 A-3", "6 A-4"]);
+}
+
+#[test]
+fn a_table_without_any_key_gets_new_rows_too() {
+    let mut saving = Saving::new("ventas.csv", PLAIN);
+    saving.saves();
+    saving.test.recipe.set_way(Way::Add);
+    saving.has_all();
+    saving.write("ventas.csv", LATER);
+    saving.saves();
+    saving.has_all();
+    let count = saving.rows("SELECT CAST(count(*) AS TEXT) FROM ventas_csv");
+    assert_eq!(count, [cells(["6"])]);
+}

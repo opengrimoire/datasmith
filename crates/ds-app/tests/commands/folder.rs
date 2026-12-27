@@ -932,3 +932,76 @@ fn a_new_file_with_the_year_first_enters_after_the_answer() {
         "{after}"
     );
 }
+
+/// A project whose rows only have a number, and whose database keeps its rows from now on.
+fn numbered(app: &App, home: &Path, folder: &Path) {
+    let project = add(app, &read(app, folder));
+    let table = &project["tables"][0]["id"];
+    let key = json!({ "type": "generated", "name": "Number" });
+    change(
+        app,
+        &json!({ "type": "setKey", "table": table, "key": key }),
+    );
+    settled(app);
+    let place = home.join("sales.sqlite");
+    call(app, "save_to", json!({ "path": place }));
+    assert!(is_saved(&save(app)));
+    change(app, &json!({ "type": "setWay", "way": "add" }));
+    settled(app);
+}
+
+#[test]
+fn a_corrected_file_only_adds_what_a_person_wants() {
+    let home = tempfile::tempdir().unwrap();
+    let app = app(home.path());
+    let folder = folder(home.path(), &[("1.csv", JANUARY), ("2.csv", FEBRUARY)]);
+    numbered(&app, home.path(), &folder);
+    let place = home.path().join("sales.sqlite");
+    let count = || number(&place, "SELECT count(*) FROM sales_1_2");
+    assert_eq!(count(), 6);
+    assert!(has_nothing_new(&save(&app)));
+
+    // The name of the file is a column, and does not make other rows of the same sales.
+    let corrected = JANUARY.replace("2,50", "2,75") + "A-4;31/01/2026;4,00\n";
+    write(&folder, "1 corrected.csv", &corrected);
+    let asked = save(&app);
+    let expected = json!({
+        "type": "rowsThere",
+        "table": asked["decision"]["table"],
+        "source": asked["decision"]["source"],
+        "name": "1 corrected.csv",
+        "rows": 4,
+        "there": 2,
+        "wasLoaded": false,
+        "canRepeat": true,
+    });
+    assert_eq!(asked["decision"], expected, "{asked}");
+    assert_eq!(count(), 6);
+    let after = without(&app, &asked);
+    assert!(is_saved(&after), "{after}");
+    let changed = &after["runs"][0]["tables"][0]["changed"];
+    assert_eq!(
+        (&changed["inserted"], &changed["total"]),
+        (&json!(2), &json!(8))
+    );
+
+    // The next month has only new rows, also when somebody gives a loaded file another name.
+    write(&folder, "3.csv", MARCH);
+    std::fs::rename(folder.join("2.csv"), folder.join("february.csv")).unwrap();
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+    assert_eq!(count(), 10);
+
+    // A file can also change in its own place.
+    write(&folder, "3.csv", &MARCH.replace("8,50", "8,75"));
+    let asked = save(&app);
+    let decision = &asked["decision"];
+    assert_eq!(
+        (&decision["rows"], &decision["there"]),
+        (&json!(2), &json!(1))
+    );
+    let after = accept(&app);
+    assert!(is_saved(&after), "{after}");
+    assert_eq!(count(), 12);
+    assert!(has_nothing_new(&save(&app)));
+}

@@ -195,7 +195,7 @@ impl<'a> SourceWriter<'a> {
 }
 
 /// Creates an empty table.
-fn define<'c>(
+pub(crate) fn define<'c>(
     work: &Work,
     table: &str,
     columns: impl Iterator<Item = (&'c str, &'c str)>,

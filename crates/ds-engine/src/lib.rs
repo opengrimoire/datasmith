@@ -17,6 +17,7 @@ pub mod kept;
 pub mod lookup;
 pub mod pages;
 pub mod preview;
+pub mod prints;
 pub mod quote;
 pub mod relations;
 pub mod rows;

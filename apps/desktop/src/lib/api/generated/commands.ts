@@ -1138,7 +1138,39 @@ table: string,
 /**
  * How many rows.
  */
-rows: number, } | { "type": "destination", 
+rows: number, } | { "type": "rowsThere", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The file, or its folder.
+ */
+source: string, 
+/**
+ * The name of the file in its folder.
+ */
+name: string | null, 
+/**
+ * The rows that the file gives.
+ */
+rows: number, 
+/**
+ * How many of them the database has.
+ */
+there: number, 
+/**
+ * True when the file was saved before, and it gave other rows then.
+ */
+wasLoaded: boolean, 
+/**
+ * True when a person can add all of them, also the ones that are there.
+ */
+canRepeat: boolean, } | { "type": "needsKey", 
+/**
+ * The table.
+ */
+table: string, } | { "type": "destination", 
 /**
  * True when this project wrote it, and somebody changed it after that.
  */

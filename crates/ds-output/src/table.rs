@@ -24,6 +24,14 @@ pub struct Table {
     pub references: Vec<Reference>,
 }
 
+impl Table {
+    /// True when the values of its rows say which row is the same as another one.
+    #[must_use]
+    pub const fn has_own_key(&self) -> bool {
+        self.generated.is_none() && !self.key.is_empty()
+    }
+}
+
 /// Columns that refer to a row of another table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reference {

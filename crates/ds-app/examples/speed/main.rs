@@ -1,9 +1,9 @@
 //! Measures the complete path with a large file, through the same commands as the app.
 //!
-//! `cargo run --release --workspace --example speed -- <file> <empty folder> [steps]`
+//! `cargo run --release --workspace --example speed -- <file> <empty folder> [steps|add]`
 //!
 //! With `steps` it measures each kind of step in place of saving. The steps need the columns of the
-//! generated file with 20 columns.
+//! generated file with 20 columns. With `add`, the rows only have a number, and the database keeps its rows.
 
 mod steps;
 
@@ -71,13 +71,24 @@ impl Path {
         Ok(())
     }
 
+    fn change(&self, change: &Value) -> Outcome<()> {
+        let revision = self.call("project", json!({}))?["status"]["revision"].clone();
+        self.call("change", json!({ "revision": revision, "change": change }))?;
+        self.wait(|status| status["busy"] == false)
+    }
+
     /// Saves, and says how the run ended.
     fn save(&mut self, what: &str) -> Outcome<()> {
+        self.answer(what, &Value::Null)
+    }
+
+    /// Saves with an answer to the open question.
+    fn answer(&mut self, what: &str, answer: &Value) -> Outcome<()> {
         self.call("saving", json!({}))?;
         self.wait(|status| status["busy"] == false)?;
         self.start = Instant::now();
         let revision = self.call("project", json!({}))?["status"]["revision"].clone();
-        let input = json!({ "revision": revision, "answer": null, "number": "Number" });
+        let input = json!({ "revision": revision, "answer": answer, "number": "Number" });
         self.call("save", input)?;
         self.call("saving", json!({}))?;
         let mut part = (String::new(), Instant::now());
@@ -139,10 +150,11 @@ impl Path {
 
 fn main() -> Outcome<()> {
     let arguments: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    let (file, home, with_steps) = match arguments.as_slice() {
-        [file, home] => (file, home, false),
-        [file, home, what] if what.as_os_str() == "steps" => (file, home, true),
-        _ => return Err("usage: speed <file> <empty folder> [steps]".into()),
+    let (file, home, what) = match arguments.as_slice() {
+        [file, home] => (file, home, ""),
+        [file, home, what] if what.as_os_str() == "steps" => (file, home, "steps"),
+        [file, home, what] if what.as_os_str() == "add" => (file, home, "add"),
+        _ => return Err("usage: speed <file> <empty folder> [steps|add]".into()),
     };
     // A copy, because the second save needs a file that changed.
     let copy = home.join("large.csv");
@@ -197,19 +209,32 @@ fn main() -> Outcome<()> {
     path.call("saving", json!({}))?;
     path.wait(|status| status["busy"] == false)?;
     path.say("key proposed");
-    if with_steps {
+    if what == "steps" {
         let cities = home.join("cities.csv");
         std::fs::write(&cities, CITIES)?;
         path.add(&cities)?;
         path.wait(|status| status["busy"] == false)?;
         return path.steps();
     }
+    if what == "add" {
+        let key = json!({ "type": "generated", "name": "Number" });
+        path.change(&json!({ "type": "setKey", "table": table, "key": key }))?;
+    }
     path.save("saved")?;
+    if what == "add" {
+        path.change(&json!({ "type": "setWay", "way": "add" }))?;
+    }
     path.save("saved again without a change")?;
     let mut lines = BufReader::new(File::open(&copy)?).lines();
     let row = lines.nth(1).ok_or("the file has no rows")??;
     // Its codes are new, or the key stops the run.
     let row = row.replace("C-0000000", "C-9999999");
     writeln!(File::options().append(true).open(&copy)?, "{row}")?;
-    path.save("saved again with one more row")
+    path.save("saved again with one more row")?;
+    if what == "add" {
+        let number = path.call("saving", json!({}))?["asked"].clone();
+        let answer = json!({ "number": number, "say": "without" });
+        path.answer("only the new row added", &answer)?;
+    }
+    Ok(())
 }

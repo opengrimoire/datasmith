@@ -339,3 +339,32 @@ fn a_database_made_again_has_no_partners_of_the_old_one() {
     assert_eq!(shop.of_orders(), ["A-7|C-4", "A-9|C-1"]);
     assert_eq!(shop.of_clients(), ["C-1|Ana", "C-4|Leo"]);
 }
+
+#[test]
+fn a_partner_that_comes_later_brings_a_row_of_a_loaded_file() {
+    let mut shop = Shop::new(ORDERS, CLIENTS);
+    shop.decide(WithoutPartner::SetAside);
+    shop.saving.saves();
+    assert_eq!(shop.count(shop.orders), [5, 4, 1, 4, 0]);
+    shop.saving.test.recipe.set_way(Way::Add);
+    shop.saving.has_all();
+    shop.saving
+        .write("clients.csv", "Clave;Nombre\nC-8;Leo\nC-9;Sol\n");
+    let decision = shop.saving.waits();
+    let is_right = matches!(
+        decision,
+        Decision::RowsThere {
+            rows: 5,
+            there: 4,
+            was_loaded: true,
+            can_repeat: true,
+            ..
+        }
+    );
+    assert!(is_right, "{decision:?}");
+    assert!(shop.saving.accepted.leave_out(&decision));
+    shop.saving.saves();
+    let orders = ["A-1|C-1", "A-2|C-2", "A-4|C-1", "A-5|-", "A-3|C-9"];
+    assert_eq!(shop.of_orders(), orders);
+    shop.saving.has_all();
+}

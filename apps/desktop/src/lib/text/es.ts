@@ -974,6 +974,18 @@ export const es: Catalog = {
       `En ${table}, ${some(count, "fila tiene", "filas tienen")} una celda vacía en los archivos donde la base de datos tiene un valor.`,
     overwrites: (name, table, count) =>
       `Alguien cambió ${name} después de la última vez. Al guardar, ${rows(count)} de ${table} ${count === 1 ? "recibe" : "reciben"} otros valores.`,
+    rowsThere: (file, table, count, there) =>
+      `${table} ya tiene ${n(there)} de las ${rows(count)} de ${file}. Nada dice si son las mismas u otras con valores iguales.`,
+    loadedBefore: (file, table, count, there) =>
+      `${file} da otras filas que la última vez. ${table} ya tiene ${n(there)} de las ${n(count)}, y las anteriores se quedan ahí.`,
+    addOthers: (count) => {
+      if (count === 0) return "No agregar ninguna";
+      return count === 1 ? "Agregar la otra" : `Agregar las otras ${n(count)}`;
+    },
+    addAll: (count) => (count === 1 ? "Agregarla" : `Agregar las ${n(count)}`),
+    needsKey: (name, table) =>
+      `Un paso de ${table} une filas de varios archivos. Para agregar a ${name}, la app debe saber qué columnas identifican cada fila.`,
+    chooseKey: "Elegir las columnas",
     overwrite: "Guardar los valores de los archivos",
     useFiles: "Usar los valores de los archivos",
     keepDatabase: "Conservar los valores de la base de datos",

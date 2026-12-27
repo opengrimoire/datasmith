@@ -54,6 +54,8 @@ pub enum Asked {
     LongNumbers,
     /// Rows of a database that somebody changed, which get the values of the files.
     Overwrites(TableId),
+    /// All rows of a file, also the ones that a table without a key has already.
+    RowsThere(TableId),
 }
 
 /// Answers of a person that are only good for what they saw.
@@ -63,6 +65,8 @@ pub struct Accepted {
     pub files: BTreeSet<(Asked, String)>,
     /// The files of a folder that the run leaves out, by the hash of their content.
     pub out: BTreeSet<(SourceId, String)>,
+    /// The files of which a database only gets the rows that it does not have.
+    pub left: BTreeSet<(TableId, String)>,
     /// The mark of the database that can be replaced.
     pub database: Option<String>,
 }
@@ -78,14 +82,23 @@ impl Accepted {
             return false;
         };
         self.files.insert((asked, hash.to_owned()));
+        if let Decision::RowsThere { table, hash, .. } = decision {
+            self.left.remove(&(*table, hash.clone()));
+        }
         true
     }
 
-    /// Goes on without the file of a folder that a decision is about. It says no when it is about something else.
+    /// Goes on without the file of a folder that a decision is about, or without the rows that a database has already.
+    /// It says no when the decision is about something else.
     pub fn leave_out(&mut self, decision: &Decision) -> bool {
         match decision {
             Decision::InFolder { source, hash, .. } if decision.can_be_left_out() => {
                 self.out.insert((*source, hash.clone()));
+                true
+            }
+            Decision::RowsThere { table, hash, .. } => {
+                self.files.remove(&(Asked::RowsThere(*table), hash.clone()));
+                self.left.insert((*table, hash.clone()));
                 true
             }
             _ => false,
@@ -134,6 +147,7 @@ impl Accepted {
             }
             Asked::LongNumbers
             | Asked::Overwrites(_)
+            | Asked::RowsThere(_)
             | Asked::Letters(_)
             | Asked::FewRows(_)
             | Asked::RowsOutside(_)
@@ -143,6 +157,14 @@ impl Accepted {
             | Asked::Rows(_)
             | Asked::FilesGone(_) => true,
         });
+    }
+
+    /// True when a database only gets the rows of a file that it does not have.
+    pub(crate) fn has_left(&self, decision: &Decision) -> bool {
+        let Decision::RowsThere { table, hash, .. } = decision else {
+            return false;
+        };
+        self.left.contains(&(*table, hash.clone()))
     }
 
     /// Gives the decision when nobody accepted it yet.

@@ -185,12 +185,26 @@ impl<'a> TableWriter<'a> {
     ///
     /// When a value does not fit its column, or the disk is full.
     pub fn row(&mut self, cells: &[Option<&str>], unsaid: Option<&str>) -> Result<(), OutputError> {
+        let number = i64::try_from(self.written + 1).map_err(|_| OutputError::Value)?;
+        self.numbered(number, cells, unsaid)
+    }
+
+    /// The same as [`Self::row`], with the number that the row gets when its table has generated ones.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::row`].
+    pub fn numbered(
+        &mut self,
+        number: i64,
+        cells: &[Option<&str>],
+        unsaid: Option<&str>,
+    ) -> Result<(), OutputError> {
         if cells.len() != self.kept.len() {
             return Err(OutputError::Value);
         }
         self.written += 1;
         if self.with_number {
-            let number = i64::try_from(self.written).map_err(|_| OutputError::Value)?;
             add(&mut self.waiting, number)?;
         }
         for (cell, kept) in cells.iter().zip(&self.kept) {
@@ -205,11 +219,7 @@ impl<'a> TableWriter<'a> {
                 }
                 Kept::Integer => add(&mut self.waiting, parsed::<i64>(text)?)?,
                 Kept::Real => add(&mut self.waiting, parsed::<f64>(text)?)?,
-                Kept::Boolean => match *text {
-                    "true" => add(&mut self.waiting, 1_i64)?,
-                    "false" => add(&mut self.waiting, 0_i64)?,
-                    _ => return Err(OutputError::Value),
-                },
+                Kept::Boolean => add(&mut self.waiting, boolean(text)?)?,
             }
         }
         if self.with_marks {
@@ -252,8 +262,16 @@ impl<'a> TableWriter<'a> {
     }
 }
 
-fn parsed<T: std::str::FromStr>(text: &str) -> Result<T, OutputError> {
+pub(super) fn parsed<T: std::str::FromStr>(text: &str) -> Result<T, OutputError> {
     text.parse().map_err(|_| OutputError::Value)
+}
+
+pub(super) fn boolean(text: &str) -> Result<i64, OutputError> {
+    match text {
+        "true" => Ok(1),
+        "false" => Ok(0),
+        _ => Err(OutputError::Value),
+    }
 }
 
 pub(super) fn add<'t, T>(values: &mut SqliteArguments, value: T) -> Result<(), OutputError>

@@ -1,7 +1,7 @@
 //! The keys that the rows of a database have. When it keeps them, a new row can refer to one that no file has.
 
 use crate::RunError;
-use crate::destination::last_saved;
+use crate::destination::last_inside;
 use crate::inside::{Kept, see};
 use crate::prepare::Snapshot;
 use crate::relations::key;
@@ -22,7 +22,7 @@ pub type KeptTables = BTreeMap<TableId, String>;
 pub(crate) fn read(
     work: &Work,
     snapshot: &Snapshot,
-    Kept { place, last }: Kept<'_>,
+    Kept { place, last, .. }: Kept<'_>,
 ) -> Result<Result<KeptTables, TableId>, RunError> {
     let recipe = snapshot.checked.usable(&snapshot.recipe);
     let relations = recipe.relations.iter();
@@ -73,12 +73,15 @@ pub fn kept_tables(work: &Work, snapshot: &Snapshot, runs: &Runs) -> Result<Kept
     let find = || -> Result<KeptTables, RunError> {
         let place = resolve(place)?;
         let is_ours = see(&place)?.is_some_and(|mark| mark.as_ref().is_none_or(Mark::is_ours));
-        let last = last_saved(runs, &place)?.filter(|_| is_ours);
-        let last = last.as_ref();
-        let found = last.map(|last| {
+        if !is_ours {
+            return Ok(KeptTables::new());
+        }
+        let (last, known) = last_inside(runs, &place)?;
+        let found = last.as_ref().map(|last| {
             let kept = Kept {
                 place: &place,
                 last,
+                known: known.as_ref(),
             };
             read(work, snapshot, kept)
         });

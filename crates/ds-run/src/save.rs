@@ -6,13 +6,14 @@
 use crate::added::{NewColumn, new_columns};
 use crate::compare::{Accepted, Asked, has_other_form, letters, other_way, sheets, size};
 use crate::destination::{
-    asks_about_numbers, asks_to_replace, describe, differs, last_saved, structure,
+    asks_about_numbers, asks_to_replace, describe, differs, last_inside, last_saved, structure,
 };
 use crate::evidence::repeated;
 use crate::files::{FoundArea, Placed};
 use crate::folder::Needs;
 use crate::inside::{Kept, Put, put, see};
 use crate::kept;
+use crate::loads::{self, Loads};
 use crate::looks::{Unlike, other_look};
 use crate::partners::partners;
 use crate::prepare::{Context, Snapshot, open, wanted};
@@ -24,7 +25,7 @@ use crate::tables::{self, Areas, Count, Stop, chain, finish_read, plan, stop};
 use crate::{RunError, folder};
 use ds_engine::export::texts;
 use ds_engine::facts::digits;
-use ds_engine::rows::keep_finished;
+use ds_engine::rows::{Rows, keep_finished};
 use ds_engine::{Work, cache};
 use ds_import::ReadError;
 use ds_output::OutputError;
@@ -514,6 +515,30 @@ pub enum Decision {
         /// The hash of what was compared.
         hash: String,
     },
+    /// The database has rows of a file already, or could have them, and no key says which ones.
+    RowsThere {
+        /// The table.
+        table: TableId,
+        /// The file, or its folder.
+        source: SourceId,
+        /// The name of the file in its folder.
+        name: Option<String>,
+        /// The rows that the file gives.
+        rows: u64,
+        /// How many of them the database has.
+        there: u64,
+        /// True when a run loaded the file before, and it gave other rows then.
+        was_loaded: bool,
+        /// True when the database can get all rows of the file, also the ones that it has.
+        can_repeat: bool,
+        /// What a person saw.
+        hash: String,
+    },
+    /// The rows of a table say something about several files, so only a key can say which rows of the database change.
+    NeedsKey {
+        /// The table.
+        table: TableId,
+    },
     /// The destination has a database that this project did not write, or that somebody changed after the last run.
     Destination {
         /// What to accept.
@@ -530,10 +555,14 @@ impl Decision {
         matches!(self, Self::Destination { .. } | Self::Structure { .. }) || self.asked().is_some()
     }
 
-    /// True when the run can go on without the file that it asks about.
+    /// True when the run can go on without the file that it asks about, or without the rows that the database has.
     #[must_use]
     pub fn can_be_left_out(&self) -> bool {
-        matches!(self, Self::InFolder { hash, .. } if !hash.is_empty())
+        match self {
+            Self::InFolder { hash, .. } => !hash.is_empty(),
+            Self::RowsThere { .. } => true,
+            _ => false,
+        }
     }
 
     /// Says that the question is about a file of a folder.
@@ -565,6 +594,12 @@ impl Decision {
             Self::FewSaved { table, hash, .. } => Some((Asked::FewSaved(*table), hash)),
             Self::LongNumbers { hash, .. } => Some((Asked::LongNumbers, hash)),
             Self::Overwrites { table, hash, .. } => Some((Asked::Overwrites(*table), hash)),
+            Self::RowsThere {
+                table,
+                can_repeat: true,
+                hash,
+                ..
+            } => Some((Asked::RowsThere(*table), hash)),
             Self::FewPartners { relation, hash, .. } => Some((Asked::NoPartner(*relation), hash)),
             Self::OtherLook {
                 columns,
@@ -595,6 +630,8 @@ impl Decision {
             | Self::Structure { .. }
             | Self::OtherValues { .. }
             | Self::BlankValues { .. }
+            | Self::RowsThere { .. }
+            | Self::NeedsKey { .. }
             | Self::Destination { .. } => None,
         }
     }
@@ -622,7 +659,7 @@ impl Decision {
             Self::InFolder { why, .. } => why.cause(),
             Self::Misfits { .. } => Cause::Misfits,
             Self::Rule { .. } => Cause::Rule,
-            Self::Key { .. } | Self::NotUnique { .. } => Cause::Key,
+            Self::Key { .. } | Self::NotUnique { .. } | Self::NeedsKey { .. } => Cause::Key,
             Self::NoPartner { .. } | Self::Conflicts { .. } => Cause::Tables,
             Self::Several { .. } | Self::TooLarge { .. } => Cause::Step,
             Self::LongNumbers { .. }
@@ -630,6 +667,7 @@ impl Decision {
             | Self::OtherValues { .. }
             | Self::BlankValues { .. }
             | Self::Overwrites { .. }
+            | Self::RowsThere { .. }
             | Self::Destination { .. } => Cause::Destination,
         }
     }
@@ -751,10 +789,15 @@ fn job(
         (way, Some(mark)) => Some((way != Way::Replace, mark)),
     };
     // A database that is not there anymore has nobody who expects its form.
-    let last = last_saved(target.runs, place)?.filter(|_| there.is_some());
-    let kept = match (&there, &last) {
+    let (last, known) = match &there {
+        None => (None, None),
+        Some((false, _)) => (last_saved(target.runs, place)?, None),
+        Some((true, _)) => last_inside(target.runs, place)?,
+    };
+    let known = known.as_ref();
+    let mut kept = match (&there, &last) {
         (Some((true, mark)), Some(last)) if mark.as_ref().is_none_or(Mark::is_ours) => {
-            Some(Kept { place, last })
+            Some(Kept { place, last, known })
         }
         _ => None,
     };
@@ -763,6 +806,24 @@ fn job(
         let mark = mark.ok_or(OutputError::InUse)?;
         if let Some(decision) = asks_to_replace(mark, last.as_ref(), target) {
             return Ok(End::Waits(decision));
+        }
+    }
+    let mut is_made_again = false;
+    if kept.is_some() {
+        let recipe = snapshot.checked.usable(&snapshot.recipe);
+        if let Some(table) = loads::needs_key(recipe) {
+            return Ok(End::Waits(Decision::NeedsKey { table }));
+        }
+        if !loads::knows_all(recipe, known) {
+            let mark = mark.ok_or(OutputError::InUse)?.as_str();
+            if target.accepted.database.as_deref() != Some(mark) {
+                return Ok(End::Waits(Decision::Destination {
+                    mark: mark.to_owned(),
+                    changed: true,
+                }));
+            }
+            kept = None;
+            is_made_again = true;
         }
     }
     let read = read(
@@ -795,8 +856,6 @@ fn job(
         ..Areas::default()
     };
     // Someone can change a row of the database after this moment. The database proves all references at the end.
-    let mut kept = kept;
-    let mut is_made_again = false;
     if let Some(database) = kept {
         match kept::read(work, snapshot, database)? {
             Ok(tables) => areas.kept = tables,
@@ -853,11 +912,13 @@ fn job(
     keep_finished(work, &names)?;
     run.go(State::Saving);
     book.record.other_form = read.with_other_form(&snapshot.recipe);
+    let tables = (&*described, &finished);
+    let recipe = snapshot.checked.usable(&snapshot.recipe);
+    let loads = Loads::new(work, recipe, &areas, &read, tables)?;
     if let Some(kept) = kept {
-        let tables = (&*described, &finished);
         let answers = (target.accepted, &*content);
         return Ok(
-            match put(work, &snapshot.recipe, tables, kept, answers, book)? {
+            match put(work, recipe, (tables, loads), kept, answers, book)? {
                 Put::Waits(decision) => End::Waits(decision),
                 Put::Nothing => End::NothingNew(read.learned(&finished, looks)),
                 Put::Saved => End::Saved(Saved {
@@ -867,6 +928,8 @@ fn job(
             },
         );
     }
+    book.record.loaded = loads.all(&finished)?;
+    loads.close()?;
     // Its name is in the record before the file is there, so a crash cannot leave a file that nobody knows.
     let temporary = unfinished(place)?;
     book.record.temporary = Some(temporary.clone());
@@ -909,13 +972,38 @@ fn look_or_see(snapshot: &Snapshot, place: &Path) -> Result<Option<Option<Mark>>
     })
 }
 
+/// A file of a table: its source, its name when the source is a folder, and what the run read from it.
+pub(crate) type FileOfTable<'a> = (SourceId, Option<&'a str>, &'a ReadFile);
+
 /// What a run read.
-struct Files {
+pub(crate) struct Files {
     files: Vec<ReadArea>,
     folders: Vec<(SourceId, Vec<FolderFile>)>,
 }
 
 impl Files {
+    /// The files of a table of files, in the order of their rows.
+    pub(crate) fn of_area(
+        &self,
+        recipe: &Recipe,
+        area: AreaId,
+    ) -> Result<Vec<FileOfTable<'_>>, RunError> {
+        let mut sources = recipe.sources.iter();
+        let source = sources.find(|source| source.areas.iter().any(|known| known.id == area));
+        let source = source.ok_or(RunError::Unknown)?.id;
+        let read = self.files.iter().find(|read| read.area == area);
+        let files = read.ok_or(RunError::Unknown)?.files.iter();
+        let files = files.map(|file| {
+            let mut folders = self.folders.iter().filter(|(id, _)| *id == source);
+            let named = folders.find_map(|(_, files)| {
+                let found = files.iter().find(|known| known.hash == file.hash)?;
+                Some(found.name.as_str())
+            });
+            (source, named, file)
+        });
+        Ok(files.collect())
+    }
+
     /// A hash of everything that decides the content of the tables.
     fn content(&self, snapshot: &Snapshot) -> Result<String, RunError> {
         let recipe = serde_json::to_vec(&*snapshot.recipe).map_err(|_| RunError::Unknown)?;
@@ -1150,6 +1238,8 @@ pub(crate) struct Finished {
     /// The digits of the longest number of each column.
     pub(crate) digits: Vec<u8>,
     pub(crate) count: Count,
+    /// The rows of each stage that made it.
+    pub(crate) stages: Vec<Rows>,
     measured: Measured,
 }
 
@@ -1294,7 +1384,13 @@ fn prepare(
         }
     }
     let mut finished = BTreeMap::new();
-    for (id, Ended { count, table, .. }) in ended {
+    for (id, ended) in ended {
+        let Ended {
+            stages,
+            count,
+            table,
+            ..
+        } = ended;
         let name = table.table;
         let columns = &checked.tables.get(&id).ok_or(RunError::Unknown)?.last;
         if let Some(Key::Columns { columns: key }) = &known(id)?.key {
@@ -1317,6 +1413,7 @@ fn prepare(
             kinds,
             digits: all,
             count,
+            stages,
             measured: shares.remove(&id).unwrap_or_default(),
         };
         finished.insert(id, table);

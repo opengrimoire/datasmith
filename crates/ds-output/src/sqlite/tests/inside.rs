@@ -1,5 +1,6 @@
 use super::super::inside::{Compared, Staged, Staging, has_tables};
 use super::super::place::{Sign, sign};
+use super::super::prints::Before;
 use super::{PLACE, column, save, table, texts, with};
 use crate::OutputError;
 use crate::table::{Column, Reference, Table};
@@ -58,7 +59,7 @@ const fn go_on() -> Result<(), OutputError> {
 
 /// Adds the new rows, and changes the old ones if somebody says what a blank cell does.
 fn put(place: &Path, rows: &[Row<'_>], update: Option<Blanks>) -> Result<Compared, OutputError> {
-    let mut inside = staged(place, &[(&people(), rows)]).begin(place)?;
+    let mut inside = staged(place, &[(&people(), rows)]).begin(Before::new(place)?)?;
     let found = inside.compare(0)?;
     if let Some(blanks) = update {
         inside.update(0, blanks, go_on)?;
@@ -139,17 +140,23 @@ fn a_cell_that_the_files_do_not_know_never_removes_a_value() {
 fn without_the_end_nothing_changed() {
     let (_folder, place) = there();
     let before = (all(&place), fs::read(&place).unwrap());
-    let mut inside = staged(&place, &[(&people(), ROWS)]).begin(&place).unwrap();
+    let mut inside = staged(&place, &[(&people(), ROWS)])
+        .begin(Before::new(&place).unwrap())
+        .unwrap();
     inside.update(0, Blanks::Empty, go_on).unwrap();
     inside.insert(0, go_on).unwrap();
     drop(inside);
     assert_eq!((all(&place), fs::read(&place).unwrap()), before);
     // Another number of rows than expected takes everything back too.
-    let mut inside = staged(&place, &[(&people(), ROWS)]).begin(&place).unwrap();
+    let mut inside = staged(&place, &[(&people(), ROWS)])
+        .begin(Before::new(&place).unwrap())
+        .unwrap();
     inside.insert(0, go_on).unwrap();
     assert_eq!(inside.commit(&[3]), Err(OutputError::Write));
     // And so does a stop.
-    let mut inside = staged(&place, &[(&people(), ROWS)]).begin(&place).unwrap();
+    let mut inside = staged(&place, &[(&people(), ROWS)])
+        .begin(Before::new(&place).unwrap())
+        .unwrap();
     let stopped = inside.insert(0, || Err(OutputError::Denied));
     assert_eq!(stopped, Err(OutputError::Denied));
     drop(inside);
@@ -209,7 +216,7 @@ fn another_structure_is_refused() {
             }
         });
         assert_eq!(has_tables(&place, &[people()]), Ok(false), "{change}");
-        let begun = staged(&place, &[(&people(), ROWS)]).begin(&place);
+        let begun = staged(&place, &[(&people(), ROWS)]).begin(Before::new(&place).unwrap());
         assert!(matches!(begun, Err(OutputError::Changed)), "{change}");
     }
     let (_folder, place) = there();
@@ -272,7 +279,7 @@ fn a_new_reference_to_nothing_takes_everything_back() {
         let row: &[Row<'_>] = &[(&[Some(id), Some(name)], None)];
         let who: &[Row<'_>] = &[(&[Some("1"), Some("Ana"), None], None)];
         let staged = staged(&place, &[(&orders, row), (&person, who)]);
-        let mut inside = staged.begin(&place).unwrap();
+        let mut inside = staged.begin(Before::new(&place).unwrap()).unwrap();
         let rows = [0, 1].map(|table| {
             let before = inside.compare(table).unwrap().before;
             before + inside.insert(table, go_on).unwrap()
@@ -298,7 +305,7 @@ fn many_rows_and_columns_are_compared() {
     let mut other = row.clone();
     other[1_499] = Some("2");
     let mut inside = staged(&place, &[(&wide, &[(&other, None)])])
-        .begin(&place)
+        .begin(Before::new(&place).unwrap())
         .unwrap();
     assert_eq!(inside.compare(0).unwrap().others, 1);
     assert_eq!(inside.update(0, Blanks::Keep, go_on), Ok(1));
@@ -323,7 +330,9 @@ fn many_rows_and_columns_are_compared() {
 #[ignore = "another test runs it in a process of its own"]
 fn waits_in_the_middle_of_a_transaction() {
     let place = PathBuf::from(std::env::var_os(PLACE).unwrap());
-    let mut inside = staged(&place, &[(&people(), ROWS)]).begin(&place).unwrap();
+    let mut inside = staged(&place, &[(&people(), ROWS)])
+        .begin(Before::new(&place).unwrap())
+        .unwrap();
     inside.insert(0, go_on).unwrap();
     fs::write(place.with_extension("ready"), "").unwrap();
     std::thread::sleep(Duration::from_secs(60));

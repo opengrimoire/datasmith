@@ -286,6 +286,12 @@
         return t.run.blankValues(name, cause.rows);
       case "overwrites":
         return t.run.overwrites(database, name, cause.rows);
+      case "rowsThere": {
+        const said = cause.wasLoaded ? t.run.loadedBefore : t.run.rowsThere;
+        return said(cause.name ?? file, name, cause.rows, cause.there);
+      }
+      case "needsKey":
+        return t.run.needsKey(database, name);
       case "destination":
         return cause.changed ? t.run.changedDatabase(database) : t.run.otherDatabase(database);
       // Rust never puts a file of a folder into another one.
@@ -325,6 +331,13 @@
     const choices = table?.relations.find((relation) => relation.id === id)?.choices ?? [];
     const labels = choiceTexts(t, related(id));
     return choices.map((choice) => ({ choice, label: labels[choice] }));
+  }
+
+  /** Opens the place where a person chooses the columns that name each row. */
+  function chooseKey(table: string): void {
+    place.choose(table);
+    place.isDetailed = true;
+    place.tab = "database";
   }
 
   /** Shows the rows of a table that refer to nothing. */
@@ -485,6 +498,19 @@
       <Button onclick={() => void workbench.change({ type: "setBlanks", table: id, choice: "empty" })}>
         {t.run.emptyDatabase}
       </Button>
+    {:else if decision.type === "rowsThere"}
+      {const { rows, there, canRepeat } = $derived(decision)}
+      {#if there > 0}
+        <Button onclick={() => onsave("without")}>{t.run.addOthers(rows - there)}</Button>
+      {/if}
+      {#if canRepeat || there === 0}
+        <Button onclick={() => onsave(canRepeat ? "accept" : "without")}>{t.run.addAll(rows)}</Button>
+      {/if}
+      <Button onclick={seeFile}>{seeSource}</Button>
+    {:else if decision.type === "needsKey"}
+      {const id = $derived(decision.table)}
+      <Button onclick={() => chooseKey(id)}>{t.run.chooseKey}</Button>
+      <Button onclick={onplace}>{t.run.otherPlace}</Button>
     {:else if decision.type === "structure"}
       <Button kind="danger" onclick={() => onsave("accept")}>{t.run.makeAgain}</Button>
       <Button onclick={onplace}>{t.run.otherPlace}</Button>

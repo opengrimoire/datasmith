@@ -2,9 +2,10 @@
 
 use crate::error::RunError;
 use crate::inside::Kept;
+use crate::loads::Known;
 use crate::prepare::Snapshot;
 use crate::save::{Decision, Finished, Target};
-use ds_output::sqlite::{Mark, has_tables, stored};
+use ds_output::sqlite::{Mark, has_tables, sign, stored};
 use ds_output::table::{Table, tables};
 use ds_project::runs::{Outcome, Record, Runs, SavedColumn, SavedReference, SavedTable};
 use ds_recipe::check::ColumnType;
@@ -17,6 +18,38 @@ pub(crate) fn last_saved(runs: &Runs, place: &Path) -> Result<Option<Record>, Ru
     let runs = runs.last(usize::MAX).map_err(|_| RunError::Record)?;
     let mut runs = runs.into_iter().map(|(_, run)| run);
     Ok(runs.find(|run| run.outcome == Outcome::Saved && run.destination == place))
+}
+
+/// The run that left a database which keeps its rows, and what the runs before put in its tables without a key.
+///
+/// The database says its number itself, so this also finds the right run for an older copy that somebody put back. A
+/// number that no run knows comes from another program, and then only the place says which run it was.
+pub(crate) fn last_inside(
+    runs: &Runs,
+    place: &Path,
+) -> Result<(Option<Record>, Option<Known>), RunError> {
+    let sign = sign(place)?.filter(|sign| sign.is_ours);
+    let Some(number) = sign.map(|sign| sign.number) else {
+        return Ok((last_saved(runs, place)?, None));
+    };
+    let all = runs.last(usize::MAX).map_err(|_| RunError::Record)?;
+    let all = all.into_iter().map(|(_, run)| run);
+    let mut all = all.filter(|run| run.number == Some(number));
+    // A run that only left out rows knows more than the one that saved, and did not change the database.
+    let Some(newest) = all.next() else {
+        return Ok((last_saved(runs, place)?, None));
+    };
+    let known = Known {
+        number,
+        tables: newest.loaded.clone(),
+    };
+    let saved = std::iter::once(newest)
+        .chain(all)
+        .find(|run| run.outcome == Outcome::Saved);
+    match saved {
+        Some(saved) => Ok((Some(saved), Some(known))),
+        None => Ok((last_saved(runs, place)?, None)),
+    }
 }
 
 /// Asks before a database goes away that is not the result of the last run.
@@ -44,7 +77,7 @@ pub(crate) struct Difference {
 /// Compares the tables of a run with the ones that the last run left. The record knows more than the database: a number
 /// that is kept as a text does not show there how many decimals it has.
 pub(crate) fn differs(
-    Kept { place, last }: Kept<'_>,
+    Kept { place, last, .. }: Kept<'_>,
     described: &[Table],
 ) -> Result<Option<Difference>, RunError> {
     let by_table = |tables: Vec<SavedTable>| -> BTreeMap<TableId, SavedTable> {

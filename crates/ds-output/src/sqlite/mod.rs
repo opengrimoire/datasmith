@@ -8,6 +8,7 @@
 mod inside;
 mod keys;
 mod place;
+mod prints;
 mod rows;
 mod schema;
 mod writer;
@@ -15,6 +16,7 @@ mod writer;
 pub use inside::{Compared, Inside, Staged, Staging, has_tables};
 pub use keys::keys;
 pub use place::{Found, Mark, Sign, look, remove_temporary, resolve, sign, unfinished};
+pub use prints::{Before, Prints};
 pub use rows::TableWriter;
 pub use schema::stored;
 pub use writer::{Ready, Writer};

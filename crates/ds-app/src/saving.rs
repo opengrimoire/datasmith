@@ -436,6 +436,33 @@ pub enum DecisionView {
         /// How many rows.
         rows: u64,
     },
+    /// The database can have rows of a file already, and no key says which ones. A person can leave them out.
+    RowsThere {
+        /// The table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The file, or its folder.
+        #[cfg_attr(test, ts(as = "String"))]
+        source: SourceId,
+        /// The name of the file in its folder.
+        name: Option<String>,
+        /// The rows that the file gives.
+        rows: u64,
+        /// How many of them the database has.
+        there: u64,
+        /// True when the file was saved before, and it gave other rows then.
+        #[serde(rename = "wasLoaded")]
+        was_loaded: bool,
+        /// True when a person can add all of them, also the ones that are there.
+        #[serde(rename = "canRepeat")]
+        can_repeat: bool,
+    },
+    /// The rows of a table join rows of several files, so they need a key before a database can get more of them.
+    NeedsKey {
+        /// The table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+    },
     /// The place has another database. A person can accept to replace it.
     Destination {
         /// True when this project wrote it, and somebody changed it after that.
@@ -962,6 +989,25 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             table: *table,
             rows: *rows,
         },
+        Decision::RowsThere {
+            table,
+            source,
+            name,
+            rows,
+            there,
+            was_loaded,
+            can_repeat,
+            ..
+        } => DecisionView::RowsThere {
+            table: *table,
+            source: *source,
+            name: name.clone(),
+            rows: *rows,
+            there: *there,
+            was_loaded: *was_loaded,
+            can_repeat: *can_repeat,
+        },
+        Decision::NeedsKey { table } => DecisionView::NeedsKey { table: *table },
         Decision::Destination { changed, .. } => DecisionView::Destination { changed: *changed },
     }
 }

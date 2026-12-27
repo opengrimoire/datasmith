@@ -163,6 +163,34 @@ pub struct SavedTable {
     pub references: Vec<SavedReference>,
 }
 
+/// The rows that a file gave to a table. Their order does not matter.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedFile {
+    /// The hash of its content.
+    pub hash: String,
+    /// The number of its rows.
+    pub rows: u64,
+    /// The first half of a sum over all values of the rows.
+    pub high: u64,
+    /// The second half.
+    pub low: u64,
+}
+
+/// What a table without a key of its own got since its database is there. Only this says which rows are in it already.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Loaded {
+    /// The table of the recipe.
+    pub table: TableId,
+    /// The files. `None` when a step joined their rows, so no row belongs to one file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<LoadedFile>>,
+    /// The highest number that a run gave to a row.
+    #[serde(default)]
+    pub highest: i64,
+}
+
 /// True when there is nothing to write down.
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde gives a reference")]
 const fn is_false(value: &bool) -> bool {
@@ -206,6 +234,9 @@ pub struct Record {
     /// The tables of the database after the run.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub structure: Vec<SavedTable>,
+    /// The files that the database has, for each table without a key of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loaded: Vec<Loaded>,
     /// A hash of everything that decides the content of the tables.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
@@ -233,6 +264,7 @@ impl Record {
             mark: None,
             number: None,
             structure: Vec::new(),
+            loaded: Vec::new(),
             content: None,
             other_form: Vec::new(),
             tables: Vec::new(),
