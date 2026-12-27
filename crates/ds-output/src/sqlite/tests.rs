@@ -3,7 +3,7 @@ mod keys;
 mod others;
 mod prints;
 
-use super::{Found, Writer, look, remove_temporary, resolve, unfinished};
+use super::{Found, Writer, look, remove_temporary, unfinished};
 use crate::OutputError;
 use crate::table::{Column, Reference, Table};
 use ds_recipe::check::ColumnType;
@@ -467,14 +467,14 @@ fn a_link_to_a_file_that_is_not_there_leads_to_its_place() {
     let link = folder.path().join("a.sqlite");
     symlink("data/b.sqlite", &link).unwrap();
     let place = fs::canonicalize(&real).unwrap().join("b.sqlite");
-    assert_eq!(resolve(&link).unwrap(), place);
+    assert_eq!(super::resolve(&link).unwrap(), place);
     save(&link, &table(vec![column("a", ColumnType::Text)]), &[]).unwrap();
     assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
     assert!(place.is_file());
     // A circle leads nowhere.
     let circle = folder.path().join("circle");
     symlink("circle", &circle).unwrap();
-    assert_eq!(resolve(&circle), Err(OutputError::NoFolder));
+    assert_eq!(super::resolve(&circle), Err(OutputError::NoFolder));
 }
 
 #[cfg(unix)]

@@ -1,0 +1,27 @@
+[package]
+name = "ds-postgres"
+description = "Connections to a Postgres server that say in plain terms what is wrong"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ds-recipe.workspace = true
+rustls.workspace = true
+sqlx = { workspace = true, features = ["postgres", "tls-rustls-ring-native-roots"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "time"] }
+
+[dev-dependencies]
+# Its own tests need the server for tests.
+ds-postgres = { path = ".", features = ["testing"] }
+
+[features]
+# A server for the tests of the crates that use this one. No program turns it on.
+testing = []

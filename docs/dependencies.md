@@ -10,7 +10,7 @@ Every direct dependency that ships in the app has a line here. Licenses are perm
 | `tauri`, `tauri-build`  | The window, and the typed bridge between the interface and Rust                                                                             | Apache 2.0 or MIT                    |
 | `tauri-plugin-dialog`   | The window of the system to choose files                                                                                                    | Apache 2.0 or MIT                    |
 | `thiserror`             | Typed errors without repeated code                                                                                                          | MIT or Apache 2.0                    |
-| `tokio`                 | `sqlx` needs it to wait for the database. Only its smallest part is on.                                                                     | MIT                                  |
+| `tokio`                 | `sqlx` needs it to wait for the database. Only the parts for the network and the time are on.                                               | MIT                                  |
 | `calamine`              | Reads Excel files (XLSX, XLSB and XLS)                                                                                                      | MIT                                  |
 | `chardetng`             | Guesses the encoding of a text file. Browsers use it.                                                                                       | Apache 2.0 or MIT                    |
 | `encoding_rs`           | Decodes text files. Browsers use it.                                                                                                        | (Apache 2.0 or MIT) and BSD 3-Clause |
@@ -18,8 +18,9 @@ Every direct dependency that ships in the app has a line here. Licenses are perm
 | `jiff`                  | Dates and times, with time zones                                                                                                            | MIT or Unlicense                     |
 | `rust_xlsxwriter`       | Writes Excel workbooks. It keeps only a few rows in memory.                                                                                 | MIT or Apache 2.0                    |
 | `serde`, `serde_json`   | Typed reading and writing of the recipe and of the messages between Rust and the interface                                                  | MIT or Apache 2.0                    |
+| `rustls`                | Encrypts the connection with a database server, inside `sqlx`. The app names it only to read why a certificate was refused.                 | Apache 2.0, ISC or MIT               |
 | `sha2`                  | Hashes: the content of a file, and the names of saved partial results                                                                       | MIT or Apache 2.0                    |
-| `sqlx`                  | Reads and writes databases of SQLite. Its own SQLite is inside the app, so the computer needs none.                                         | MIT or Apache 2.0                    |
+| `sqlx`                  | Reads and writes databases of SQLite and Postgres. Its own SQLite is inside the app, so the computer needs none.                            | MIT or Apache 2.0                    |
 | `tempfile`              | Writes a file completely before it gets its name                                                                                            | MIT or Apache 2.0                    |
 | `unicode-normalization` | Compares texts with and without accents                                                                                                     | MIT or Apache 2.0                    |
 | `zip`                   | Reads the parts of XLSX and ODS files that `calamine` does not show, such as hidden rows and the text of a cell                             | MIT                                  |
@@ -53,3 +54,4 @@ Every direct dependency that ships in the app has a line here. Licenses are perm
 | `cargo-deny`, `cargo-audit`                                                                      | Licenses and known problems                                                                           |
 | `ts-rs`                                                                                          | Writes the TypeScript types of the commands from the Rust types                                       |
 | `axum`, `tokio`                                                                                  | The example `bridge`, which gives the commands of the app to a browser for the tests of the interface |
+| The official `postgres` image, with `podman` or `docker`                                         | A database server for the tests, only on this computer. The version is fixed by its digest.           |

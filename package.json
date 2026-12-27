@@ -24,7 +24,7 @@
     "build:web": "pnpm --dir apps/desktop build",
     "shots:app": "pnpm --dir apps/desktop shots:app",
     "types": "UPDATE_TYPES=1 cargo test --workspace --lib types_of_the_interface",
-    "test:rust": "cargo test --workspace --locked --no-fail-fast",
+    "test:rust": "node scripts/postgres.ts cargo test --workspace --locked --no-fail-fast",
     "test:web": "vitest run",
     "validate": "node scripts/validate.ts"
   },
