@@ -19,7 +19,7 @@ use crate::looks::{Unlike, other_look};
 use crate::partners::partners;
 use crate::prepare::{Context, Snapshot, open, wanted};
 use crate::relations::{Ended, end_all};
-use crate::renamed::{Missing, Same, becomes_rows, needed, no_columns};
+use crate::renamed::{Missing, Same, can_be_absent, needed, no_columns};
 use crate::run::{Run, State};
 use crate::shares::{Compared, Measured, More, less_fits, measure, shares_before};
 use crate::tables::{self, Areas, Count, Stop, chain, finish_read, plan, stop};
@@ -1245,7 +1245,8 @@ fn read(
             // The last file did not have this month either.
             let is_no_news = |column: &AreaColumn| {
                 let has = |shape: &Shape| area.has(column.id, &shape.headers);
-                becomes_rows(recipe, column.id) && shape(area).is_some_and(|shape| !has(shape))
+                can_be_absent(recipe, area.id, column.id)
+                    && shape(area).is_some_and(|shape| !has(shape))
             };
             let mut asked = no_columns(work, recipe, context, of_file, missing, is_no_news)?;
             if asked.is_none() {

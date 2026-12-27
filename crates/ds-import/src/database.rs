@@ -57,6 +57,8 @@ pub enum WhyOut {
     Virtual,
     /// It has no rows.
     Empty,
+    /// Its lists have other lists with objects or with many values, so they are no rows of a table.
+    Lists,
     /// It has files, pictures, damaged letters or values over the limit.
     Content,
     /// SQLite cannot read it.
@@ -71,6 +73,8 @@ pub struct Links {
     pub key: Vec<String>,
     /// The columns whose values are in other tables.
     pub references: Vec<Link>,
+    /// The columns that only say the position of a row in this file, so no other file has their values.
+    pub positions: Vec<String>,
 }
 
 /// Columns whose values are in another table.
@@ -268,7 +272,7 @@ impl Value {
     }
 }
 
-fn code_text(bytes: &[u8]) -> String {
+pub(crate) fn code_text(bytes: &[u8]) -> String {
     bytes.iter().fold(String::new(), |mut text, byte| {
         // Writing to a text cannot fail.
         let _ = write!(text, "{byte:02x}");

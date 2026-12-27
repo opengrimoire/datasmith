@@ -11,7 +11,8 @@ use crate::{App, FileProblem, Problem, overview};
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, TableId};
 use ds_recipe::reading::date::month_number;
 use ds_recipe::reading::text::TextFormat;
-use ds_recipe::recipe::{Input, Recipe, Table};
+use ds_recipe::recipe::{FileFormat, Input, Recipe, Table};
+use ds_run::ListNames;
 use ds_run::files::{KindCount, Outside, RawRow};
 use ds_run::folder::{DraftFile, DraftFolder, FileState, Unfit};
 use ds_run::join::{Fitting, Target, fittings};
@@ -397,6 +398,28 @@ pub struct AddDraftInput {
     /// project has already keeps its own name.
     #[serde(default)]
     pub column: Option<String>,
+    /// For a file with lists, the names of the columns that the app makes for them.
+    #[serde(default)]
+    pub names: Option<MadeNames>,
+}
+
+/// The names of the columns that the app makes for the lists of a file.
+#[derive(Clone, Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct MadeNames {
+    /// What names a row.
+    pub id: String,
+    /// The place of a row in its list.
+    pub place: String,
+    /// A value that is alone in a list.
+    pub value: String,
+}
+
+impl From<MadeNames> for ListNames {
+    fn from(MadeNames { id, place, value }: MadeNames) -> Self {
+        Self { id, place, value }
+    }
 }
 
 fn kept(kinds: &[KindCount], is_kind: impl Fn(&KindCount) -> bool) -> u64 {
@@ -609,7 +632,7 @@ fn view(state: &State, id: u32, slot: &DraftSlot) -> DraftView {
         problem: slot.problem,
         again: slot.source,
         already,
-        format: draft.map(|draft| draft.format.into()),
+        format: draft.map(|draft| draft.format.clone().into()),
         sheets: sheets
             .iter()
             .map(|sheet| {
@@ -712,9 +735,11 @@ impl App {
                     encoding,
                     separator,
                 } => {
-                    slot.format = Some(TextFormat {
-                        encoding: encoding.into(),
-                        separator,
+                    slot.format = Some(FileFormat::Text {
+                        read: TextFormat {
+                            encoding: encoding.into(),
+                            separator,
+                        },
                     });
                     slot.raw.clear();
                     DraftJob::Read
@@ -784,6 +809,7 @@ impl App {
             } else if input.column.is_some() {
                 return Err(Problem::Request);
             }
+            let names = input.names.map(ListNames::from).unwrap_or_default();
             let private = Arc::clone(&state.snapshot.private);
             let mut added = None;
             state.change(|recipe, keep| {
@@ -792,7 +818,9 @@ impl App {
                     keep,
                     values: &private.values,
                 };
-                added = Some(draft.add(&desk, &mut target, &name, &chosen, source)?);
+                let new = draft.add(&desk, &mut target, &name, &chosen, source)?;
+                draft.name_lists(recipe, &chosen, &new, &names);
+                added = Some(new);
                 Ok(())
             })?;
             let added = added.ok_or(Problem::Internal)?;

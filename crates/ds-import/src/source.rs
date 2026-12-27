@@ -3,12 +3,14 @@
 use crate::cell::Row;
 use crate::database::{self, Database, LeftOut, Links};
 use crate::error::ReadError;
+use crate::json::{self, Json};
 use crate::layout::Table;
 use crate::limits::Limits;
 use crate::ods::Ods;
 use crate::sheet::{Book, Merge, Sheet, check_archive};
 use crate::text::{self, Encoding, Evidence, TextFormat};
 use crate::watch::{Watch, Watched};
+use ds_recipe::recipe::FileFormat;
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 use std::fs::File;
@@ -38,6 +40,8 @@ pub enum Content {
     Book(Book),
     /// A database in one file.
     Database(Box<Database>),
+    /// Lists and objects in a text.
+    Json(Box<Json>),
 }
 
 /// The size and the time of a file. When one is different, another program wrote the file.
@@ -70,15 +74,16 @@ impl Source {
         Self::open_watched(path, None, limits, Arc::default())
     }
 
-    /// Opens a file that a person can stop. `format` says how to read a text file. The app looks at its letters
-    /// in any case, because the next file of a person can come from another program.
+    /// Opens a file that a person can stop. `format` says how to read a text file, or what tables a JSON file has.
+    /// The app looks at the letters of a text in any case, because the next file of a person can come from another
+    /// program.
     ///
     /// # Errors
     ///
     /// As [`Source::open`], and [`ReadError::Stopped`].
     pub fn open_watched(
         path: &Path,
-        format: Option<TextFormat>,
+        format: Option<&FileFormat>,
         limits: &Limits,
         watch: Arc<Watch>,
     ) -> Result<Self, ReadError> {
@@ -165,15 +170,17 @@ impl Source {
             }],
             Content::Book(book) => book.sheets(),
             Content::Database(database) => database.sheets(),
+            Content::Json(json) => json.sheets(),
         }
     }
 
-    /// What a database has and nobody reads.
+    /// What a database or a JSON file has and nobody reads.
     #[must_use]
     pub fn left_out(&self) -> &[LeftOut] {
         match &self.content {
             Content::Text(_) | Content::Book(_) => &[],
             Content::Database(database) => database.left_out(),
+            Content::Json(json) => json.left_out(),
         }
     }
 
@@ -183,15 +190,17 @@ impl Source {
         match &self.content {
             Content::Text(_) | Content::Book(_) => None,
             Content::Database(database) => database.declared(sheet),
+            Content::Json(json) => json.declared(sheet),
         }
     }
 
-    /// What a database says about the key of a table and about its references.
+    /// What a file says about the key of a table and about its references.
     #[must_use]
     pub fn links(&self, sheet: &str) -> Links {
         match &self.content {
             Content::Text(_) | Content::Book(_) => Links::default(),
             Content::Database(database) => database.links(sheet).cloned().unwrap_or_default(),
+            Content::Json(json) => json.links(sheet).cloned().unwrap_or_default(),
         }
     }
 
@@ -202,7 +211,7 @@ impl Source {
     /// When the file is damaged.
     pub fn merges(&mut self, sheet: &str) -> Result<Vec<Merge>, ReadError> {
         match &mut self.content {
-            Content::Text(_) | Content::Database(_) => Ok(Vec::new()),
+            Content::Text(_) | Content::Database(_) | Content::Json(_) => Ok(Vec::new()),
             Content::Book(book) => book.merges(sheet),
         }
     }
@@ -241,6 +250,12 @@ impl Source {
                 watch.begin(0);
                 database.read_rows(sheet, limits, sink)
             }
+            Content::Json(json) => {
+                watch.begin(self.stamp.bytes);
+                let file = File::open(&self.path).map_err(|error| ReadError::from(&error))?;
+                let input = Watched::new(file, Arc::clone(&watch));
+                json.read_rows(input, sheet, limits, sink)
+            }
         };
         if self.watch.is_stopped() {
             return Err(ReadError::Stopped);
@@ -258,6 +273,10 @@ impl Source {
     pub fn hash(&self) -> Result<String, ReadError> {
         if let Content::Database(database) = &self.content {
             return Ok(database.hash().to_owned());
+        }
+        if let Content::Json(json) = &self.content {
+            self.check_unchanged()?;
+            return Ok(json.hash().to_owned());
         }
         let hash = hash_file(&self.path, self.stamp.bytes, &self.watch)?;
         self.check_unchanged()?;
@@ -334,7 +353,7 @@ fn start_of(path: &Path) -> Result<Vec<u8>, ReadError> {
 
 fn find_content(
     path: &Path,
-    format: Option<TextFormat>,
+    format: Option<&FileFormat>,
     limits: &Limits,
     watch: &Arc<Watch>,
 ) -> Result<(Content, Option<Evidence>), ReadError> {
@@ -359,9 +378,23 @@ fn find_content(
         Signature::Other => Err(ReadError::Unsupported),
         Signature::Text => {
             let letters = text::find_encoding(opener(path, watch))?;
+            let (sample, _) = text::sample(opener(path, watch)()?, letters.encoding, SAMPLE_BYTES)?;
+            if json::is_json(&sample) {
+                let known = match format {
+                    Some(FileFormat::Json { read }) => Some(read),
+                    _ => None,
+                };
+                let bytes = Stamp::of(path)?.bytes;
+                let open = || {
+                    watch.begin(bytes);
+                    opener(path, watch)()
+                };
+                let json = Json::open(open, letters.encoding, known, limits)?;
+                return Ok((Content::Json(Box::new(json)), None));
+            }
             let format = match format {
-                Some(format) => format,
-                None => guess_format(path, watch, letters.encoding)?,
+                Some(FileFormat::Text { read }) => *read,
+                _ => guess_format(path, watch, letters.encoding)?,
             };
             Ok((Content::Text(format), Some(letters)))
         }
@@ -439,9 +472,6 @@ impl Signature {
             .any(|mark| text.starts_with(mark))
         {
             return Self::Web;
-        }
-        if text.starts_with('{') || text.starts_with("[{") {
-            return Self::Other;
         }
         Self::Text
     }

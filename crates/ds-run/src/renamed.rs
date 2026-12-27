@@ -12,10 +12,10 @@ use crate::save::Decision;
 use crate::{RunError, prepare::Context};
 use ds_engine::Work;
 use ds_recipe::check::{columns_of, limits};
-use ds_recipe::ids::ColumnId;
+use ds_recipe::ids::{AreaId, ColumnId};
 use ds_recipe::private::{Looks, Shape};
 use ds_recipe::reading::Reading;
-use ds_recipe::recipe::{Action, Area, AreaColumn, Input, Recipe, Table, TypeChoice};
+use ds_recipe::recipe::{Action, Area, AreaColumn, FileFormat, Input, Recipe, Table, TypeChoice};
 use ds_recipe::words::{is_blank, plain, words};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Formatter};
@@ -105,7 +105,8 @@ pub(crate) fn no_columns(
     let columns = area.columns.iter().zip(&found.places);
     let missing = columns.filter(|(column, place)| place.is_none() && needed.contains(&column.id));
     let missing: Vec<&AreaColumn> = missing.map(|(column, _)| column).collect();
-    if missing.is_empty() {
+    // An empty list says nothing about its columns.
+    if missing.is_empty() || (found.data_rows() == 0 && leaves_out(recipe, area.id)) {
         return Ok(None);
     }
     let mut same = pair(work, recipe, context, (area, found), (&missing, looks))?;
@@ -120,7 +121,10 @@ pub(crate) fn no_columns(
     }
     Ok(accepted.open(Decision::NoColumns {
         area: area.id,
-        can_miss: same.is_none() && gone.iter().all(|column| becomes_rows(recipe, *column)),
+        can_miss: same.is_none()
+            && gone
+                .iter()
+                .all(|column| can_be_absent(recipe, area.id, *column)),
         columns: gone,
         same,
         hash: hash.to_owned(),
@@ -300,6 +304,21 @@ fn takers(recipe: &Recipe, column: ColumnId) -> impl Iterator<Item = (&Table, Co
             .filter(move |taken| taken.from.contains(&column));
         columns.map(move |taken| (table, taken.id))
     })
+}
+
+/// True when the file of a table leaves out what has no value, as JSON does.
+fn leaves_out(recipe: &Recipe, area: AreaId) -> bool {
+    let mut sources = recipe.sources.iter();
+    let source = sources.find(|source| source.areas.iter().any(|known| known.id == area));
+    source.is_some_and(|source| match source.format {
+        FileFormat::Json { .. } => true,
+        FileFormat::Text { .. } | FileFormat::Book {} | FileFormat::Database {} => false,
+    })
+}
+
+/// True when a file without a column can still be a complete one, so a person can go on.
+pub(crate) fn can_be_absent(recipe: &Recipe, area: AreaId, column: ColumnId) -> bool {
+    becomes_rows(recipe, column) || leaves_out(recipe, area)
 }
 
 /// True when a step turns the column into rows.

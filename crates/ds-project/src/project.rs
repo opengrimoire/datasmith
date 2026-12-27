@@ -344,6 +344,7 @@ mod tests {
                         file: None,
                         open: Vec::new(),
                         ignored: Vec::new(),
+                        positions: Vec::new(),
                     }],
                 });
                 recipe.tables.push(Table {

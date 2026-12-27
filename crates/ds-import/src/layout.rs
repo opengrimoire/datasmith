@@ -171,6 +171,12 @@ impl Table {
         }
     }
 
+    /// True when the file says itself what its columns and rows are.
+    #[must_use]
+    pub const fn is_declared(&self) -> bool {
+        self.is_declared
+    }
+
     /// Says what a row is.
     #[must_use]
     pub fn kind(&self, row: &Row) -> RowKind {

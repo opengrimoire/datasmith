@@ -118,6 +118,12 @@ impl Found {
         self.places.iter().flatten().count()
     }
 
+    /// True when the file names the table itself, so a part of its columns is enough. Without rows it needs none.
+    fn is_sure(&self) -> bool {
+        let (first, last) = self.table.rows;
+        self.table.is_declared() && (self.count() > 0 || last < first)
+    }
+
     /// Columns of the file that the recipe does not know.
     #[must_use]
     pub fn new_columns(&self) -> Vec<usize> {
@@ -257,7 +263,7 @@ pub fn find(
             let left = left.filter(|(place, _)| !taken.contains(place));
             let mut most: Vec<Found> = left
                 .map(|(_, table)| Found::of(area, table.clone(), None))
-                .filter(|found| found.count() * 2 >= all)
+                .filter(|found| found.count() * 2 >= all || found.is_sure())
                 .collect();
             let count = most.iter().map(Found::count).max();
             most.retain(|found| Some(found.count()) == count);
@@ -425,6 +431,7 @@ mod tests {
             file: None,
             open: Vec::new(),
             ignored: Vec::new(),
+            positions: Vec::new(),
         }
     }
 

@@ -352,7 +352,7 @@ pub(crate) fn open(
 ) -> Result<Opened, RunError> {
     let path = snapshot.private.places.get(&source.id);
     let path = path.ok_or(RunError::Read(ReadError::Gone))?;
-    opened_as(run, path, source.format, limits)
+    opened_as(run, path, source.format.clone(), limits)
 }
 
 /// Opens a file that has to be of this format.

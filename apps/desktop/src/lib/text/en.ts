@@ -6,6 +6,7 @@ import type {
   DateFormat,
   Encoding,
   Evidence,
+  MadeNames,
   OtherView,
   RuleKind,
   RunCause,
@@ -249,8 +250,11 @@ export const en = {
     letters: "Letters",
     book: "spreadsheet",
     database: "database",
+    json: "JSON",
+    /** The names of the columns that the app makes for the lists of a file. */
+    made: { id: "id", place: "place", value: "value" } as MadeNames,
     rowsOfData: (count: number) => `${some(count, "row", "rows")} of data`,
-    unread: "Not read from this database:",
+    unread: "Not read from this file:",
     columnOf: (column: string, table: string) => `${column} in ${table}`,
     unreadWhy: {
       view: (names: string) => `${names}: only a view of other tables`,
@@ -258,6 +262,7 @@ export const en = {
       empty: (names: string) => `${names}: without rows`,
       content: (names: string) => `${names}: pictures, files, damaged letters or very long values`,
       unreadable: (names: string) => `${names}: damaged`,
+      lists: (names: string) => `${names}: lists inside other lists`,
     } satisfies Record<WhyOut, (names: string) => string>,
     target: "Goes to",
     newTable: "a new table",

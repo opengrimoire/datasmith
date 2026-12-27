@@ -58,6 +58,8 @@ mirror! {
         Content,
         /// It is damaged.
         Unreadable,
+        /// It has lists inside its lists.
+        Lists,
     }
     /// Something that some values of a column have.
     Feature = private::Feature {
@@ -703,6 +705,8 @@ pub enum Format {
     Book {},
     /// A SQLite database.
     Database {},
+    /// JSON.
+    Json {},
 }
 
 impl From<recipe::FileFormat> for Format {
@@ -714,6 +718,7 @@ impl From<recipe::FileFormat> for Format {
             },
             recipe::FileFormat::Book {} => Self::Book {},
             recipe::FileFormat::Database {} => Self::Database {},
+            recipe::FileFormat::Json { .. } => Self::Json {},
         }
     }
 }

@@ -22,8 +22,7 @@ use ds_engine::rows::{Rows, order, rows, taken, taken_by};
 use ds_import::Limits;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
 use ds_recipe::private::FolderFile;
-use ds_recipe::reading::text::TextFormat;
-use ds_recipe::recipe::{Action, AreaDoubt, Step, Way};
+use ds_recipe::recipe::{Action, AreaDoubt, FileFormat, Step, Way};
 use ds_run::evidence::{Keys, keys, same_key};
 use ds_run::files::{FoundArea, Opened, RawRow};
 use ds_run::kept::kept_tables;
@@ -49,7 +48,7 @@ type Sheets = BTreeMap<Option<String>, SheetChoice>;
 /// The file or the folder of a draft, and how it is read.
 struct DraftFile {
     path: PathBuf,
-    format: Option<TextFormat>,
+    format: Option<FileFormat>,
     sheets: Sheets,
     folder: Option<KnownFiles>,
     known: KnownSource,
@@ -302,7 +301,7 @@ fn pick(state: &mut State) -> Option<Task> {
                 job,
                 file: DraftFile {
                     path: slot.path.clone(),
-                    format: slot.format,
+                    format: slot.format.clone(),
                     sheets: slot.sheets.clone(),
                     folder,
                     known,
@@ -431,7 +430,7 @@ fn study(
             (Some(_), None) => return Err(RunError::Unknown),
             (None, _) => Cow::Borrowed(file.path.as_path()),
         };
-        Opened::new(&path, file.format, context.limits, run.watch())
+        Opened::new(&path, file.format.as_ref(), context.limits, run.watch())
     };
     let follow_all = |opened: &mut Opened, draft: &mut Draft| {
         let mut sheets = file.sheets.iter();
@@ -448,7 +447,10 @@ fn study(
         (DraftJob::Read | DraftJob::Start(..), Some(folder)) => {
             let wanted = folder::Wanted {
                 folder: &file.path,
-                format: file.format,
+                format: match file.format {
+                    Some(FileFormat::Text { read }) => Some(read),
+                    _ => None,
+                },
                 choices: &folder.choices,
                 already: &folder.already,
                 accepted: &folder.accepted,

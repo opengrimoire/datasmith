@@ -5,6 +5,7 @@
 use crate::check::limits;
 use crate::formula::Formula;
 use crate::ids::{AreaId, ColumnId, ProjectId, RelationId, SourceId, StepId, TableId, ValueId};
+use crate::reading::JsonFormat;
 use crate::reading::date::{DateFormat, ShortYears};
 use crate::reading::number::{Mark, Unit};
 use crate::reading::text::TextFormat;
@@ -135,7 +136,7 @@ const fn is_false(value: &bool) -> bool {
 }
 
 /// How to read a file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -152,6 +153,11 @@ pub enum FileFormat {
     Book {},
     /// A SQLite database.
     Database {},
+    /// A JSON file, or one with a JSON value on each line.
+    Json {
+        /// Its lists.
+        read: JsonFormat,
+    },
 }
 
 /// A table inside a file. The next file can have it some rows lower, so its headers describe it, and not its place.
@@ -170,6 +176,10 @@ pub struct Area {
     /// The name of the file of each row, as a column that no file has. Each table of a folder has it, and no other one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<ColumnId>,
+    /// The columns with the position of a row in its file, which join lists that have no identifier. The same row has
+    /// other values in the next file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub positions: Vec<ColumnId>,
     /// What happens with the rows that need a decision.
     #[serde(default)]
     pub rows: RowChoices,
@@ -182,6 +192,11 @@ pub struct Area {
 }
 
 impl Area {
+    /// The columns that say where a row was, and nothing about what it is.
+    pub fn places_of_rows(&self) -> impl Iterator<Item = ColumnId> {
+        self.file.into_iter().chain(self.positions.iter().copied())
+    }
+
     /// For each column, its place in the headers of a file. Without a header row, a column only has its order. The
     /// main header of a column comes before the other ones, for all columns. At the end, a column without a place gets
     /// the only header that is the same in the writing of another program, such as `order_date` for `Order date`.

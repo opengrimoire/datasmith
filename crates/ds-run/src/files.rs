@@ -68,20 +68,22 @@ pub struct Loaded {
     pub numbers: Vec<ShownNumbers>,
     /// What the reading was not sure about.
     pub doubts: Vec<AreaDoubt>,
-    /// What a database says about its key and its references. The rows can say something else.
+    /// What the file says about its key and its references. The rows can say something else.
     pub links: LoadedLinks,
 }
 
-/// What a database says about the key of a table and about other tables, by the places of the columns.
+/// What a database or a JSON file says about the key of a table and about other tables, by the places of the columns.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoadedLinks {
     /// The columns that name a row, or nothing.
     pub key: Vec<usize>,
-    /// The columns whose values are in other tables of the database.
+    /// The columns whose values are in other tables of the file.
     pub references: Vec<LoadedLink>,
+    /// The columns with positions, so no other file has their values.
+    pub positions: Vec<usize>,
 }
 
-/// Columns whose values are in another table of the same database.
+/// Columns whose values are in another table of the same file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoadedLink {
     /// The places of the columns.
@@ -109,6 +111,7 @@ impl LoadedLinks {
         Self {
             key: places(&links.key).unwrap_or_default(),
             references: references.collect(),
+            positions: places(&links.positions).unwrap_or_default(),
         }
     }
 }
@@ -308,12 +311,24 @@ fn letters_of(source: &Source) -> Result<Letters, RunError> {
 }
 
 /// How a file is read.
-const fn format_of(source: &Source) -> FileFormat {
+fn format_of(source: &Source) -> FileFormat {
     match source.content() {
         Content::Text(read) => FileFormat::Text { read: *read },
         Content::Book(_) => FileFormat::Book {},
         Content::Database(_) => FileFormat::Database {},
+        Content::Json(json) => FileFormat::Json {
+            read: json.format(),
+        },
     }
+}
+
+/// True when a file of the recipe is still of the same kind. JSON can have other lists each time.
+fn is_same_kind(found: &FileFormat, asked: &FileFormat) -> bool {
+    found == asked
+        || matches!(
+            (found, asked),
+            (FileFormat::Json { .. }, FileFormat::Json { .. })
+        )
 }
 
 /// True when the bytes cannot be in the encoding that the recipe reads. Many bytes are valid in each old encoding, so
@@ -327,14 +342,15 @@ const fn is_proven(letters: Evidence, read: Encoding) -> bool {
 }
 
 impl Opened {
-    /// Opens a file. `format` says how to read a text file. What the letters show is known in any case.
+    /// Opens a file. `format` says how to read a text file, or which lists a JSON file has. What the letters show is
+    /// known in any case.
     ///
     /// # Errors
     ///
     /// When the file cannot be read, or a person stopped it.
     pub fn new(
         path: &Path,
-        format: Option<TextFormat>,
+        format: Option<&FileFormat>,
         limits: Limits,
         watch: Arc<Watch>,
     ) -> Result<Self, RunError> {
@@ -351,8 +367,8 @@ impl Opened {
             letters: letters_of(&source)?,
             is_doubtful,
             source,
+            asked: format.clone(),
             format,
-            asked: format,
             in_folder: false,
             filled: None,
             limits,
@@ -371,20 +387,16 @@ impl Opened {
         limits: Limits,
         watch: Arc<Watch>,
     ) -> Result<Self, RunError> {
-        let read = match asked {
-            FileFormat::Text { read } => Some(read),
-            FileFormat::Book {} | FileFormat::Database {} => None,
-        };
-        let mut source = Source::open_watched(path, read, &limits, watch)?;
-        if format_of(&source) != asked {
+        let mut source = Source::open_watched(path, Some(&asked), &limits, watch)?;
+        if !is_same_kind(&format_of(&source), &asked) {
             return Err(ReadError::Unsupported.into());
         }
-        if let (Some(read), Some(letters)) = (read, source.letters())
+        if let (FileFormat::Text { read }, Some(letters)) = (&asked, source.letters())
             && is_proven(letters, read.encoding)
         {
             source.read_as(TextFormat {
                 encoding: letters.encoding,
-                ..read
+                ..*read
             });
         }
         let opened = Self::of(source, false, limits)?;
@@ -445,7 +457,7 @@ impl Opened {
         }
         let tables = FileTables {
             hash: self.hash.clone(),
-            format: self.format,
+            format: self.format.clone(),
             letters: self.letters,
             sheets,
             tables,
@@ -538,10 +550,10 @@ impl Opened {
         if separator.is_none() || separator == read.separator {
             return Ok(None);
         }
-        let (format, asked) = (self.format, self.asked);
+        let (format, asked) = (self.format.clone(), self.asked.clone());
         self.source.read_as(TextFormat { separator, ..read });
         self.format = format_of(&self.source);
-        self.asked = self.format;
+        self.asked = self.format.clone();
         let all = self.placed(work, wanted)?;
         let is_right = self.is_complete(&all)?;
         self.asked = asked;
@@ -723,6 +735,12 @@ impl Opened {
                 let sheets = self.source.sheets().into_iter();
                 return Ok(sheets.map(|sheet| sheet.name).collect());
             }
+            FileFormat::Json { .. } => {
+                let Content::Json(json) = self.source.content() else {
+                    return Ok(Vec::new());
+                };
+                return Ok(json.filled());
+            }
         }
         if let Some(filled) = &self.filled {
             return Ok(filled.clone());
@@ -764,6 +782,8 @@ impl Opened {
         match self.format {
             FileFormat::Text { .. } => None,
             FileFormat::Book {} | FileFormat::Database {} => Some(sheet.to_owned()),
+            // The first list of a file has no name.
+            FileFormat::Json { .. } => (!sheet.is_empty()).then(|| sheet.to_owned()),
         }
     }
 
@@ -840,7 +860,7 @@ impl Opened {
     fn describe(&self, sheet: &str, table: &Table) -> Result<Loaded, RunError> {
         let with_stored = match self.format {
             FileFormat::Text { .. } => false,
-            FileFormat::Book {} | FileFormat::Database {} => true,
+            FileFormat::Book {} | FileFormat::Database {} | FileFormat::Json { .. } => true,
         };
         let columns: Vec<String> = table
             .columns
@@ -1121,7 +1141,7 @@ fn all_there(work: &Work, tables: &[Loaded]) -> Result<bool, RunError> {
 
 /// A number that changes when the same file gives other notes, for example after a fix of a guess. Notes of another
 /// version are not found, so they are written again.
-const NOTES: u8 = 9;
+const NOTES: u8 = 10;
 
 fn note_name(name: &str) -> String {
     format!("{NOTES} {name}")

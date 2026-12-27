@@ -18,7 +18,7 @@ use ds_project::project::Project;
 use ds_recipe::check::Place;
 use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId, ValueId};
 use ds_recipe::private::Value;
-use ds_recipe::reading::text::TextFormat;
+
 use ds_recipe::recipe::{
     Area, AreaColumn, AreaDoubt, FileFormat, Input, Recipe, RowChoice, RowChoices, Source,
 };
@@ -293,8 +293,8 @@ pub(crate) struct DraftSlot {
     pub(crate) folder: Option<BTreeMap<String, bool>>,
     /// The source of the project that it reads again.
     pub(crate) source: Option<SourceId>,
-    /// How a person said that a text file is read.
-    pub(crate) format: Option<TextFormat>,
+    /// How a person said that a text file is read, or how the project reads a source.
+    pub(crate) format: Option<FileFormat>,
     /// How sheets are read, when somebody decided it already.
     pub(crate) sheets: BTreeMap<Option<String>, SheetChoice>,
     /// Columns of a source that a person wants now.
@@ -646,8 +646,8 @@ impl State {
             name: source.name.clone(),
             folder,
             source: Some(id),
-            format: match source.format {
-                FileFormat::Text { read } => Some(read),
+            format: match &source.format {
+                read @ (FileFormat::Text { .. } | FileFormat::Json { .. }) => Some(read.clone()),
                 FileFormat::Book {} | FileFormat::Database {} => None,
             },
             sheets: sheets.collect(),
@@ -707,7 +707,7 @@ fn reading(recipe: &Recipe, id: AreaId) -> Option<Reading<'_>> {
     let mut areas = areas.filter(|(_, area)| area.id == id);
     let (source, area) = areas.next()?;
     Some(Reading {
-        format: source.format,
+        format: source.format.clone(),
         is_folder: source.folder,
         sheet: area.sheet.as_deref(),
         header_rows: area.header_rows,

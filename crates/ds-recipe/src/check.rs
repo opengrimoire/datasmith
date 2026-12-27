@@ -8,10 +8,11 @@ use crate::formula::{Formula, kinds};
 use crate::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId, ValueId};
 use crate::names::is_good;
 use crate::private::{Private, Value, ValueKind};
+use crate::reading::RowName;
 use crate::reading::date::ShortYears;
 use crate::recipe::{
-    Action, Area, Condition, FORMAT, Figure, Input, Key, Misfits, NewColumn, Question, Recipe,
-    Relation, Rule, Separator, Step, Summary, Table, Taken, TypeChoice, WithoutPartner,
+    Action, Area, Condition, FORMAT, Figure, FileFormat, Input, Key, Misfits, NewColumn, Question,
+    Recipe, Relation, Rule, Separator, Step, Summary, Table, Taken, TypeChoice, WithoutPartner,
 };
 use crate::rules;
 use crate::stages::{Stage, stages};
@@ -26,6 +27,8 @@ pub mod limits {
     pub const FILE: usize = 16 * 1024 * 1024;
     /// Sources, tables and relations, each.
     pub const PARTS: usize = 500;
+    /// Lists of a JSON file.
+    pub const LISTS: usize = 1_000;
     /// Columns of a table.
     pub const COLUMNS: usize = 4_000;
     /// Refused suggestions of one table. Each column can have one of each kind.
@@ -724,6 +727,11 @@ fn too_large(recipe: &Recipe) -> Option<Place> {
         return Some(Place::Recipe);
     }
     for source in &recipe.sources {
+        if let FileFormat::Json { read } = &source.format
+            && read.tables.len() > limits::LISTS
+        {
+            return Some(Place::Source(source.id));
+        }
         if source.areas.len() > limits::PARTS {
             return Some(Place::Source(source.id));
         }
@@ -733,7 +741,7 @@ fn too_large(recipe: &Recipe) -> Option<Place> {
             let never = area.columns.iter().map(|column| column.never.len());
             if headers > limits::COLUMNS
                 || never.sum::<usize>() > limits::COLUMNS
-                || area.ignored.len() > limits::COLUMNS
+                || area.ignored.len().max(area.positions.len()) > limits::COLUMNS
                 || area.header_rows > limits::HEADER
             {
                 return Some(Place::Area(area.id));
@@ -975,6 +983,19 @@ impl<'a> Checker<'a> {
             let place = Place::Source(source.id);
             self.id(source.id.0, place);
             self.need(is_good(&source.name), place, Reason::Name);
+            if let FileFormat::Json { read } = &source.format {
+                let mut seen = HashSet::new();
+                let is_new = read.tables.iter().all(|table| seen.insert(&table.path));
+                self.need(is_new, place, Reason::SameName);
+                let is_good = read.tables.iter().all(|table| {
+                    let is_name = match &table.name {
+                        RowName::Column { column } => is_short(column),
+                        RowName::None {} | RowName::Position {} => true,
+                    };
+                    is_name && is_short(&table.path)
+                });
+                self.need(is_good, place, Reason::Name);
+            }
             for area in &source.areas {
                 let place = Place::Area(area.id);
                 self.id(area.id.0, place);
@@ -995,6 +1016,9 @@ impl<'a> Checker<'a> {
                     self.homes.insert(file, area.id);
                 }
                 self.need(area.file.is_some() == source.folder, place, Reason::List);
+                let is_own = |id: &ColumnId| area.columns.iter().any(|column| column.id == *id);
+                let has_positions = area.positions.iter().all(is_own);
+                self.need(has_positions, place, Reason::Unknown);
             }
         }
     }
@@ -1799,8 +1823,8 @@ pub(crate) mod tests {
     use crate::formula::{Formula, Function, Literal};
     use crate::ids::{AreaId, ColumnId, ProjectId, RelationId, SourceId, StepId, TableId, ValueId};
     use crate::private::{Private, Value};
-    use crate::reading::Reading;
     use crate::reading::number::Mark;
+    use crate::reading::{JsonFormat, JsonTable, Reading, RowName};
     use crate::recipe::{
         Action, Area, AreaColumn, Clean, Condition, Conflicts, Existing, FORMAT, FileFormat, Input,
         InputColumn, Key, Match, Misfits, NewColumn, Recipe, Relation, RowChoice, RowChoices, Rule,
@@ -1922,6 +1946,7 @@ pub(crate) mod tests {
                     file: None,
                     open: Vec::new(),
                     ignored: Vec::new(),
+                    positions: Vec::new(),
                 }],
             }],
             tables: vec![
@@ -2391,6 +2416,52 @@ pub(crate) mod tests {
             table: TableId(50),
             there: ColumnId(there),
         }
+    }
+
+    #[test]
+    fn a_json_file_has_short_and_different_paths() {
+        let with = |tables: Vec<JsonTable>| {
+            faults(|recipe| {
+                let read = JsonFormat { tables };
+                recipe.sources[0].format = FileFormat::Json { read };
+            })
+        };
+        let of = |path: &str, name: RowName| JsonTable {
+            path: path.to_owned(),
+            name,
+        };
+        let named = |column: &str| RowName::Column {
+            column: column.to_owned(),
+        };
+        let place = Place::Source(orders().sources[0].id);
+        let good = vec![
+            of("", RowName::Position {}),
+            of("lines", named("id")),
+            of("tags", RowName::None {}),
+        ];
+        assert_eq!(with(good), []);
+        let twice = vec![of("lines", named("id")), of("lines", RowName::None {})];
+        assert_eq!(with(twice), [fault(place, Reason::SameName)]);
+        let long = "a".repeat(limits::TEXT + 1);
+        for table in [of(&long, RowName::None {}), of("lines", named(&long))] {
+            assert_eq!(with(vec![table]), [fault(place, Reason::Name)]);
+        }
+        let many = 0..=limits::LISTS;
+        let many = many.map(|number| of(&number.to_string(), RowName::None {}));
+        assert_eq!(with(many.collect()), [fault(place, Reason::TooMany)]);
+    }
+
+    #[test]
+    fn a_position_is_a_column_of_its_own_table() {
+        let with = |id: ColumnId| {
+            faults(|recipe| {
+                recipe.sources[0].areas[0].positions = vec![id];
+            })
+        };
+        let area = orders().sources[0].areas[0].clone();
+        assert_eq!(with(area.columns[0].id), []);
+        let place = Place::Area(area.id);
+        assert_eq!(with(ColumnId(999)), [fault(place, Reason::Unknown)]);
     }
 
     #[test]

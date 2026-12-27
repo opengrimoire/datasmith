@@ -439,9 +439,9 @@ impl Draft {
                 let place = sources.position(|source| source.id == id);
                 place.ok_or(RunError::Unknown)?
             }
-            None => add_source(target.recipe, file_name, self.format),
+            None => add_source(target.recipe, file_name, self.format.clone()),
         };
-        target.recipe.sources[place].format = self.format;
+        target.recipe.sources[place].format = self.format.clone();
         target.recipe.sources[place].folder = self.folder.is_some();
         let file_column = self
             .folder
@@ -560,14 +560,19 @@ impl Draft {
     /// The table of the recipe for a table of the draft.
     fn area(&self, recipe: &mut Recipe, draft: &DraftTable) -> Area {
         let loaded = &draft.loaded;
+        let id = AreaId(recipe.take_id());
         let headers = self.headers(draft).into_iter();
+        let columns: Vec<AreaColumn> = headers
+            .map(|header| AreaColumn::new(ColumnId(recipe.take_id()), header))
+            .collect();
+        let places = self.places(loaded).into_iter().zip(&columns);
+        let positions = places.filter(|(place, _)| loaded.links.positions.contains(place));
         Area {
-            id: AreaId(recipe.take_id()),
+            id,
             sheet: loaded.sheet.clone(),
             header_rows: loaded.header_rows(),
-            columns: headers
-                .map(|header| AreaColumn::new(ColumnId(recipe.take_id()), header))
-                .collect(),
+            positions: positions.map(|(_, column)| column.id).collect(),
+            columns,
             rows: draft.rows,
             file: self.folder.as_ref().map(|_| ColumnId(recipe.take_id())),
             open: draft.open.clone(),

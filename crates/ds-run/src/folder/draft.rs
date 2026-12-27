@@ -217,12 +217,14 @@ pub fn draft(
     let listed = list(wanted.folder)?;
     let mut files = states(run, &listed.files, wanted, context)?;
     let open = |name: &str, format: Option<TextFormat>| {
-        Opened::new(
-            &wanted.folder.join(name),
-            format,
-            context.limits,
-            run.watch(),
-        )
+        let path = wanted.folder.join(name);
+        let format = format.map(|read| FileFormat::Text { read });
+        let opened = Opened::new(&path, format.as_ref(), context.limits, run.watch())?;
+        match opened.format() {
+            // A folder is one table, and the lists of two files are not joined.
+            FileFormat::Json { .. } => Err(ReadError::Unsupported.into()),
+            FileFormat::Text { .. } | FileFormat::Book {} | FileFormat::Database {} => Ok(opened),
+        }
     };
 
     let mut firsts = Vec::new();
@@ -240,10 +242,10 @@ pub fn draft(
             });
         }
     }
-    // A database never comes to this place: a folder does not read one.
+    // A database or a JSON file never comes to this place: a folder does not read them.
     let is_book = |first: &First| match first.file.format {
         FileFormat::Text { .. } => false,
-        FileFormat::Book {} | FileFormat::Database {} => true,
+        FileFormat::Book {} | FileFormat::Database {} | FileFormat::Json { .. } => true,
     };
     // Text files win a tie.
     let books = firsts.iter().filter(|first| is_book(first)).count();
@@ -264,7 +266,7 @@ pub fn draft(
     let format = format_of(&firsts, model, wanted.format);
     let text = match format {
         FileFormat::Text { read } => Some(read),
-        FileFormat::Book {} | FileFormat::Database {} => None,
+        FileFormat::Book {} | FileFormat::Database {} | FileFormat::Json { .. } => None,
     };
 
     let model_at = model.at;
@@ -423,7 +425,7 @@ fn readable<T>(file: &mut DraftFile, read: Result<T, RunError>) -> Result<Option
 /// letters says nothing about the others.
 fn format_of(firsts: &[First], model: &First, chosen: Option<TextFormat>) -> FileFormat {
     let FileFormat::Text { read } = model.file.format else {
-        return model.file.format;
+        return model.file.format.clone();
     };
     if let Some(chosen) = chosen {
         return FileFormat::Text { read: chosen };
@@ -460,6 +462,7 @@ fn areas_of(draft: &Draft) -> Result<Vec<(Area, Option<Twin>)>, RunError> {
         let area = Area {
             id: AreaId(number | 0x8000_0000),
             sheet: loaded.sheet.clone(),
+            positions: Vec::new(),
             header_rows: loaded.header_rows(),
             columns,
             file: None,

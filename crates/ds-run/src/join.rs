@@ -762,6 +762,8 @@ pub(crate) fn replace(recipe: &mut Recipe, earlier: &Earlier, new: &mut Area, ke
             }
         }
     }
+    let is_position = |column: &AreaColumn| new.positions.contains(&column.id);
+    let positions: Vec<bool> = new.columns.iter().map(is_position).collect();
     let mut renamed = Vec::new();
     let mut gone = Vec::new();
     gone.extend(old.file.filter(|_| !keeps_file));
@@ -776,6 +778,9 @@ pub(crate) fn replace(recipe: &mut Recipe, earlier: &Earlier, new: &mut Area, ke
             renamed.push((column.id, plain(&column.header), new.header.clone()));
         }
     }
+    let columns = new.columns.iter().zip(positions);
+    let positions = columns.filter(|(_, is_position)| *is_position);
+    new.positions = positions.map(|(column, _)| column.id).collect();
     keep_headers(old, new);
     for area in recipe
         .sources

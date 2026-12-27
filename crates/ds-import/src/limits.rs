@@ -12,8 +12,14 @@ pub struct Limits {
     pub rows: u64,
     /// Columns of one table.
     pub columns: usize,
-    /// Tables of a database.
+    /// Tables of a database or of a JSON file.
     pub tables: usize,
+    /// Different keys of a JSON file. Two objects can have the same key at two places.
+    pub places: usize,
+    /// Objects and lists of a JSON file that are inside one another.
+    pub depth: usize,
+    /// Size of a row of a JSON file, with the rows of its lists while they wait for its name.
+    pub row_bytes: usize,
     /// Length of one cell.
     pub cell_bytes: usize,
     /// Size of the content of an archive, such as an Excel file.
@@ -32,7 +38,10 @@ impl Default for Limits {
             file_bytes: 4 * 1024 * 1024 * 1024,
             rows: 50_000_000,
             columns: 2_000,
-            tables: 1_000,
+            tables: ds_recipe::check::limits::LISTS,
+            places: 20_000,
+            depth: 64,
+            row_bytes: 64 * 1024 * 1024,
             cell_bytes: 1024 * 1024,
             unpacked_bytes: 4 * 1024 * 1024 * 1024,
             expansion: 1_000,

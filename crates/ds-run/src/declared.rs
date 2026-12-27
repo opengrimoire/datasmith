@@ -1,5 +1,5 @@
-//! What the databases of a project say about the keys and the relations of its tables. It is only evidence: the rows
-//! decide if it is true.
+//! What the databases and the JSON files of a project say about the keys and the relations of its tables. It is only
+//! evidence: the rows decide if it is true.
 
 use crate::files::FoundArea;
 use crate::tables::Areas;
@@ -7,7 +7,7 @@ use ds_recipe::ids::{AreaId, ColumnId, TableId};
 use ds_recipe::recipe::{Area, Input, InputColumn, Recipe, Source, Table};
 use serde::Serialize;
 
-/// Columns that a database declares as a reference to another table.
+/// Columns that a file declares as a reference to another table.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct DeclaredReference {
     /// The table with the columns.
@@ -20,9 +20,8 @@ pub(crate) struct DeclaredReference {
     pub key: Vec<ColumnId>,
 }
 
-/// A table of the recipe that has the rows of one table of a file and no others. With the rows of two tables, what each
-/// one says about its key is no longer true.
-struct Alone<'a> {
+/// The rows that a table of the recipe has from one table of a file.
+struct Part<'a> {
     table: TableId,
     columns: &'a [InputColumn],
     source: &'a Source,
@@ -30,26 +29,28 @@ struct Alone<'a> {
     found: &'a FoundArea,
 }
 
-impl<'a> Alone<'a> {
-    fn of(recipe: &'a Recipe, areas: &'a Areas, table: &'a Table) -> Option<Self> {
+impl<'a> Part<'a> {
+    /// All parts of a table. Empty when one of them is not there.
+    fn all(recipe: &'a Recipe, areas: &'a Areas, table: &'a Table) -> Vec<Self> {
         let Input::Areas {
             areas: ids,
             columns,
         } = &table.input
         else {
-            return None;
+            return Vec::new();
         };
-        let [id] = ids.as_slice() else {
-            return None;
+        let part = |id: &AreaId| {
+            let (source, area) = area(recipe, *id)?;
+            Some(Self {
+                table: table.id,
+                columns,
+                source,
+                area,
+                found: areas.files.get(id)?,
+            })
         };
-        let (source, area) = area(recipe, *id)?;
-        Some(Self {
-            table: table.id,
-            columns,
-            source,
-            area,
-            found: areas.files.get(id)?,
-        })
+        let parts: Option<Vec<Self>> = ids.iter().map(part).collect();
+        parts.unwrap_or_default()
     }
 
     /// The columns of the table for some places of the file. Nothing when the table does not have all of them.
@@ -79,39 +80,48 @@ fn area(recipe: &Recipe, id: AreaId) -> Option<(&Source, &Area)> {
     areas.find(|(_, area)| area.id == id)
 }
 
-/// The columns that a database declares as the key of a table. Empty when there are none.
+/// The columns that the files declare as the key of a table. Empty when there are none, or when the files do not say
+/// the same.
 pub(crate) fn key(recipe: &Recipe, areas: &Areas, table: &Table) -> Vec<ColumnId> {
-    let alone = Alone::of(recipe, areas, table);
-    let key = alone.and_then(|alone| alone.columns(&alone.found.loaded.links.key));
-    key.unwrap_or_default()
+    let parts = Part::all(recipe, areas, table).into_iter();
+    let mut keys = parts.map(|part| part.columns(&part.found.loaded.links.key));
+    let first = keys.next().flatten().unwrap_or_default();
+    if keys.all(|key| key.as_ref() == Some(&first)) {
+        first
+    } else {
+        Vec::new()
+    }
 }
 
-/// The references that the databases declare between the tables of the recipe.
+/// The references between the tables of the recipe that all files of a table declare.
 pub(crate) fn references(recipe: &Recipe, areas: &Areas) -> Vec<DeclaredReference> {
     let tables = recipe.tables.iter();
-    let tables: Vec<Alone<'_>> = tables
-        .filter_map(|table| Alone::of(recipe, areas, table))
+    let tables: Vec<Vec<Part<'_>>> = tables
+        .map(|table| Part::all(recipe, areas, table))
         .collect();
-    let mut found = Vec::new();
-    for from in &tables {
-        for link in &from.found.loaded.links.references {
-            let mut others = tables.iter();
-            let to = others.find(|other| {
+    let of_part = |from: &Part<'_>| -> Vec<DeclaredReference> {
+        let links = from.found.loaded.links.references.iter();
+        let found = links.filter_map(|link| {
+            let to = tables.iter().flatten().find(|other| {
                 other.source.id == from.source.id
-                    && other.found.loaded.sheet.as_deref() == Some(link.sheet.as_str())
-            });
-            let Some(to) = to else {
-                continue;
-            };
-            if let (Some(columns), Some(key)) = (from.columns(&link.columns), to.named(&link.to)) {
-                found.push(DeclaredReference {
-                    table: from.table,
-                    columns,
-                    to: to.table,
-                    key,
-                });
-            }
+                    && other.found.loaded.sheet.as_deref().unwrap_or_default() == link.sheet
+            })?;
+            Some(DeclaredReference {
+                table: from.table,
+                columns: from.columns(&link.columns)?,
+                to: to.table,
+                key: to.named(&link.to)?,
+            })
+        });
+        found.collect()
+    };
+    let of_table = |parts: &Vec<Part<'_>>| {
+        let mut parts = parts.iter().map(of_part);
+        let mut found = parts.next().unwrap_or_default();
+        for other in parts {
+            found.retain(|reference| other.contains(reference));
         }
-    }
-    found
+        found
+    };
+    tables.iter().flat_map(of_table).collect()
 }

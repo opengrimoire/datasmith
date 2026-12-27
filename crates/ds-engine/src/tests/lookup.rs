@@ -84,6 +84,7 @@ pub(super) fn with_other(
             file: None,
             open: Vec::new(),
             ignored: Vec::new(),
+            positions: Vec::new(),
         }],
     });
     test.recipe.tables.push(Table {

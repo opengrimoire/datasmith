@@ -86,8 +86,9 @@
       }));
     return [...tables, ...others];
   });
-  const isDatabase = $derived(draft?.format?.type === "database");
-  /** What nobody reads from a database, by its reason. */
+  /** True when the file says itself what a table is, so nobody guesses about rows. */
+  const isStructured = $derived(draft?.format?.type === "database" || draft?.format?.type === "json");
+  /** What nobody reads from the file, by its reason. */
   const unread = $derived.by(() => {
     const reasons = new SvelteMap<WhyOut, string[]>();
     for (const { table, column, why } of draft?.leftOut ?? []) {
@@ -178,7 +179,12 @@
     const into = entering.find((one) => one.into !== null)?.into ?? null;
     adds = true;
     const column = withName ? (folder?.column ?? t.files.nameOfFile) : null;
-    const isDone = await workbench.act("add_draft", { draft: id, tables: entering, column });
+    const isDone = await workbench.act("add_draft", {
+      draft: id,
+      tables: entering,
+      column,
+      names: t.files.made,
+    });
     adds = false;
     if (!isDone) return;
     const now = workbench.project;
@@ -193,13 +199,13 @@
     if (one === undefined) return "";
     const same = parts.filter((other) => other.sheet === one.sheet);
     const number = same.indexOf(one) + 1;
-    if (one.sheet === null) return t.files.table(number);
+    if (one.sheet === null) return isStructured ? (draft?.name ?? "") : t.files.table(number);
     return same.length > 1 ? `${one.sheet} (${preferences.count(number)})` : one.sheet;
   }
 
   /** The rows that can have the names of the columns, with their first values. */
   const starts = $derived.by(() => {
-    if (table === null || isDatabase) return null;
+    if (table === null || isStructured) return null;
     const { header, rows } = table;
     const now = header === null ? `${rows[0]}:0` : `${header[0]}:${header[1] - header[0] + 1}`;
     const near = (lines ?? []).filter((row) => row.number < (header?.[0] ?? rows[0]) + ABOVE);
@@ -370,7 +376,7 @@
         {/if}
         {#if table !== null}
           <span class="text-text-2">
-            {#if isDatabase}
+            {#if isStructured}
               {t.files.rowsOfData(table.count)}.
             {:else if folder === null}
               {t.files.data(table.count, table.rows[0], table.rows[1])}.
@@ -479,7 +485,7 @@
         rows={lines}
         {table}
         disabled={busy}
-        onstart={isDatabase ? null : start}
+        onstart={isStructured ? null : start}
       />
       {#if first > 1 || lines.length === PAGE}
         <div class="flex gap-2 px-3 py-2">

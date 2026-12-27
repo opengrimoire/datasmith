@@ -87,7 +87,7 @@
               {table.name}
             </button>
           {/each}
-          {#if area.start !== null && source.files === null && source.format.type !== "database"}<span
+          {#if area.start !== null && source.files === null && source.format.type !== "database" && source.format.type !== "json"}<span
               class="text-text-2"
             >
               {t.files.startsIn(area.start)}

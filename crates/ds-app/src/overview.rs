@@ -79,7 +79,7 @@ pub(crate) fn project(state: &State) -> ProjectView {
                     .places
                     .get(&source.id)
                     .map(|path| path.to_string_lossy().into_owned()),
-                format: source.format.into(),
+                format: source.format.clone().into(),
                 files: source.folder.then(|| files(state, source.id)),
                 areas: source
                     .areas

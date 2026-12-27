@@ -65,3 +65,44 @@ for (const [language, theme] of [
     expect(problems).toEqual([]);
   });
 }
+
+/** No order says who it is, so its place in the file names it. */
+const ORDERS = `[
+  {"day": "2026-03-01", "client": {"name": "Ana", "city": "Tepic"}, "total": 120.5,
+   "lines": [{"what": "Paint", "count": 2}, {"what": "Brush", "count": 1}], "tags": ["new", "paid"]},
+  {"day": "2026-03-02", "client": {"name": "Rosa", "city": "Colima"}, "total": 80, "route": [[{"stop": 1}]],
+   "lines": [{"what": "Rope", "count": 5}], "tags": []},
+  {"day": "2026-03-04", "client": {"name": "Iván", "city": "Tepic"}, "total": 33.25,
+   "lines": [{"what": "Paint", "count": 1}, {"what": "Tape", "count": 3}], "tags": ["paid"]}
+]`;
+
+for (const [language, theme] of [
+  ["en", "dark"],
+  ["es", "light"],
+] as const) {
+  test(`lists of a JSON file are related tables (${language}, ${theme})`, async ({ page }) => {
+    const t = texts[language];
+    const see = (name: string): Promise<void> => look(page, `source-${name}-${language}-${theme}`);
+    const problems = problemsOf(page);
+    await prefer(page, language, theme);
+    const buffer = Buffer.from(ORDERS);
+    await open(page, t.files.choose, { name: "orders.json", mimeType: "application/json", buffer });
+
+    await expect(page.getByText(t.files.unreadWhy.lists("route"))).toBeVisible();
+    await expect(page.getByRole("cell", { name: "Tepic" }).first()).toBeVisible();
+    await expect(page.getByRole("combobox", { name: t.files.startHere })).toHaveCount(0);
+    await see("json-draft");
+
+    await page.getByRole("button", { name: t.files.add(3) }).click();
+    await expect(page.getByRole("gridcell", { name: "Colima" })).toBeVisible();
+    await see("json-clean");
+    await page.getByRole("tab", { name: t.project.files }).click();
+    await expect(page.getByRole("button", { name: t.files.readAgain })).toBeVisible();
+    await see("json-added");
+
+    await page.getByRole("tab", { name: t.project.database }).click();
+    await expect(page.getByRole("button", { name: t.database.accept, exact: true }).first()).toBeVisible();
+    await see("json-proposals");
+    expect(problems).toEqual([]);
+  });
+}

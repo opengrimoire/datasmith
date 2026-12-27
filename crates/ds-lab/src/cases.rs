@@ -1,6 +1,7 @@
 //! The cases of development.
 
 mod cleaning;
+mod json;
 mod one_table;
 mod open_data;
 mod opened;
@@ -23,6 +24,7 @@ pub fn all(seed: u64) -> Vec<Case> {
         several_tables::CASES,
         people::CASES,
         opened::CASES,
+        json::CASES,
     ]
     .into_iter()
     .flatten()
@@ -36,7 +38,7 @@ mod tests {
     use sha2::{Digest, Sha256};
     use std::collections::BTreeSet;
 
-    const SAME_BYTES: &str = "ca48eb3ffde67c49ff89570c9c62a0c070ba5a17f0f1c9f7be304fec22deb382";
+    const SAME_BYTES: &str = "34f848947d8b5250c084654f725481b86d618ea919b6fef92d02a25f578cd9e7";
 
     #[test]
     fn every_case_is_correct_in_itself() {

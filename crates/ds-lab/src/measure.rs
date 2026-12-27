@@ -25,7 +25,6 @@ use ds_recipe::private::{Private, Value};
 use ds_recipe::reading::number::Mark;
 use ds_recipe::reading::{Reading, YesNo};
 use ds_recipe::recipe::{AreaDoubt, Input, Recipe, RowChoice};
-use ds_run::RunError;
 use ds_run::evidence::keys;
 use ds_run::files::Opened;
 use ds_run::join::{Studies, Target, fittings};
@@ -34,6 +33,7 @@ use ds_run::proposals::{Proposal, proposals};
 use ds_run::propose::{ColumnStudy, Draft, DraftTable};
 use ds_run::suggest::{Suggestion, Summaries, quick, slow};
 use ds_run::tables::{Areas, Count, chain, finished};
+use ds_run::{ListNames, RunError};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
@@ -149,7 +149,10 @@ pub fn measure(folder: &Path) -> std::io::Result<Measured> {
         Some(_) => Vec::new(),
         None => next::measure(&run, folder)?,
     };
-    let structure = is_several.then(|| structure(&truth, &tables));
+    // It measures the guesses, and a file that says its keys and relations needs none.
+    let mut found = run.areas.files.values();
+    let is_declared = found.any(|found| !found.loaded.links.references.is_empty());
+    let structure = (is_several && !is_declared).then(|| structure(&truth, &tables));
     let outcome = match refused {
         Some(refusal) => Outcome::Refused(refusal),
         None => Outcome::Finished(Produced {
@@ -400,7 +403,11 @@ impl<'a> Run<'a> {
             }
         }
         let work = self.work.another()?;
-        let added = self.change(|target| draft.add(&work, target, file, &chosen, None))?;
+        let added = self.change(|target| {
+            let added = draft.add(&work, target, file, &chosen, None)?;
+            draft.name_lists(target.recipe, &chosen, &added, &ListNames::default());
+            Ok(added)
+        })?;
         for ((table, area, found), chosen) in added.tables.into_iter().zip(chosen) {
             let studies = draft.tables.get(chosen.table);
             let studies = studies.ok_or(RunError::Unknown)?.columns.clone();

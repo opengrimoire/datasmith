@@ -60,7 +60,7 @@ pub(super) fn measure(truth: &Truth, folder: &Path) -> std::io::Result<Option<Sc
 }
 
 /// Decides about the database until it is saved. Gives a question that the truth cannot answer.
-fn decide(run: &mut Run<'_>, places: &Places) -> Result<Option<Decision>, RunError> {
+pub(super) fn decide(run: &mut Run<'_>, places: &Places) -> Result<Option<Decision>, RunError> {
     decide_same(run)?;
     let headers = run.headers()?;
     for _ in 0..MOST_ROUNDS {
@@ -72,7 +72,11 @@ fn decide(run: &mut Run<'_>, places: &Places) -> Result<Option<Decision>, RunErr
     let mut allowed = Accepted::default();
     for _ in 0..MOST_ROUNDS {
         let decision = match run.save(places, &allowed)? {
-            End::Saved(_) | End::NothingNew(_) => return Ok(None),
+            End::Saved(saved) => {
+                run.take(saved.learned);
+                return Ok(None);
+            }
+            End::NothingNew(_) => return Ok(None),
             End::Waits(decision) => decision,
         };
         run.questions += 1;
@@ -288,7 +292,7 @@ fn decide_keys(run: &mut Run<'_>, headers: &Headers) -> Result<(), RunError> {
 }
 
 /// The tables as the save wrote them, and the count of the rows of the files.
-fn read(run: &Run<'_>) -> Result<(Vec<Table>, Counts), RunError> {
+pub(super) fn read(run: &Run<'_>) -> Result<(Vec<Table>, Counts), RunError> {
     let headers = run.headers()?;
     let snapshot = run.snapshot()?;
     let decisions = snapshot.decisions();

@@ -114,6 +114,7 @@ fn made(columns: &[Column]) -> (Input, Area) {
         file: None,
         open: Vec::new(),
         ignored: Vec::new(),
+        positions: Vec::new(),
     };
     (input, area)
 }

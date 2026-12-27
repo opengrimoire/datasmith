@@ -1,9 +1,9 @@
 //! The files of the next month: the first files are saved, others take their place, and the same recipe runs again.
 
-use super::Run;
+use super::{Run, several};
 use crate::THIS_YEAR;
 use crate::score::{NextOutcome, Produced, Score, score_next};
-use crate::truth::{Change, Next, NextResult};
+use crate::truth::{Change, Gate, Next, NextResult};
 use ds_import::limits::Limits;
 use ds_project::runs::Runs;
 use ds_recipe::recipe::Recipe;
@@ -67,13 +67,22 @@ fn after(
 ) -> std::io::Result<NextOutcome> {
     run.find_files(places);
     let mut accepted = Accepted::default();
-    match run.save(places, &accepted).map_err(std::io::Error::other)? {
-        End::Saved(saved) => run.take(saved.learned),
-        End::NothingNew(_) => return Err(std::io::Error::other("the first files are not new")),
-        End::Waits(decision) => {
-            let message = format!("the first files wait for {decision:?}");
-            return Err(std::io::Error::other(message));
+    let is_several = run.truth.gate == Gate::SeveralTables;
+    let waits = if is_several {
+        several::decide(run, places).map_err(std::io::Error::other)?
+    } else {
+        match run.save(places, &accepted).map_err(std::io::Error::other)? {
+            End::Saved(saved) => {
+                run.take(saved.learned);
+                None
+            }
+            End::NothingNew(_) => return Err(std::io::Error::other("the first files are not new")),
+            End::Waits(decision) => Some(decision),
         }
+    };
+    if let Some(decision) = waits {
+        let message = format!("the first files wait for {decision:?}");
+        return Err(std::io::Error::other(message));
     }
     places.take(folder)?;
     let mut questions = 0;
@@ -90,7 +99,12 @@ fn after(
             }
             End::Saved(saved) => {
                 run.take(saved.learned);
-                let (tables, counts) = run.finish().map_err(std::io::Error::other)?;
+                let result = if is_several {
+                    several::read(run)
+                } else {
+                    run.finish()
+                };
+                let (tables, counts) = result.map_err(std::io::Error::other)?;
                 let produced = Produced {
                     tables,
                     counts,
@@ -207,7 +221,7 @@ impl Run<'_> {
     }
 
     /// Takes what a run accepted, as the app does.
-    fn take(&mut self, learned: Learned) {
+    pub(super) fn take(&mut self, learned: Learned) {
         remember(&mut self.private, &self.recipe, learned.clone());
         for file in learned.files {
             self.areas.files.insert(file.area, file.found);

@@ -12,12 +12,15 @@ use crate::tables::Areas;
 use ds_engine::Work;
 use ds_engine::export::texts;
 use ds_engine::prints::{self, ByFile, Chosen, Numbers, Prints, Summary, Writer};
+use ds_import::json::PLACE;
 use ds_output::OutputError;
 use ds_output::sqlite::{self, Before};
 use ds_output::table::Table;
 use ds_project::runs::{Loaded, LoadedFile, Record, SavedTable};
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, TableId};
-use ds_recipe::recipe::{self, Action, Input, Key, Misfits, Recipe, WithoutPartner};
+use ds_recipe::recipe::{
+    self, Action, FileFormat, Input, InputColumn, Key, Misfits, Recipe, WithoutPartner,
+};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -57,24 +60,24 @@ pub fn has_rows_of_files(table: &recipe::Table) -> bool {
     })
 }
 
-/// The columns with the name of the file of each row. They are not a part of what a row says: the same sale in a
-/// corrected file with another name is still the same sale.
-fn names_of_files(recipe: &Recipe, table: &recipe::Table) -> Vec<ColumnId> {
+/// The columns that say where a row was: the name of its file, or its position in it. They are not a part of what a row
+/// says: the same sale in a corrected file with another name is still the same sale.
+fn places_of_rows(recipe: &Recipe, table: &recipe::Table) -> Vec<ColumnId> {
     let Input::Areas { areas, columns } = &table.input else {
         return Vec::new();
     };
     let known = recipe.sources.iter().flat_map(|source| &source.areas);
     let known = known.filter(|area| areas.contains(&area.id));
-    let names: Vec<ColumnId> = known.filter_map(|area| area.file).collect();
+    let places: Vec<ColumnId> = known.flat_map(|area| area.places_of_rows()).collect();
     let columns = columns.iter();
-    let columns = columns.filter(|column| column.from.iter().any(|from| names.contains(from)));
+    let columns = columns.filter(|column| column.from.iter().any(|from| places.contains(from)));
     columns.map(|column| column.id).collect()
 }
 
 /// True when no two rows of the table are equal, because a step keeps only one of them.
 fn has_no_copies(recipe: &Recipe, table: &recipe::Table) -> bool {
-    // The step also compares the names of the files, so it keeps the same row of two files.
-    if !names_of_files(recipe, table).is_empty() {
+    // The step also compares the places, so it keeps the same row of two files.
+    if !places_of_rows(recipe, table).is_empty() {
         return false;
     }
     // A reference that becomes empty can make two rows equal after the last step.
@@ -97,12 +100,56 @@ fn has_no_copies(recipe: &Recipe, table: &recipe::Table) -> bool {
     matches!(last.next(), Some(Action::Duplicates { columns, .. }) if columns.is_empty())
 }
 
-/// The first table that can only be made again: its rows say something about several files, so a new file changes rows
-/// that the database has, and no key says which ones.
+/// The first table that can only be made again. Its rows say something about several files, so a new file changes rows
+/// that the database has, and no key says which ones. Or its key has the position of a row in its file, and then the
+/// same row of a longer file is a new one.
 pub(crate) fn needs_key(recipe: &Recipe) -> Option<TableId> {
     let mut tables = recipe.tables.iter();
-    let table = tables.find(|table| !has_own_key(table) && !has_rows_of_files(table));
+    let table = tables.find(|table| match &table.key {
+        Some(Key::Columns { columns: key }) => {
+            let positions = positions(recipe, table);
+            key.iter().any(|column| positions.contains(column))
+        }
+        _ => !has_rows_of_files(table),
+    });
     table.map(|table| table.id)
+}
+
+/// The columns of a table that only have the position of a row in its file.
+pub(crate) fn positions(recipe: &Recipe, table: &recipe::Table) -> Vec<ColumnId> {
+    of_areas(recipe, table, |_, area| area.positions.clone())
+}
+
+/// The columns that only say where a row was: in its file, or in the list of its parent.
+pub(crate) fn places(recipe: &Recipe, table: &recipe::Table) -> Vec<ColumnId> {
+    of_areas(recipe, table, |source, area| {
+        let mut places = area.positions.clone();
+        if matches!(source.format, FileFormat::Json { .. }) {
+            let own = area.columns.iter().filter(|column| column.header == PLACE);
+            places.extend(own.map(|column| column.id));
+        }
+        places
+    })
+}
+
+/// The columns of a table that come from some columns of its areas.
+fn of_areas(
+    recipe: &Recipe,
+    table: &recipe::Table,
+    wanted: impl Fn(&recipe::Source, &recipe::Area) -> Vec<ColumnId>,
+) -> Vec<ColumnId> {
+    let Input::Areas { areas, columns } = &table.input else {
+        return Vec::new();
+    };
+    let known = recipe.sources.iter();
+    let known = known.flat_map(|source| source.areas.iter().map(move |area| (source, area)));
+    let known = known.filter(|(_, area)| areas.contains(&area.id));
+    let found: Vec<ColumnId> = known
+        .flat_map(|(source, area)| wanted(source, area))
+        .collect();
+    let is_found = |column: &&InputColumn| column.from.iter().any(|id| found.contains(id));
+    let columns = columns.iter().filter(is_found);
+    columns.map(|column| column.id).collect()
 }
 
 /// True when the runs before say which files each table without a key of its own has.
@@ -512,7 +559,7 @@ fn load<'a>(
     let borders = (1..ready.stages.len()).map(|stage| areas.borders.get(&(table.id, stage)));
     let borders = borders.collect::<Option<Vec<_>>>();
     let borders = borders.ok_or(RunError::Unknown)?;
-    let without = names_of_files(recipe, table);
+    let without = places_of_rows(recipe, table);
     let own = own(work, described, &without, ready)?;
     let rows = own
         .clone()

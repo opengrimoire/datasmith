@@ -1,6 +1,7 @@
 //! How a column of text becomes values.
 
 pub mod date;
+pub mod json;
 pub mod number;
 pub mod text;
 
@@ -8,6 +9,7 @@ use crate::private::{Private, Value};
 use crate::recipe::TypeChoice;
 use crate::words::plain;
 use date::{DateFormat, ShortYears};
+pub use json::{JsonFormat, JsonTable, RowName};
 use number::{Mark, Unit};
 use serde::{Deserialize, Serialize};
 use std::fmt::{self, Debug, Formatter};

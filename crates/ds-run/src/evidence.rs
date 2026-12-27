@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Version of the rules for a key. Results of another version are not found, so they are looked for again.
-const VERSION: u8 = 5;
+const VERSION: u8 = 6;
 
 /// Counts of finished tables, by their place in the list.
 pub(crate) struct Tables<'a> {

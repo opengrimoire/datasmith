@@ -1116,6 +1116,7 @@ dependencies = [
  "ds-recipe",
  "encoding_rs",
  "serde",
+ "serde_json",
  "sha2",
  "sqlx",
  "tempfile",

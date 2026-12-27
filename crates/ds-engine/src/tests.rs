@@ -68,6 +68,7 @@ impl Test {
             file: None,
             open: Vec::new(),
             ignored: Vec::new(),
+            positions: Vec::new(),
         };
         let count = u32::try_from(files.len()).unwrap();
         let mut recipe = Recipe::new(ProjectId(1), "Test".to_owned());

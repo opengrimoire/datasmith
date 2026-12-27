@@ -1118,7 +1118,7 @@ fn columns_of<'a>(
     columns.iter().filter(move |column| {
         let mut from = column.from.iter();
         from.any(|id| {
-            Some(*id) != part.area.file
+            !part.area.places_of_rows().any(|place| place == *id)
                 && part.places.contains_key(id)
                 && needed.contains(id)
                 && !becomes_rows(recipe, *id)

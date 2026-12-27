@@ -16,7 +16,11 @@ tables: Array<ChosenTable>,
  * For a folder, the name of a column with the name of the file, or nothing for no such column. A column that the
  * project has already keeps its own name.
  */
-column: string | null, };
+column: string | null, 
+/**
+ * For a file with lists, the names of the columns that the app makes for them.
+ */
+names: MadeNames | null, };
 
 /**
  * Why two values look like the same thing.
@@ -1669,7 +1673,7 @@ encoding: Encoding,
 /**
  * The separator, or nothing when each row has one value.
  */
-separator: string | null, } | { "type": "book", } | { "type": "database", };
+separator: string | null, } | { "type": "book", } | { "type": "database", } | { "type": "json", };
 
 /**
  * What is wrong with a formula.
@@ -1873,6 +1877,23 @@ to: Reading,
  * True when the app is not sure and will ask.
  */
 open: boolean, };
+
+/**
+ * The names of the columns that the app makes for the lists of a file.
+ */
+export type MadeNames = { 
+/**
+ * What names a row.
+ */
+id: string, 
+/**
+ * The place of a row in its list.
+ */
+place: string, 
+/**
+ * A value that is alone in a list.
+ */
+value: string, };
 
 /**
  * The mark between a number and its decimals.
@@ -3919,7 +3940,7 @@ export type WayChoice = "replace" | "add" | "update";
 /**
  * Why a part of a database is not read.
  */
-export type WhyOut = "view" | "virtual" | "empty" | "content" | "unreadable";
+export type WhyOut = "view" | "virtual" | "empty" | "content" | "unreadable" | "lists";
 
 /**
  * Where long work is.

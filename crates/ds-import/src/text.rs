@@ -50,7 +50,7 @@ const DOS_850: &str = concat!(
 );
 
 /// Turns bytes into text, piece by piece.
-struct Letters<R> {
+pub(crate) struct Letters<R> {
     input: R,
     decoder: Decoder,
     dos: Option<Vec<char>>,
@@ -61,7 +61,7 @@ struct Letters<R> {
 const PIECE: usize = 256 * 1024;
 
 impl<R: Read> Letters<R> {
-    fn new(input: R, encoding: Encoding) -> Self {
+    pub(crate) fn new(input: R, encoding: Encoding) -> Self {
         Self {
             input,
             decoder: table(encoding).new_decoder_with_bom_removal(),
@@ -71,8 +71,13 @@ impl<R: Read> Letters<R> {
         }
     }
 
+    /// True after the last piece.
+    pub(crate) const fn is_finished(&self) -> bool {
+        self.finished
+    }
+
     /// Adds more text. After the last piece, `finished` is true.
-    fn read(&mut self, text: &mut String) -> Result<(), ReadError> {
+    pub(crate) fn read(&mut self, text: &mut String) -> Result<(), ReadError> {
         let read = read_some(&mut self.input, &mut self.bytes)?;
         self.finished = read == 0;
         let bytes = self.bytes.get(..read).unwrap_or_default();

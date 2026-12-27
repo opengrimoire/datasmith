@@ -256,7 +256,7 @@ fn open(
     source: &Source,
     limits: Limits,
 ) -> Result<Opened, RunError> {
-    Ok(opened_as(run, &folder.join(name), source.format, limits)?.in_folder())
+    Ok(opened_as(run, &folder.join(name), source.format.clone(), limits)?.in_folder())
 }
 
 fn place_of<'a>(snapshot: &'a Snapshot, source: &Source) -> Result<&'a Path, RunError> {

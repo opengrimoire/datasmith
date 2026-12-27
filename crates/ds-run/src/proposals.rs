@@ -5,6 +5,7 @@ use crate::RunError;
 use crate::declared::{self, DeclaredReference};
 use crate::evidence::{KeyFacts, Tables, describe, key};
 use crate::files::{read_note, write_note};
+use crate::loads;
 use crate::prepare::Snapshot;
 use crate::tables::{Areas, Decisions, chain, exceptions, finished};
 use ds_engine::rows::keep_finished;
@@ -22,7 +23,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// Version of the rules. Results of another version are not found, so they are looked for again.
-const VERSION: u8 = 7;
+const VERSION: u8 = 9;
 
 /// Columns that say something about a thing, and not about each row. They can move to a table of these things.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -312,10 +313,17 @@ fn look(
     let mut references = Vec::new();
     let found = self::references(tables, &facts, &mut evidence)?;
     let declared = self::declared(tables, declared, &mut evidence)?;
-    // What the database says about a column counts more than its name and its values.
+    // What the source says about a column counts more than its name and its values. A place only refers to what the
+    // source says.
+    let places: Vec<Vec<ColumnId>> = tables
+        .iter()
+        .map(|known| loads::places(decisions.0, known.table))
+        .collect();
+    let is_place = |id: &ColumnId| places.iter().any(|known| known.contains(id));
     let is_new = |guess: &Reference| {
         let mut declared = declared.iter();
-        !declared.any(|known| (known.table, &known.columns) == (guess.table, &guess.columns))
+        !guess.columns.iter().chain(&guess.key).any(is_place)
+            && !declared.any(|known| (known.table, &known.columns) == (guess.table, &guess.columns))
     };
     let mut all: Vec<Reference> = found.into_iter().filter(is_new).collect();
     all.extend(declared);
@@ -336,7 +344,7 @@ fn look(
             .columns
             .iter()
             .enumerate()
-            .filter(|(_, column)| refers(column.id) || refused(column.id))
+            .filter(|(_, column)| refers(column.id) || refused(column.id) || is_place(&column.id))
             .map(|(place, _)| place)
             .collect();
         let mut offered = Vec::new();
