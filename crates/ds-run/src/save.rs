@@ -796,6 +796,7 @@ fn job(
     };
     // Someone can change a row of the database after this moment. The database proves all references at the end.
     let mut kept = kept;
+    let mut is_made_again = false;
     if let Some(database) = kept {
         match kept::read(work, snapshot, database)? {
             Ok(tables) => areas.kept = tables,
@@ -812,26 +813,36 @@ fn job(
             }
         }
     }
-    let accepted = (target.accepted, &mut *book);
-    let of_files = (&mut areas, &*read.files);
-    let prepared = prepare(run, work, (snapshot, context), of_files, accepted)?;
-    let (finished, looks) = match prepared {
-        Ok(prepared) => prepared,
-        Err(decision) => return Ok(End::Waits(decision)),
-    };
-    let described = describe(snapshot, &finished, last.as_ref())?;
-    let different = kept.map(|kept| differs(kept, &described)).transpose()?;
-    let kept = kept.filter(|_| matches!(different, Some(None)));
-    if let Some(Some(different)) = different {
-        let mark = mark.ok_or(OutputError::InUse)?.as_str();
-        if target.accepted.database.as_deref() != Some(mark) {
-            return Ok(End::Waits(Decision::Structure {
-                table: different.table,
-                longer: different.longer,
-                mark: mark.to_owned(),
-            }));
+    let (finished, looks, described) = loop {
+        let accepted = (target.accepted, &mut *book);
+        let of_files = (&mut areas, &*read.files);
+        let prepared = prepare(run, work, (snapshot, context), of_files, accepted)?;
+        let (finished, looks) = match prepared {
+            Ok(prepared) => prepared,
+            Err(decision) => return Ok(End::Waits(decision)),
+        };
+        let described = describe(snapshot, &finished, last.as_ref())?;
+        let different = kept.map(|kept| differs(kept, &described)).transpose()?;
+        if let Some(different) = different.flatten() {
+            let mark = mark.ok_or(OutputError::InUse)?.as_str();
+            if target.accepted.database.as_deref() != Some(mark) {
+                return Ok(End::Waits(Decision::Structure {
+                    table: different.table,
+                    longer: different.longer,
+                    mark: mark.to_owned(),
+                }));
+            }
+            kept = None;
+            is_made_again = true;
+            // The rows found partners that the new database will not have.
+            if !std::mem::take(&mut areas.kept).is_empty() {
+                continue;
+            }
         }
-    } else if kept.is_none()
+        break (finished, looks, described);
+    };
+    if kept.is_none()
+        && !is_made_again
         && let Some(decision) = asks_about_numbers(&described, last.as_ref(), (target, &content))
     {
         return Ok(End::Waits(decision));

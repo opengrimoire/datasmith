@@ -7,7 +7,7 @@ use crate::save::{Decision, End};
 use crate::tables::Areas;
 use ds_recipe::check::check;
 use ds_recipe::ids::{ColumnId, RelationId, TableId};
-use ds_recipe::recipe::{Key, Way, WithoutPartner};
+use ds_recipe::recipe::{Action, Key, Way, WithoutPartner};
 
 const ORDERS: &str =
     "Folio;Cliente;Importe\nA-1;C-1;1,50\nA-2;C-2;2,00\nA-3;C-9;3,25\nA-4;C-1;4,00\nA-5;;5,75\n";
@@ -318,4 +318,24 @@ fn a_database_with_another_key_cannot_be_kept() {
     let is_right = matches!(&question, Decision::Structure { table: Some(table), longer: None, .. }
         if *table == shop.clients);
     assert!(is_right, "{question:?}");
+}
+
+#[test]
+fn a_database_made_again_has_no_partners_of_the_old_one() {
+    let mut shop = later(Way::Add, WithoutPartner::SetAside);
+    let recipe = &mut shop.saving.test.recipe;
+    let amount = check(recipe).unwrap().tables[&shop.orders].last[2].id;
+    let remove = Action::Remove {
+        columns: vec![amount],
+    };
+    recipe.add_step(shop.orders, remove).unwrap();
+
+    let question = shop.saving.waits();
+    let is_right = matches!(&question, Decision::Structure { table: Some(table), longer: None, .. }
+        if *table == shop.orders);
+    assert!(is_right, "{question:?}");
+    shop.saving.accepts(&question);
+    assert_eq!(shop.count(shop.orders), [4, 2, 2, 2, 0]);
+    assert_eq!(shop.of_orders(), ["A-7|C-4", "A-9|C-1"]);
+    assert_eq!(shop.of_clients(), ["C-1|Ana", "C-4|Leo"]);
 }
