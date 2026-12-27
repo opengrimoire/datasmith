@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// Version of the rules. Results of another version are not found, so they are looked for again.
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 
 /// Columns that say something about a thing, and not about each row. They can move to a table of these things.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

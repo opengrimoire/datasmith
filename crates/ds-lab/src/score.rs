@@ -264,7 +264,7 @@ fn compare_databases(right: &[Table], given: &[Table], problems: &mut Problems) 
             Some((_, given)) => {
                 compare_columns(table, given, problems);
                 compare_rows(table, given, problems);
-                compare_structure(table, given, &names, problems);
+                compare_structure((table, right), given, &names, problems);
             }
             None => problems
                 .wrong
@@ -404,8 +404,49 @@ fn different_columns(right: &Table, given: &Table, shared: &[(usize, usize)]) ->
         .collect()
 }
 
+/// The pairs of columns of a relation. Their order has no meaning.
+fn pairs(relation: &Relation) -> Vec<(String, String)> {
+    let columns = relation.columns.iter().cloned();
+    let mut pairs: Vec<_> = columns.zip(relation.to_columns.iter().cloned()).collect();
+    pairs.sort_unstable();
+    pairs
+}
+
+/// Relations that are always true because others are, as pairs of columns with the name of the other table. A payment has
+/// an instalment and an instalment has a grant, so the payment has a grant. A database can say it too, but it does not
+/// have to.
+fn implied(tables: &[Table], from: &Table) -> Vec<(Vec<(String, String)>, String)> {
+    let mut found: Vec<_> = from
+        .relations
+        .iter()
+        .map(|relation| (pairs(relation), relation.to_table.clone()))
+        .collect();
+    let mut next = 0;
+    while let Some((known, through)) = found.get(next).cloned() {
+        next += 1;
+        let through = tables.iter().find(|table| table.name == through);
+        for relation in through.iter().flat_map(|table| &table.relations) {
+            let own = |there: &String| {
+                let mut known = known.iter();
+                Some(known.find(|(_, other)| other == there)?.0.clone())
+            };
+            let steps = pairs(relation).into_iter();
+            let steps: Option<Vec<_>> = steps.map(|(from, to)| Some((own(&from)?, to))).collect();
+            let Some(mut steps) = steps else {
+                continue;
+            };
+            steps.sort_unstable();
+            let one = (steps, relation.to_table.clone());
+            if one.1 != from.name && !found.contains(&one) {
+                found.push(one);
+            }
+        }
+    }
+    found
+}
+
 fn compare_structure(
-    right: &Table,
+    (right, all): (&Table, &[Table]),
     given: &Table,
     names: &BTreeMap<&str, &str>,
     problems: &mut Problems,
@@ -422,17 +463,6 @@ fn compare_structure(
             right.key.join(" + ")
         ));
     }
-    // The order of the pairs of columns has no meaning.
-    let pairs = |relation: &Relation| {
-        let mut pairs: Vec<(String, String)> = relation
-            .columns
-            .iter()
-            .cloned()
-            .zip(relation.to_columns.iter().cloned())
-            .collect();
-        pairs.sort_unstable();
-        pairs
-    };
     let same = |one: &Relation, other: &Relation| {
         pairs(one) == pairs(other)
             && names.get(other.to_table.as_str()) == Some(&one.to_table.as_str())
@@ -445,8 +475,12 @@ fn compare_structure(
             ));
         }
     }
+    let implied = implied(all, right);
     for relation in &given.relations {
-        if !right.relations.iter().any(|other| same(other, relation)) {
+        let to = names.get(relation.to_table.as_str());
+        let pairs = pairs(relation);
+        let mut implied = implied.iter();
+        if !implied.any(|(known, table)| *known == pairs && to == Some(&table.as_str())) {
             problems.wrong.push(format!(
                 "{} has a false relation with {}",
                 right.name,

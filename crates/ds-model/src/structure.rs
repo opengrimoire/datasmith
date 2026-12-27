@@ -3,10 +3,13 @@
 //! The rules ask for counts through [`Evidence`]. The engine answers with queries, and tests answer from memory. So
 //! no value comes here, only how many there are.
 
+mod relations;
+
+pub use relations::relations;
+
 use crate::names::{Hint, hint};
 use ds_recipe::reading::Reading;
 use ds_recipe::words::{plain, words};
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What the rules know about a column before they ask for counts.
@@ -87,7 +90,8 @@ pub trait Evidence {
     /// When the count cannot be made.
     fn spread(&mut self, place: &Place) -> Result<Spread, Self::Error>;
 
-    /// Counts how often `decided` changes while `by` stays the same.
+    /// Counts how often `decided` changes while `by` stays the same. With `among`, each thing that this column names
+    /// counts one time, and not each of its rows.
     ///
     /// # Errors
     ///
@@ -97,7 +101,16 @@ pub trait Evidence {
         table: usize,
         by: usize,
         decided: usize,
+        among: Option<usize>,
     ) -> Result<Repetition, Self::Error>;
+
+    /// Counts how many values fit between the smallest and the largest one of a column: the days of a date, or the
+    /// numbers after the same letters, for all beginnings together. Nothing when a value is something else.
+    ///
+    /// # Errors
+    ///
+    /// When the count cannot be made.
+    fn range(&mut self, table: usize, column: usize) -> Result<Option<u64>, Self::Error>;
 
     /// Looks for the values of a place in another one.
     ///
@@ -283,7 +296,8 @@ pub fn key<E: Evidence>(
     if let Some(key) = together(table_place, table, &parts, &[], evidence)? {
         return Ok(Some(key));
     }
-    // The hours of a person in a week: a date names a row only together with a thing.
+    // The hours of a person in a week: a date names a row together with a thing. Alone it does when there is one row for
+    // each day.
     let mut dates = Vec::new();
     for (place, column) in table.columns.iter().enumerate() {
         if !matches!(column.reading, Reading::Date { .. }) || dates.len() == MOST_DATES {
@@ -296,12 +310,27 @@ pub fn key<E: Evidence>(
         if spread.filled == table.rows && spread.different > 1 {
             dates.push((place, spread.different));
         }
+        if spread.different == table.rows
+            && let Some(days) = evidence.range(table_place, place)?
+            && pairs(table.rows) >= days.saturating_mul(u64::from(LEAST_REPEATED))
+        {
+            return Ok(Some(Key {
+                columns: vec![place],
+                repeated: 0,
+            }));
+        }
     }
     together(table_place, table, &parts, &dates, evidence)
 }
 
-/// The fewest columns that name each row together. With `dates`, one of them is a date, and it is not a key when the
-/// rows would probably be different by chance too.
+/// Pairs that some rows have.
+const fn pairs(rows: u64) -> u64 {
+    rows.saturating_mul(rows.saturating_sub(1)) / 2
+}
+
+/// The columns that name each row together. The ones with the fewest possible groups come first, because chance explains
+/// them the least: a shirt number and the name of a player are different anyway. With `dates`, one of them is a date, and
+/// it is not a key when the rows would probably be different by chance too.
 fn together<E: Evidence>(
     table_place: usize,
     table: &TableFacts,
@@ -315,14 +344,15 @@ fn together<E: Evidence>(
         let sizes = all.iter().filter(|(place, _)| columns.contains(place));
         sizes.fold(1_u64, |product, (_, size)| product.saturating_mul(*size))
     };
-    let groups: Vec<Vec<usize>> = (2..=LONGEST_KEY)
+    let mut groups: Vec<Vec<usize>> = (2..=LONGEST_KEY)
         .flat_map(|size| combinations(&all, size, table.rows))
         .filter(|columns| {
             dates.is_empty() || columns.iter().filter(|one| is_date(one)).count() == 1
         })
         .collect();
+    groups.sort_by_key(|columns| product(columns));
     let least = LEAST_REPEATED + groups.len().checked_ilog2().unwrap_or(0);
-    let pairs = table.rows.saturating_mul(table.rows.saturating_sub(1)) / 2;
+    let pairs = pairs(table.rows);
     for mut columns in groups {
         if !dates.is_empty() && pairs < product(&columns).saturating_mul(u64::from(least)) {
             continue;
@@ -473,8 +503,6 @@ const fn few(exceptions: u64, rows: u64) -> bool {
     exceptions * 50 <= rows || (exceptions == 1 && rows >= 10)
 }
 
-/// Pairs of a column and a key that are compared in a database. After them, only the ones with the same name are.
-const MOST_OVERLAPS: usize = 10_000;
 /// Pairs of columns that are compared in one table. With 50 columns, it is every pair.
 const MOST_PAIRS: usize = 2_500;
 
@@ -513,9 +541,8 @@ pub fn splits<E: Evidence>(
             if other == by {
                 continue;
             }
-            let found = evidence.repetition(table_place, by, other)?;
-            let surprising = found.by_chance >= 8 && found.exceptions * 10 <= found.by_chance;
-            if surprising && few(found.exceptions, found.repeated) {
+            let found = evidence.repetition(table_place, by, other, None)?;
+            if is_surprising(found) {
                 decided.insert(other, found.exceptions);
             }
         }
@@ -542,34 +569,64 @@ pub fn splits<E: Evidence>(
     deciding.sort_by_key(|(by, things, _)| (*things, *by));
     let mut owned = BTreeSet::new();
     let mut splits = Vec::new();
-    for (by, things, decided) in deciding {
+    for (place, (by, things, decided)) in deciding.iter().enumerate() {
         let columns: Vec<(usize, u64)> = decided
-            .into_iter()
-            .filter(|(column, _)| !owned.contains(column))
+            .iter()
+            .filter(|(column, _)| !owned.contains(*column))
+            .map(|(&column, &exceptions)| (column, exceptions))
             .collect();
         let named = table
             .columns
-            .get(by)
+            .get(*by)
             .is_some_and(|column| hint(&column.header) == Hint::Identifier);
-        // One date or one amount can repeat by chance, and it is not a thing of its own.
-        let describes = columns.iter().any(|(column, _)| {
+        // One date or one amount can repeat by chance, so a person says if it is a thing of its own. For one text, only
+        // the name of the column says that it is not a detail of something else, such as the state of a city.
+        let is_text = |(column, _): &(usize, u64)| {
             let reading = table.columns.get(*column).map(|column| &column.reading);
             reading == Some(&Reading::Text)
-        });
-        if columns.is_empty() || (columns.len() < 2 && !(named && describes)) {
+        };
+        let is_alone = columns.len() < 2;
+        if columns.is_empty() || (is_alone && !named && is_text(&columns[0])) {
             continue;
         }
-        let rank = table.columns.get(by).map(|column| rank(by, column));
+        // Each member has one fee and one category, so all payments of a member agree about both. Only the members say
+        // if the category decides the fee.
+        let inner = deciding.iter().skip(place + 1);
+        let inner = inner.filter(|(_, _, decided)| decided.contains_key(by));
+        let mut holds = true;
+        if let Some((inner, _, both)) = inner.min_by_key(|(_, things, _)| *things) {
+            for (column, _) in columns
+                .iter()
+                .filter(|(column, _)| both.contains_key(column))
+            {
+                let found = evidence.repetition(table_place, *by, *column, Some(*inner))?;
+                holds &= is_surprising(found);
+            }
+        }
+        if is_alone && !holds {
+            continue;
+        }
+        let rank = table.columns.get(*by).map(|column| rank(*by, column));
+        let is_clear = matches!(rank, Some((false, false, _)))
+            && holds
+            && (!is_alone || (named && is_text(&columns[0])));
         owned.extend(columns.iter().map(|(column, _)| *column));
         splits.push(Split {
             table: table_place,
-            key: by,
+            key: *by,
             columns,
-            things,
-            is_clear: matches!(rank, Some((false, false, _))),
+            things: *things,
+            is_clear,
         });
     }
     Ok(splits)
+}
+
+/// True when a column repeats with another one more than chance explains.
+const fn is_surprising(found: Repetition) -> bool {
+    found.by_chance >= 8
+        && found.exceptions * 10 <= found.by_chance
+        && few(found.exceptions, found.repeated)
 }
 
 /// A name for the table of the things that a column names: "Doctor" for "Doctor ID". When the header only says that it is
@@ -596,227 +653,3 @@ const EMPTY_WORDS: [&str; 18] = [
     "id", "no", "num", "numero", "number", "nro", "clave", "codigo", "code", "key", "folio", "ref",
     "de", "del", "of", "the", "el", "la",
 ];
-
-/// The words of a name that say what a thing is, in the same form for one and for many.
-fn things(name: &str) -> BTreeSet<String> {
-    let is_empty = |word: &String| EMPTY_WORDS.contains(&word.as_str());
-    let words = words(name).into_iter().filter(|word| !is_empty(word));
-    let single = |word: String| {
-        let word = word.trim_end_matches('s').trim_end_matches('e');
-        word.strip_suffix('y')
-            .map_or_else(|| word.to_owned(), |start| format!("{start}i"))
-    };
-    words.map(single).collect()
-}
-
-/// True when two headers name the same thing: `Cliente` and `No. de cliente`.
-fn same_thing(one: &str, other: &str) -> bool {
-    let (one, other) = (things(one), things(other));
-    !one.is_empty() && one == other
-}
-
-/// True when a header has the name of a table: `Project` for the table `projects`.
-fn names_table(header: &str, table: &str) -> bool {
-    let is_number = |word: &String| word.bytes().all(|byte| byte.is_ascii_digit());
-    let (thing, mut table) = (things(header), things(table));
-    table.retain(|word| !is_number(word));
-    !thing.is_empty() && thing == table
-}
-
-/// Proposes relations between tables with these keys.
-///
-/// # Errors
-///
-/// When a count cannot be made.
-pub fn relations<E: Evidence>(
-    tables: &[TableFacts],
-    keys: &[Option<Key>],
-    evidence: &mut E,
-) -> Result<Vec<Relation>, E::Error> {
-    let mut found: Vec<Relation> = Vec::new();
-    let mut weak: Vec<Relation> = Vec::new();
-    let mut compared = 0;
-    for (to_table, key) in keys.iter().enumerate() {
-        let (Some(key), Some(target)) = (key, tables.get(to_table)) else {
-            continue;
-        };
-        let to = Place {
-            table: to_table,
-            columns: key.columns.clone(),
-        };
-        for (from_table, table) in tables.iter().enumerate() {
-            if from_table == to_table {
-                continue;
-            }
-            let own = keys.get(from_table).and_then(Option::as_ref);
-            for columns in partners(table, target, &key.columns) {
-                let is_own = own.is_some_and(|own| own.columns == columns);
-                let name = name((table, &columns), (target, &key.columns));
-                // Two tables that count their own rows both have a "Number", with the same values.
-                if is_own && matches!(name, Name::Equal | Name::None) {
-                    continue;
-                }
-                let named = name != Name::None;
-                compared += 1;
-                if compared > MOST_OVERLAPS && !named {
-                    continue;
-                }
-                let from = Place {
-                    table: from_table,
-                    columns,
-                };
-                let overlap = evidence.overlap(&from, &to)?;
-                let is_found = is_relation(table, &from.columns, overlap, named);
-                let mut texts = from.columns.iter().filter_map(|&at| table.columns.get(at));
-                let is_clear = match name {
-                    Name::Thing => true,
-                    Name::Part | Name::Equal => false,
-                    Name::None => texts.any(|column| column.has_letters),
-                };
-                let is_weak = is_special(table, &from.columns)
-                    && overlap.different >= 2
-                    && overlap.without_partner == 0;
-                let relation = Relation {
-                    from,
-                    to: to.clone(),
-                    overlap,
-                    is_clear: is_clear && is_found,
-                };
-                if is_found {
-                    found.push(relation);
-                } else if is_weak {
-                    weak.push(relation);
-                }
-            }
-        }
-    }
-
-    // Two tables with the same key: the one with more things is the target, and never in both directions.
-    let both_ways: Vec<Relation> = found
-        .iter()
-        .filter(|one| {
-            found.iter().any(|other| {
-                other.from == one.to && other.to == one.from && {
-                    let size = |place: &Place| tables.get(place.table).map(|table| table.rows);
-                    (size(&one.to), one.to.table) < (size(&other.to), other.to.table)
-                }
-            })
-        })
-        .cloned()
-        .collect();
-    found.retain(|relation| !both_ways.contains(relation));
-    // The same columns refer to one thing: the table that has the most of their values, and then the longest list.
-    let order = |relation: &Relation| {
-        let size = tables.get(relation.to.table).map_or(0, |table| table.rows);
-        let missing = relation.overlap.without_partner;
-        (missing, Reverse(size), relation.to.table)
-    };
-    let best: Vec<bool> = found
-        .iter()
-        .map(|one| {
-            let mut others = found.iter().filter(|other| other.from == one.from);
-            others.all(|other| order(one) <= order(other))
-        })
-        .collect();
-    let mut best = best.into_iter();
-    found.retain(|_| best.next().unwrap_or(false));
-    // The person who approves is in the same list as the person who asks, also when there are only a few of them.
-    weak.retain(|weak| {
-        let is_free = !found.iter().any(|found| found.from == weak.from);
-        let mut found = found.iter();
-        is_free && found.any(|found| found.from.table == weak.from.table && found.to == weak.to)
-    });
-    weak.sort_by_key(|weak| (weak.from.clone(), order(weak)));
-    weak.dedup_by(|next, first| next.from == first.from);
-    found.append(&mut weak);
-    Ok(found)
-}
-
-/// What the headers say about some columns and the key of another table.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Name {
-    /// Every header names the same thing, or the table itself.
-    Thing,
-    /// Some do, and the others are only equal, as in `Branch` and `Number`.
-    Part,
-    /// They are equal, but `Number` is the number of anything.
-    Equal,
-    /// Another name.
-    None,
-}
-
-fn name((table, from): (&TableFacts, &[usize]), (target, key): (&TableFacts, &[usize])) -> Name {
-    let header = |table: &TableFacts, place: usize| {
-        let column = table.columns.get(place);
-        column
-            .map(|column| column.header.clone())
-            .unwrap_or_default()
-    };
-    if let ([from], [_]) = (from, key)
-        && names_table(&header(table, *from), &target.name)
-    {
-        return Name::Thing;
-    }
-    let mut things = 0;
-    for (&from, &to) in from.iter().zip(key) {
-        let (from, to) = (header(table, from), header(target, to));
-        if same_thing(&from, &to) {
-            things += 1;
-        } else if plain(&from) != plain(&to) {
-            return Name::None;
-        }
-    }
-    match things {
-        0 => Name::Equal,
-        all if all == key.len() => Name::Thing,
-        _ => Name::Part,
-    }
-}
-
-/// Columns of a table that can have the values of a key of another one.
-fn partners(table: &TableFacts, target: &TableFacts, key: &[usize]) -> Vec<Vec<usize>> {
-    let fits = |from: &ColumnFacts, to: &ColumnFacts| {
-        can_name(from)
-            && std::mem::discriminant(&from.reading) == std::mem::discriminant(&to.reading)
-    };
-    if let [key] = key {
-        let Some(to) = target.columns.get(*key) else {
-            return Vec::new();
-        };
-        return (0..table.columns.len())
-            .filter(|&from| table.columns.get(from).is_some_and(|from| fits(from, to)))
-            .map(|from| vec![from])
-            .collect();
-    }
-    // With several columns, only the names can say which one belongs to which.
-    let columns: Option<Vec<usize>> = key
-        .iter()
-        .map(|&key| {
-            let to = target.columns.get(key)?;
-            table.columns.iter().position(|from| {
-                let is_equal = plain(&from.header) == plain(&to.header);
-                fits(from, to) && (is_equal || same_thing(&from.header, &to.header))
-            })
-        })
-        .collect();
-    columns.into_iter().collect()
-}
-
-/// True when a value says more than a short whole number, because those are everywhere.
-fn is_special(table: &TableFacts, from: &[usize]) -> bool {
-    let mut columns = from.iter().filter_map(|&place| table.columns.get(place));
-    columns.any(|column| matches!(column.reading, Reading::Text) && column.longest >= 4)
-}
-
-/// Decides with the values first. A name alone is never enough, and neither are small numbers alone.
-fn is_relation(table: &TableFacts, from: &[usize], overlap: Overlap, named: bool) -> bool {
-    let partners = overlap.different - overlap.without_partner.min(overlap.different);
-    if partners == 0 {
-        return false;
-    }
-    if named {
-        return partners * 2 >= overlap.different;
-    }
-    let share = |percent: u64| partners * 100 >= overlap.different * percent;
-    is_special(table, from) && ((partners >= 5 && share(90)) || (partners >= 20 && share(80)))
-}

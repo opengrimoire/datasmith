@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Version of the rules for a key. Results of another version are not found, so they are looked for again.
-const VERSION: u8 = 3;
+const VERSION: u8 = 4;
 
 /// Counts of finished tables, by their place in the list.
 pub(crate) struct Tables<'a> {
@@ -50,8 +50,9 @@ impl Evidence for Tables<'_> {
         table: usize,
         by: usize,
         decided: usize,
+        among: Option<usize>,
     ) -> Result<Repetition, RunError> {
-        let found = facts::repetition(self.work, self.name(table)?, by, decided)?;
+        let found = facts::repetition(self.work, self.name(table)?, (by, decided), among)?;
         // Two rows that are chosen without looking have the same value this often.
         let all = u128::from(found.rows).pow(2).max(1);
         let others = all.saturating_sub(found.squares);
@@ -61,6 +62,10 @@ impl Evidence for Tables<'_> {
             exceptions: found.exceptions,
             by_chance: u64::try_from(by_chance).unwrap_or(u64::MAX),
         })
+    }
+
+    fn range(&mut self, table: usize, column: usize) -> Result<Option<u64>, RunError> {
+        Ok(facts::range(self.work, self.name(table)?, column)?)
     }
 
     fn overlap(&mut self, from: &Place, to: &Place) -> Result<Overlap, RunError> {
@@ -290,13 +295,14 @@ mod tests {
             exceptions: 1,
             by_chance: 2 * 10 / 16,
         };
-        assert_eq!(tables.repetition(0, 0, 1), Ok(expected));
+        assert_eq!(tables.repetition(0, 0, 1, None), Ok(expected));
         let expected = Overlap {
             different: 2,
             without_partner: 2,
             rows_without_partner: 4,
         };
         assert_eq!(tables.overlap(&place(0), &place(1)), Ok(expected));
-        assert!(tables.repetition(1, 0, 1).is_err());
+        assert!(tables.repetition(1, 0, 1, None).is_err());
+        assert_eq!(tables.range(0, 0), Ok(None));
     }
 }

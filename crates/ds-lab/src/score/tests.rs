@@ -1,8 +1,10 @@
 //! A perfect result is right for each case, and every kind of damage is found.
 
-use super::{NextOutcome, Outcome, Produced, Totals, Verdict, score, score_next};
+use super::{
+    NextOutcome, Outcome, Problems, Produced, Totals, Verdict, compare_structure, score, score_next,
+};
 use crate::cases::all;
-use crate::truth::{Kind, NextResult, Table, Truth};
+use crate::truth::{Kind, NextResult, Relation, Table, Truth};
 
 /// What an app without mistakes makes.
 fn perfect(truth: &Truth) -> Outcome {
@@ -190,6 +192,42 @@ fn a_missing_relation_is_incomplete_and_a_false_one_is_wrong() {
         assert_eq!(false_one, Verdict::WrongInSilence, "{}", truth.id);
     }
     assert!(seen > 3);
+}
+
+#[test]
+fn a_relation_that_follows_from_others_is_not_false() {
+    let table = |name: &str, relations: Vec<Relation>| Table {
+        name: name.to_owned(),
+        columns: Vec::new(),
+        key: Vec::new(),
+        relations,
+        rows: Vec::new(),
+    };
+    let relation = |columns: &[&str], to_table: &str, to_columns: &[&str]| Relation {
+        columns: columns.iter().map(ToString::to_string).collect(),
+        to_table: to_table.to_owned(),
+        to_columns: to_columns.iter().map(ToString::to_string).collect(),
+    };
+    let to_part = relation(&["Grant", "Part"], "parts", &["Ref", "No"]);
+    let tables = [
+        table("payments", vec![to_part.clone()]),
+        table("parts", vec![relation(&["Ref"], "grants", &["Id"])]),
+        table("grants", Vec::new()),
+    ];
+    let of = |relations: Vec<Relation>| {
+        let names = tables.iter().map(|table| (&*table.name, &*table.name));
+        let names = names.collect();
+        let mut problems = Problems::default();
+        let given = table("payments", relations);
+        compare_structure((&tables[0], &tables), &given, &names, &mut problems);
+        (problems.missing.len(), problems.wrong.len())
+    };
+    let follows = relation(&["Grant"], "grants", &["Id"]);
+    assert_eq!(of(vec![to_part.clone(), follows.clone()]), (0, 0));
+    // It says less than the relation that it follows from.
+    assert_eq!(of(vec![follows]), (1, 0));
+    let other = relation(&["Part"], "grants", &["Id"]);
+    assert_eq!(of(vec![to_part, other]), (0, 1));
 }
 
 #[test]

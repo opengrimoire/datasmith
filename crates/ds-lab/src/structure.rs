@@ -1,6 +1,7 @@
 //! Measures the proposed tables, keys and relations of a case.
 
 use crate::truth::{Column, Kind, Table, Truth};
+use crate::words::Day;
 use ds_model::structure::{
     ColumnFacts, Evidence, Overlap, Place, Repetition, Spread, TableFacts, key, name_of_things,
     relations, same_tables, splits,
@@ -59,10 +60,20 @@ impl Evidence for Memory<'_> {
         table: usize,
         by: usize,
         decided: usize,
+        among: Option<usize>,
     ) -> Result<Repetition, Infallible> {
         let mut groups: HashMap<&str, HashMap<Option<&str>, u64>> = HashMap::new();
         let mut all: HashMap<Option<&str>, u64> = HashMap::new();
+        let mut seen = HashSet::new();
         for row in self.0.get(table).map_or(&[][..], |table| &table.rows) {
+            if let Some(among) = among
+                && !row
+                    .get(among)
+                    .and_then(Option::as_deref)
+                    .is_some_and(|thing| seen.insert(thing))
+            {
+                continue;
+            }
             let Some(name) = row.get(by).and_then(Option::as_deref) else {
                 continue;
             };
@@ -85,6 +96,33 @@ impl Evidence for Memory<'_> {
         })
     }
 
+    fn range(&mut self, table: usize, column: usize) -> Result<Option<u64>, Infallible> {
+        let Some(table) = self.0.get(table) else {
+            return Ok(None);
+        };
+        let kind = table.columns.get(column).map(|column| column.kind);
+        let is_day = matches!(kind, Some(Kind::Date | Kind::DateTime));
+        let mut lists: HashMap<&str, (i64, i64)> = HashMap::new();
+        let values = table.rows.iter().filter_map(|row| cell(row, column));
+        for value in values {
+            let letters = value.trim_end_matches(|letter: char| letter.is_ascii_digit());
+            let number = value.get(letters.len()..).unwrap_or_default();
+            let (start, number) = if is_day {
+                ("", day(value))
+            } else {
+                let short = number.len() <= 18;
+                (letters, number.parse().ok().filter(|_| short))
+            };
+            let Some(number) = number else {
+                return Ok(None);
+            };
+            let (first, last) = lists.entry(start).or_insert((number, number));
+            (*first, *last) = ((*first).min(number), (*last).max(number));
+        }
+        let fit: i64 = lists.values().map(|(first, last)| last - first + 1).sum();
+        Ok(u64::try_from(fit).ok().filter(|fit| *fit > 0))
+    }
+
     fn overlap(&mut self, from: &Place, to: &Place) -> Result<Overlap, Infallible> {
         let there: HashSet<Value> = self.values(to).collect();
         let here: Vec<Value> = self.values(from).collect();
@@ -98,6 +136,18 @@ impl Evidence for Memory<'_> {
             rows_without_partner: missing.len() as u64,
         })
     }
+}
+
+fn cell(row: &[Option<String>], column: usize) -> Option<&str> {
+    row.get(column)?.as_deref()
+}
+
+/// The number of a day that the truth writes as `2026-03-01`, also with a time after it.
+fn day(value: &str) -> Option<i64> {
+    let mut parts = value.get(..10)?.split('-').map(|part| part.parse().ok());
+    let mut part = || parts.next().flatten();
+    let (year, month, day): (u32, u32, u32) = (part()?, part()?, part()?);
+    Some(Day::new(i32::try_from(year).ok()?, month, day).serial_1900())
 }
 
 fn facts(table: &Table) -> TableFacts {
@@ -452,6 +502,46 @@ mod tests {
     }
 
     #[test]
+    fn the_fee_of_a_category_is_a_question_and_the_state_of_a_city_is_nothing() {
+        let columns = [
+            ("Recibo", Kind::Integer),
+            ("No.", Kind::Integer),
+            ("Nombre", Kind::Text),
+            ("Cat.", Kind::Text),
+            ("Cuota", Kind::Decimal),
+        ];
+        let payments = |members: usize, fee: fn(usize) -> usize| {
+            let row = move |n: usize| {
+                let member = n % members;
+                vec![
+                    (n + 20_000).to_string(),
+                    (member * 3 + 1_000).to_string(),
+                    "n".repeat(member + 1),
+                    ["Adulto", "Juvenil", "Infantil"][member % 3].to_owned(),
+                    fee(member).to_string(),
+                ]
+            };
+            table(&columns, (0..members * 4).map(row))
+        };
+        let of = |table: Table| {
+            let tables = [table];
+            let Ok(found) = splits(0, &facts(&tables[0]), &[], &mut Memory(&tables));
+            let found = found.into_iter();
+            found
+                .map(|split| (split.key, split.columns.len(), split.is_clear))
+                .collect::<Vec<_>>()
+        };
+        let both = [(3, 1, false), (1, 2, true)];
+        assert_eq!(of(payments(40, |member| 350 + member % 3 * 100)), both);
+        // Six members say too little about it, although they have many payments.
+        let few = of(payments(6, |member| 350 + member % 3 * 100));
+        assert_eq!(few, [(1, 3, true)]);
+        // Here each member has its own fee.
+        let own = of(payments(40, |member| 350 + member));
+        assert_eq!(own, [(1, 3, true)]);
+    }
+
+    #[test]
     fn a_column_that_has_a_table_does_not_get_another_one() {
         let tables = [orders()];
         let Ok(found) = splits(0, &facts(&tables[0]), &[1], &mut Memory(&tables));
@@ -517,6 +607,15 @@ mod tests {
         assert_eq!(found(&tables, [Some(name(0, 0)), Some(name(0, 0))]), []);
         let tables = [list("Folio", 34), list("Número", 52)];
         assert_eq!(found(&tables, [Some(name(0, 0)), Some(name(0, 0))]), []);
+        // A few numbers of a long range are no accident, also when they are the key of both lists.
+        let codes = |header: &str, rows: usize| {
+            let columns = [(header, Kind::Text), ("Nota", Kind::Text)];
+            let row = |n: usize| vec![format!("{:04}", n * 7 + n % 5), "n".repeat(n)];
+            table(&columns, (1..=rows).map(row))
+        };
+        let tables = [codes("Empleado", 34), codes("Clave", 52)];
+        let keys = [Some(name(0, 0)), Some(name(0, 0))];
+        assert_eq!(found(&tables, keys), [(0, false)]);
         // In a column that is not the key it can be a relation, but a person has to say it.
         let tables = [list("Número", 34), list("Número", 52)];
         assert_eq!(found(&tables, [None, Some(name(0, 0))]), [(0, false)]);
@@ -585,6 +684,74 @@ mod tests {
         // Everybody has one row for each week. A dozen sales are different anyway.
         assert_eq!(of(hours), Some(vec![0, 1]));
         assert_eq!(of(sales), None);
+    }
+
+    #[test]
+    fn one_row_for_each_day_has_the_day_as_its_key() {
+        let columns = [("Date", Kind::Date), ("Visitors", Kind::Integer)];
+        let of = |days: usize| {
+            let row = |n: usize| {
+                let day = n * days;
+                let day = format!("2026-{:02}-{:02}", day / 28 + 1, day % 28 + 1);
+                vec![day, (n * 7 % 11).to_string()]
+            };
+            let tables = [table(&columns, (0..20).map(row))];
+            let Ok(found) = key(0, &facts(&tables[0]), &mut Memory(&tables));
+            found
+        };
+        assert_eq!(of(1), Some(name(0, 0)));
+        // Twenty days of nine months are different anyway.
+        assert_eq!(of(13), None);
+    }
+
+    #[test]
+    fn a_name_that_is_almost_never_repeated_is_no_part_of_a_key() {
+        let columns = [
+            ("Season", Kind::Text),
+            ("Team", Kind::Text),
+            ("Shirt", Kind::Integer),
+            ("Player", Kind::Text),
+        ];
+        let row = |n: usize| {
+            let team = ["FOX", "OWL", "BEA"][n / 2 % 3];
+            vec![
+                format!("202{}/2{}", n % 2 + 4, n % 2 + 5),
+                team.to_owned(),
+                (n / 6 + 1).to_string(),
+                "n".repeat(n.min(58) / 3 * 3 + n % 3 + 1),
+            ]
+        };
+        let tables = [table(&columns, (0..60).map(row))];
+        let Ok(found) = key(0, &facts(&tables[0]), &mut Memory(&tables));
+        assert_eq!(found.map(|key| key.columns), Some(vec![0, 1, 2]));
+    }
+
+    #[test]
+    fn a_relation_can_have_several_columns_with_other_names() {
+        let teams = [("Season", Kind::Text), ("Team code", Kind::Text)];
+        let code = |n: usize| ["FOX", "OWL", "BEA", "HAW", "OTT", "WOL"][n % 6].to_owned();
+        let season = |n: usize| format!("202{}/2{}", n % 2 + 4, n % 2 + 5);
+        let teams = table(&teams, (0..12).map(|n| vec![season(n / 6), code(n)]));
+        let columns = [
+            ("Season", Kind::Text),
+            ("Home", Kind::Text),
+            ("Away", Kind::Text),
+            ("Venue", Kind::Text),
+        ];
+        let row = |n: usize| vec![season(n / 30), code(n), code(n + n / 6 + 1), "x".repeat(n)];
+        let matches = table(&columns, (0..60).map(row));
+        let tables = [matches, teams];
+        let all: Vec<_> = tables.iter().map(facts).collect();
+        let key = Key {
+            columns: vec![0, 1],
+            repeated: 0,
+        };
+        let Ok(found) = relations(&all, &[None, Some(key)], &mut Memory(&tables));
+        let found: Vec<_> = found
+            .into_iter()
+            .map(|found| (found.from.columns, found.is_clear))
+            .collect();
+        assert_eq!(found, [(vec![0, 1], false), (vec![0, 2], false)]);
     }
 
     #[test]

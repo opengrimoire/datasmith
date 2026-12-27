@@ -145,7 +145,8 @@ pub fn gaps(
     is_group.then(|| small(empty)).transpose()
 }
 
-/// Counts how often `decided` changes while `by` stays the same. An empty cell of `decided` is a value too.
+/// Counts how often `decided` changes while `by` stays the same. An empty cell of `decided` is a value too. With `among`,
+/// each value of this column counts one time, and not each of its rows.
 ///
 /// # Errors
 ///
@@ -153,19 +154,29 @@ pub fn gaps(
 pub fn repetition(
     work: &Work,
     table: &str,
-    by: usize,
-    decided: usize,
+    (by, decided): (usize, usize),
+    among: Option<usize>,
 ) -> Result<Repetition, EngineError> {
+    let (by, decided) = (name(by), name(decided));
+    let source = among.map_or_else(
+        || quote::name(table),
+        |among| {
+            format!(
+                "(SELECT min({by}) AS {by}, min({decided}) AS {decided} FROM {} WHERE {among} IS NOT NULL \
+                 GROUP BY {among})",
+                quote::name(table),
+                among = name(among),
+            )
+        },
+    );
     let sql = format!(
-        "WITH pairs AS (SELECT {by} AS a, {decided} AS b, count(*) AS n FROM {} WHERE {by} IS NOT NULL GROUP BY ALL), \
+        "WITH pairs AS (SELECT {by} AS a, {decided} AS b, count(*) AS n FROM {source} WHERE {by} IS NOT NULL \
+         GROUP BY ALL), \
          things AS (SELECT sum(n) AS n, max(n) AS most FROM pairs GROUP BY a), \
          others AS (SELECT CAST(sum(n) AS HUGEINT) AS n FROM pairs GROUP BY b) \
          SELECT CAST(coalesce(sum(n), 0) AS HUGEINT), CAST(count(*) AS HUGEINT), \
          CAST(coalesce(sum(n - most), 0) AS HUGEINT), \
-         (SELECT CAST(coalesce(sum(n * n), 0) AS HUGEINT) FROM others) FROM things",
-        quote::name(table),
-        by = name(by),
-        decided = name(decided),
+         (SELECT CAST(coalesce(sum(n * n), 0) AS HUGEINT) FROM others) FROM things"
     );
     let [rows, things, exceptions, squares] = numbers(work, &sql, &[])?;
     Ok(Repetition {
@@ -174,6 +185,31 @@ pub fn repetition(
         exceptions: small(exceptions)?,
         squares,
     })
+}
+
+/// Counts how many values fit between the smallest and the largest one of a column. For a date they are days. For the other
+/// columns they are the numbers at the end of the text, counted for each beginning: `A-1`, `A-9` and `B-5` give ten.
+/// Nothing when a value does not end with a number of 18 digits or less, or when there are no values.
+///
+/// # Errors
+///
+/// As [`spread`].
+pub fn range(work: &Work, table: &str, column: usize) -> Result<Option<u64>, EngineError> {
+    let sql = format!(
+        "WITH texts AS (SELECT CAST({column} AS VARCHAR) AS t, typeof({column}) IN ('DATE', 'TIMESTAMP') AS is_day \
+         FROM {table} WHERE {column} IS NOT NULL), \
+         parts AS (SELECT CASE WHEN is_day THEN '' ELSE regexp_extract(t, '^(.*?)[0-9]*$', 1, 's') END AS start, \
+         CASE WHEN is_day THEN datediff('day', DATE '1970-01-01', TRY_CAST(left(t, 10) AS DATE)) \
+         ELSE TRY_CAST(regexp_extract(t, '(^|[^0-9])([0-9]{{1,18}})$', 2) AS BIGINT) END AS number FROM texts), \
+         lists AS (SELECT CAST(max(number) AS HUGEINT) - min(number) + 1 AS n, count(*) - count(number) AS others \
+         FROM parts GROUP BY start) \
+         SELECT CAST(coalesce(sum(n), 0) AS HUGEINT), CAST(coalesce(sum(others), 0) AS HUGEINT) FROM lists",
+        column = name(column),
+        table = quote::name(table),
+    );
+    let [fit, others] = numbers(work, &sql, &[])?;
+    let is_list = others == 0 && fit > 0;
+    is_list.then(|| small(fit)).transpose()
 }
 
 /// Looks for the values of some columns in the same number of columns of another table.
@@ -299,11 +335,49 @@ pub fn texts(work: &Work, table: &str, columns: usize) -> Result<Vec<Texts>, Eng
 #[cfg(test)]
 mod tests {
     use super::{
-        Overlap, Repetition, Spread, Texts, copies, digits, gaps, overlap, repetition, spread,
-        texts,
+        Overlap, Repetition, Spread, Texts, copies, digits, gaps, overlap, range, repetition,
+        spread, texts,
     };
     use crate::EngineError;
     use crate::work::tests::Temporary;
+
+    #[test]
+    fn things_count_one_time_and_not_each_of_their_rows() {
+        let data = Temporary::new();
+        let sql = "\
+            CREATE TABLE t_c (c0 VARCHAR, c1 VARCHAR, c2 VARCHAR);
+            INSERT INTO t_c VALUES
+                ('m1', 'adult', '650'), ('m1', 'adult', '650'), ('m1', 'adult', '650'), ('m2', 'child', '350'),
+                ('m3', 'adult', '650'), (NULL, 'adult', '1');";
+        data.get().connection().execute_batch(sql).unwrap();
+        let found = repetition(data.get(), "t_c", (1, 2), Some(0)).unwrap();
+        let expected = Repetition {
+            rows: 3,
+            repeated: 1,
+            exceptions: 0,
+            squares: 5,
+        };
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn a_range_has_the_days_or_the_numbers_after_the_same_letters() {
+        let data = Temporary::new();
+        let sql = "\
+            CREATE TABLE t_d (c0 VARCHAR, c1 DATE, c2 BIGINT, c3 VARCHAR, c4 VARCHAR, c5 VARCHAR, c6 TIMESTAMP);
+            INSERT INTO t_d VALUES
+                ('A-1', DATE '2026-02-27', 5, '0012', 'A1x', '1234567890123456789', TIMESTAMP '2026-01-01 23:00:00'),
+                ('A-09', DATE '2026-03-02', -2, '0231', '7', '3', TIMESTAMP '2026-01-02 01:00:00'),
+                ('B-5', NULL, 9, NULL, NULL, NULL, NULL);";
+        data.get().connection().execute_batch(sql).unwrap();
+        let of = |column| range(data.get(), "t_d", column).unwrap();
+        // The letters and the sign come before a number: `-2` has its own beginning.
+        let all: Vec<Option<u64>> = (0..7).map(of).collect();
+        assert_eq!(
+            all,
+            [Some(10), Some(4), Some(6), Some(220), None, None, Some(2)]
+        );
+    }
 
     fn data() -> Temporary {
         let data = Temporary::new();
@@ -359,7 +433,7 @@ mod tests {
     #[test]
     fn a_column_that_decides_another_one_has_few_exceptions() {
         let data = data();
-        let found = repetition(data.get(), "t_a", 0, 1).unwrap();
+        let found = repetition(data.get(), "t_a", (0, 1), None).unwrap();
         // The groups of the second column are x three times, y one time and empty two times.
         let expected = Repetition {
             rows: 6,
