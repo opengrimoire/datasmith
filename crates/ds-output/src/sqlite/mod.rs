@@ -1,15 +1,21 @@
-//! A SQLite file that replaces the one before.
+//! A SQLite file that other programs use.
 //!
-//! [`Writer`] fills a new file beside the destination, [`Writer::finish`] checks it, and [`Ready::replace`] gives it the
-//! name of the destination in one step. A failure at any moment leaves the old database as it was.
+//! There are two ways to save. [`Writer`] fills a new file beside the destination, [`Writer::finish`] checks it, and
+//! [`Ready::replace`] gives it the name of the destination in one step. [`Staging`] takes the rows into a file of the
+//! project, and [`Staged::begin`] opens one transaction in the database that is there, for a database that keeps its
+//! rows. A failure at any moment leaves the old database as it was.
 
+mod inside;
 mod place;
+mod rows;
 mod schema;
 mod writer;
 
-pub use place::{Found, Mark, look, remove_temporary, resolve, unfinished};
+pub use inside::{Compared, Inside, Staged, Staging, has_tables};
+pub use place::{Found, Mark, Sign, look, remove_temporary, resolve, sign, unfinished};
+pub use rows::TableWriter;
 pub use schema::stored;
-pub use writer::{Ready, TableWriter, Writer};
+pub use writer::{Ready, Writer};
 
 use crate::OutputError;
 use tokio::runtime::{Builder, Runtime};

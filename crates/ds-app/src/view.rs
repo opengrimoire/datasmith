@@ -65,6 +65,29 @@ mirror! {
         /// They wait for a person.
         SetAside,
     }
+    /// What a run does with a database that is already there.
+    WayChoice = recipe::Way {
+        /// It makes the tables again.
+        Replace,
+        /// It adds the rows that the database does not have.
+        Add,
+        /// It adds rows, and changes the ones with the same key.
+        Update,
+    }
+    /// What happens with rows that have other values in the database.
+    OthersChoice = recipe::Others {
+        /// The database keeps its values.
+        Keep,
+        /// The database gets the values of the files.
+        Update,
+    }
+    /// What happens with a value of the database when the cell of the file is empty.
+    BlanksChoice = recipe::Blanks {
+        /// The database keeps its value.
+        Keep,
+        /// The database loses it.
+        Empty,
+    }
     /// What happens with rows that refer to a row of another table that is not there.
     PartnerChoice = recipe::WithoutPartner {
         /// They wait for a person.

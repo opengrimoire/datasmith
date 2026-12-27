@@ -974,6 +974,24 @@ export const en = {
     },
     otherDatabase: (name: string) =>
       `There is already a database called ${name}, and this project did not make it. Saving replaces everything in it.`,
+    otherStructure: (name: string, table: string | null, column: string | null) => {
+      const again =
+        "The app can make it again from these files. The rows that only the database has go away then.";
+      if (table === null) return `${name} has other tables than the ones of this project. ${again}`;
+      if (column === null) return `The columns of ${table} are not the ones that ${name} has. ${again}`;
+      return `Some numbers of ${column} in ${table} have more than 15 digits now, and ${name} would not keep them exact. ${again}`;
+    },
+    makeAgain: "Make it again",
+    otherValues: (table: string, count: number) =>
+      `In ${table}, ${some(count, "row has", "rows have")} other values in the files than in the database.`,
+    blankValues: (table: string, count: number) =>
+      `In ${table}, ${some(count, "row has", "rows have")} an empty cell in the files where the database has a value.`,
+    overwrites: (name: string, table: string, count: number) =>
+      `Somebody changed ${name} after the last time. Saving gives other values to ${rows(count)} of ${table}.`,
+    overwrite: "Save the values of the files",
+    useFiles: "Use the values of the files",
+    keepDatabase: "Keep the values of the database",
+    emptyDatabase: "Leave them empty",
     changedDatabase: (name: string) =>
       `Somebody changed ${name} after the last time. Saving replaces those changes.`,
     seeFile: "See the file",
@@ -1055,6 +1073,13 @@ export const en = {
       removed: (count: number) => `${n(count)} removed`,
       added: (count: number) => `${n(count)} added for other tables`,
     },
+    changes: {
+      inserted: (count: number) => `${n(count)} new`,
+      updated: (count: number) => `${n(count)} updated`,
+      there: (count: number) => `${n(count)} already there`,
+    },
+    inDatabase: (parts: string, total: number) => `In the database: ${parts}, ${rows(total)} in total`,
+    keeps: (count: number) => `${rows(count)} of the files had other values, and the database kept its own`,
     of: (count: number) => `of ${rows(count)}`,
     several: (table: string, count: number) =>
       `In ${table}, ${rows(count)} would fill the same cells of the new columns, and each cell has one value.`,

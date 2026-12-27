@@ -415,3 +415,42 @@ fn seeing_a_file_that_changed_is_not_the_same_as_accepting_it() {
     start(&app, false);
     assert_eq!(saving(&app)["runs"][0]["outcome"], "nothingNew");
 }
+
+#[test]
+fn a_chosen_way_stays_after_a_save_and_says_what_changed() {
+    let home = tempfile::tempdir().unwrap();
+    let app = app(home.path());
+    let file = write(home.path(), "orders.csv", &orders(40));
+    let table = project(&app, &[file])["tables"][0]["id"].clone();
+    assert_eq!(saving(&app)["way"], "replace");
+    change(&app, &json!({ "type": "setWay", "way": "add" }));
+    assert!(saving(&app)["ready"].as_bool().unwrap());
+    start(&app, false);
+    let after = saving(&app);
+    assert_eq!(after["way"], "add", "{after}");
+    assert_eq!(after["runs"][0]["outcome"], "saved");
+    // The database was not there, so nothing in it changed.
+    assert_eq!(after["runs"][0]["tables"][0]["changed"], Value::Null);
+
+    // The next month has two new rows, and one that is not like before.
+    let next = orders(42).replace("Planted7;", "Planted;");
+    write(home.path(), "orders.csv", &next);
+    start(&app, false);
+    let asked = saving(&app);
+    let expected = json!({ "type": "otherValues", "table": table, "rows": 1 });
+    assert_eq!(asked["decision"], expected, "{asked}");
+    change(
+        &app,
+        &json!({ "type": "setOthers", "table": table, "choice": "update" }),
+    );
+    saving(&app);
+    start(&app, false);
+    let after = saving(&app);
+    assert_eq!(after["decision"], Value::Null);
+    let run = &after["runs"][0];
+    let expected = json!({ "inserted": 2, "updated": 1, "there": 39, "kept": 0, "total": 42 });
+    assert_eq!(run["tables"][0]["changed"], expected, "{run}");
+    let place = home.path().join("orders_of_2026.sqlite");
+    let sql = "SELECT count(*) FROM orders WHERE customer = 'Planted'";
+    assert_eq!(number(&place, sql), 1);
+}

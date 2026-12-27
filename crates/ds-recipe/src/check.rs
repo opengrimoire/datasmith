@@ -1802,7 +1802,7 @@ pub(crate) mod tests {
     use crate::reading::Reading;
     use crate::reading::number::Mark;
     use crate::recipe::{
-        Action, Area, AreaColumn, Clean, Condition, Conflicts, FORMAT, FileFormat, Input,
+        Action, Area, AreaColumn, Clean, Condition, Conflicts, Existing, FORMAT, FileFormat, Input,
         InputColumn, Key, Match, Misfits, NewColumn, Recipe, Relation, RowChoice, RowChoices, Rule,
         Separator, Side, Source, Step, Table, Taken, TypeChoice, WithoutPartner,
     };
@@ -1945,6 +1945,7 @@ pub(crate) mod tests {
                     required: Vec::new(),
                     notes: Vec::new(),
                     refused: Vec::new(),
+                    existing: Existing::default(),
                 },
                 Table {
                     id: TableId(10),
@@ -1988,6 +1989,7 @@ pub(crate) mod tests {
                     required: Vec::new(),
                     notes: Vec::new(),
                     refused: Vec::new(),
+                    existing: Existing::default(),
                 },
             ],
             relations: vec![Relation {
@@ -2722,6 +2724,7 @@ pub(crate) mod tests {
             required: Vec::new(),
             notes: Vec::new(),
             refused: Vec::new(),
+            existing: Existing::default(),
         });
         add(&mut recipe, lookup(13, 51, 52));
         recipe

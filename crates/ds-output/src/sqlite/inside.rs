@@ -1,0 +1,497 @@
+//! Puts rows into a database that keeps the ones it has.
+//!
+//! The rows wait in a file of the project first, so the database is only locked while it is compared and changed. All
+//! of it is one transaction. A new file in its place would be simpler, but a program that has the old one open would go
+//! on writing to a file that nobody sees anymore.
+
+use super::place::{resolve, shared};
+use super::rows::{Open, TableWriter, add};
+use super::schema::{create, quoted, stored};
+use super::writer::alone;
+use crate::OutputError;
+use crate::table::Table;
+use ds_recipe::recipe::Blanks;
+use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions};
+use std::fs::{self, File};
+use std::io;
+use std::path::Path;
+use tempfile::TempPath;
+
+/// Rows that one statement changes. SQLite keeps them in memory in the meantime, and a stop waits for them.
+const STEP: u64 = 20_000;
+
+/// Takes the rows of all tables into a file of the project.
+pub struct Staging {
+    // The order matters: the connection closes before the file is removed.
+    open: Open,
+    file: TempPath,
+    tables: Vec<Table>,
+    written: Vec<(String, u64)>,
+}
+
+impl Staging {
+    /// Starts with an empty file. What a crash left with this name goes away.
+    ///
+    /// # Errors
+    ///
+    /// When the system does not allow to write there.
+    pub fn new(file: &Path) -> Result<Self, OutputError> {
+        match fs::remove_file(file) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+        File::options().write(true).create_new(true).open(file)?;
+        let file = TempPath::try_from_path(file)?;
+        let mut open = Open::new(&alone(&file))?;
+        open.say("BEGIN")?;
+        Ok(Self {
+            open,
+            file,
+            tables: Vec::new(),
+            written: Vec::new(),
+        })
+    }
+
+    /// Takes the rows of a table. Its columns have the types of the database, so equal values are equal here too.
+    ///
+    /// # Errors
+    ///
+    /// When the table has no key of its own, or the disk is full.
+    pub fn table(&mut self, table: &Table) -> Result<TableWriter<'_>, OutputError> {
+        if table.key.is_empty() || table.generated.is_some() {
+            return Err(OutputError::Write);
+        }
+        let name = staged(self.tables.len());
+        let columns = table.columns.iter().enumerate().map(|(place, column)| {
+            let kind = stored(column.kind, column.digits);
+            format!("c{place} {kind}, ")
+        });
+        let columns: String = columns.collect();
+        self.open
+            .say(&format!("CREATE TABLE {name} ({columns}unsaid TEXT)"))?;
+        self.tables.push(table.clone());
+        TableWriter::new(&mut self.open, &mut self.written, table, Some(name))
+    }
+
+    /// Completes the file.
+    ///
+    /// # Errors
+    ///
+    /// When the disk is full, or a table did not get all its rows.
+    pub fn finish(mut self) -> Result<Staged, OutputError> {
+        if self.written.len() != self.tables.len() {
+            return Err(OutputError::Write);
+        }
+        self.open.say("COMMIT")?;
+        self.open.close()?;
+        Ok(Staged {
+            file: self.file,
+            tables: self.tables,
+        })
+    }
+}
+
+/// The name of a table in the file of the project.
+fn staged(place: usize) -> String {
+    format!("s{place}")
+}
+
+/// The rows of all tables, which wait for a database.
+pub struct Staged {
+    file: TempPath,
+    tables: Vec<Table>,
+}
+
+impl Staged {
+    /// Opens the database and starts the transaction. Other programs can read it until the end, but not change it.
+    ///
+    /// # Errors
+    ///
+    /// [`OutputError::Changed`] when the database does not have these tables with exactly this structure, and others
+    /// when it cannot be opened or another program works with it.
+    pub fn begin(self, place: &Path) -> Result<Inside, OutputError> {
+        let Self { file, tables } = self;
+        let mut open = Open::new(&shared(&resolve(place)?))?;
+        let mut name = SqliteArguments::default();
+        let path = file.to_str().ok_or(OutputError::Write)?;
+        add(&mut name, path.to_owned())?;
+        open.run("ATTACH ? AS staged".to_owned(), name)?;
+        open.say("BEGIN IMMEDIATE")?;
+        if !has_structure(&mut open, &tables)? {
+            return Err(OutputError::Changed);
+        }
+        let [old] = open.numbers(
+            "SELECT user_version & 0x7fffffff FROM pragma_user_version".to_owned(),
+            SqliteArguments::default(),
+        )?;
+        let random = getrandom::u32().map_err(|_| OutputError::Write)? >> 1;
+        // The number says that this run saved something, so it has to be another one.
+        let number = if u64::from(random) == old {
+            random ^ 1
+        } else {
+            random
+        };
+        let mut inside = Self::inside(open, file, tables, number);
+        inside.alone = inside.lost()?;
+        Ok(inside)
+    }
+
+    const fn inside(open: Open, file: TempPath, tables: Vec<Table>, number: u32) -> Inside {
+        Inside {
+            open,
+            _file: file,
+            tables,
+            number,
+            alone: Vec::new(),
+        }
+    }
+}
+
+/// What the rows of a table are for the database, before anything changes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Compared {
+    /// Rows that the database has.
+    pub before: u64,
+    /// Rows that come from the files.
+    pub rows: u64,
+    /// Rows whose key is not in the database.
+    pub new: u64,
+    /// Rows whose key is there, and the files have another value for it.
+    pub others: u64,
+    /// Rows whose key is there, and a cell is blank in the files and has a value in the database.
+    pub blanks: u64,
+    /// Rows whose key is there and that are one of these two, or both.
+    pub changed: u64,
+    /// Rows where the database has a value and the files say nothing about it. The value stays.
+    pub unsaid: u64,
+}
+
+/// A transaction in the database of a person. Without [`Self::commit`], nothing changes.
+pub struct Inside {
+    // The order matters: the connection closes before the file is removed.
+    open: Open,
+    _file: TempPath,
+    tables: Vec<Table>,
+    number: u32,
+    /// The references to nothing that each table had before.
+    alone: Vec<u64>,
+}
+
+impl Inside {
+    /// The number that the database gets with the transaction. A record with it can say after a crash if the run saved.
+    #[must_use]
+    pub const fn number(&self) -> u32 {
+        self.number
+    }
+
+    /// Compares the rows of a table with the ones of the database. `table` is its place in the order of [`Staging`].
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn compare(&mut self, table: usize) -> Result<Compared, OutputError> {
+        let own = self.table(table)?;
+        let names = Names::of(own, table);
+        let [other, blank, unsaid] = names.conditions();
+        let Names { main, staged, .. } = &names;
+        let is_there = format!("m.{} IS NOT NULL", names.first_key()?);
+        // A sum can only refer to 2,000 columns, so the sums are over the answers. The limit keeps SQLite from making
+        // one query of the two.
+        let answers = format!(
+            "SELECT {is_there} AS there, {other} AS other, {blank} AS blank, {unsaid} AS unsaid \
+             FROM staged.{staged} AS s LEFT JOIN main.{main} AS m ON {} LIMIT -1",
+            names.same_key(),
+        );
+        let sums = ["NOT there", "there AND other", "there AND blank"]
+            .into_iter()
+            .chain(["there AND (other OR blank)", "there AND unsaid"])
+            .map(|sum| format!("CAST(total({sum}) AS INTEGER)"));
+        let sql = format!(
+            "SELECT count(*), {} FROM ({answers})",
+            sums.collect::<Vec<_>>().join(", ")
+        );
+        let [rows, new, others, blanks, changed, unsaid] =
+            self.open.numbers(sql, SqliteArguments::default())?;
+        Ok(Compared {
+            before: self.count(table)?,
+            rows,
+            new,
+            others,
+            blanks,
+            changed,
+            unsaid,
+        })
+    }
+
+    /// Adds the rows whose key is not in the database, and gives their number. `go_on` can stop the work.
+    ///
+    /// # Errors
+    ///
+    /// When the database refuses a row, the disk is full, or `go_on` stops.
+    pub fn insert<E: From<OutputError>>(
+        &mut self,
+        table: usize,
+        go_on: impl FnMut() -> Result<(), E>,
+    ) -> Result<u64, E> {
+        let names = Names::of(self.table(table)?, table);
+        let Names { main, staged, .. } = &names;
+        let own = names.columns.join(", ");
+        let from: Vec<String> = (0..names.columns.len())
+            .map(|n| format!("s.c{n}"))
+            .collect();
+        let sql = format!(
+            "INSERT INTO main.{main} ({own}) SELECT {} FROM staged.{staged} AS s WHERE s.rowid > ? AND s.rowid <= ? \
+             AND NOT EXISTS (SELECT 1 FROM main.{main} AS m WHERE {}) ORDER BY s.rowid",
+            from.join(", "),
+            names.same_key(),
+        );
+        self.in_steps(table, &sql, go_on)
+    }
+
+    /// Gives the values of the files to the rows that the database has, and says how many rows changed.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::insert`].
+    pub fn update<E: From<OutputError>>(
+        &mut self,
+        table: usize,
+        blanks: Blanks,
+        go_on: impl FnMut() -> Result<(), E>,
+    ) -> Result<u64, E> {
+        let own = self.table(table)?;
+        let names = Names::of(own, table);
+        let [other, blank, _] = names.conditions();
+        let Names { main, staged, .. } = &names;
+        let changes: Vec<String> = (0..own.columns.len())
+            .filter(|place| !own.key.contains(place))
+            .filter_map(|place| {
+                let name = names.columns.get(place)?;
+                let value = match blanks {
+                    Blanks::Keep => format!("ifnull(s.c{place}, m.{name})"),
+                    Blanks::Empty => format!(
+                        "CASE WHEN s.c{place} IS NULL AND {} THEN m.{name} ELSE s.c{place} END",
+                        unsaid(place)
+                    ),
+                };
+                Some(format!("{name} = {value}"))
+            })
+            .collect();
+        if changes.is_empty() {
+            return Ok(0);
+        }
+        let which = match blanks {
+            Blanks::Keep => other,
+            Blanks::Empty => format!("({other} OR {blank})"),
+        };
+        let sql = format!(
+            "UPDATE main.{main} AS m SET {} FROM staged.{staged} AS s WHERE s.rowid > ? AND s.rowid <= ? AND {} AND {which}",
+            changes.join(", "),
+            names.same_key(),
+        );
+        self.in_steps(table, &sql, go_on)
+    }
+
+    /// Checks the tables and makes the changes final. `after` has the number of rows that each table must have now.
+    ///
+    /// # Errors
+    ///
+    /// When the database is not what it should be, or another program does not let go of it. Nothing changed then.
+    pub fn commit(mut self, after: &[u64]) -> Result<(), OutputError> {
+        if after.len() != self.tables.len() {
+            return Err(OutputError::Write);
+        }
+        for (table, rows) in after.iter().enumerate() {
+            if self.count(table)? != *rows {
+                return Err(OutputError::Write);
+            }
+        }
+        let lost = self.lost()?;
+        if lost
+            .iter()
+            .zip(&self.alone)
+            .any(|(now, before)| now > before)
+        {
+            return Err(OutputError::Write);
+        }
+        self.open
+            .say(&format!("PRAGMA main.user_version = {}", self.number))?;
+        self.open.say("COMMIT")?;
+        // The rows are there now. A connection that does not close well does not change that.
+        let _ = self.open.close();
+        Ok(())
+    }
+
+    fn table(&self, place: usize) -> Result<&Table, OutputError> {
+        self.tables.get(place).ok_or(OutputError::Write)
+    }
+
+    fn count(&mut self, table: usize) -> Result<u64, OutputError> {
+        let name = quoted(&self.table(table)?.name);
+        let sql = format!("SELECT count(*) FROM main.{name}");
+        let [rows] = self.open.numbers(sql, SqliteArguments::default())?;
+        Ok(rows)
+    }
+
+    /// The references to nothing of each table.
+    fn lost(&mut self) -> Result<Vec<u64>, OutputError> {
+        let mut found = Vec::with_capacity(self.tables.len());
+        for table in &self.tables {
+            let sql = "SELECT count(*) FROM pragma_foreign_key_check(?, 'main')";
+            let [rows] = self.open.numbers(sql.to_owned(), named(table)?)?;
+            found.push(rows);
+        }
+        Ok(found)
+    }
+
+    /// Runs a statement for some rows at a time.
+    fn in_steps<E: From<OutputError>>(
+        &mut self,
+        table: usize,
+        sql: &str,
+        mut go_on: impl FnMut() -> Result<(), E>,
+    ) -> Result<u64, E> {
+        let last = format!("SELECT ifnull(max(rowid), 0) FROM staged.{}", staged(table));
+        let [last] = self.open.numbers(last, SqliteArguments::default())?;
+        let mut changed = 0;
+        let mut from = 0;
+        while from < last {
+            go_on()?;
+            let to = from.saturating_add(STEP);
+            let mut range = SqliteArguments::default();
+            for row in [from, to] {
+                add(
+                    &mut range,
+                    i64::try_from(row).map_err(|_| OutputError::Write)?,
+                )?;
+            }
+            changed += self.open.run(sql.to_owned(), range)?;
+            from = to;
+        }
+        Ok(changed)
+    }
+}
+
+/// The names of a table in both files.
+struct Names {
+    main: String,
+    staged: String,
+    columns: Vec<String>,
+    key: Vec<usize>,
+}
+
+impl Names {
+    fn of(table: &Table, place: usize) -> Self {
+        Self {
+            main: quoted(&table.name),
+            staged: staged(place),
+            columns: table.columns.iter().map(|one| quoted(&one.name)).collect(),
+            key: table.key.clone(),
+        }
+    }
+
+    fn first_key(&self) -> Result<&str, OutputError> {
+        let name = self.key.first().and_then(|place| self.columns.get(*place));
+        name.map(String::as_str).ok_or(OutputError::Write)
+    }
+
+    /// The condition that a row of the database `m` and one of the files `s` have the same key.
+    fn same_key(&self) -> String {
+        let pairs = self.key.iter().filter_map(|place| {
+            let name = self.columns.get(*place)?;
+            Some(format!("m.{name} = s.c{place}"))
+        });
+        pairs.collect::<Vec<_>>().join(" AND ")
+    }
+
+    /// The conditions that a row has another value, a blank cell where the database has a value, and an empty cell
+    /// about which the files say nothing where the database has a value.
+    fn conditions(&self) -> [String; 3] {
+        let columns = self.columns.iter().enumerate();
+        let own: Vec<(usize, &String)> = columns
+            .filter(|(place, _)| !self.key.contains(place))
+            .collect();
+        let of = |condition: &dyn Fn(usize, &str) -> String| {
+            let parts = own.iter().map(|(place, name)| condition(*place, name));
+            any(&parts.collect::<Vec<_>>())
+        };
+        [
+            of(&|n, name| format!("(s.c{n} IS NOT NULL AND m.{name} IS NOT s.c{n})")),
+            of(&|n, name| {
+                format!(
+                    "(s.c{n} IS NULL AND m.{name} IS NOT NULL AND NOT {})",
+                    unsaid(n)
+                )
+            }),
+            of(&|n, name| {
+                format!(
+                    "(s.c{n} IS NULL AND m.{name} IS NOT NULL AND {})",
+                    unsaid(n)
+                )
+            }),
+        ]
+    }
+}
+
+/// The condition that the files say nothing about an empty cell.
+fn unsaid(place: usize) -> String {
+    format!("(ifnull(instr(s.unsaid, ',{place},'), 0) > 0)")
+}
+
+/// One of the conditions. SQLite only accepts 1,000 levels, so a long list becomes a tree.
+fn any(conditions: &[String]) -> String {
+    match conditions {
+        [] => "0".to_owned(),
+        [one] => one.clone(),
+        _ => {
+            let (left, right) = conditions.split_at(conditions.len() / 2);
+            format!("({} OR {})", any(left), any(right))
+        }
+    }
+}
+
+fn named(table: &Table) -> Result<SqliteArguments, OutputError> {
+    let mut name = SqliteArguments::default();
+    add(&mut name, table.name.clone())?;
+    Ok(name)
+}
+
+/// True when a database has these tables with exactly the structure that they would get in a new one. Comments,
+/// indexes, triggers and the other tables do not matter.
+///
+/// # Errors
+///
+/// When the database cannot be read, or another program works with it.
+pub fn has_tables(place: &Path, tables: &[Table]) -> Result<bool, OutputError> {
+    let mut open = Open::new(&shared(&resolve(place)?))?;
+    has_structure(&mut open, tables)
+}
+
+fn has_structure(open: &mut Open, tables: &[Table]) -> Result<bool, OutputError> {
+    let mut wanted = Open::new(&SqliteConnectOptions::new().filename(":memory:"))?;
+    for table in tables {
+        wanted.say(&create(table))?;
+    }
+    for table in tables {
+        if structure(open, table)? != structure(&mut wanted, table)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The columns and the references of a table, as SQLite understood them.
+fn structure(open: &mut Open, table: &Table) -> Result<Vec<String>, OutputError> {
+    let parts = [
+        "SELECT json_array(type, name) FROM main.sqlite_schema WHERE type IN ('table', 'view') AND name = ?",
+        "SELECT json_array(name, type, \"notnull\", dflt_value, pk, hidden) FROM pragma_table_xinfo(?, 'main') \
+         ORDER BY cid",
+        "SELECT json_group_array(json_array(\"table\", \"from\", \"to\", on_update, on_delete) ORDER BY seq) AS one \
+         FROM pragma_foreign_key_list(?, 'main') GROUP BY id ORDER BY one",
+    ];
+    let mut found = Vec::new();
+    for part in parts {
+        found.extend(open.texts(part.to_owned(), named(table)?)?);
+    }
+    Ok(found)
+}

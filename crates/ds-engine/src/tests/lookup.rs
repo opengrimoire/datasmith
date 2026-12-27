@@ -7,7 +7,7 @@ use crate::pages::column;
 use crate::preview::cell;
 use ds_recipe::cells::holds;
 use ds_recipe::reading::date::DateFormat;
-use ds_recipe::recipe::{Clean, Match, NewColumn, Taken};
+use ds_recipe::recipe::{Clean, Existing, Match, NewColumn, Taken};
 
 pub(super) const OTHER: TableId = TableId(2);
 /// The first column of the other table, and the first one that comes from there.
@@ -115,6 +115,7 @@ pub(super) fn with_other(
         required: Vec::new(),
         notes: Vec::new(),
         refused: Vec::new(),
+        existing: Existing::default(),
     });
     let steps = (LOOKUP.0..).zip(steps).map(|(id, action)| Step {
         id: StepId(id),

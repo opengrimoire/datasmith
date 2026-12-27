@@ -7,6 +7,7 @@ pub mod error;
 pub mod evidence;
 pub mod files;
 pub mod folder;
+mod inside;
 pub mod join;
 mod looks;
 pub mod made;

@@ -337,6 +337,8 @@ pub(crate) struct Needs<'a> {
     pub looks: &'a BTreeMap<AreaId, Looks>,
     /// What a person accepted.
     pub accepted: &'a Accepted,
+    /// True when the database keeps the rows of files that are not there anymore.
+    pub keeps: bool,
 }
 
 /// Reads all files of a folder for a run, and asks about each one that is new or different.
@@ -382,7 +384,9 @@ pub(crate) fn read(
             }
         }
     }
-    if let Some(decision) = files_gone(source.id, earlier, &hashes, needs.accepted) {
+    if !needs.keeps
+        && let Some(decision) = files_gone(source.id, earlier, &hashes, needs.accepted)
+    {
         return Ok(Err(decision));
     }
 

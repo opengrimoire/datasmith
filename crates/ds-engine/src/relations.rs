@@ -6,7 +6,7 @@
 use crate::lookup::Finished;
 use crate::pages::{POSITION, column};
 use crate::rows::{
-    FINISHED, GONE, ORIGIN, Order, PART, Problem, Reason, Rows, counts, create, list, write,
+    FINISHED, GONE, ORIGIN, Order, PART, Problem, Reason, Rows, UNSAID, counts, create, list, write,
 };
 use crate::share::Files;
 use crate::work::Work;
@@ -92,6 +92,7 @@ pub fn relate(
     };
     let mut changes = !taken.is_empty();
     let mut cells = String::new();
+    let mut emptied = Vec::new();
     for (place, known) in own.columns.iter().enumerate() {
         let name = quote::name(&column(place));
         let when = empties(known.id);
@@ -100,6 +101,7 @@ pub fn relate(
         } else {
             changes = true;
             let when = when.join(" OR ");
+            emptied.push(format!("CASE WHEN {when} THEN {place} END"));
             cells.push_str(&format!(
                 ", CASE WHEN {when} THEN NULL ELSE t.{name} END AS {name}"
             ));
@@ -111,8 +113,17 @@ pub fn relate(
         } else {
             format!(" WHERE NOT ({})", taken.join(" OR "))
         };
+        let unsaid = if emptied.is_empty() {
+            format!("t.{UNSAID}")
+        } else {
+            format!(
+                "list_concat(coalesce(t.{UNSAID}, []), CAST([{}] AS UINTEGER[]))",
+                emptied.join(", ")
+            )
+        };
         let sql = format!(
-            "SELECT CAST(row_number() OVER () - 1 AS UBIGINT) AS {POSITION}, * FROM (SELECT t.{ORIGIN}{cells} FROM {} AS t \
+            "SELECT CAST(row_number() OVER () - 1 AS UBIGINT) AS {POSITION}, * FROM \
+             (SELECT t.{ORIGIN}{cells}, {unsaid} AS {UNSAID} FROM {} AS t \
              POSITIONAL JOIN {} AS l{stays})",
             quote::name(&own.table),
             quote::name(&lost)
@@ -286,13 +297,22 @@ pub fn with_missing(
         return Ok((own.clone(), 0));
     }
     let mut cells = String::new();
+    // Nothing is known about these rows, except their key.
+    let mut unsaid = Vec::new();
     for (place, known) in own.columns.iter().enumerate() {
         match key.iter().position(|id| *id == known.id) {
             Some(place) => cells.push_str(&format!(", k{place}")),
-            None => cells.push_str(", NULL"),
+            None => {
+                cells.push_str(", NULL");
+                unsaid.push(place.to_string());
+            }
         }
         cells.push_str(&format!(" AS {}", quote::name(&column(place))));
     }
+    cells.push_str(&format!(
+        ", CAST([{}] AS UINTEGER[]) AS {UNSAID}",
+        unsaid.join(", ")
+    ));
     let sql = format!(
         "SELECT * FROM {} UNION ALL SELECT {POSITION} + {kept}, {POSITION} + {all}{cells} FROM {}",
         quote::name(&own.table),

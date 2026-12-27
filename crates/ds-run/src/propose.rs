@@ -18,7 +18,7 @@ use ds_recipe::names::Names;
 use ds_recipe::private::{FolderFile, Value};
 use ds_recipe::reading::Reading;
 use ds_recipe::recipe::{
-    Action, Area, AreaColumn, AreaDoubt, FileFormat, Input, InputColumn, Misfits, Recipe,
+    Action, Area, AreaColumn, AreaDoubt, Existing, FileFormat, Input, InputColumn, Misfits, Recipe,
     RowChoice, RowChoices, Source, Step, Table, TypeChoice,
 };
 use ds_recipe::words::{is_blank, plain};
@@ -660,6 +660,7 @@ fn add_table<'g>(
         required: Vec::new(),
         notes: Vec::new(),
         refused: Vec::new(),
+        existing: Existing::default(),
     });
     Ok(id)
 }

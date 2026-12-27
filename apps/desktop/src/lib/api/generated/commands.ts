@@ -92,6 +92,11 @@ ignored: Array<string>,
 problem: Problem | null, };
 
 /**
+ * What happens with a value of the database when the cell of the file is empty.
+ */
+export type BlanksChoice = "keep" | "empty";
+
+/**
  * The case of letters.
  */
 export type Case = "lower" | "upper" | "words";
@@ -271,7 +276,27 @@ step: string,
 /**
  * The choice.
  */
-choice: ConflictChoice, } | { "type": "relate", 
+choice: ConflictChoice, } | { "type": "setWay", 
+/**
+ * The way.
+ */
+way: WayChoice, } | { "type": "setOthers", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The choice.
+ */
+choice: OthersChoice, } | { "type": "setBlanks", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The choice.
+ */
+choice: BlanksChoice, } | { "type": "relate", 
 /**
  * The table with the columns.
  */
@@ -366,6 +391,31 @@ column: string,
  * How many.
  */
 cells: number, };
+
+/**
+ * What a run changed in a table of a database that was already there.
+ */
+export type ChangedView = { 
+/**
+ * Rows that the database did not have.
+ */
+inserted: number, 
+/**
+ * Rows that got other values.
+ */
+updated: number, 
+/**
+ * Rows that the database had already.
+ */
+there: number, 
+/**
+ * Rows with other values in the files, where the database keeps its own ones.
+ */
+kept: number, 
+/**
+ * All rows of the table after the run.
+ */
+total: number, };
 
 /**
  * A table that enters the project.
@@ -1056,7 +1106,39 @@ column: string,
 /**
  * Other columns with the same change.
  */
-more: number, } | { "type": "destination", 
+more: number, } | { "type": "structure", 
+/**
+ * The table, or nothing when the database has other tables.
+ */
+table: string | null, 
+/**
+ * A column with longer numbers than the database can keep exact.
+ */
+longer: string | null, } | { "type": "otherValues", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * How many rows.
+ */
+rows: number, } | { "type": "blankValues", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * How many rows.
+ */
+rows: number, } | { "type": "overwrites", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * How many rows.
+ */
+rows: number, } | { "type": "destination", 
 /**
  * True when this project wrote it, and somebody changed it after that.
  */
@@ -1812,6 +1894,11 @@ cells: number,
 alike: Alike, };
 
 /**
+ * What happens with rows that have other values in the database.
+ */
+export type OthersChoice = "keep" | "update";
+
+/**
  * A cell of a table.
  */
 export type PageCell = { 
@@ -2421,7 +2508,11 @@ name: string,
 /**
  * Where its rows ended.
  */
-count: Count, };
+count: Count, 
+/**
+ * What changed in a database that was already there, when the run did not replace it.
+ */
+changed: ChangedView | null, };
 
 /**
  * One run.
@@ -2506,6 +2597,10 @@ place: string,
  * True when a person chose the place, or a run used it already.
  */
 chosen: boolean, 
+/**
+ * What a run does with a database that is already there.
+ */
+way: WayChoice, 
 /**
  * True when each table has a key or a proposal, so a run can start.
  */
@@ -3670,6 +3765,11 @@ area: string,
  * Their headers.
  */
 headers: Array<string>, };
+
+/**
+ * What a run does with a database that is already there.
+ */
+export type WayChoice = "replace" | "add" | "update";
 
 /**
  * Where long work is.

@@ -16,6 +16,7 @@ use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Row};
 use std::fs;
 use std::path::PathBuf;
 
+mod inside;
 mod later;
 mod lookup;
 mod relations;

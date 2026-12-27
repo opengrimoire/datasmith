@@ -3,7 +3,7 @@
 use crate::pages::POSITION;
 use crate::{EngineError, Resources, open, quote};
 use duckdb::{Connection, InterruptHandle};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -15,6 +15,7 @@ const NOTES: &str = "notes";
 /// The open working data.
 pub struct Work {
     connection: Connection,
+    folder: PathBuf,
     threads: usize,
     signal: Arc<Signal>,
 }
@@ -37,6 +38,7 @@ impl Work {
         let connection = open(folder, file, resources)?;
         let work = Self {
             connection,
+            folder: folder.to_path_buf(),
             threads: resources.threads.max(1),
             signal: Arc::default(),
         };
@@ -60,6 +62,7 @@ impl Work {
     pub fn another(&self) -> Result<Self, EngineError> {
         Ok(Self {
             connection: self.connection.try_clone()?,
+            folder: self.folder.clone(),
             threads: self.threads,
             signal: Arc::default(),
         })
@@ -74,6 +77,7 @@ impl Work {
     pub fn helper(&self) -> Result<Self, EngineError> {
         Ok(Self {
             connection: self.connection.try_clone()?,
+            folder: self.folder.clone(),
             threads: self.threads,
             signal: Arc::clone(&self.signal),
         })
@@ -83,6 +87,12 @@ impl Work {
     #[must_use]
     pub const fn connection(&self) -> &Connection {
         &self.connection
+    }
+
+    /// The folder of the working data. A job can keep a file there that is as private as the data.
+    #[must_use]
+    pub fn folder(&self) -> &Path {
+        &self.folder
     }
 
     /// The threads that a job can use.

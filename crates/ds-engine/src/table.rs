@@ -207,6 +207,49 @@ impl<'a, 'p> Maker<'a, 'p> {
         Ok(Some(sql))
     }
 
+    /// A condition for the rows where the cell of a column is empty for another reason than a file that has nothing
+    /// there. Only a blank cell of a file says that there is no value. Nothing for a column where this cannot happen.
+    pub(crate) fn unsaid(&mut self, column: ColumnId) -> Result<Option<Sql>, Problem> {
+        let program = self.inputs.plan.program(column, self.steps)?;
+        let places = self.inputs.places(&program)?;
+        let cell = self.cell(column)?;
+        // A step made these rows, and it does not keep why a cell is empty.
+        let is_made =
+            matches!(&self.inputs.plan.table.input, Input::Areas { areas, .. } if areas.is_empty());
+        let mut needed = Vec::new();
+        let mut is_absent = false;
+        for place in &places {
+            match place {
+                Place::Always(_) => is_absent = true,
+                Place::Column(index) => needed.push(*index),
+                Place::Table(_) => {}
+            }
+        }
+        let mut sql = Sql::from("(".to_owned());
+        sql.add(&cell.value);
+        sql.push(" IS NULL");
+        if !is_made && !is_absent {
+            let blank = State::Blank.number();
+            let mut other = Vec::new();
+            // This column has no state of its own, and an empty cell of it is blank.
+            let is_plain = matches!(places.as_slice(), [Place::Column(_)])
+                && program.keeps_all(!self.inputs.part.shape.with_stored);
+            if !is_plain {
+                other.push(format!("{} <> {blank}", cell.state));
+            }
+            if self.area().file.is_some() && !needed.is_empty() {
+                let needed = numbers(needed.into_iter());
+                other.push(format!("list_has_any(s.{ABSENT}, {needed})"));
+            }
+            if other.is_empty() {
+                return Ok(None);
+            }
+            sql.push(&format!(" AND ({})", other.join(" OR ")));
+        }
+        sql.push(")");
+        Ok(Some(sql))
+    }
+
     /// Makes sure that a column which is a table of its own is there, also when no query needs it. Pages read it.
     pub(crate) fn fill(&mut self, column: ColumnId) -> Result<(), Problem> {
         let program = self.inputs.plan.program(column, self.steps)?;

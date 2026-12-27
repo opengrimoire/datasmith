@@ -5,10 +5,13 @@
 
 use crate::added::{NewColumn, new_columns};
 use crate::compare::{Accepted, Asked, has_other_form, letters, other_way, sheets, size};
-use crate::destination::{asks_about_numbers, asks_to_replace, describe, last_saved, structure};
+use crate::destination::{
+    asks_about_numbers, asks_to_replace, describe, differs, last_saved, structure,
+};
 use crate::evidence::repeated;
 use crate::files::{FoundArea, Placed};
 use crate::folder::Needs;
+use crate::inside::{Kept, Put, put, see, way};
 use crate::looks::{Unlike, other_look};
 use crate::partners::partners;
 use crate::prepare::{Context, Snapshot, open, wanted};
@@ -24,13 +27,13 @@ use ds_engine::rows::keep_finished;
 use ds_engine::{Work, cache};
 use ds_import::ReadError;
 use ds_output::OutputError;
-use ds_output::sqlite::{Found, Writer, look, remove_temporary, resolve, unfinished};
+use ds_output::sqlite::{Found, Mark, Writer, look, remove_temporary, resolve, sign, unfinished};
 use ds_output::table::Table;
 use ds_project::runs::{Cause, Outcome, Record, RunId, Runs, TableCount};
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId};
 use ds_recipe::private::{FolderFile, Looks, Portion, Private, Shape, Share};
-use ds_recipe::recipe::{Action, Area, AreaColumn, AreaDoubt, Input, Key, Recipe, TypeChoice};
+use ds_recipe::recipe::{Action, Area, AreaColumn, AreaDoubt, Input, Key, Recipe, TypeChoice, Way};
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -476,6 +479,40 @@ pub enum Decision {
         /// The hash of what the run would save, to accept it.
         hash: String,
     },
+    /// The database keeps its rows, but its tables are not the ones of the recipe anymore. It can only be made again
+    /// from the present files.
+    Structure {
+        /// The table that is different, when the recipe still has it.
+        table: Option<TableId>,
+        /// The column whose numbers got longer, when nothing else is different.
+        longer: Option<ColumnId>,
+        /// The mark of the database that goes away, to accept it.
+        mark: String,
+    },
+    /// Rows of the database have other values than the rows of the files with the same key, and nobody said yet what
+    /// happens then.
+    OtherValues {
+        /// The table.
+        table: TableId,
+        /// These rows.
+        rows: u64,
+    },
+    /// Cells of the files are empty where the database has a value, and nobody said yet what happens then.
+    BlankValues {
+        /// The table.
+        table: TableId,
+        /// Rows with such a cell.
+        rows: u64,
+    },
+    /// Somebody changed the database after the last run, and this run would change some of its rows.
+    Overwrites {
+        /// The table.
+        table: TableId,
+        /// Rows that would change.
+        rows: u64,
+        /// The hash of what was compared.
+        hash: String,
+    },
     /// The destination has a database that this project did not write, or that somebody changed after the last run.
     Destination {
         /// What to accept.
@@ -489,7 +526,7 @@ impl Decision {
     /// True when a person can say that the run goes on. For the others, the project or a file has to change.
     #[must_use]
     pub fn can_be_accepted(&self) -> bool {
-        matches!(self, Self::Destination { .. }) || self.asked().is_some()
+        matches!(self, Self::Destination { .. } | Self::Structure { .. }) || self.asked().is_some()
     }
 
     /// True when the run can go on without the file that it asks about.
@@ -526,6 +563,7 @@ impl Decision {
             Self::NoFit { step, hash, .. } => Some((Asked::NoFit(*step), hash)),
             Self::FewSaved { table, hash, .. } => Some((Asked::FewSaved(*table), hash)),
             Self::LongNumbers { hash, .. } => Some((Asked::LongNumbers, hash)),
+            Self::Overwrites { table, hash, .. } => Some((Asked::Overwrites(*table), hash)),
             Self::FewPartners { relation, hash, .. } => Some((Asked::NoPartner(*relation), hash)),
             Self::OtherLook {
                 columns,
@@ -553,6 +591,9 @@ impl Decision {
             | Self::Conflicts { .. }
             | Self::NoPartner { .. }
             | Self::TooLarge { .. }
+            | Self::Structure { .. }
+            | Self::OtherValues { .. }
+            | Self::BlankValues { .. }
             | Self::Destination { .. } => None,
         }
     }
@@ -583,7 +624,12 @@ impl Decision {
             Self::Key { .. } | Self::NotUnique { .. } => Cause::Key,
             Self::NoPartner { .. } | Self::Conflicts { .. } => Cause::Tables,
             Self::Several { .. } | Self::TooLarge { .. } => Cause::Step,
-            Self::LongNumbers { .. } | Self::Destination { .. } => Cause::Destination,
+            Self::LongNumbers { .. }
+            | Self::Structure { .. }
+            | Self::OtherValues { .. }
+            | Self::BlankValues { .. }
+            | Self::Overwrites { .. }
+            | Self::Destination { .. } => Cause::Destination,
         }
     }
 }
@@ -612,14 +658,14 @@ const fn cause(error: RunError) -> Cause {
 }
 
 /// The record of the present run.
-struct Book<'a> {
+pub(crate) struct Book<'a> {
     runs: &'a Runs,
     id: RunId,
-    record: Record,
+    pub(crate) record: Record,
 }
 
 impl Book<'_> {
-    fn write(&self) -> Result<(), RunError> {
+    pub(crate) fn write(&self) -> Result<(), RunError> {
         let written = self.runs.write(&self.id, &self.record);
         written.map_err(|_| RunError::Record)
     }
@@ -699,19 +745,38 @@ fn job(
     if places.any(|source| same(source) || around(source)) {
         return Err(RunError::IsSource);
     }
-    let there = look(place)?;
-    let last = last_saved(target.runs, place)?;
-    if let Some(decision) = asks_to_replace(&there, last.as_ref(), target) {
-        return Ok(End::Waits(decision));
-    }
+    let there = match (way(&snapshot.recipe), look_or_see(snapshot, place)?) {
+        (_, None) => None,
+        (way, Some(mark)) => Some((way != Way::Replace, mark)),
+    };
     // A database that is not there anymore has nobody who expects its form.
-    let last = last.filter(|_| there != Found::Nothing);
-    let mut read = match read(run, work, snapshot, context, target.accepted)? {
+    let last = last_saved(target.runs, place)?.filter(|_| there.is_some());
+    let kept = match (&there, &last) {
+        (Some((true, mark)), Some(last)) if mark.as_ref().is_none_or(Mark::is_ours) => {
+            Some(Kept { place, last })
+        }
+        _ => None,
+    };
+    let mark = there.as_ref().and_then(|(_, mark)| mark.as_ref());
+    if there.is_some() && kept.is_none() {
+        let mark = mark.ok_or(OutputError::InUse)?;
+        if let Some(decision) = asks_to_replace(mark, last.as_ref(), target) {
+            return Ok(End::Waits(decision));
+        }
+    }
+    let read = read(
+        run,
+        work,
+        snapshot,
+        context,
+        (target.accepted, kept.is_some()),
+    )?;
+    let read = match read {
         Ok(read) => read,
         Err(decision) => return Ok(End::Waits(decision)),
     };
     let content = read.content(snapshot)?;
-    if let Found::Database(mark) = &there
+    if let Some(mark) = mark
         && let Some(last) = &last
         && last.mark.as_deref() == Some(mark.as_str())
         && last.content.as_ref() == Some(&content)
@@ -736,7 +801,20 @@ fn job(
         Err(decision) => return Ok(End::Waits(decision)),
     };
     let described = describe(snapshot, &finished, last.as_ref())?;
-    if let Some(decision) = asks_about_numbers(&described, last.as_ref(), (target, &content)) {
+    let different = kept.map(|kept| differs(kept, &described)).transpose()?;
+    let kept = kept.filter(|_| matches!(different, Some(None)));
+    if let Some(Some(different)) = different {
+        let mark = mark.ok_or(OutputError::InUse)?.as_str();
+        if target.accepted.database.as_deref() != Some(mark) {
+            return Ok(End::Waits(Decision::Structure {
+                table: different.table,
+                longer: different.longer,
+                mark: mark.to_owned(),
+            }));
+        }
+    } else if kept.is_none()
+        && let Some(decision) = asks_about_numbers(&described, last.as_ref(), (target, &content))
+    {
         return Ok(End::Waits(decision));
     }
     let names = finished.values().map(|table| table.name.clone());
@@ -744,38 +822,61 @@ fn job(
     let names: Vec<String> = names.chain(areas.made()).collect();
     keep_finished(work, &names)?;
     run.go(State::Saving);
+    book.record.other_form = read.with_other_form(&snapshot.recipe);
+    if let Some(kept) = kept {
+        let tables = (&*described, &finished);
+        let answers = (target.accepted, &*content);
+        return Ok(
+            match put(work, &snapshot.recipe, tables, kept, answers, book)? {
+                Put::Waits(decision) => End::Waits(decision),
+                Put::Nothing => End::NothingNew(read.learned(&finished, looks)),
+                Put::Saved => End::Saved(Saved {
+                    tables: counts(&finished),
+                    learned: read.learned(&finished, looks),
+                }),
+            },
+        );
+    }
     // Its name is in the record before the file is there, so a crash cannot leave a file that nobody knows.
     let temporary = unfinished(place)?;
     book.record.temporary = Some(temporary.clone());
     book.write()?;
     let mut writer = Writer::new(place, &temporary)?;
-    if let Some(decision) = asks_to_replace(writer.before(), last.as_ref(), target) {
+    if let Found::Database(mark) = writer.before()
+        && let Some(decision) = asks_to_replace(mark, last.as_ref(), target)
+    {
         return Ok(End::Waits(decision));
     }
     write(work, &described, &finished, &mut writer)?;
     let ready = writer.finish()?;
-    book.record.other_form = read.with_other_form(&snapshot.recipe);
     book.record.structure = structure(&described);
     book.record.number = ready.mark().number();
     book.record.mark = Some(ready.mark().as_str().to_owned());
     book.write()?;
-    let shares = read.measured(&finished);
-    let Files { files, folders } = read;
+    let learned = read.learned(&finished, looks);
     // After this moment the new database is there, so nothing can stop or fail anymore.
     work.check()?;
     ready.replace()?;
     Ok(End::Saved(Saved {
-        tables: finished
-            .iter()
-            .map(|(id, table)| (*id, table.count))
-            .collect(),
-        learned: Learned {
-            files,
-            folders,
-            shares,
-            looks,
-        },
+        tables: counts(&finished),
+        learned,
     }))
+}
+
+fn counts(finished: &BTreeMap<TableId, Finished>) -> Vec<(TableId, Count)> {
+    let tables = finished.iter();
+    tables.map(|(id, table)| (*id, table.count)).collect()
+}
+
+/// What is at the place. The mark is only unknown when the recipe keeps the rows of the database.
+fn look_or_see(snapshot: &Snapshot, place: &Path) -> Result<Option<Option<Mark>>, OutputError> {
+    if way(&snapshot.recipe) != Way::Replace {
+        return see(place);
+    }
+    Ok(match look(place)? {
+        Found::Nothing => None,
+        Found::Database(mark) => Some(Some(mark)),
+    })
 }
 
 /// What a run read.
@@ -850,6 +951,22 @@ impl Files {
             .collect()
     }
 
+    /// What the next run compares with, when this one ends well.
+    fn learned(
+        mut self,
+        finished: &BTreeMap<TableId, Finished>,
+        looks: BTreeMap<AreaId, Looks>,
+    ) -> Learned {
+        let shares = self.measured(finished);
+        let Self { files, folders } = self;
+        Learned {
+            files,
+            folders,
+            shares,
+            looks,
+        }
+    }
+
     /// Writes down how much of each file the tables could use, and gives the same for the tables.
     fn measured(&mut self, finished: &BTreeMap<TableId, Finished>) -> BTreeMap<TableId, Share> {
         for (table, finished) in finished {
@@ -875,13 +992,14 @@ impl Files {
     }
 }
 
-/// Opens every file that a table needs, and compares it with the last time.
+/// Opens every file that a table needs, and compares it with the last time. `keeps` says that the database keeps the
+/// rows of files that are not there anymore.
 fn read(
     run: &Run,
     work: &Work,
     snapshot: &Snapshot,
     context: Context,
-    accepted: &Accepted,
+    (accepted, keeps): (&Accepted, bool),
 ) -> Result<Result<Files, Decision>, RunError> {
     let mut used: BTreeSet<AreaId> = BTreeSet::new();
     let needed = needed(&snapshot.recipe);
@@ -902,6 +1020,7 @@ fn read(
                 columns: &needed,
                 looks: &snapshot.private.looks,
                 accepted,
+                keeps,
             };
             match folder::read(run, work, (snapshot, source), context, needs)? {
                 Ok(read) => {
@@ -996,11 +1115,11 @@ type Prepared = (BTreeMap<TableId, Finished>, BTreeMap<AreaId, Looks>);
 /// A table with its final types in the working data.
 pub(crate) struct Finished {
     /// The working table.
-    name: String,
-    kinds: Vec<ColumnType>,
+    pub(crate) name: String,
+    pub(crate) kinds: Vec<ColumnType>,
     /// The digits of the longest number of each column.
     pub(crate) digits: Vec<u8>,
-    count: Count,
+    pub(crate) count: Count,
     measured: Measured,
 }
 
@@ -1085,6 +1204,7 @@ fn prepare(
             removed: count.removed,
             rows: count.rows,
             added: 0,
+            changed: None,
         });
         counted.push((*id, stages, count));
     }
@@ -1183,17 +1303,24 @@ fn write(
     for table in described {
         let ready = finished.get(&table.id).ok_or(RunError::Unknown)?;
         let mut rows = writer.table(table)?;
-        texts::<RunError>(
-            work,
-            &ready.name,
-            &ready.kinds,
-            |cells| Ok(rows.row(cells)?),
-        )?;
+        texts::<RunError>(work, &ready.name, &ready.kinds, |cells| {
+            Ok(rows.row(cells, None)?)
+        })?;
         if rows.finish()? != ready.count.rows {
             return Err(RunError::Unknown);
         }
     }
     Ok(())
+}
+
+/// Looks if the destination has what a run wrote. Its number stays when somebody changed the database since then.
+fn has_result(record: &Record) -> Result<bool, OutputError> {
+    if let Some(number) = record.number {
+        let sign = sign(&record.destination)?;
+        return Ok(sign.is_some_and(|sign| sign.is_ours && sign.number == number));
+    }
+    let found = look(&record.destination)?;
+    Ok(matches!(&found, Found::Database(mark) if record.mark.as_deref() == Some(mark.as_str())))
 }
 
 /// Puts the records in order that a crash left open, or that say less than what happened: it removes the unfinished
@@ -1206,20 +1333,17 @@ pub fn tidy(runs: &Runs) -> Result<(), RunError> {
     for (id, mut record) in runs.last(usize::MAX).map_err(|_| RunError::Record)? {
         let is_open = record.outcome == Outcome::Started;
         let is_finished = matches!(record.outcome, Outcome::Saved | Outcome::NothingNew);
-        // A run that got as far as the mark could have changed the destination, and then failed to say so.
-        if is_finished || !(is_open || record.mark.is_some()) {
+        // A run that got this far could have changed the destination, and then failed to say so.
+        let could_save = record.mark.is_some() || record.number.is_some();
+        if is_finished || !(is_open || could_save) {
             continue;
         }
         if let Some(temporary) = record.temporary.take() {
             // A disk that is not connected now does not come back only for this.
             let _ = remove_temporary(&temporary);
         }
-        let there = record.mark.as_ref().map(|_| look(&record.destination));
-        let is_there = matches!(
-            (&there, &record.mark),
-            (Some(Ok(Found::Database(found))), Some(mark)) if found.as_str() == mark
-        );
-        if is_there {
+        let there = could_save.then(|| has_result(&record));
+        if matches!(there, Some(Ok(true))) {
             record.outcome = Outcome::Saved;
             record.cause = None;
         } else {
@@ -1230,6 +1354,7 @@ pub fn tidy(runs: &Runs) -> Result<(), RunError> {
             // The answer does not change anymore. A place that cannot be seen now is looked at the next time.
             if matches!(there, Some(Ok(_))) {
                 record.mark = None;
+                record.number = None;
             } else if !is_open {
                 continue;
             }

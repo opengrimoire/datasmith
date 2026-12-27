@@ -5,7 +5,7 @@
 
 use crate::check::{Column, States, apply};
 use crate::ids::AreaId;
-use crate::recipe::{Area, AreaColumn, Input, InputColumn, RowChoices, Step, Table};
+use crate::recipe::{Area, AreaColumn, Existing, Input, InputColumn, RowChoices, Step, Table};
 
 /// Steps over the same rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,6 +76,7 @@ pub(crate) fn stages(table: &Table, states: &States) -> Vec<Stage> {
                 },
                 notes: Vec::new(),
                 refused: Vec::new(),
+                existing: Existing::default(),
             },
             states: States {
                 start,

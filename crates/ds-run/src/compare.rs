@@ -52,6 +52,8 @@ pub enum Asked {
     FilesGone(SourceId),
     /// Numbers that the database would keep in another way, because they are longer.
     LongNumbers,
+    /// Rows of a database that somebody changed, which get the values of the files.
+    Overwrites(TableId),
 }
 
 /// Answers of a person that are only good for what they saw.
@@ -68,7 +70,7 @@ pub struct Accepted {
 impl Accepted {
     /// Accepts what a decision asks. It says no when only a change of the project or of a file helps.
     pub fn accept(&mut self, decision: &Decision) -> bool {
-        if let Decision::Destination { mark, .. } = decision {
+        if let Decision::Destination { mark, .. } | Decision::Structure { mark, .. } = decision {
             self.database = Some(mark.clone());
             return true;
         }
@@ -131,6 +133,7 @@ impl Accepted {
                     && steps_with(before, &old) == steps_with(now, &new)
             }
             Asked::LongNumbers
+            | Asked::Overwrites(_)
             | Asked::Letters(_)
             | Asked::FewRows(_)
             | Asked::RowsOutside(_)

@@ -1,9 +1,10 @@
 //! What is at the destination, and the step that replaces it.
 
+use super::rows::Open;
 use super::runtime;
 use crate::OutputError;
 use serde::{Deserialize, Serialize};
-use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions};
 use sqlx::{ConnectOptions, Connection};
 use std::ffi::OsString;
 use std::fs::{self, File, Metadata};
@@ -99,6 +100,50 @@ fn beside(place: &Path, ending: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// How to work with a database that other programs use too: its own settings stay, and its views and triggers cannot
+/// call what a program would not let them.
+pub(super) fn shared(place: &Path) -> SqliteConnectOptions {
+    SqliteConnectOptions::new()
+        .filename(place)
+        .create_if_missing(false)
+        .foreign_keys(false)
+        .pragma("trusted_schema", "OFF")
+        .busy_timeout(PATIENCE)
+        .statement_cache_capacity(4)
+        .disable_statement_logging()
+}
+
+/// What a database says about itself. A program that keeps it open does not hide it, unlike the [`Mark`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sign {
+    /// True when DataSmith wrote the database, for any project.
+    pub is_ours: bool,
+    /// The number that the last run gave to it.
+    pub number: u32,
+}
+
+/// Asks a database for its [`Sign`]. `None` when there is no database.
+///
+/// # Errors
+///
+/// When the place has something else, or another program works with the database.
+pub fn sign(place: &Path) -> Result<Option<Sign>, OutputError> {
+    match fs::metadata(place) {
+        Ok(about) if about.is_file() && about.len() == 0 => return Ok(None),
+        Ok(about) if about.is_file() => {}
+        Ok(_) => return Err(OutputError::NotADatabase),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    let mut open = Open::new(&shared(place))?;
+    let sql = "SELECT application_id & 0xffffffff, user_version & 0xffffffff FROM pragma_application_id, pragma_user_version";
+    let [maker, number] = open.numbers(sql.to_owned(), SqliteArguments::default())?;
+    Ok(Some(Sign {
+        is_ours: u64::try_from(MAKER) == Ok(maker),
+        number: u32::try_from(number).map_err(|_| OutputError::Write)?,
+    }))
+}
+
 /// Lets SQLite complete what a crash of another program left in the files beside a database, and says if somebody works
 /// with it. Without this, the files of a crash would look like a program that never ends.
 fn settle(place: &Path) -> Result<(), OutputError> {
@@ -108,14 +153,7 @@ fn settle(place: &Path) -> Result<(), OutputError> {
         return Ok(());
     }
     let result = runtime()?.block_on(async {
-        let options = SqliteConnectOptions::new()
-            .filename(place)
-            .create_if_missing(false)
-            .foreign_keys(false)
-            .pragma("trusted_schema", "OFF")
-            .busy_timeout(PATIENCE)
-            .disable_statement_logging();
-        let mut connection = options.connect().await?;
+        let mut connection = shared(place).connect().await?;
         for sql in ["BEGIN EXCLUSIVE", "ROLLBACK"] {
             sqlx::query(sql).execute(&mut connection).await?;
         }

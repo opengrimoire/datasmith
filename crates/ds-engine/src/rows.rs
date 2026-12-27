@@ -24,6 +24,9 @@ pub(crate) const GONE: &str = "gone";
 pub(crate) const PART: &str = "part";
 /// The position of the row in its source table, or in all of them for a final table.
 pub const ORIGIN: &str = "origin";
+/// The places of the columns whose cell is empty although the file does not say that there is no value: it does not
+/// have the column, or its value did not fit. The list can have empty places, and rows without such cells have no list.
+pub const UNSAID: &str = "unsaid";
 /// Final tables have names that start with it.
 pub(crate) const FINISHED: &str = "t";
 
@@ -718,7 +721,9 @@ fn final_rows<'a, 'p>(
             all.push(" UNION ALL ");
         }
         let mut cells = Sql::default();
+        let mut unsaid = Vec::new();
         for (index, known) in plan.columns(steps).iter().enumerate() {
+            unsaid.extend(maker.unsaid(known.id)?.map(|when| (index, when)));
             let cell = maker.cell(known.id)?;
             cells.push(", CAST(");
             cells.add(&cell.value);
@@ -731,8 +736,10 @@ fn final_rows<'a, 'p>(
         }
         all.push(&format!("SELECT s.{POSITION} + {before} AS {ORIGIN}"));
         all.add(&cells);
+        all.push(", ");
+        all.add(&places(&unsaid));
         all.push(&format!(
-            " FROM {} POSITIONAL JOIN {} AS o WHERE o.{GONE} = 0",
+            " AS {UNSAID} FROM {} POSITIONAL JOIN {} AS o WHERE o.{GONE} = 0",
             maker.from(),
             quote::name(fates)
         ));
@@ -745,6 +752,30 @@ fn final_rows<'a, 'p>(
     sql.add(&all);
     sql.push(")");
     Ok((sql, makers))
+}
+
+/// The list of the places whose condition is true. Most rows have none, so they get no list.
+fn places(when: &[(usize, Sql)]) -> Sql {
+    if when.is_empty() {
+        return Sql::from("CAST(NULL AS UINTEGER[])".to_owned());
+    }
+    let mut sql = Sql::from("CASE WHEN ".to_owned());
+    for (place, (_, when)) in when.iter().enumerate() {
+        sql.push(if place > 0 { " OR " } else { "" });
+        sql.add(when);
+    }
+    sql.push(" THEN CAST([");
+    for (place, (index, when)) in when.iter().enumerate() {
+        sql.push(if place > 0 {
+            ", CASE WHEN "
+        } else {
+            "CASE WHEN "
+        });
+        sql.add(when);
+        sql.push(&format!(" THEN {index} END"));
+    }
+    sql.push("] AS UINTEGER[]) END");
+    sql
 }
 
 /// Removes the finished tables, and the ones that a step made, that are not in the list. Each one is a complete copy,

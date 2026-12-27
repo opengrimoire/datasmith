@@ -63,6 +63,50 @@ pub enum Way {
     /// The new tables replace the old ones.
     #[default]
     Replace,
+    /// The database keeps its rows, and gets the ones whose key it does not have.
+    Add,
+    /// As `Add`, and a row whose key is there gets the values of the files.
+    Update,
+}
+
+/// What a person decided about the rows of a table that the database has already. Without an answer, a run asks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Existing {
+    /// A row of the files has the key of a row of the database, and other values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub others: Option<Others>,
+    /// A cell of the files is empty, and the database has a value there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blanks: Option<Blanks>,
+}
+
+impl Existing {
+    /// True when nobody decided anything.
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
+        self.others.is_none() && self.blanks.is_none()
+    }
+}
+
+/// What happens with a row of the database when the files have other values for its key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Others {
+    /// It stays as it is.
+    Keep,
+    /// It gets the values of the files.
+    Update,
+}
+
+/// What happens with a value of the database when the cell of the files is empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Blanks {
+    /// It stays.
+    Keep,
+    /// It goes away.
+    Empty,
 }
 
 /// A file, or a folder with files of the same shape. Its path is in the private part.
@@ -348,6 +392,9 @@ pub struct Table {
     /// Suggestions that a person does not want to see again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<Refused>,
+    /// What happens with rows that the database has already.
+    #[serde(default, skip_serializing_if = "Existing::is_open")]
+    pub existing: Existing,
 }
 
 /// A suggestion about a column or a table that a person refused.

@@ -5,6 +5,7 @@
 
 use crate::column::array;
 use crate::pages::{POSITION, column, count};
+use crate::rows::UNSAID;
 use crate::work::Work;
 use crate::{EngineError, quote};
 use ds_recipe::check::ColumnType;
@@ -35,8 +36,33 @@ pub fn texts<E: From<EngineError>>(
     columns: &[ColumnType],
     mut see: impl FnMut(&[Option<&str>]) -> Result<(), E>,
 ) -> Result<(), E> {
+    read(work, table, columns, false, |cells, _| see(cells))
+}
+
+/// The same as [`texts`], with a text for each row that says which of its cells are empty although the file does not say
+/// that there is no value. It has the places of their columns, each between two commas, such as `,0,12,`.
+///
+/// # Errors
+///
+/// When the engine fails, the work was stopped, or `see` returns an error.
+pub fn marked<E: From<EngineError>>(
+    work: &Work,
+    table: &str,
+    columns: &[ColumnType],
+    see: impl FnMut(&[Option<&str>], Option<&str>) -> Result<(), E>,
+) -> Result<(), E> {
+    read(work, table, columns, true, see)
+}
+
+fn read<E: From<EngineError>>(
+    work: &Work,
+    table: &str,
+    columns: &[ColumnType],
+    with_marks: bool,
+    mut see: impl FnMut(&[Option<&str>], Option<&str>) -> Result<(), E>,
+) -> Result<(), E> {
     let rows = count(work.connection(), table)?;
-    let cells: Vec<String> = columns
+    let mut cells: Vec<String> = columns
         .iter()
         .enumerate()
         .map(|(index, kind)| {
@@ -49,6 +75,11 @@ pub fn texts<E: From<EngineError>>(
             }
         })
         .collect();
+    if with_marks {
+        cells.push(format!(
+            "',' || array_to_string({UNSAID}, ',') || ',' AS {UNSAID}"
+        ));
+    }
     let sql = format!(
         "SELECT {} FROM {} WHERE {POSITION} >= ? AND {POSITION} < ? ORDER BY {POSITION}",
         cells.join(", "),
@@ -63,15 +94,20 @@ pub fn texts<E: From<EngineError>>(
         let batches = read.query_arrow(params![start, end]);
         for batch in batches.map_err(EngineError::from)? {
             work.check()?;
-            let arrays: Vec<&StringArray> = (0..columns.len())
+            let arrays: Vec<&StringArray> = (0..cells.len())
                 .map(|place| array(&batch, place))
                 .collect::<Result<_, _>>()?;
             for row in 0..batch.num_rows() {
-                let cells: Vec<Option<&str>> = arrays
+                let mut cells: Vec<Option<&str>> = arrays
                     .iter()
                     .map(|texts| texts.is_valid(row).then(|| texts.value(row)))
                     .collect();
-                see(&cells)?;
+                let marks = if with_marks {
+                    cells.pop().flatten()
+                } else {
+                    None
+                };
+                see(&cells, marks)?;
                 seen += 1;
             }
             work.advance(batch.num_rows() as u64);

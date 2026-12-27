@@ -1,9 +1,10 @@
 //! What the place of a run has now, and what the last run left there.
 
 use crate::error::RunError;
+use crate::inside::Kept;
 use crate::prepare::Snapshot;
 use crate::save::{Decision, Finished, Target};
-use ds_output::sqlite::{Found, stored};
+use ds_output::sqlite::{Mark, has_tables, stored};
 use ds_output::table::{Table, tables};
 use ds_project::runs::{Outcome, Record, Runs, SavedColumn, SavedReference, SavedTable};
 use ds_recipe::check::ColumnType;
@@ -20,19 +21,82 @@ pub(crate) fn last_saved(runs: &Runs, place: &Path) -> Result<Option<Record>, Ru
 
 /// Asks before a database goes away that is not the result of the last run.
 pub(crate) fn asks_to_replace(
-    found: &Found,
+    mark: &Mark,
     last: Option<&Record>,
     target: Target<'_>,
 ) -> Option<Decision> {
-    let Found::Database(mark) = found else {
-        return None;
-    };
     let is_known = last.is_some_and(|last| last.mark.as_deref() == Some(mark.as_str()));
     let is_accepted = target.accepted.database.as_deref() == Some(mark.as_str());
     (!is_known && !is_accepted).then(|| Decision::Destination {
         mark: mark.as_str().to_owned(),
         changed: last.is_some(),
     })
+}
+
+/// What is not the same in a database that keeps its rows and in the tables of a run.
+pub(crate) struct Difference {
+    /// The table, when the recipe still has it.
+    pub(crate) table: Option<TableId>,
+    /// The column whose numbers got longer, when nothing else is different.
+    pub(crate) longer: Option<ColumnId>,
+}
+
+/// Compares the tables of a run with the ones that the last run left. The record knows more than the database: a number
+/// that is kept as a text does not show there how many decimals it has.
+pub(crate) fn differs(
+    Kept { place, last }: Kept<'_>,
+    described: &[Table],
+) -> Result<Option<Difference>, RunError> {
+    let by_table = |tables: Vec<SavedTable>| -> BTreeMap<TableId, SavedTable> {
+        let tables = tables.into_iter();
+        tables.map(|table| (table.table, table)).collect()
+    };
+    let now = by_table(structure(described));
+    let before = by_table(last.structure.clone());
+    if let Some((id, table)) = now
+        .iter()
+        .find(|(id, table)| before.get(id) != Some(*table))
+    {
+        return Ok(Some(Difference {
+            table: Some(*id),
+            longer: before.get(id).and_then(|before| longer(before, table)),
+        }));
+    }
+    if before.len() != now.len() {
+        return Ok(Some(Difference {
+            table: None,
+            longer: None,
+        }));
+    }
+    if has_tables(place, described)? {
+        return Ok(None);
+    }
+    // Somebody changed the database itself.
+    let mut different = None;
+    for table in described {
+        if !has_tables(place, std::slice::from_ref(table))? {
+            different = Some(table.id);
+            break;
+        }
+    }
+    Ok(Some(Difference {
+        table: different,
+        longer: None,
+    }))
+}
+
+/// The first column that only has another type in the database because of the length of its numbers. `None` when
+/// something else is different too.
+fn longer(before: &SavedTable, now: &SavedTable) -> Option<ColumnId> {
+    let mut same = before.clone();
+    let mut longer = None;
+    for (old, new) in same.columns.iter_mut().zip(&now.columns) {
+        if old.column == new.column && old.kind == new.kind && old.stored != new.stored {
+            old.stored.clone_from(&new.stored);
+            longer = longer.or(Some(new.column));
+        }
+    }
+    longer.filter(|_| same == *now)
 }
 
 /// The column of the last run with the same kind of values.

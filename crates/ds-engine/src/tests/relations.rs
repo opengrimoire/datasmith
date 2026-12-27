@@ -24,7 +24,7 @@ fn finished(work: &Work, name: &str, columns: &[ColumnId], rows: &[(u64, &str)])
     let names = (0..columns.len()).map(|place| format!(", c{place} VARCHAR"));
     let table = quote::name(name);
     let sql = format!(
-        "CREATE TABLE {table} (position UBIGINT, origin UBIGINT{})",
+        "CREATE TABLE {table} (position UBIGINT, origin UBIGINT{}, unsaid UINTEGER[])",
         names.collect::<String>()
     );
     work.connection().execute_batch(&sql).unwrap();
@@ -34,7 +34,7 @@ fn finished(work: &Work, name: &str, columns: &[ColumnId], rows: &[(u64, &str)])
             cell => quote::text(cell),
         });
         let cells = cells.collect::<Vec<_>>().join(", ");
-        let sql = format!("INSERT INTO {table} VALUES ({place}, {origin}, {cells})");
+        let sql = format!("INSERT INTO {table} VALUES ({place}, {origin}, {cells}, NULL)");
         work.connection().execute_batch(&sql).unwrap();
     }
     let column = |id: &ColumnId| Column {
@@ -167,6 +167,11 @@ fn a_reference_to_nothing_can_become_empty() {
         tables.lines(&found.finished),
         ["1|Ana|Lima", "3|-|Lima", "4|-|Cusco", "5|-|-", "6|-|-"]
     );
+    // Only the customer of order 4 is blank in the file. The others lost theirs here.
+    let work = tables.test.data.get();
+    let marks = super::marks(work, &found.finished.table, &[ColumnType::Text; 3]);
+    let marks: Vec<_> = marks.iter().map(|marks| marks.contains(",1,")).collect();
+    assert_eq!(marks, [false, true, false, true, true]);
     let found = tables.relate([empty, Some(WithoutPartner::SetAside)]);
     assert_eq!(
         tables.lines(&found.finished),
@@ -201,6 +206,8 @@ fn a_missing_key_can_get_a_row_of_its_own() {
     let (customers, added) = with_missing(work, own, (3, 3), &from).unwrap();
     assert_eq!(added, 2);
     assert_eq!(tables.lines(&customers)[3..], ["Eva|-", "Leo|-"]);
+    let marks = super::marks(work, &customers.table, &[ColumnType::Text; 2]);
+    assert_eq!(marks, ["-", "-", "-", ",1,", ",1,"]);
 }
 
 #[test]

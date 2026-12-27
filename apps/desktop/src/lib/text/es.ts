@@ -960,6 +960,24 @@ export const es: Catalog = {
     },
     otherDatabase: (name) =>
       `Ya hay una base de datos llamada ${name} y este proyecto no la hizo. Al guardar se reemplaza todo lo que tiene.`,
+    otherStructure: (name, table, column) => {
+      const again =
+        "La aplicación puede hacerla de nuevo con estos archivos. Las filas que solo tiene la base de datos se pierden.";
+      if (table === null) return `${name} tiene otras tablas que las de este proyecto. ${again}`;
+      if (column === null) return `Las columnas de ${table} no son las que tiene ${name}. ${again}`;
+      return `Algunos números de ${column} en ${table} ahora tienen más de 15 dígitos, y ${name} no los guardaría exactos. ${again}`;
+    },
+    makeAgain: "Hacerla de nuevo",
+    otherValues: (table, count) =>
+      `En ${table}, ${some(count, "fila tiene", "filas tienen")} otros valores en los archivos que en la base de datos.`,
+    blankValues: (table, count) =>
+      `En ${table}, ${some(count, "fila tiene", "filas tienen")} una celda vacía en los archivos donde la base de datos tiene un valor.`,
+    overwrites: (name, table, count) =>
+      `Alguien cambió ${name} después de la última vez. Al guardar, ${rows(count)} de ${table} ${count === 1 ? "recibe" : "reciben"} otros valores.`,
+    overwrite: "Guardar los valores de los archivos",
+    useFiles: "Usar los valores de los archivos",
+    keepDatabase: "Conservar los valores de la base de datos",
+    emptyDatabase: "Dejarlos vacíos",
     changedDatabase: (name) =>
       `Alguien cambió ${name} después de la última vez. Al guardar se reemplazan esos cambios.`,
     seeFile: "Ver el archivo",
@@ -1037,6 +1055,14 @@ export const es: Catalog = {
       removed: (count) => some(count, "quitada", "quitadas"),
       added: (count) => some(count, "agregada para otras tablas", "agregadas para otras tablas"),
     },
+    changes: {
+      inserted: (count) => some(count, "nueva", "nuevas"),
+      updated: (count) => some(count, "actualizada", "actualizadas"),
+      there: (count) => `${n(count)} ya ${count === 1 ? "estaba" : "estaban"}`,
+    },
+    inDatabase: (parts, total) => `En la base de datos: ${parts}, ${rows(total)} en total`,
+    keeps: (count) =>
+      `${rows(count)} de los archivos ${count === 1 ? "tenía" : "tenían"} otros valores, y la base de datos conservó los suyos`,
     of: (count) => `de ${rows(count)}`,
     several: (table, count) =>
       `En ${table}, ${rows(count)} llenarían las mismas celdas de las columnas nuevas, y cada celda tiene un valor.`,

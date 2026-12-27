@@ -6,8 +6,8 @@ use crate::check::{Checked, ColumnType, columns_of};
 use crate::edit::NotThere;
 use crate::ids::{ColumnId, RelationId, StepId, TableId};
 use crate::recipe::{
-    Action, Conflicts, Input, Key, Misfits, Recipe, Relation, Step, Table, TypeChoice,
-    WithoutPartner,
+    Action, Blanks, Conflicts, Destination, Existing, Input, Key, Misfits, Others, Recipe,
+    Relation, Step, Table, TypeChoice, Way, WithoutPartner,
 };
 use std::collections::BTreeSet;
 
@@ -72,6 +72,7 @@ impl Recipe {
             required,
             notes,
             refused: Vec::new(),
+            existing: Existing::default(),
         });
         self.relations.push(Relation {
             id,
@@ -243,6 +244,39 @@ impl Recipe {
         let mut relations = self.relations.iter_mut();
         let known = relations.find(|known| known.id == relation);
         known.ok_or(NotThere)?.without_partner = Some(choice);
+        Ok(())
+    }
+
+    /// Says what a run does with the rows that the destination has. What a person said about the rows of each table was
+    /// an answer about another way, so it goes away. Without a destination, the recipe gets a database in one file.
+    pub fn set_way(&mut self, chosen: Way) {
+        let default = Destination::Sqlite { way: Way::Replace };
+        let Destination::Sqlite { way } = self.destination.get_or_insert(default);
+        if *way != chosen {
+            *way = chosen;
+            for table in &mut self.tables {
+                table.existing = Existing::default();
+            }
+        }
+    }
+
+    /// Says what happens with a row of the database when the files have other values for its key.
+    ///
+    /// # Errors
+    ///
+    /// When the recipe does not have the table.
+    pub fn set_others(&mut self, table: TableId, choice: Others) -> Result<(), NotThere> {
+        self.table_mut(table)?.existing.others = Some(choice);
+        Ok(())
+    }
+
+    /// Says what happens with a value of the database when the cell of the files is empty.
+    ///
+    /// # Errors
+    ///
+    /// When the recipe does not have the table.
+    pub fn set_blanks(&mut self, table: TableId, choice: Blanks) -> Result<(), NotThere> {
+        self.table_mut(table)?.existing.blanks = Some(choice);
         Ok(())
     }
 
@@ -577,5 +611,20 @@ mod tests {
         recipe.relate(cities, vec![CITY], cities).expect("tables");
         let faults = check(&recipe).expect_err("a circle");
         assert!(faults.iter().all(|fault| fault.reason == Reason::Circle));
+    }
+
+    #[test]
+    fn another_way_forgets_the_answers_of_the_old_one() {
+        let mut recipe = flat();
+        let table = recipe.tables[0].id;
+        recipe.set_way(Way::Add);
+        recipe.set_others(table, Others::Keep).expect("a table");
+        recipe.set_blanks(table, Blanks::Empty).expect("a table");
+        recipe.set_way(Way::Add);
+        assert!(!recipe.tables[0].existing.is_open());
+        recipe.set_way(Way::Update);
+        assert!(recipe.tables[0].existing.is_open());
+        let expected = Destination::Sqlite { way: Way::Update };
+        assert_eq!(recipe.destination, Some(expected));
     }
 }

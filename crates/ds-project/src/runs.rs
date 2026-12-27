@@ -91,6 +91,28 @@ pub struct TableCount {
     /// Rows of the database that no file has: their key was needed by another table.
     #[serde(default, skip_serializing_if = "is_none")]
     pub added: u64,
+    /// What happened with the rows that the database had. Only a run that keeps them says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<Changed>,
+}
+
+/// What a run did with a table of a database that keeps its rows. [`TableCount::rows`] is the sum of the first three.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Changed {
+    /// Rows that the database did not have.
+    pub inserted: u64,
+    /// Rows that got the values of the files.
+    pub updated: u64,
+    /// Rows that were there and stayed as they were.
+    pub there: u64,
+    /// Of these three, the ones where the files have another value or an empty cell, and a decision keeps the value of
+    /// the database.
+    pub kept: u64,
+    /// Rows where the database has a value and the files say nothing about it.
+    pub unsaid: u64,
+    /// All rows that the database has now.
+    pub total: u64,
 }
 
 /// A column as a run left it in a database.

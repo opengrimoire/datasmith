@@ -1,3 +1,5 @@
+mod inside;
+
 use super::{Found, Writer, look, remove_temporary, resolve, unfinished};
 use crate::OutputError;
 use crate::table::{Column, Reference, Table};
@@ -44,7 +46,7 @@ fn save(place: &Path, table: &Table, rows: &[&[Option<&str>]]) -> Result<(), Out
     let mut writer = start(place)?;
     let mut rows_of = writer.table(table)?;
     for row in rows {
-        rows_of.row(row)?;
+        rows_of.row(row, None)?;
     }
     rows_of.finish()?;
     writer.finish()?.replace()?;
@@ -204,11 +206,11 @@ fn related(customer: &str) -> (tempfile::TempDir, Result<(), OutputError>) {
     let write = || {
         let mut writer = start(&folder.path().join("a.sqlite"))?;
         let mut rows = writer.table(&sales)?;
-        rows.row(&[Some("A-1"), Some(customer)])?;
-        rows.row(&[Some("A-2"), None])?;
+        rows.row(&[Some("A-1"), Some(customer)], None)?;
+        rows.row(&[Some("A-2"), None], None)?;
         rows.finish()?;
         let mut rows = writer.table(&customers)?;
-        rows.row(&[Some("C-1")])?;
+        rows.row(&[Some("C-1")], None)?;
         rows.finish()?;
         writer.finish()?.replace()?;
         Ok(())
@@ -500,7 +502,7 @@ fn writes_until_it_is_stopped() {
     let mut rows = writer.table(&simple).unwrap();
     let text = "new ".repeat(500);
     loop {
-        rows.row(&[Some(&text)]).unwrap();
+        rows.row(&[Some(&text)], None).unwrap();
         std::thread::sleep(Duration::from_micros(200));
     }
 }

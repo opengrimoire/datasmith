@@ -101,6 +101,8 @@
         return t.run.withoutGone;
       case "longNumbers":
         return t.run.keepAsText;
+      case "overwrites":
+        return t.run.overwrite;
       case "otherLook":
         return cause.why.type === "dates" ? t.run.readAsBefore : t.run.treatAsBefore;
       default:
@@ -273,6 +275,17 @@
         const column = table?.columns.find((column) => column.id === cause.column)?.name ?? "";
         return t.run.longNumbers(name, column, cause.more);
       }
+      case "structure": {
+        const column = table?.columns.find((column) => column.id === cause.longer)?.name ?? null;
+        const known = cause.table === null ? null : name;
+        return t.run.otherStructure(database, known, column);
+      }
+      case "otherValues":
+        return t.run.otherValues(name, cause.rows);
+      case "blankValues":
+        return t.run.blankValues(name, cause.rows);
+      case "overwrites":
+        return t.run.overwrites(database, name, cause.rows);
       case "destination":
         return cause.changed ? t.run.changedDatabase(database) : t.run.otherDatabase(database);
       // Rust never puts a file of a folder into another one.
@@ -456,6 +469,25 @@
     {:else if decision.type === "key"}
       {const id = $derived(decision.table)}
       <Button onclick={() => onnumber(id)}>{t.run.useNumber}</Button>
+    {:else if decision.type === "otherValues"}
+      {const id = $derived(decision.table)}
+      <Button onclick={() => void workbench.change({ type: "setOthers", table: id, choice: "update" })}>
+        {t.run.useFiles}
+      </Button>
+      <Button onclick={() => void workbench.change({ type: "setOthers", table: id, choice: "keep" })}>
+        {t.run.keepDatabase}
+      </Button>
+    {:else if decision.type === "blankValues"}
+      {const id = $derived(decision.table)}
+      <Button onclick={() => void workbench.change({ type: "setBlanks", table: id, choice: "keep" })}>
+        {t.run.keepDatabase}
+      </Button>
+      <Button onclick={() => void workbench.change({ type: "setBlanks", table: id, choice: "empty" })}>
+        {t.run.emptyDatabase}
+      </Button>
+    {:else if decision.type === "structure"}
+      <Button kind="danger" onclick={() => onsave("accept")}>{t.run.makeAgain}</Button>
+      <Button onclick={onplace}>{t.run.otherPlace}</Button>
     {:else if decision.type === "destination"}
       <Button kind="danger" onclick={() => onsave("accept")}>{t.run.replace}</Button>
       <Button onclick={onplace}>{t.run.otherPlace}</Button>

@@ -23,6 +23,7 @@
     "rounded font-semibold text-accent underline decoration-dotted underline-offset-4 hover:decoration-solid";
   /** The parts of a count, in the order of the sum. */
   const PARTS = ["saved", "joined", "setAside", "removed"] as const;
+  const CHANGES = ["inserted", "updated", "there"] as const;
 
   const t = $derived(preferences.t);
   const next = new Saving(() => project);
@@ -60,14 +61,24 @@
   }
 
   /** Where the rows of a table ended. Parts without rows do not appear. */
-  function countText({ count }: RunView["tables"][number]): string {
+  function countText({ count, changed }: RunView["tables"][number]): string {
     // When steps joined all rows into others, no row was saved as it is.
     const parts = PARTS.filter((part) => count[part] > 0 || (part === "saved" && count.joined === 0));
     const texts = [t.common.list(parts.map((part) => t.run.counts[part](count[part]))), t.run.of(count.read)];
     // Steps can make more or fewer rows of the ones in the file.
     if (count.added > 0) texts.push(t.run.counts.added(count.added));
-    if (count.rows !== count.saved) texts.push(t.run.became(count.rows));
+    if (changed === null && count.rows !== count.saved) texts.push(t.run.became(count.rows));
     return texts.join(", ");
+  }
+
+  /** What changed in a database that keeps its rows. */
+  function changedText(changed: NonNullable<RunView["tables"][number]["changed"]>): string {
+    const parts = CHANGES.filter((part) => changed[part] > 0 || part === "inserted");
+    const text = t.run.inDatabase(
+      t.common.list(parts.map((part) => t.run.changes[part](changed[part]))),
+      changed.total,
+    );
+    return changed.kept > 0 ? `${text}. ${t.run.keeps(changed.kept)}` : text;
   }
 </script>
 
@@ -151,6 +162,9 @@
                 {#if run.outcome === "saved"}
                   {#each run.tables as table (table.name)}
                     <p class="text-text-2">{table.name}: {countText(table)}</p>
+                    {#if table.changed !== null}
+                      <p class="text-text-2">{changedText(table.changed)}</p>
+                    {/if}
                   {/each}
                   {#if run.otherForm.length > 0}
                     <p class="text-text-2">{t.run.otherForm(t.common.list(run.otherForm))}</p>

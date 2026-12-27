@@ -11,7 +11,7 @@ mod shares;
 mod splits;
 
 use crate::EngineError;
-use crate::export::texts;
+use crate::export::{marked, texts};
 use crate::fit::{fit, with_state};
 use crate::lookup::Finished;
 use crate::preview::page;
@@ -26,7 +26,7 @@ use ds_recipe::private::{Private, Value};
 use ds_recipe::reading::Stored;
 use ds_recipe::reading::number::Mark;
 use ds_recipe::recipe::{
-    Action, Area, AreaColumn, Condition, FileFormat, Input, InputColumn, Misfits, Recipe,
+    Action, Area, AreaColumn, Condition, Existing, FileFormat, Input, InputColumn, Misfits, Recipe,
     RowChoice, RowChoices, Source, Step, Table, TypeChoice,
 };
 use ds_recipe::rows::RowKind;
@@ -108,6 +108,7 @@ impl Test {
             required: Vec::new(),
             notes: Vec::new(),
             refused: Vec::new(),
+            existing: Existing::default(),
         });
         let private = Private {
             values: (1..).map(ValueId).zip(values).collect(),
@@ -192,6 +193,32 @@ impl Test {
             .map(|mut row| row.cells.remove(0).text.unwrap_or_else(|| "-".to_owned()))
             .collect()
     }
+}
+
+/// The empty cells of each row about which the files say nothing.
+fn marks(work: &crate::Work, table: &str, kinds: &[ColumnType]) -> Vec<String> {
+    let mut found = Vec::new();
+    marked::<EngineError>(work, table, kinds, |cells, marks| {
+        assert_eq!(cells.len(), kinds.len());
+        found.push(marks.unwrap_or("-").to_owned());
+        Ok(())
+    })
+    .unwrap();
+    found
+}
+
+#[test]
+fn a_blank_cell_is_not_the_same_as_a_cell_that_nobody_knows() {
+    let test = Test::new(
+        &[PEOPLE, &[(DATA, false, "", "5", Stored::Text)]],
+        vec![amounts(Misfits::Empty)],
+        Vec::new(),
+    );
+    let table = finish(test.data.get(), &test.plan(), &test.rows()).unwrap();
+    let kinds = [ColumnType::Text, ColumnType::Decimal { scale: 2 }];
+    // The amount of Juan is not a number, and the second file does not have names.
+    let expected = ["-", "-", "-", "-", ",1,", "-", ",0,"];
+    assert_eq!(marks(test.data.get(), &table, &kinds), expected);
 }
 
 const DATA: RowKind = RowKind::Data;

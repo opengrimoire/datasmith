@@ -6,8 +6,8 @@ use crate::steps::{kinds_at, works};
 use crate::suggestions::refusals;
 use crate::table::{Found, PageCell, find, steps_of, table_of};
 use crate::view::{
-    AreaDoubt, ConflictChoice, KeyChoice, Misfits, PartnerChoice, ProjectView, Reading, RowChoice,
-    SuggestionKind, View,
+    AreaDoubt, BlanksChoice, ConflictChoice, KeyChoice, Misfits, OthersChoice, PartnerChoice,
+    ProjectView, Reading, RowChoice, SuggestionKind, View, WayChoice,
 };
 use crate::{App, Problem, overview};
 use ds_engine::{Work, preview};
@@ -157,6 +157,27 @@ pub enum Change {
         step: StepId,
         /// The choice.
         choice: ConflictChoice,
+    },
+    /// What a run does with a database that is already there.
+    SetWay {
+        /// The way.
+        way: WayChoice,
+    },
+    /// What happens with rows that have other values in the database.
+    SetOthers {
+        /// The table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The choice.
+        choice: OthersChoice,
+    },
+    /// What happens with a value of the database when the cell of the file is empty.
+    SetBlanks {
+        /// The table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The choice.
+        choice: BlanksChoice,
     },
     /// Says that the values of some columns are the key of rows in another table.
     Relate {
@@ -399,6 +420,9 @@ fn apply(change: Change, recipe: &mut Recipe, keep: &mut Keep<'_>) -> Result<(),
             step,
             choice,
         } => recipe.set_conflicts(table, step, choice.into())?,
+        Change::SetWay { way } => recipe.set_way(way.into()),
+        Change::SetOthers { table, choice } => recipe.set_others(table, choice.into())?,
+        Change::SetBlanks { table, choice } => recipe.set_blanks(table, choice.into())?,
         Change::Relate {
             table,
             columns,

@@ -298,8 +298,8 @@ mod tests {
     use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
     use ds_recipe::private::Value;
     use ds_recipe::recipe::{
-        Action, Area, AreaColumn, FileFormat, Input, InputColumn, RowChoice, RowChoices, Source,
-        Step, Table,
+        Action, Area, AreaColumn, Existing, FileFormat, Input, InputColumn, RowChoice, RowChoices,
+        Source, Step, Table,
     };
     use jiff::{SignedDuration, Timestamp};
     use std::fs;
@@ -370,6 +370,7 @@ mod tests {
                     required: Vec::new(),
                     notes: Vec::new(),
                     refused: Vec::new(),
+                    existing: Existing::default(),
                 });
             })
             .unwrap();

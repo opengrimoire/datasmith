@@ -3,7 +3,7 @@
 use crate::changes::set_key;
 use crate::projects::{FilePath, Nothing};
 use crate::session::{KeyLook, SaveRequest, State, Subject};
-use crate::view::{AreaDoubt, ColumnKind, Feature, KeyChoice, RunCause, RunOutcome};
+use crate::view::{AreaDoubt, ColumnKind, Feature, KeyChoice, RunCause, RunOutcome, WayChoice};
 use crate::{App, Folders, Problem, view};
 use ds_output::names::names;
 use ds_recipe::check::ColumnType;
@@ -34,6 +34,8 @@ pub struct SavingView {
     pub place: String,
     /// True when a person chose the place, or a run used it already.
     pub chosen: bool,
+    /// What a run does with a database that is already there.
+    pub way: WayChoice,
     /// True when each table has a key or a proposal, so a run can start.
     pub ready: bool,
     /// The tables of the database.
@@ -401,6 +403,39 @@ pub enum DecisionView {
         /// Other columns with the same change.
         more: usize,
     },
+    /// The tables of the database are not like the ones of this run. A person can accept to make it again.
+    Structure {
+        /// The table, or nothing when the database has other tables.
+        #[cfg_attr(test, ts(as = "Option<String>"))]
+        table: Option<TableId>,
+        /// A column with longer numbers than the database can keep exact.
+        #[cfg_attr(test, ts(as = "Option<String>"))]
+        longer: Option<ColumnId>,
+    },
+    /// Rows of the database have other values than the files. The table needs a choice.
+    OtherValues {
+        /// The table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// How many rows.
+        rows: u64,
+    },
+    /// The files have empty cells where the database has a value. The table needs a choice.
+    BlankValues {
+        /// The table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// How many rows.
+        rows: u64,
+    },
+    /// Somebody changed the database after the last run, and this run changes rows of it. A person can accept it.
+    Overwrites {
+        /// The table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// How many rows.
+        rows: u64,
+    },
     /// The place has another database. A person can accept to replace it.
     Destination {
         /// True when this project wrote it, and somebody changed it after that.
@@ -437,6 +472,24 @@ pub struct RunTableView {
     pub name: String,
     /// Where its rows ended.
     pub count: view::Count,
+    /// What changed in a database that was already there, when the run did not replace it.
+    pub changed: Option<ChangedView>,
+}
+
+/// What a run changed in a table of a database that was already there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ChangedView {
+    /// Rows that the database did not have.
+    pub inserted: u64,
+    /// Rows that got other values.
+    pub updated: u64,
+    /// Rows that the database had already.
+    pub there: u64,
+    /// Rows with other values in the files, where the database keeps its own ones.
+    pub kept: u64,
+    /// All rows of the table after the run.
+    pub total: u64,
 }
 
 /// A part of some rows.
@@ -893,6 +946,22 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             column: *column,
             more: *more,
         },
+        Decision::Structure { table, longer, .. } => DecisionView::Structure {
+            table: *table,
+            longer: *longer,
+        },
+        Decision::OtherValues { table, rows } => DecisionView::OtherValues {
+            table: *table,
+            rows: *rows,
+        },
+        Decision::BlankValues { table, rows } => DecisionView::BlankValues {
+            table: *table,
+            rows: *rows,
+        },
+        Decision::Overwrites { table, rows, .. } => DecisionView::Overwrites {
+            table: *table,
+            rows: *rows,
+        },
         Decision::Destination { changed, .. } => DecisionView::Destination { changed: *changed },
     }
 }
@@ -1022,6 +1091,11 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
     Ok(SavingView {
         place: place(state, folders).to_string_lossy().into_owned(),
         chosen: state.snapshot.private.destination.is_some(),
+        way: match recipe.destination {
+            Some(Destination::Sqlite { way }) => way,
+            None => Way::Replace,
+        }
+        .into(),
         ready: is_ready(state),
         tables: usable(state)
             .tables
@@ -1071,6 +1145,13 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
                             rows: table.rows,
                             added: table.added,
                         },
+                        changed: table.changed.map(|changed| ChangedView {
+                            inserted: changed.inserted,
+                            updated: changed.updated,
+                            there: changed.there,
+                            kept: changed.kept,
+                            total: changed.total,
+                        }),
                         name: table.name,
                     })
                     .collect(),

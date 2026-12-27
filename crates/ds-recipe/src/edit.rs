@@ -566,7 +566,7 @@ mod tests {
     use super::*;
     use crate::ids::ProjectId;
     use crate::reading::number::Mark;
-    use crate::recipe::{Condition, Input, NewColumn, NoValue, Rule, Separator, Side};
+    use crate::recipe::{Condition, Existing, Input, NewColumn, NoValue, Rule, Separator, Side};
 
     const TABLE: TableId = TableId(1);
     const COLUMN: ColumnId = ColumnId(2);
@@ -597,6 +597,7 @@ mod tests {
             required: Vec::new(),
             notes: Vec::new(),
             refused: Vec::new(),
+            existing: Existing::default(),
         });
         recipe
     }
