@@ -1,6 +1,7 @@
 //! What the rows of finished tables say about their keys.
 
 use crate::RunError;
+use crate::declared;
 use crate::files::{read_note, write_note};
 use crate::prepare::Snapshot;
 use crate::tables::{Areas, chain, finish_read, finished, finished_name};
@@ -19,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Version of the rules for a key. Results of another version are not found, so they are looked for again.
-const VERSION: u8 = 4;
+const VERSION: u8 = 5;
 
 /// Counts of finished tables, by their place in the list.
 pub(crate) struct Tables<'a> {
@@ -178,18 +179,20 @@ pub(crate) fn key(
     let place = (table.id, stages.as_slice());
     let name = finished_name(work, decisions, areas, place)?;
     ready.push(name.clone());
+    let declared = declared::key(&snapshot.recipe, areas, table);
     // The headers and types take part in the choice of a key, and the ids are in its result.
     let known: Vec<_> = columns
         .iter()
         .map(|column| (column.id, &column.name, column.kind))
         .collect();
-    let known = serde_json::to_vec(&(known, &table.key)).map_err(|_| RunError::Unknown)?;
+    let known = serde_json::to_vec(&(known, &table.key, &declared));
+    let known = known.map_err(|_| RunError::Unknown)?;
     let note = cache::name("p", &[&[VERSION], b"key", name.as_bytes(), &known]);
     if let Some(found) = read_note(work, &note)? {
         return Ok(found);
     }
     finished(work, decisions, areas, place)?;
-    let found = look(work, table, name, (columns, count.rows))?;
+    let found = look(work, table, name, (columns, count.rows), &declared)?;
     write_note(work, &note, &found)?;
     Ok(found)
 }
@@ -228,18 +231,32 @@ fn places(columns: &[Column], key: &[ColumnId]) -> Result<Vec<usize>, RunError> 
     places.ok_or(RunError::Unknown)
 }
 
-/// Looks for the key in a finished table.
+/// Looks for the key in a finished table. The one that a database declares counts when it names each row.
 fn look(
     work: &Work,
     table: &Table,
     name: String,
     (columns, rows): (&[Column], u64),
+    declared: &[ColumnId],
 ) -> Result<Option<KeyFacts>, RunError> {
     if let Some(Key::Columns { columns: chosen }) = &table.key {
         return Ok(Some(KeyFacts {
             columns: chosen.clone(),
             repeated: repeated(work, &name, columns, chosen)?,
         }));
+    }
+    // A step can remove a column of the declared key. Then the table looks for another one.
+    if rows > 0
+        && !declared.is_empty()
+        && let Ok(places) = places(columns, declared)
+    {
+        let found = facts::spread(work, &name, &places)?;
+        if found.filled == rows && found.different == rows {
+            return Ok(Some(KeyFacts {
+                columns: declared.to_vec(),
+                repeated: 0,
+            }));
+        }
     }
     let facts = describe(work, &table.name, &name, (rows, columns))?;
     let mut tables = Tables {

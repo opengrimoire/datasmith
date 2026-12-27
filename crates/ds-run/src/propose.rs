@@ -11,6 +11,7 @@ use crate::folder::DraftFolder;
 use crate::join::{self, Target};
 use ds_engine::column::{SourceColumn, different};
 use ds_engine::{Work, cache};
+use ds_import::LeftOut;
 use ds_model::{ColumnGuess, ColumnProfile, ColumnQuestion, ColumnSummary, guess_columns};
 use ds_recipe::check::limits;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
@@ -245,6 +246,8 @@ pub struct Draft {
     pub sheets: Vec<SheetInfo>,
     /// The tables. In a folder, each one has the rows of all files, and its last column is the name of the file.
     pub tables: Vec<DraftTable>,
+    /// What a database has and nobody reads.
+    pub left_out: Vec<LeftOut>,
     /// The files, when it is a folder.
     pub folder: Option<DraftFolder>,
     /// What the project has of it, when it is read again.
@@ -316,6 +319,7 @@ impl Draft {
             format: file.format,
             letters: file.letters,
             sheets: file.sheets,
+            left_out: file.left_out,
             folder: None,
             known: KnownSource::default(),
         })

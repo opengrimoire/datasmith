@@ -1521,6 +1521,10 @@ tables: Array<DraftTableView>,
  */
 proposed: Array<ChosenTable>, 
 /**
+ * What a database has and nobody reads.
+ */
+leftOut: Array<LeftOutView>, 
+/**
  * The files, when it is a folder.
  */
 folder: DraftFolderView | null, };
@@ -1665,7 +1669,7 @@ encoding: Encoding,
 /**
  * The separator, or nothing when each row has one value.
  */
-separator: string | null, } | { "type": "book", };
+separator: string | null, } | { "type": "book", } | { "type": "database", };
 
 /**
  * What is wrong with a formula.
@@ -1766,6 +1770,23 @@ name: string, };
  * The language of the interface.
  */
 export type Language = "en" | "es";
+
+/**
+ * A part of a database that nobody reads.
+ */
+export type LeftOutView = { 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The column, or nothing when it is the complete table.
+ */
+column: string | null, 
+/**
+ * Why.
+ */
+why: WhyOut, };
 
 /**
  * How the values of a column are written now, and were not before.
@@ -3894,6 +3915,11 @@ headers: Array<string>, };
  * What a run does with a database that is already there.
  */
 export type WayChoice = "replace" | "add" | "update";
+
+/**
+ * Why a part of a database is not read.
+ */
+export type WhyOut = "view" | "virtual" | "empty" | "content" | "unreadable";
 
 /**
  * Where long work is.

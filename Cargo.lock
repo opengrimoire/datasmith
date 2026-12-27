@@ -1117,8 +1117,10 @@ dependencies = [
  "encoding_rs",
  "serde",
  "sha2",
+ "sqlx",
  "tempfile",
  "thiserror 2.0.24",
+ "tokio",
  "zip",
 ]
 

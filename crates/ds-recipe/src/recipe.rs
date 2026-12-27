@@ -150,6 +150,8 @@ pub enum FileFormat {
     },
     /// A spreadsheet of Excel or LibreOffice. The content of the file says which one.
     Book {},
+    /// A SQLite database.
+    Database {},
 }
 
 /// A table inside a file. The next file can have it some rows lower, so its headers describe it, and not its place.

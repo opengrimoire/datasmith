@@ -12,6 +12,8 @@ pub struct Limits {
     pub rows: u64,
     /// Columns of one table.
     pub columns: usize,
+    /// Tables of a database.
+    pub tables: usize,
     /// Length of one cell.
     pub cell_bytes: usize,
     /// Size of the content of an archive, such as an Excel file.
@@ -30,6 +32,7 @@ impl Default for Limits {
             file_bytes: 4 * 1024 * 1024 * 1024,
             rows: 50_000_000,
             columns: 2_000,
+            tables: 1_000,
             cell_bytes: 1024 * 1024,
             unpacked_bytes: 4 * 1024 * 1024 * 1024,
             expansion: 1_000,

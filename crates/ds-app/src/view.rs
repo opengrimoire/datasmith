@@ -46,6 +46,19 @@ macro_rules! mirror {
 }
 
 mirror! {
+    /// Why a part of a database is not read.
+    WhyOut = ds_import::WhyOut {
+        /// It is a view, which has no rows of its own.
+        View,
+        /// Another program makes its rows.
+        Virtual,
+        /// It has no rows.
+        Empty,
+        /// It has files, pictures, damaged letters or values over the limit.
+        Content,
+        /// It is damaged.
+        Unreadable,
+    }
     /// Something that some values of a column have.
     Feature = private::Feature {
         /// A number below zero.
@@ -688,6 +701,8 @@ pub enum Format {
     },
     /// A spreadsheet.
     Book {},
+    /// A SQLite database.
+    Database {},
 }
 
 impl From<recipe::FileFormat> for Format {
@@ -698,6 +713,7 @@ impl From<recipe::FileFormat> for Format {
                 separator: read.separator,
             },
             recipe::FileFormat::Book {} => Self::Book {},
+            recipe::FileFormat::Database {} => Self::Database {},
         }
     }
 }

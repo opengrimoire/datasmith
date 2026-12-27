@@ -12,7 +12,7 @@ use ds_import::cell::{Cell, Row, Stored};
 use ds_import::layout::{Doubt, Start, Table};
 use ds_import::source::Content;
 use ds_import::text::Evidence;
-use ds_import::{Limits, ReadError, Source, Watch};
+use ds_import::{LeftOut, Limits, Links, ReadError, Source, Watch};
 use ds_recipe::private::{self, Twin};
 use ds_recipe::reading::text::{Encoding, TextFormat};
 use ds_recipe::recipe::{Area, AreaDoubt, FileFormat};
@@ -68,6 +68,49 @@ pub struct Loaded {
     pub numbers: Vec<ShownNumbers>,
     /// What the reading was not sure about.
     pub doubts: Vec<AreaDoubt>,
+    /// What a database says about its key and its references. The rows can say something else.
+    pub links: LoadedLinks,
+}
+
+/// What a database says about the key of a table and about other tables, by the places of the columns.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoadedLinks {
+    /// The columns that name a row, or nothing.
+    pub key: Vec<usize>,
+    /// The columns whose values are in other tables of the database.
+    pub references: Vec<LoadedLink>,
+}
+
+/// Columns whose values are in another table of the same database.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoadedLink {
+    /// The places of the columns.
+    pub columns: Vec<usize>,
+    /// The other table, as the sheets are named.
+    pub sheet: String,
+    /// The headers of its columns, in the same order.
+    pub to: Vec<String>,
+}
+
+impl LoadedLinks {
+    /// Takes what a file says about a sheet with these headers.
+    fn of(links: Links, headers: &[String]) -> Self {
+        let places = |names: &[String]| -> Option<Vec<usize>> {
+            let place = |name| headers.iter().position(|header| header == name);
+            names.iter().map(place).collect()
+        };
+        let references = links.references.into_iter().filter_map(|link| {
+            Some(LoadedLink {
+                columns: places(&link.columns)?,
+                sheet: link.table,
+                to: link.to,
+            })
+        });
+        Self {
+            key: places(&links.key).unwrap_or_default(),
+            references: references.collect(),
+        }
+    }
 }
 
 /// How the cells of a spreadsheet show the numbers of a column.
@@ -214,6 +257,8 @@ pub struct FileTables {
     pub sheets: Vec<SheetInfo>,
     /// The tables, in the order of the sheets.
     pub tables: Vec<Loaded>,
+    /// What a database has and nobody reads.
+    pub left_out: Vec<LeftOut>,
 }
 
 /// The tables of one sheet with the rows that none of them took.
@@ -267,6 +312,7 @@ const fn format_of(source: &Source) -> FileFormat {
     match source.content() {
         Content::Text(read) => FileFormat::Text { read: *read },
         Content::Book(_) => FileFormat::Book {},
+        Content::Database(_) => FileFormat::Database {},
     }
 }
 
@@ -327,7 +373,7 @@ impl Opened {
     ) -> Result<Self, RunError> {
         let read = match asked {
             FileFormat::Text { read } => Some(read),
-            FileFormat::Book {} => None,
+            FileFormat::Book {} | FileFormat::Database {} => None,
         };
         let mut source = Source::open_watched(path, read, &limits, watch)?;
         if format_of(&source) != asked {
@@ -403,6 +449,7 @@ impl Opened {
             letters: self.letters,
             sheets,
             tables,
+            left_out: self.source.left_out().to_vec(),
         };
         write_note(work, &note, &tables)?;
         Ok(tables)
@@ -668,8 +715,14 @@ impl Opened {
 
     /// The visible sheets that are not empty. A text file has none.
     fn filled(&mut self) -> Result<Vec<String>, RunError> {
-        if matches!(self.format, FileFormat::Text { .. }) {
-            return Ok(Vec::new());
+        match self.format {
+            FileFormat::Text { .. } => return Ok(Vec::new()),
+            FileFormat::Book {} => {}
+            // The reader only gives tables with rows. A row without any value is still a row.
+            FileFormat::Database {} => {
+                let sheets = self.source.sheets().into_iter();
+                return Ok(sheets.map(|sheet| sheet.name).collect());
+            }
         }
         if let Some(filled) = &self.filled {
             return Ok(filled.clone());
@@ -708,7 +761,10 @@ impl Opened {
     }
 
     fn sheet_name(&self, sheet: &str) -> Option<String> {
-        matches!(self.format, FileFormat::Book {}).then(|| sheet.to_owned())
+        match self.format {
+            FileFormat::Text { .. } => None,
+            FileFormat::Book {} | FileFormat::Database {} => Some(sheet.to_owned()),
+        }
     }
 
     /// Copies tables of one sheet with one pass. Tables that are there are not written again. The rows of `others` are
@@ -782,7 +838,10 @@ impl Opened {
     }
 
     fn describe(&self, sheet: &str, table: &Table) -> Result<Loaded, RunError> {
-        let is_book = matches!(self.format, FileFormat::Book {});
+        let with_stored = match self.format {
+            FileFormat::Text { .. } => false,
+            FileFormat::Book {} | FileFormat::Database {} => true,
+        };
         let columns: Vec<String> = table
             .columns
             .iter()
@@ -810,9 +869,10 @@ impl Opened {
             sheet: self.sheet_name(sheet),
             header: table.header,
             rows: table.rows,
+            links: LoadedLinks::of(self.source.links(sheet), &columns),
             columns,
             places,
-            with_stored: is_book,
+            with_stored,
             kinds: Vec::new(),
             numbers: vec![ShownNumbers::default(); table.columns.len()],
             doubts,
@@ -1061,7 +1121,7 @@ fn all_there(work: &Work, tables: &[Loaded]) -> Result<bool, RunError> {
 
 /// A number that changes when the same file gives other notes, for example after a fix of a guess. Notes of another
 /// version are not found, so they are written again.
-const NOTES: u8 = 8;
+const NOTES: u8 = 9;
 
 fn note_name(name: &str) -> String {
     format!("{NOTES} {name}")

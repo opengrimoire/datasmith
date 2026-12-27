@@ -1230,7 +1230,21 @@ fn place(state: &State, folders: &Folders) -> PathBuf {
         // Nobody finds a database in the folder of the app.
         .filter(|folder| folder.is_absolute() && !folder.starts_with(&folders.data))
         .unwrap_or(&folders.documents);
-    folder.join(file_name(&recipe.name))
+    // A project of a database often has the name of that database. The result goes beside it, never into it.
+    let is_source = |place: &PathBuf| {
+        let place = place.to_string_lossy().to_lowercase();
+        let mut files = private.places.values();
+        files.any(|file| file.to_string_lossy().to_lowercase() == place)
+    };
+    let name = file_name(&recipe.name);
+    let mut place = folder.join(&name);
+    let mut number = 2_u32;
+    while is_source(&place) {
+        let start = name.trim_end_matches(ENDING).trim_end_matches('.');
+        place = folder.join(format!("{start}_{number}.{ENDING}"));
+        number += 1;
+    }
+    place
 }
 
 fn is_ready(state: &State) -> bool {

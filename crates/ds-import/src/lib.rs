@@ -1,10 +1,11 @@
-//! Reads files that people have: text with separators and spreadsheets.
+//! Reads files that people have: text with separators, spreadsheets and databases.
 //!
 //! Reading gives text cells with their place, and guesses about the shape of the file. It never changes a value
 //! without a sign, and it never writes.
 
 pub mod area;
 pub mod cell;
+pub mod database;
 pub mod error;
 pub mod layout;
 pub mod limits;
@@ -17,6 +18,7 @@ pub mod xls;
 pub mod xml;
 
 pub use cell::{Cell, Row, Stored};
+pub use database::{LeftOut, Link, Links, WhyOut};
 pub use error::ReadError;
 pub use limits::Limits;
 pub use source::Source;

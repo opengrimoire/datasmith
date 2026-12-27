@@ -38,9 +38,9 @@
   }
 
   const reading = $derived(
-    source.format.type === "book"
-      ? t.files.book
-      : `${t.files.separatedBy} ${separatorName(source.format.separator)}, ${t.files.lettersIn} ${t.encodings[source.format.encoding]}`,
+    source.format.type === "text"
+      ? `${t.files.separatedBy} ${separatorName(source.format.separator)}, ${t.files.lettersIn} ${t.encodings[source.format.encoding]}`
+      : t.files[source.format.type],
   );
 
   function separatorName(separator: string | null): string {
@@ -87,7 +87,9 @@
               {table.name}
             </button>
           {/each}
-          {#if area.start !== null && source.files === null}<span class="text-text-2">
+          {#if area.start !== null && source.files === null && source.format.type !== "database"}<span
+              class="text-text-2"
+            >
               {t.files.startsIn(area.start)}
             </span>{/if}
         </div>

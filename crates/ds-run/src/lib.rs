@@ -3,6 +3,7 @@
 mod added;
 mod again;
 pub mod compare;
+mod declared;
 mod destination;
 pub mod error;
 pub mod evidence;

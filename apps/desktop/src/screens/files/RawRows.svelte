@@ -13,7 +13,8 @@
     /** The table that is marked. */
     table: DraftTableView | null;
     disabled: boolean;
-    onstart: (start: TableStart) => void;
+    /** Takes the row with the names. Nothing when the file itself says what the names are. */
+    onstart: ((start: TableStart) => void) | null;
   }
 
   const { label, rows, table, disabled, onstart }: Props = $props();
@@ -55,16 +56,22 @@
           ]}
         >
           <th scope="row" class="sticky left-0 border-r border-b border-rule bg-surface p-0 font-normal">
-            <button
-              type="button"
-              {disabled}
-              aria-haspopup="menu"
-              aria-label={t.files.rowActions(row.number)}
-              onclick={(event) => openMenu(row.number, event)}
-              class="h-7 w-16 px-2 text-right font-sans text-[0.78125rem] text-text-3 hover:bg-hover hover:text-text"
-            >
-              {row.number}
-            </button>
+            {#if onstart === null}
+              <div class="h-7 w-16 px-2 text-right font-sans text-[0.78125rem] text-text-3">
+                {isHeader(row.number) ? "" : row.number - 1}
+              </div>
+            {:else}
+              <button
+                type="button"
+                {disabled}
+                aria-haspopup="menu"
+                aria-label={t.files.rowActions(row.number)}
+                onclick={(event) => openMenu(row.number, event)}
+                class="h-7 w-16 px-2 text-right font-sans text-[0.78125rem] text-text-3 hover:bg-hover hover:text-text"
+              >
+                {row.number}
+              </button>
+            {/if}
           </th>
           {#each places as place (place)}
             <td
@@ -86,7 +93,7 @@
   <p class="px-6 py-1 text-[0.78125rem] leading-4 text-text-3">{t.files.moreColumns(columns - MOST)}</p>
 {/if}
 
-{#if menu !== null}
+{#if menu !== null && onstart !== null}
   {const { row, anchor } = $derived(menu)}
   <Menu
     label={t.files.rowActions(row)}

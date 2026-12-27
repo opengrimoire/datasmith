@@ -18,7 +18,7 @@ Every direct dependency that ships in the app has a line here. Licenses are perm
 | `jiff`                  | Dates and times, with time zones                                                                                                            | MIT or Unlicense                     |
 | `serde`, `serde_json`   | Typed reading and writing of the recipe and of the messages between Rust and the interface                                                  | MIT or Apache 2.0                    |
 | `sha2`                  | Hashes: the content of a file, and the names of saved partial results                                                                       | MIT or Apache 2.0                    |
-| `sqlx`                  | Writes the database of SQLite. Its own SQLite is inside the app, so the computer needs none.                                                | MIT or Apache 2.0                    |
+| `sqlx`                  | Reads and writes databases of SQLite. Its own SQLite is inside the app, so the computer needs none.                                         | MIT or Apache 2.0                    |
 | `tempfile`              | Writes a file completely before it gets its name                                                                                            | MIT or Apache 2.0                    |
 | `unicode-normalization` | Compares texts with and without accents                                                                                                     | MIT or Apache 2.0                    |
 | `zip`                   | Reads the parts of XLSX and ODS files that `calamine` does not show, such as hidden rows and the text of a cell                             | MIT                                  |

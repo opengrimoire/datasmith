@@ -1,7 +1,9 @@
 //! A file that a person gives to the app. Its content decides what it is, and not its name.
 
 use crate::cell::Row;
+use crate::database::{self, Database, LeftOut, Links};
 use crate::error::ReadError;
+use crate::layout::Table;
 use crate::limits::Limits;
 use crate::ods::Ods;
 use crate::sheet::{Book, Merge, Sheet, check_archive};
@@ -34,6 +36,8 @@ pub enum Content {
     Text(TextFormat),
     /// A spreadsheet.
     Book(Book),
+    /// A database in one file.
+    Database(Box<Database>),
 }
 
 /// The size and the time of a file. When one is different, another program wrote the file.
@@ -160,6 +164,34 @@ impl Source {
                 hidden: false,
             }],
             Content::Book(book) => book.sheets(),
+            Content::Database(database) => database.sheets(),
+        }
+    }
+
+    /// What a database has and nobody reads.
+    #[must_use]
+    pub fn left_out(&self) -> &[LeftOut] {
+        match &self.content {
+            Content::Text(_) | Content::Book(_) => &[],
+            Content::Database(database) => database.left_out(),
+        }
+    }
+
+    /// The table of a sheet when the file says itself what its columns and rows are, so that nobody has to guess.
+    #[must_use]
+    pub fn declared(&self, sheet: &str) -> Option<Table> {
+        match &self.content {
+            Content::Text(_) | Content::Book(_) => None,
+            Content::Database(database) => database.declared(sheet),
+        }
+    }
+
+    /// What a database says about the key of a table and about its references.
+    #[must_use]
+    pub fn links(&self, sheet: &str) -> Links {
+        match &self.content {
+            Content::Text(_) | Content::Book(_) => Links::default(),
+            Content::Database(database) => database.links(sheet).cloned().unwrap_or_default(),
         }
     }
 
@@ -170,7 +202,7 @@ impl Source {
     /// When the file is damaged.
     pub fn merges(&mut self, sheet: &str) -> Result<Vec<Merge>, ReadError> {
         match &mut self.content {
-            Content::Text(_) => Ok(Vec::new()),
+            Content::Text(_) | Content::Database(_) => Ok(Vec::new()),
             Content::Book(book) => book.merges(sheet),
         }
     }
@@ -205,6 +237,10 @@ impl Source {
                 watch.begin(0);
                 book.read_rows(sheet, limits, sink)
             }
+            Content::Database(database) => {
+                watch.begin(0);
+                database.read_rows(sheet, limits, sink)
+            }
         };
         if self.watch.is_stopped() {
             return Err(ReadError::Stopped);
@@ -214,12 +250,15 @@ impl Source {
         result
     }
 
-    /// The SHA-256 of the file, in hexadecimal.
+    /// The SHA-256 of the file, in hexadecimal. In a database it comes from the names and the rows.
     ///
     /// # Errors
     ///
     /// As [`Source::read_rows`].
     pub fn hash(&self) -> Result<String, ReadError> {
+        if let Content::Database(database) = &self.content {
+            return Ok(database.hash().to_owned());
+        }
         let hash = hash_file(&self.path, self.stamp.bytes, &self.watch)?;
         self.check_unchanged()?;
         Ok(hash)
@@ -227,6 +266,10 @@ impl Source {
 
     /// Several passes over a file are only right when they read the same content.
     fn check_unchanged(&self) -> Result<(), ReadError> {
+        // Its transaction gives the same rows also when another program writes.
+        if let Content::Database(database) = &self.content {
+            return database.check();
+        }
         if Stamp::of(&self.path)? == self.stamp {
             Ok(())
         } else {
@@ -235,15 +278,19 @@ impl Source {
     }
 }
 
-/// The SHA-256 of the content of a file, in hexadecimal. The file can be of any kind.
+/// The SHA-256 of the content of a file, in hexadecimal. The file can be of any kind except a database, whose last rows
+/// can be in another file.
 ///
 /// # Errors
 ///
-/// When the file cannot be read, is over the limit, changed at the same time, or a person stopped it.
+/// When the file cannot be read, is over the limit or a database, changed at the same time, or a person stopped it.
 pub fn hash_of(path: &Path, limits: &Limits, watch: &Arc<Watch>) -> Result<String, ReadError> {
     let stamp = Stamp::of(path)?;
     if stamp.bytes > limits.file_bytes {
         return Err(ReadError::TooLarge);
+    }
+    if start_of(path)?.starts_with(database::SIGNATURE) {
+        return Err(ReadError::Unsupported);
     }
     let hash = hash_file(path, stamp.bytes, watch)?;
     if Stamp::of(path)? == stamp {
@@ -276,17 +323,22 @@ fn hash_file(path: &Path, bytes: u64, watch: &Arc<Watch>) -> Result<String, Read
     }))
 }
 
+/// The first bytes of a file.
+fn start_of(path: &Path) -> Result<Vec<u8>, ReadError> {
+    let mut start = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(512).read_to_end(&mut start))
+        .map_err(|error| ReadError::from(&error))?;
+    Ok(start)
+}
+
 fn find_content(
     path: &Path,
     format: Option<TextFormat>,
     limits: &Limits,
     watch: &Arc<Watch>,
 ) -> Result<(Content, Option<Evidence>), ReadError> {
-    let mut start = Vec::new();
-    File::open(path)
-        .and_then(|file| file.take(512).read_to_end(&mut start))
-        .map_err(|error| ReadError::from(&error))?;
-    match Signature::of(&start) {
+    match Signature::of(&start_of(path)?) {
         Signature::Archive => {
             let names = check_archive(path, limits)?;
             let has = |name: &str| names.iter().any(|other| other.eq_ignore_ascii_case(name));
@@ -299,6 +351,10 @@ fn find_content(
             }
         }
         Signature::OldOffice => Ok((Content::Book(Book::xls(path, limits)?), None)),
+        Signature::Database => {
+            let database = Database::open(path, limits, watch)?;
+            Ok((Content::Database(Box::new(database)), None))
+        }
         Signature::Web => Err(ReadError::Broken),
         Signature::Other => Err(ReadError::Unsupported),
         Signature::Text => {
@@ -348,6 +404,7 @@ fn guess_format(
 enum Signature {
     Archive,
     OldOffice,
+    Database,
     Web,
     Other,
     Text,
@@ -361,9 +418,11 @@ impl Signature {
         if start.starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]) {
             return Self::OldOffice;
         }
-        let others: [&[u8]; 7] = [
+        if start.starts_with(database::SIGNATURE) {
+            return Self::Database;
+        }
+        let others: [&[u8]; 6] = [
             b"PAR1",
-            b"SQLite format 3",
             b"%PDF",
             b"\x1f\x8b",
             b"\x89PNG",

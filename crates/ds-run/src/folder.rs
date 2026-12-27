@@ -11,7 +11,8 @@ use crate::RunError;
 use crate::added::new_columns;
 use crate::compare::{Accepted, has_other_form, letters, sheets, size};
 use crate::files::{
-    FoundArea, KindCount, Letters, Loaded, Opened, Placed, ShownNumbers, known, note_area,
+    FoundArea, KindCount, Letters, Loaded, LoadedLinks, Opened, Placed, ShownNumbers, known,
+    note_area,
 };
 use crate::prepare::{Context, Snapshot, opened_as};
 use crate::renamed::{Missing, no_columns};
@@ -159,6 +160,7 @@ fn merge(
             kinds,
             numbers,
             doubts: doubts.into_iter().collect(),
+            links: LoadedLinks::default(),
         },
         places,
         letters: first.letters,

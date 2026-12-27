@@ -2,6 +2,7 @@
 //! person decides about it.
 
 use crate::RunError;
+use crate::declared::{self, DeclaredReference};
 use crate::evidence::{KeyFacts, Tables, describe, key};
 use crate::files::{read_note, write_note};
 use crate::prepare::Snapshot;
@@ -21,7 +22,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// Version of the rules. Results of another version are not found, so they are looked for again.
-const VERSION: u8 = 6;
+const VERSION: u8 = 7;
 
 /// Columns that say something about a thing, and not about each row. They can move to a table of these things.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,13 +253,14 @@ pub fn proposals(
             refused: &known.table.refused,
         })
         .collect();
-    let seen = serde_json::to_vec(&(seen, &snapshot.recipe.relations));
+    let declared = declared::references(&snapshot.recipe, &areas);
+    let seen = serde_json::to_vec(&(seen, &snapshot.recipe.relations, &declared));
     let seen = seen.map_err(|_| RunError::Unknown)?;
     let note = cache::name("p", &[&[VERSION], b"proposals", &seen]);
     if let Some(found) = read_note(work, &note)? {
         return Ok(found);
     }
-    let found = look(work, decisions, &areas, (&tables, &names))?;
+    let found = look(work, decisions, &areas, (&tables, &names), &declared)?;
     names.extend(areas.made());
     keep_finished(work, &names)?;
     write_note(work, &note, &found)?;
@@ -292,6 +294,7 @@ fn look(
     decisions: Decisions<'_>,
     areas: &Areas,
     (tables, names): (&[Known<'_>], &[String]),
+    declared: &[DeclaredReference],
 ) -> Result<Vec<Proposal>, RunError> {
     let facts: Result<Vec<TableFacts>, RunError> = tables
         .iter()
@@ -307,7 +310,17 @@ fn look(
     let facts = facts?;
     let mut evidence = Tables { work, names };
     let mut references = Vec::new();
-    for reference in self::references(decisions.0, tables, &facts, &mut evidence)? {
+    let found = self::references(tables, &facts, &mut evidence)?;
+    let declared = self::declared(tables, declared, &mut evidence)?;
+    // What the database says about a column counts more than its name and its values.
+    let is_new = |guess: &Reference| {
+        let mut declared = declared.iter();
+        !declared.any(|known| (known.table, &known.columns) == (guess.table, &guess.columns))
+    };
+    let mut all: Vec<Reference> = found.into_iter().filter(is_new).collect();
+    all.extend(declared);
+    all.retain(|reference| is_open(decisions.0, tables, reference));
+    for reference in all {
         references.extend(measured(work, decisions, areas, reference)?);
     }
     let mut found = Vec::new();
@@ -483,32 +496,92 @@ fn texts(before: &Checked, after: &Checked) -> Vec<(TableId, ColumnId)> {
     found
 }
 
+/// True when a person did not decide about a relation and did not refuse it.
+fn is_open(recipe: &Recipe, tables: &[Known<'_>], reference: &Reference) -> bool {
+    let mut relations = recipe.relations.iter();
+    if relations.any(|known| known.columns == reference.columns) {
+        return false;
+    }
+    let mut tables = tables.iter().map(|known| known.table);
+    let table = tables.find(|table| table.id == reference.table);
+    let to = reference.to;
+    let is_refused = |&column: &ColumnId| {
+        let refused = Refused::Relation { column, to };
+        table.is_some_and(|table| table.refused.contains(&refused))
+    };
+    !reference.columns.iter().all(is_refused)
+}
+
+/// The references of the databases that the rows confirm. The other table must name its rows with the same columns.
+fn declared(
+    tables: &[Known<'_>],
+    declared: &[DeclaredReference],
+    evidence: &mut Tables<'_>,
+) -> Result<Vec<Reference>, RunError> {
+    let place = |id: TableId| tables.iter().position(|known| known.table.id == id);
+    let mut found = Vec::new();
+    for reference in declared {
+        let (Some(from), Some(to)) = (place(reference.table), place(reference.to)) else {
+            continue;
+        };
+        let Some(key) = tables[to].names_rows() else {
+            continue;
+        };
+        // The key of the other table gives the order.
+        let columns = key.columns.iter().map(|&column| {
+            let id = tables[to].id(column)?;
+            let place = reference.key.iter().position(|known| *known == id)?;
+            tables[from].place(*reference.columns.get(place)?)
+        });
+        let columns: Option<Vec<usize>> = columns.collect();
+        let Some(columns) = columns.filter(|found| found.len() == reference.key.len()) else {
+            continue;
+        };
+        let (Some(ids), Some(names)) = (tables[from].ids(&columns), tables[to].ids(&key.columns))
+        else {
+            continue;
+        };
+        let from = Place {
+            table: from,
+            columns,
+        };
+        let to = Place {
+            table: to,
+            columns: key.columns,
+        };
+        let overlap = evidence.overlap(&from, &to)?;
+        if still_holds(overlap, true) {
+            found.push(Reference {
+                table: reference.table,
+                columns: ids,
+                to: reference.to,
+                key: names,
+                different: overlap.different,
+                without_partner: overlap.without_partner,
+                rows: overlap.rows_without_partner,
+                texts: Vec::new(),
+                is_clear: true,
+            });
+        }
+    }
+    Ok(found)
+}
+
 fn references(
-    recipe: &Recipe,
     tables: &[Known<'_>],
     facts: &[TableFacts],
     evidence: &mut Tables<'_>,
 ) -> Result<Vec<Reference>, RunError> {
     let keys: Vec<Option<KeyPlaces>> = tables.iter().map(Known::names_rows).collect();
-    let refused = |known: &Known<'_>, column: ColumnId, to: TableId| {
-        let refused = Refused::Relation { column, to };
-        known.table.refused.contains(&refused)
-    };
     let found = structure::relations(facts, &keys, evidence)?;
     Ok(found
         .into_iter()
         .filter_map(|relation| {
             let from = tables.get(relation.from.table)?;
             let to = tables.get(relation.to.table)?;
-            let columns = from.ids(&relation.from.columns)?;
-            let mut known = recipe.relations.iter();
-            let is_decided = known.any(|known| known.columns == columns);
-            let is_refused = columns
-                .iter()
-                .all(|&column| refused(from, column, to.table.id));
-            (!is_decided && !is_refused).then_some(Reference {
+            Some(Reference {
                 table: from.table.id,
-                columns,
+                columns: from.ids(&relation.from.columns)?,
                 to: to.table.id,
                 key: to.ids(&relation.to.columns)?,
                 different: relation.overlap.different,

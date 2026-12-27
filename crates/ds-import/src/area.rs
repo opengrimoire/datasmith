@@ -47,6 +47,9 @@ fn outline(
     mut outline: Outline,
     mut see: impl FnMut(&Row),
 ) -> Result<Vec<Table>, ReadError> {
+    if let Some(table) = source.declared(sheet) {
+        return Ok(vec![table]);
+    }
     let merges = source.merges(sheet)?;
     source.read_rows(sheet, limits, |row| {
         see(&row);

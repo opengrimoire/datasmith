@@ -6,7 +6,7 @@ It is free and open source, and it works on your own computer. It needs no accou
 
 ## What works today
 
-- **Read** text files (CSV, TSV and others), Excel (`.xlsx` and `.xls`) and OpenDocument spreadsheets. The app finds the tables, the header, the letters and the separator, also when a file has titles, notes, total rows or several tables in one sheet.
+- **Read** text files (CSV, TSV and others), Excel (`.xlsx` and `.xls`), OpenDocument spreadsheets and SQLite databases. The app finds the tables, the header, the letters and the separator, also when a file has titles, notes, total rows or several tables in one sheet.
 - **Understand** each column. The app proposes a type with its reason and shows the values that do not fit. When the file does not have the answer, for example if the day or the month comes first, it asks.
 - **Correct** a cell, a type, a name, or the words that mean "missing". Each change has undo.
 - **Change** the table with steps: filters, formulas, similar spellings, months that become rows, groups, values of another table, and rules. The app shows the result before you accept a step.

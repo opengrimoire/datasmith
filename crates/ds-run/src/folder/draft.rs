@@ -240,7 +240,11 @@ pub fn draft(
             });
         }
     }
-    let is_book = |first: &First| matches!(first.file.format, FileFormat::Book {});
+    // A database never comes to this place: a folder does not read one.
+    let is_book = |first: &First| match first.file.format {
+        FileFormat::Text { .. } => false,
+        FileFormat::Book {} | FileFormat::Database {} => true,
+    };
     // Text files win a tie.
     let books = firsts.iter().filter(|first| is_book(first)).count();
     let wants_books = books * 2 > firsts.len();
@@ -260,7 +264,7 @@ pub fn draft(
     let format = format_of(&firsts, model, wanted.format);
     let text = match format {
         FileFormat::Text { read } => Some(read),
-        FileFormat::Book {} => None,
+        FileFormat::Book {} | FileFormat::Database {} => None,
     };
 
     let model_at = model.at;

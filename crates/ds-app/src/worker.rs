@@ -407,7 +407,7 @@ fn pick_trial(state: &mut State) -> Option<Task> {
 
 /// What the work for a draft gives.
 enum Studied {
-    Draft(Draft),
+    Draft(Box<Draft>),
     Raw(Vec<RawRow>),
 }
 
@@ -460,14 +460,14 @@ fn study(
             if let Some(before) = draft.as_deref() {
                 keep_answers(work, before, &mut now, year)?;
             }
-            Studied::Draft(now)
+            Studied::Draft(Box::new(now))
         }
         (DraftJob::Read, None) => {
             let mut opened = open()?;
             let mut draft = Draft::new(work, opened.tables(work)?, year)?;
             draft.known = file.known.clone();
             follow_all(&mut opened, &mut draft)?;
-            Studied::Draft(draft)
+            Studied::Draft(Box::new(draft))
         }
         (DraftJob::Look(sheet, from), _) => {
             Studied::Raw(open()?.look(work, sheet.as_deref(), *from)?)
@@ -477,13 +477,13 @@ fn study(
             let sheet = sheet.as_deref();
             let tables = open()?.tables_at(work, sheet, *start)?;
             draft.replace(work, sheet, tables, year)?;
-            Studied::Draft(draft)
+            Studied::Draft(Box::new(draft))
         }
         (DraftJob::Answer(table, doubt, choice), _) => {
             let mut draft = known()?;
             let table = draft.tables.get_mut(*table).ok_or(RunError::Unknown)?;
             table.answer(work, *doubt, *choice, year)?;
-            Studied::Draft(draft)
+            Studied::Draft(Box::new(draft))
         }
     })
 }
@@ -558,7 +558,7 @@ fn finish_draft(shared: &Shared, id: u32, job: DraftJob, result: Result<Studied,
         return;
     };
     match (result, job) {
-        (Ok(Studied::Draft(draft)), _) => slot.draft = Some(Arc::new(draft)),
+        (Ok(Studied::Draft(draft)), _) => slot.draft = Some(Arc::from(draft)),
         (Ok(Studied::Raw(rows)), DraftJob::Look(sheet, from)) => {
             if slot.raw.len() >= MOST_RAW {
                 slot.raw.clear();

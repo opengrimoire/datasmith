@@ -648,7 +648,7 @@ impl State {
             source: Some(id),
             format: match source.format {
                 FileFormat::Text { read } => Some(read),
-                FileFormat::Book {} => None,
+                FileFormat::Book {} | FileFormat::Database {} => None,
             },
             sheets: sheets.collect(),
             wanted,

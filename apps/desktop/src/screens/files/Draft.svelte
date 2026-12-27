@@ -13,6 +13,7 @@
     Encoding,
     ProjectView,
     RawRowView,
+    WhyOut,
     RowChoice,
     TableStart,
   } from "../../lib/api/generated/commands.ts";
@@ -84,6 +85,16 @@
         table: null,
       }));
     return [...tables, ...others];
+  });
+  const isDatabase = $derived(draft?.format?.type === "database");
+  /** What nobody reads from a database, by its reason. */
+  const unread = $derived.by(() => {
+    const reasons = new SvelteMap<WhyOut, string[]>();
+    for (const { table, column, why } of draft?.leftOut ?? []) {
+      const name = column === null ? table : t.files.columnOf(column, table);
+      reasons.set(why, [...(reasons.get(why) ?? []), name]);
+    }
+    return Array.from(reasons, ([why, names]) => t.files.unreadWhy[why](t.common.list(names)));
   });
   const part = $derived(parts[shown] ?? parts[0] ?? null);
   const table = $derived(part?.table ?? null);
@@ -188,7 +199,7 @@
 
   /** The rows that can have the names of the columns, with their first values. */
   const starts = $derived.by(() => {
-    if (table === null) return null;
+    if (table === null || isDatabase) return null;
     const { header, rows } = table;
     const now = header === null ? `${rows[0]}:0` : `${header[0]}:${header[1] - header[0] + 1}`;
     const near = (lines ?? []).filter((row) => row.number < (header?.[0] ?? rows[0]) + ABOVE);
@@ -326,7 +337,7 @@
             disabled={busy}
             onchange={chooseStart}
           />{#if draft.format?.type === "text"},{:else}.{/if}
-        {:else if draft.format !== null && !busy}
+        {:else if table === null && draft.format !== null && !busy}
           {t.files.noTables}
         {/if}
         {#if draft.format?.type === "text"}
@@ -359,9 +370,13 @@
         {/if}
         {#if table !== null}
           <span class="text-text-2">
-            {folder === null
-              ? t.files.data(table.count, table.rows[0], table.rows[1])
-              : t.files.dataOfFiles(table.count, filesUsed)}.
+            {#if isDatabase}
+              {t.files.rowsOfData(table.count)}.
+            {:else if folder === null}
+              {t.files.data(table.count, table.rows[0], table.rows[1])}.
+            {:else}
+              {t.files.dataOfFiles(table.count, filesUsed)}.
+            {/if}
             {#if table.totals > 0}{t.files.totals(table.totals)}.{/if}
           </span>
         {/if}
@@ -426,6 +441,17 @@
         {/if}
       {/if}
 
+      {#if unread.length > 0}
+        <div class="text-text-2">
+          <p>{t.files.unread}</p>
+          <ul>
+            {#each unread as reason (reason)}
+              <li class="break-words">{reason}</li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
+
       {#if sheet !== null && sheet.outside > 0}
         <div class="text-text-2">
           <p>{t.files.outside(sheet.outside)}</p>
@@ -448,7 +474,13 @@
       {#if folder?.model != null && filesUsed > 1}
         <p class="px-6 pb-2 text-text-2">{t.files.shownFile(folder.model)}</p>
       {/if}
-      <RawRows label={t.files.rawRows} rows={lines} {table} disabled={busy} onstart={start} />
+      <RawRows
+        label={t.files.rawRows}
+        rows={lines}
+        {table}
+        disabled={busy}
+        onstart={isDatabase ? null : start}
+      />
       {#if first > 1 || lines.length === PAGE}
         <div class="flex gap-2 px-3 py-2">
           <Button kind="quiet" disabled={first <= 1} onclick={() => (from = Math.max(1, first - PAGE))}>

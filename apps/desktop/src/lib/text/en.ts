@@ -11,6 +11,7 @@ import type {
   RunCause,
   RunOutcome,
   ThingKind,
+  WhyOut,
 } from "../api/generated/commands.ts";
 
 const numbers = new Intl.NumberFormat("en-US");
@@ -247,6 +248,17 @@ export const en = {
     lettersIn: "letters in",
     letters: "Letters",
     book: "spreadsheet",
+    database: "database",
+    rowsOfData: (count: number) => `${some(count, "row", "rows")} of data`,
+    unread: "Not read from this database:",
+    columnOf: (column: string, table: string) => `${column} in ${table}`,
+    unreadWhy: {
+      view: (names: string) => `${names}: only a view of other tables`,
+      virtual: (names: string) => `${names}: another program makes its rows`,
+      empty: (names: string) => `${names}: without rows`,
+      content: (names: string) => `${names}: pictures, files, damaged letters or very long values`,
+      unreadable: (names: string) => `${names}: damaged`,
+    } satisfies Record<WhyOut, (names: string) => string>,
     target: "Goes to",
     newTable: "a new table",
     nameOfTable: "Name of the table",

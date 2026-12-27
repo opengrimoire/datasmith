@@ -145,15 +145,41 @@ pub struct Table {
     wide: bool,
     /// Places without a column between or after the columns. A value there does not belong to the table.
     strange: Vec<usize>,
+    /// True when the file says itself what its rows are. Then each one is data, also without a value.
+    is_declared: bool,
 }
 
 impl Table {
+    /// A table of a file that knows its columns and rows. The names are in the first row, and `rows` follow.
+    pub(crate) fn declared(columns: &[String], rows: u64) -> Self {
+        let columns = columns.iter().enumerate();
+        Self {
+            header: Some((1, 1)),
+            rows: (2, rows + 1),
+            columns: columns
+                .map(|(place, name)| Column {
+                    place,
+                    name: if ds_recipe::words::is_blank(name) {
+                        (place + 1).to_string()
+                    } else {
+                        name.clone()
+                    },
+                })
+                .collect(),
+            is_declared: true,
+            ..Self::default()
+        }
+    }
+
     /// Says what a row is.
     #[must_use]
     pub fn kind(&self, row: &Row) -> RowKind {
         let (first, last) = self.rows;
         if row.number < first || row.number > last || self.outside.contains(&row.number) {
             return RowKind::Outside;
+        }
+        if self.is_declared {
+            return RowKind::Data;
         }
         let filled = |place: usize| row.cells.get(place).is_some_and(|cell| !cell.is_blank());
         if row.broken || self.strange.iter().any(|&place| filled(place)) {

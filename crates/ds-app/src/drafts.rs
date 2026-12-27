@@ -4,7 +4,7 @@ use crate::projects::Nothing;
 use crate::session::{DraftJob, DraftSlot, SheetChoice, State, Subject, lock};
 use crate::view::{
     AreaDoubt, ColumnAsk, ColumnNotice, Encoding, Format, ProjectView, Reading, RowChoice,
-    RowChoices, TableStart,
+    RowChoices, TableStart, WhyOut,
 };
 
 use crate::{App, FileProblem, Problem, overview};
@@ -66,6 +66,18 @@ pub struct DraftId {
     pub draft: u32,
 }
 
+/// A part of a database that nobody reads.
+#[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct LeftOutView {
+    /// The table.
+    pub table: String,
+    /// The column, or nothing when it is the complete table.
+    pub column: Option<String>,
+    /// Why.
+    pub why: WhyOut,
+}
+
 /// A file before it is in the project.
 #[derive(Clone, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -91,6 +103,9 @@ pub struct DraftView {
     pub tables: Vec<DraftTableView>,
     /// The tables that the app would add, with their names.
     pub proposed: Vec<ChosenTable>,
+    /// What a database has and nobody reads.
+    #[serde(rename = "leftOut")]
+    pub left_out: Vec<LeftOutView>,
     /// The files, when it is a folder.
     pub folder: Option<DraftFolderView>,
 }
@@ -613,6 +628,14 @@ fn view(state: &State, id: u32, slot: &DraftSlot) -> DraftView {
             .into_iter()
             .map(|Chosen { table, name, into }| ChosenTable { table, name, into })
             .collect(),
+        left_out: draft.map_or_else(Vec::new, |draft| {
+            let parts = draft.left_out.iter().map(|part| LeftOutView {
+                table: part.table.clone(),
+                column: part.column.clone(),
+                why: part.why.into(),
+            });
+            parts.collect()
+        }),
         folder: files.map(|files| folder(state, slot.source, files)),
     }
 }
