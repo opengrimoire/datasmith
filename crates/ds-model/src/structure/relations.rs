@@ -448,6 +448,11 @@ fn is_relation(table: &TableFacts, from: &[usize], overlap: Overlap, named: bool
     if named {
         return partners * 2 >= overlap.different;
     }
-    let share = |percent: u64| partners * 100 >= overlap.different * percent;
-    is_special(table, from) && ((partners >= 5 && share(90)) || (partners >= 20 && share(80)))
+    // Numbers meet by accident more often than words and codes, so a short list of them needs more partners.
+    let least = if partners >= 20 || has_letters(table, from) {
+        80
+    } else {
+        90
+    };
+    is_special(table, from) && partners >= 5 && partners * 100 >= overlap.different * least
 }

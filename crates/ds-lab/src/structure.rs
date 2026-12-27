@@ -581,9 +581,10 @@ mod tests {
             codes("Machine", 0, 30),
         ];
         assert_eq!(find(&tables), [2]);
-        // Without a name, 8 of 10 values are enough only when there are many.
+        // Without a name, 8 of 10 codes are enough for a question, and 7 are not.
         assert_eq!(find(&[codes("Asset", 0, 30), codes("Machine", 0, 25)]), [1]);
-        assert!(find(&[codes("Asset", 0, 10), codes("Machine", 0, 8)]).is_empty());
+        assert_eq!(find(&[codes("Asset", 0, 10), codes("Machine", 0, 8)]), [1]);
+        assert!(find(&[codes("Asset", 0, 10), codes("Machine", 0, 7)]).is_empty());
     }
 
     /// The relations of the first table to the second one: the column, and whether it is clear.
@@ -752,6 +753,39 @@ mod tests {
             .map(|found| (found.from.columns, found.is_clear))
             .collect();
         assert_eq!(found, [(vec![0, 1], false), (vec![0, 2], false)]);
+    }
+
+    #[test]
+    fn most_codes_of_a_short_list_are_enough_for_a_question() {
+        const NONE: [u64; 0] = [];
+        let codes = |header: &str, all: usize, code: &dyn Fn(usize) -> String| {
+            let columns = [(header, Kind::Text), ("Nota", Kind::Text)];
+            let rows = (0..all * 3).map(|n| vec![code(n % all), "n".repeat(n)]);
+            table(&columns, rows)
+        };
+        let list = |known: usize, code: &dyn Fn(usize) -> String| {
+            let columns = [("Clave", Kind::Text), ("Nota", Kind::Text)];
+            table(
+                &columns,
+                (0..known).map(|n| vec![code(n), "n".repeat(n + 1)]),
+            )
+        };
+        let missing = |known: usize, all: usize, code: &dyn Fn(usize) -> String| -> Vec<u64> {
+            let tables = [codes("Enviado por", all, code), list(known, code)];
+            let facts: Vec<_> = tables.iter().map(facts).collect();
+            let keys = [None, Some(name(0, 0))];
+            let Ok(found) = relations(&facts, &keys, &mut Memory(&tables));
+            let found = found.iter().map(|found| found.overlap.without_partner);
+            found.collect::<Vec<_>>()
+        };
+        let letters = |n: usize| format!("SUC{}", (b'A' + n as u8) as char);
+        assert_eq!(missing(5, 6, &letters), [1]);
+        assert_eq!(missing(8, 9, &letters), [1]);
+        assert_eq!(missing(8, 10, &letters), [2]);
+        assert_eq!(missing(5, 7, &letters), NONE);
+        assert_eq!(missing(4, 5, &letters), NONE);
+        let digits = |n: usize| format!("{:04}", n * 7 + 1);
+        assert_eq!(missing(8, 9, &digits), NONE);
     }
 
     #[test]

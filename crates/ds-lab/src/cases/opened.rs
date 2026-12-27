@@ -33,6 +33,7 @@ pub(super) const CASES: &[(&str, Make)] = &[
     ("youth-league-seasons", league),
     ("school-trip-consents", school_trips),
     ("predial-por-manzana", land_tax),
+    ("food-bank-parcels", food_bank),
 ];
 
 /// A position as a number of the truth.
@@ -2554,5 +2555,172 @@ fn land_tax(random: &mut Random) -> Case {
         ["Manzana", "Lote"],
     ))
     .counts(all_saved(read))
+    .canaries([mark])
+}
+
+fn food_bank(random: &mut Random) -> Case {
+    const AGENCIES: [(&str, &str, &str); 8] = [
+        ("CAB", "Citizens Desk", "Advice"),
+        ("CHU", "Church Lane Mission", "Faith group"),
+        ("GPN", "North Surgery", "Health"),
+        ("GPS", "South Surgery", "Health"),
+        ("HOU", "Housing Office", "Council"),
+        ("SCH1", "Mill Road Primary", "School"),
+        ("SCH2", "Hillside Academy", "School"),
+        ("SOC", "Family Support", "Council"),
+    ];
+    /// An agency that sends people but is not in the list.
+    const UNLISTED: &str = "SCH3";
+    const HOUSEHOLDS: usize = 38;
+    /// The household with another area in one row.
+    const MISTYPED: usize = 9;
+    let mark = planted(random);
+    let mut agency_lines = vec![line!["Code", "Agency", "Kind", "Contact"]];
+    let mut agency_rows = Vec::new();
+    for (code, agency, kind) in AGENCIES {
+        let contact = name_en(random);
+        agency_lines.push(line![code, agency, kind, contact]);
+        agency_rows.push(row![code, agency, kind, contact]);
+    }
+    let households: Vec<(String, &str, i64, i64, &str)> = (0..HOUSEHOLDS)
+        .map(|number| {
+            let area = if number == MISTYPED {
+                "Westgate"
+            } else {
+                random.pick(&["Eastfield", "Harbour", "Millside", "Westgate"])
+            };
+            let (adults, children) = (random.between(1, 3), random.between(0, 5));
+            let agency = if number % 17 == 5 {
+                UNLISTED
+            } else {
+                AGENCIES[random.index(AGENCIES.len())].0
+            };
+            let household = format!("H{:04}", 118 + number * 5);
+            (household, area, adults, children, agency)
+        })
+        .collect();
+    let mut lines = vec![line![
+        "Parcel",
+        "Date",
+        "Household",
+        "Area",
+        "Adults",
+        "Children",
+        "Referred by",
+        "Bags",
+        "Weight kg",
+        "Notes"
+    ]];
+    let mut parcels = Vec::new();
+    for number in 0..214 {
+        let parcel = 7_340 + whole(number);
+        let day = Day::new(2026, 1, 6).plus(whole(number / 9) * 7 + random.between(0, 2));
+        // Every household comes two times or more.
+        let place = match number {
+            0..76 => number % HOUSEHOLDS,
+            76..80 => MISTYPED,
+            _ => random.index(HOUSEHOLDS),
+        };
+        let (household, area, adults, children, agency) = &households[place];
+        let shown = if number == HOUSEHOLDS + MISTYPED {
+            "Eastfield"
+        } else {
+            area
+        };
+        let bags = random.between(1, 6);
+        let weight = bags * 450 + random.between(0, 390);
+        let note = if number == 131 {
+            Some(format!("Collected by {mark}"))
+        } else {
+            random
+                .chance(20)
+                .then(|| random.pick(&["No nuts", "Halal", "Baby milk", "Delivered"]))
+                .map(str::to_owned)
+        };
+        lines.push(line![
+            parcel,
+            day.day_first(),
+            household,
+            shown,
+            adults,
+            children,
+            agency,
+            bags,
+            money(weight, '.', None),
+            note.as_deref().unwrap_or_default()
+        ]);
+        parcels.push(row![parcel, day, household, bags, Cents(weight), note]);
+    }
+    let read = agency_rows.len() + parcels.len();
+    // The person wants an entry for the agency. It does not come from a row of the files.
+    agency_rows.push(row![
+        UNLISTED,
+        None::<String>,
+        None::<String>,
+        None::<String>
+    ]);
+    let household_rows = households
+        .iter()
+        .map(|(household, area, adults, children, agency)| {
+            row![household, area, adults, children, agency]
+        })
+        .collect();
+    let agency_columns = [
+        ("Code", Kind::Text),
+        ("Agency", Kind::Text),
+        ("Kind", Kind::Text),
+        ("Contact", Kind::Text),
+    ];
+    let household_columns = [
+        ("Household", Kind::Text),
+        ("Area", Kind::Text),
+        ("Adults", Kind::Integer),
+        ("Children", Kind::Integer),
+        ("Referred by", Kind::Text),
+    ];
+    let parcel_columns = [
+        ("Parcel", Kind::Integer),
+        ("Date", Kind::Date),
+        ("Household", Kind::Text),
+        ("Bags", Kind::Integer),
+        ("Weight kg", Kind::Decimal),
+        ("Notes", Kind::Text),
+    ];
+    Case::new(
+        "food-bank-parcels",
+        Gate::SeveralTables,
+        "en",
+        "A food bank writes the household again with each parcel, and one agency that sends people is not in its list.",
+    )
+    .file("agencies.csv", text_file(&agency_lines, Encoding::Utf8))
+    .file("parcels.csv", text_file(&lines, Encoding::Utf8))
+    .table(
+        table("agencies", &agency_columns)
+            .key(&["Code"])
+            .rows(agency_rows),
+    )
+    .table(
+        table("households", &household_columns)
+            .key(&["Household"])
+            .relation("Referred by", "agencies", "Code")
+            .rows(household_rows),
+    )
+    .table(
+        table("parcels", &parcel_columns)
+            .also("Parcel", Kind::Text)
+            .key(&["Parcel"])
+            .relation("Household", "households", "Household")
+            .rows(parcels),
+    )
+    .counts(all_saved(read))
+    .question(Question::Exception {
+        column: "Area".into(),
+        key: households[MISTYPED].0.clone(),
+        value: Some(households[MISTYPED].1.into()),
+    })
+    .question(Question::NoPartner {
+        column: "Referred by".into(),
+        choice: NoPartner::AddEntry,
+    })
     .canaries([mark])
 }
