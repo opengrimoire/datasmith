@@ -152,6 +152,7 @@ pub(crate) fn run(shared: &Shared, base: &Work) {
                     place: &request.place,
                     runs: &runs,
                     accepted: &request.accepted,
+                    language: request.language,
                 };
                 let saved = |run: &Run| save(run, &work, &request.snapshot, context(), target);
                 let result = run.work(saved);

@@ -88,7 +88,8 @@ impl Path {
         self.wait(|status| status["busy"] == false)?;
         self.start = Instant::now();
         let revision = self.call("project", json!({}))?["status"]["revision"].clone();
-        let input = json!({ "revision": revision, "answer": answer, "number": "Number" });
+        let input =
+            json!({ "revision": revision, "answer": answer, "number": "Number", "language": "en" });
         self.call("save", input)?;
         self.call("saving", json!({}))?;
         let mut part = (String::new(), Instant::now());

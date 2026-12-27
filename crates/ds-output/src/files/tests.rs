@@ -3,12 +3,14 @@ use super::{
     unfit,
 };
 use crate::OutputError;
+use crate::dictionary::{Dictionary, Written};
 use crate::sqlite::{remove_temporary, unfinished};
 use crate::table::{Column, Table};
 use calamine::{Data, Reader, Xlsx, open_workbook};
 use ds_recipe::check::ColumnType;
-use ds_recipe::ids::{ColumnId, TableId};
-use ds_recipe::recipe::FilesFormat;
+use ds_recipe::formula::Language;
+use ds_recipe::ids::{ColumnId, ProjectId, TableId};
+use ds_recipe::recipe::{FilesFormat, Recipe};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -158,6 +160,34 @@ fn files_of_other_people_are_never_touched() {
     assert_eq!(ready.replace(&aside), Err(OutputError::Changed));
     assert_eq!(read(&test.place.join("notes.txt")), "mine");
     assert_eq!(test.others(), Vec::<String>::new());
+}
+
+#[test]
+fn the_dictionary_of_a_folder_is_not_a_file_of_somebody() {
+    let mut test = Test::new(FilesFormat::Csv);
+    test.save("City", "León").unwrap();
+    let before = test.look().unwrap();
+    let write = |name: &str, text: &str| fs::write(test.place.join(name), text).unwrap();
+    let recipe = Recipe::new(ProjectId(1), "Sales".to_owned());
+    let written = Written {
+        stored: &|_, _| None,
+        guarded: &|_| 0,
+    };
+    let dictionary = Dictionary::new(&recipe, &[], &written);
+    dictionary.write(&test.place, Language::English).unwrap();
+    // It is newer than what a run compares.
+    assert_eq!(test.look().unwrap(), before);
+    write("dictionary.json", "{}");
+    let strange = Found::Strange("dictionary.json".to_owned());
+    assert_eq!(test.look().unwrap(), strange);
+    // A crash can leave an empty one.
+    write("dictionary.json", "");
+    assert_eq!(test.look().unwrap(), before);
+    dictionary.write(&test.place, Language::English).unwrap();
+    // It goes away with the old folder.
+    test.save("Town", "León").unwrap();
+    assert_eq!(test.others(), Vec::<String>::new());
+    assert!(!test.place.join("dictionary.html").exists());
 }
 
 #[test]

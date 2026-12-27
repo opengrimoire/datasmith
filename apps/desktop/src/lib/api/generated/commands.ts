@@ -288,7 +288,19 @@ kind: DestinationKind, } | { "type": "setWay",
 /**
  * The way.
  */
-way: WayChoice, } | { "type": "setOthers", 
+way: WayChoice, } | { "type": "setMeaning", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The column, or `None` for the table.
+ */
+column: string | null, 
+/**
+ * The text. An empty one removes it.
+ */
+text: string, } | { "type": "setOthers", 
 /**
  * The table.
  */
@@ -581,6 +593,10 @@ name: string,
  * Its type.
  */
 kind: ColumnKind, 
+/**
+ * What it means, in the words of the person.
+ */
+meaning: string, 
 /**
  * True when each row needs a value.
  */
@@ -1229,6 +1245,15 @@ export type DestinationKind = "sqlite" | "excel" | "csv" | "parquet";
  * Why a database cannot be saved.
  */
 export type DestinationProblem = "no_folder" | "not_a_database" | "occupied" | "in_use" | "changed" | "denied" | "is_source" | "write";
+
+/**
+ * The page that says what the saved tables are.
+ */
+export type DictionaryView = { "type": "written", 
+/**
+ * The name of its file.
+ */
+name: string, } | { "type": "failed", };
 
 /**
  * A cell that is not the same in the database and in the files.
@@ -2734,6 +2759,10 @@ destination: string,
  */
 otherForm: Array<string>, 
 /**
+ * What happened with the page that says what the tables are, when the run saved them.
+ */
+dictionary: DictionaryView | null, 
+/**
  * The tables, when they were counted.
  */
 tables: Array<RunTableView>, };
@@ -2774,7 +2803,11 @@ answer: AnswerInput | null,
 /**
  * The name of the column that numbers the rows of a table without a key.
  */
-number: string, };
+number: string, 
+/**
+ * The language of the dictionary, which is a page beside the tables.
+ */
+language: Language, };
 
 /**
  * How the project is saved, and what happened before.
@@ -3607,6 +3640,10 @@ id: string,
  * Its name.
  */
 name: string, 
+/**
+ * What it means, in the words of the person.
+ */
+meaning: string, 
 /**
  * The tables of files that it has.
  */

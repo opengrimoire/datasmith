@@ -452,6 +452,15 @@ pub struct Table {
     pub existing: Existing,
 }
 
+impl Table {
+    /// What a person wrote about the table, or about one of its columns. Empty when nobody did.
+    #[must_use]
+    pub fn meaning(&self, column: Option<ColumnId>) -> &str {
+        let note = self.notes.iter().find(|note| note.column == column);
+        note.map_or("", |note| note.text.as_str())
+    }
+}
+
 /// A suggestion about a column or a table that a person refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(

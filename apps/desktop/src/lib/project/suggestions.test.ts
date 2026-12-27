@@ -5,7 +5,7 @@ import { es } from "../text/es.ts";
 import { suggestedInput, suggestionText } from "./suggestions.ts";
 
 function column(id: string, name: string): ColumnView {
-  const view = { id, name, required: false, strip: null, longest: null, asks: [], notices: [] };
+  const view = { id, name, meaning: "", required: false, strip: null, longest: null, asks: [], notices: [] };
   return { ...view, kind: { type: "raw" } };
 }
 

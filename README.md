@@ -14,6 +14,7 @@ It is free and open source, and it works on your own computer. It needs no accou
 - **Count** every row. A row is saved, removed for a reason that you can see, or set aside. The numbers open the rows.
 - **Connect** the tables. The app proposes the keys, the relations and the tables that hide inside another one, with its evidence. You decide.
 - **Save** into a SQLite database with exact types and keys, or as an Excel workbook, CSV files or Parquet files. What was there before stays as it was until the new result is complete.
+- **Explain** the saved tables with a page beside them, and the same as JSON: what each table and column means, its type, its relations and the file it comes from. It has no values of the data.
 
 The interface is in English and Spanish. Postgres, protected copies and runs without the app are not ready.
 

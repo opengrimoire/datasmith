@@ -850,6 +850,8 @@ export const es: Catalog = {
     allColumns: (count) => `Mostrar las ${n(count)} columnas`,
     details: (table) => `Cambiar ${table}`,
     name: "Nombre",
+    meaning: "Qué significa",
+    meaningNote: "Aparece en la página que explica las tablas guardadas.",
     knownBy: "Cada fila se reconoce por",
     changeKey: "Elegir otras columnas",
     useColumns: "Usar estas columnas",
@@ -1163,6 +1165,9 @@ export const es: Catalog = {
       `${some(count, "texto empieza", "textos empiezan")} ahora con ' para que una hoja de cálculo no ${count === 1 ? "lo" : "los"} ejecute como fórmula.`,
     asText: (names) =>
       `Se guardó como texto, porque Excel cambiaría algunos de sus números o días: ${names}.`,
+    dictionary: (name) => `La página ${name} dice qué es cada tabla y columna.`,
+    noDictionary:
+      "Las tablas se guardaron, pero no la página que las explica. Quizá otro archivo tiene su nombre, o la carpeta no lo permite. Guarda otra vez para intentarlo de nuevo.",
     inDatabase: (parts, total) => `En la base de datos: ${parts}, ${rows(total)} en total`,
     keeps: (count) =>
       `${rows(count)} de los archivos ${count === 1 ? "tenía" : "tenían"} otros valores, y la base de datos conservó los suyos`,

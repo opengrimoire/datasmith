@@ -7,6 +7,7 @@
   import type { TableKeyView, TableView } from "../../lib/api/generated/commands.ts";
   import { targetsOf } from "../../lib/project/connect.ts";
   import { setKey, useNumber } from "../../lib/project/saving.svelte.ts";
+  import Meaning from "../../lib/project/Meaning.svelte";
   import { columnsOfKey, parentOf } from "../../lib/project/structure.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
@@ -69,6 +70,7 @@
         <span class="text-text-2">{t.database.name}</span>
         <EditableName label={t.clean.rename} value={table.name} look="font-semibold" onchange={rename} />
       </div>
+      <Meaning table={table.id} column={null} value={table.meaning} />
       <div class="flex flex-col items-start gap-1">
         {#if form === "key"}
           <ColumnPicker

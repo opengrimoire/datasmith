@@ -867,6 +867,8 @@ export const en = {
     allColumns: (count: number) => `Show all ${n(count)} columns`,
     details: (table: string) => `Change ${table}`,
     name: "Name",
+    meaning: "What it means",
+    meaningNote: "It goes in the page that explains the saved tables.",
     knownBy: "Each row is known by",
     changeKey: "Choose other columns",
     useColumns: "Use these columns",
@@ -1179,6 +1181,9 @@ export const en = {
       `${some(count, "text starts", "texts start")} with ' now, so that a spreadsheet does not run ${count === 1 ? "it as a formula" : "them as formulas"}.`,
     asText: (names: string) =>
       `Saved as text, because Excel would change some of its numbers or days: ${names}.`,
+    dictionary: (name: string) => `The page ${name} says what each table and column is.`,
+    noDictionary:
+      "The tables are saved, but not the page that explains them. Another file may have its name, or the folder does not allow it. Save again to try again.",
     inDatabase: (parts: string, total: number) => `In the database: ${parts}, ${rows(total)} in total`,
     keeps: (count: number) => `${rows(count)} of the files had other values, and the database kept its own`,
     of: (count: number) => `of ${rows(count)}`,

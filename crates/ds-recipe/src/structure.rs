@@ -6,8 +6,8 @@ use crate::check::{Checked, ColumnType, columns_of};
 use crate::edit::NotThere;
 use crate::ids::{ColumnId, RelationId, StepId, TableId};
 use crate::recipe::{
-    Action, Blanks, Conflicts, Destination, Existing, FilesFormat, Input, Key, Misfits, Others,
-    Recipe, Relation, Step, Table, TypeChoice, Way, WithoutPartner,
+    Action, Blanks, Conflicts, Destination, Existing, FilesFormat, Input, Key, Misfits, Note,
+    Others, Recipe, Relation, Step, Table, TypeChoice, Way, WithoutPartner,
 };
 use std::collections::BTreeSet;
 
@@ -293,6 +293,31 @@ impl Recipe {
         self.destination = Some(chosen);
     }
 
+    /// Says in the words of a person what a table or one of its columns means. An empty text removes it.
+    ///
+    /// # Errors
+    ///
+    /// When the recipe does not have the table.
+    pub fn set_note(
+        &mut self,
+        table: TableId,
+        column: Option<ColumnId>,
+        text: &str,
+    ) -> Result<(), NotThere> {
+        let notes = &mut self.table_mut(table)?.notes;
+        let text = text.trim().to_owned();
+        let known = notes.iter().position(|note| note.column == column);
+        match (known, text.is_empty()) {
+            (Some(place), true) => {
+                notes.remove(place);
+            }
+            (Some(place), false) => notes[place].text = text,
+            (None, true) => {}
+            (None, false) => notes.push(Note { column, text }),
+        }
+        Ok(())
+    }
+
     /// Says what happens with a row of the database when the files have other values for its key.
     ///
     /// # Errors
@@ -409,6 +434,23 @@ mod tests {
     const CUSTOMER: ColumnId = ColumnId(12);
     const CITY: ColumnId = ColumnId(13);
     const AMOUNT: ColumnId = ColumnId(14);
+
+    #[test]
+    fn a_person_writes_changes_and_removes_what_a_column_means() {
+        let mut recipe = flat();
+        let says = |recipe: &Recipe| recipe.tables[0].meaning(Some(CITY)).to_owned();
+        recipe
+            .set_note(ORDERS, Some(CITY), " Where it goes ")
+            .expect("a table");
+        assert_eq!(says(&recipe), "Where it goes");
+        assert_eq!(recipe.tables[0].meaning(None), "");
+        recipe
+            .set_note(ORDERS, Some(CITY), "Where it ends")
+            .expect("a table");
+        assert_eq!(says(&recipe), "Where it ends");
+        recipe.set_note(ORDERS, Some(CITY), "  ").expect("a table");
+        assert_eq!(recipe.tables[0].notes, []);
+    }
 
     /// Orders in one table.
     fn flat() -> Recipe {

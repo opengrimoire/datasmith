@@ -6,6 +6,7 @@ use crate::score::{NextOutcome, Produced, Score, score_next};
 use crate::truth::{Change, Gate, Next, NextResult};
 use ds_import::limits::Limits;
 use ds_project::runs::Runs;
+use ds_recipe::formula::Language;
 use ds_recipe::recipe::Recipe;
 use ds_run::RunError;
 use ds_run::compare::Accepted;
@@ -214,6 +215,7 @@ impl Run<'_> {
             place: &places.database,
             runs: &places.runs,
             accepted,
+            language: Language::English,
         };
         let work = self.work.another()?;
         let run = ds_run::run::Run::new(&work);

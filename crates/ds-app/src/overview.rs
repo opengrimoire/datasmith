@@ -189,6 +189,7 @@ fn table(state: &State, table: &Table) -> TableView {
             id: column.id,
             name: column.name.clone(),
             kind: column.kind.into(),
+            meaning: table.meaning(Some(column.id)).to_owned(),
             required: table.required.contains(&column.id),
             strip: fit.map(strip),
             // The steps can make a value longer than it is in the files.
@@ -240,6 +241,7 @@ fn table(state: &State, table: &Table) -> TableView {
     TableView {
         id: table.id,
         name: table.name.clone(),
+        meaning: table.meaning(None).to_owned(),
         areas: match &table.input {
             Input::Areas { areas, .. } => areas.clone(),
             Input::Split { .. } => Vec::new(),

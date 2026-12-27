@@ -24,7 +24,7 @@ use crate::run::{Run, State};
 use crate::shares::{Compared, Measured, More, less_fits, measure, shares_before};
 use crate::tables::{self, Areas, Count, Stop, chain, finish_read, plan, stop};
 use crate::written::{self, FILES};
-use crate::{RunError, folder};
+use crate::{RunError, dictionary, folder};
 use ds_engine::export::texts;
 use ds_engine::facts::digits;
 use ds_engine::rows::{Rows, keep_finished};
@@ -39,6 +39,7 @@ use ds_output::sqlite::{
 use ds_output::table::Table;
 use ds_project::runs::{Cause, Outcome, Record, RunId, Runs, TableCount};
 use ds_recipe::check::ColumnType;
+use ds_recipe::formula::Language;
 use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId};
 use ds_recipe::private::{FolderFile, Looks, Portion, Private, Shape, Share};
 use ds_recipe::recipe::{Action, Area, AreaColumn, AreaDoubt, Input, Key, Recipe, TypeChoice, Way};
@@ -58,6 +59,8 @@ pub struct Target<'a> {
     pub runs: &'a Runs,
     /// What a person accepted already.
     pub accepted: &'a Accepted,
+    /// The language of the dictionary.
+    pub language: Language,
 }
 
 /// Writes down what a person accepted with a run that ended well: the content and the shape of each file. The next run
@@ -800,8 +803,20 @@ pub fn save(
     let result = real
         .map_err(RunError::from)
         .and_then(|place| job(run, work, snapshot, context, (&place, target), &mut book));
-    if let Ok(End::Waits(_)) = &result {
-        run.wait();
+    match &result {
+        Ok(End::Waits(_)) => run.wait(),
+        Ok(End::Saved(_)) => {
+            let written = dictionary::write(snapshot, &book.record, target.language);
+            book.record.dictionary = Some(written);
+        }
+        // This run did not write down what the tables are, but the one that saved them did.
+        Ok(End::NothingNew(_)) => {
+            let saved = last_saved(target.runs, &book.record.destination);
+            let saved = saved.ok().flatten();
+            let written = saved.map(|saved| dictionary::write(snapshot, &saved, target.language));
+            book.record.dictionary = written;
+        }
+        Err(_) => {}
     }
     book.close(&result);
     result

@@ -1160,6 +1160,7 @@ dependencies = [
  "getrandom 0.4.4",
  "rust_xlsxwriter",
  "serde",
+ "serde_json",
  "sha2",
  "sqlx",
  "tempfile",

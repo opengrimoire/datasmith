@@ -169,6 +169,17 @@ pub enum Change {
         /// The way.
         way: WayChoice,
     },
+    /// What a table or one of its columns means, in the words of the person.
+    SetMeaning {
+        /// The table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The column, or `None` for the table.
+        #[cfg_attr(test, ts(as = "Option<String>"))]
+        column: Option<ColumnId>,
+        /// The text. An empty one removes it.
+        text: String,
+    },
     /// What happens with rows that have other values in the database.
     SetOthers {
         /// The table.
@@ -428,6 +439,11 @@ fn apply(change: Change, recipe: &mut Recipe, keep: &mut Keep<'_>) -> Result<(),
         } => recipe.set_conflicts(table, step, choice.into())?,
         Change::SetDestination { kind } => recipe.set_destination(kind.into()),
         Change::SetWay { way } => recipe.set_way(way.into())?,
+        Change::SetMeaning {
+            table,
+            column,
+            text,
+        } => recipe.set_note(table, column, &text)?,
         Change::SetOthers { table, choice } => recipe.set_others(table, choice.into())?,
         Change::SetBlanks { table, choice } => recipe.set_blanks(table, choice.into())?,
         Change::Relate {

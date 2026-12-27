@@ -49,8 +49,9 @@
     const number = t.run.numberName;
     const asked = saving?.asked ?? null;
     const answer = say === null || asked === null ? null : { number: asked, say };
+    const language = preferences.shownLanguage;
     void starting.run(() =>
-      workbench.tell(() => call("save", { revision: workbench.revision, answer, number })),
+      workbench.tell(() => call("save", { revision: workbench.revision, answer, number, language })),
     );
   }
 
@@ -146,7 +147,7 @@
       <section class="max-w-3xl">
         <h2 class="pb-1 text-[0.9375rem] leading-[1.375rem] font-semibold">{t.run.last}</h2>
         <ul class="border-t border-rule">
-          {#each saving.runs as run (run.started)}
+          {#each saving.runs as run, index (run.started)}
             <li class="grid grid-cols-[minmax(10rem,auto)_1fr] gap-x-6 border-b border-rule py-2">
               <time datetime={run.started} class="text-text-2">{preferences.moment(run.started)}</time>
               <div class="min-w-0">
@@ -181,6 +182,11 @@
                   {#if run.otherForm.length > 0}
                     <p class="text-text-2">{t.run.otherForm(t.common.list(run.otherForm))}</p>
                   {/if}
+                {/if}
+                {#if run.dictionary?.type === "failed"}
+                  <p class="text-problem">{t.run.noDictionary}</p>
+                {:else if run.dictionary?.type === "written" && index === 0}
+                  <p class="text-text-2">{t.run.dictionary(run.dictionary.name)}</p>
                 {/if}
               </div>
             </li>

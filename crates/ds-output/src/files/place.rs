@@ -1,7 +1,7 @@
 //! What is at the place of the files, and the steps that replace it.
 
-use crate::OutputError;
 use crate::sqlite::{ENDING, Mark, PREFIX, sync_folder};
+use crate::{OutputError, dictionary};
 use ds_recipe::recipe::FilesFormat;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
@@ -83,10 +83,13 @@ pub fn look(place: &Path, format: FilesFormat, known: &[String]) -> Result<Found
 fn inside(place: &Path, known: &[String]) -> Result<Found, OutputError> {
     let mut names = Vec::new();
     let mut strange = Vec::new();
+    let mut has_dictionary = false;
     for entry in fs::read_dir(place)? {
         let entry = entry?;
         let name = entry.file_name();
         match name.to_str() {
+            // It is written after the files, so it is not a part of what a run compares.
+            Some(name) if dictionary::is_ours(place, name) => has_dictionary = true,
             Some(name) if entry.file_type()?.is_file() && known.iter().any(|one| one == name) => {
                 names.push(name.to_owned());
             }
@@ -96,7 +99,7 @@ fn inside(place: &Path, known: &[String]) -> Result<Found, OutputError> {
     if let Some(name) = strange.into_iter().min() {
         return Ok(Found::Strange(name));
     }
-    if names.is_empty() {
+    if names.is_empty() && !has_dictionary {
         return Ok(Found::Nothing);
     }
     names.sort();
@@ -151,8 +154,9 @@ pub fn remove_aside(aside: &Path, files: &[String]) -> Result<(), OutputError> {
     if !is_aside(aside) || !aside.is_dir() {
         return Ok(());
     }
-
-    for name in files {
+    let own = dictionary::NAMES.into_iter();
+    let own = own.filter(|name| dictionary::is_ours(aside, name));
+    for name in files.iter().map(String::as_str).chain(own) {
         match fs::remove_file(aside.join(name)) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
             _ => {}

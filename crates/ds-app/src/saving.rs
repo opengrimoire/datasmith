@@ -5,13 +5,13 @@ use crate::destination::{DestinationKind, chosen, place, written};
 use crate::projects::{FilePath, Nothing};
 use crate::session::{KeyLook, SaveRequest, State, Subject};
 use crate::view::{
-    AreaDoubt, BlanksChoice, ColumnKind, Feature, KeyChoice, OthersChoice, RunCause, RunOutcome,
-    ThingKind, WayChoice,
+    AreaDoubt, BlanksChoice, ColumnKind, Feature, KeyChoice, Language, OthersChoice, RunCause,
+    RunOutcome, ThingKind, WayChoice,
 };
 use crate::{App, Folders, Problem, view};
 use ds_output::files::Misfit;
 use ds_output::sqlite::Other;
-use ds_project::runs::Cause;
+use ds_project::runs::{Cause, Dictionary};
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId};
 use ds_recipe::private::{Portion, Private};
@@ -611,8 +611,33 @@ pub struct RunView {
     pub destination: String,
     /// The names of the sources whose columns came in another order, or with another writing, than before.
     pub other_form: Vec<String>,
+    /// What happened with the page that says what the tables are, when the run saved them.
+    pub dictionary: Option<DictionaryView>,
     /// The tables, when they were counted.
     pub tables: Vec<RunTableView>,
+}
+
+/// The page that says what the saved tables are.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum DictionaryView {
+    /// It is with the tables.
+    Written {
+        /// The name of its file.
+        name: String,
+    },
+    /// It could not be written.
+    Failed {},
+}
+
+impl From<Dictionary> for DictionaryView {
+    fn from(dictionary: Dictionary) -> Self {
+        match dictionary {
+            Dictionary::Written { name } => Self::Written { name },
+            Dictionary::Failed {} => Self::Failed {},
+        }
+    }
 }
 
 /// A table of a run.
@@ -866,6 +891,8 @@ pub struct SaveInput {
     pub answer: Option<AnswerInput>,
     /// The name of the column that numbers the rows of a table without a key.
     pub number: String,
+    /// The language of the dictionary, which is a page beside the tables.
+    pub language: Language,
 }
 
 fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> DecisionView {
@@ -1315,6 +1342,7 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
                     .filter_map(|id| recipe.sources.iter().find(|source| source.id == *id))
                     .map(|source| source.name.clone())
                     .collect(),
+                dictionary: record.dictionary.map(Into::into),
                 tables: record
                     .tables
                     .into_iter()
@@ -1467,6 +1495,7 @@ fn start(state: &mut State, folders: &Folders, input: &SaveInput) -> Result<(), 
         snapshot: state.snapshot.clone(),
         place,
         accepted: state.accepted.clone(),
+        language: input.language.into(),
     });
     state.stop(Subject::Tables);
     state.stop(Subject::Trial);

@@ -758,7 +758,7 @@ fn a_renamed_column_of_a_new_file_asks_one_time() {
     // The columns are needed, so "no" does not let the run go on.
     let revision = settled(&app)["status"]["revision"].clone();
     let no = json!({ "number": asked["asked"], "say": "no" });
-    let input = json!({ "revision": revision, "answer": no, "number": "Number" });
+    let input = json!({ "revision": revision, "answer": no, "number": "Number", "language": "en" });
     assert_eq!(app.call("save", input), Err(Problem::Stale));
 
     let after = say(&app, &asked, "yes");

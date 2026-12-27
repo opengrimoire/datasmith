@@ -8,6 +8,7 @@ use crate::save::{Decision, End, Target, remember, save, tidy};
 use ds_import::ReadError;
 use ds_output::sqlite::{Found, look, resolve};
 use ds_project::runs::{Cause, Outcome, Record, Runs};
+use ds_recipe::formula::Language;
 use ds_recipe::ids::ColumnId;
 use ds_recipe::recipe::{Key, NewColumn};
 use jiff::Timestamp;
@@ -16,6 +17,7 @@ use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Row};
 use std::fs;
 use std::path::PathBuf;
 
+mod dictionary;
 mod inside;
 mod later;
 mod loads;
@@ -68,6 +70,7 @@ impl Saving {
             place: &self.place,
             runs: &self.runs,
             accepted: &self.accepted,
+            language: Language::English,
         };
         let snapshot = self.test.snapshot();
         let result = run.work(|run| save(run, &work, &snapshot, context(), target));
@@ -381,6 +384,7 @@ fn a_run_that_a_person_stops_leaves_the_old_database() {
         place: &saving.place,
         runs: &saving.runs,
         accepted: &saving.accepted,
+        language: Language::English,
     };
     let snapshot = saving.test.snapshot();
     let result = run.work(|run| save(run, &work, &snapshot, context(), target));

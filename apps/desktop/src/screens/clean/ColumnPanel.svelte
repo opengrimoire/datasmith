@@ -15,6 +15,7 @@
     Reading,
     TableView,
   } from "../../lib/api/generated/commands.ts";
+  import Meaning from "../../lib/project/Meaning.svelte";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import { formatsText } from "../../lib/text/step.ts";
@@ -379,6 +380,10 @@
           </p>
         </section>
       {/if}
+
+      {#key view.id}
+        <Meaning table={table.id} column={view.id} value={view.meaning} />
+      {/key}
     </div>
   {/if}
 </Panel>

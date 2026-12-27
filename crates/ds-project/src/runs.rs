@@ -278,6 +278,23 @@ pub struct Record {
     /// The tables, when they were counted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tables: Vec<TableCount>,
+    /// The dictionary of a run that ended well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dictionary: Option<Dictionary>,
+}
+
+/// What happened to the page and the file that describe the tables. They come after the tables, so a problem with them
+/// is not one of the run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Dictionary {
+    /// They are there.
+    Written {
+        /// The name of the page. It is in the folder of the files, or beside the database.
+        name: String,
+    },
+    /// Another file has one of their names, or the system does not allow to write there.
+    Failed {},
 }
 
 impl Record {
@@ -303,6 +320,7 @@ impl Record {
             content: None,
             other_form: Vec::new(),
             tables: Vec::new(),
+            dictionary: None,
         }
     }
 }

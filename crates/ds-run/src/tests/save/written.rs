@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 impl Saving {
     /// A project with one file whose tables go to a workbook or to a folder.
-    fn of_files(text: &str, format: FilesFormat) -> Self {
+    pub(super) fn of_files(text: &str, format: FilesFormat) -> Self {
         let mut saving = Self::new("ventas.csv", text);
         saving.makes(format);
         saving
@@ -34,10 +34,12 @@ impl Saving {
         text.trim_start_matches('\u{feff}').to_owned()
     }
 
+    /// The files of the tables, without the dictionary.
     fn written(&self) -> Vec<String> {
         let entries = fs::read_dir(&self.place).unwrap();
         let mut names: Vec<String> = entries
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| !name.starts_with("dictionary."))
             .collect();
         names.sort();
         names

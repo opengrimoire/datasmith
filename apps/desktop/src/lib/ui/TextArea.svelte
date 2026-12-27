@@ -1,24 +1,34 @@
 <!--
   @component
-  A field for a value of the data, which can have several lines. A problem stands below it, in words.
+  A field for a text that can have several lines: a value of the data, or prose. A problem stands below it, in words.
 -->
 <script lang="ts">
   interface Props {
     label: string;
     value: string;
     disabled?: boolean;
+    /** The text is of the person, and not a value of the data. */
+    prose?: boolean;
+    /** The most letters. */
+    most?: number | undefined;
     note?: string | undefined;
     problem?: string | undefined;
     element?: HTMLTextAreaElement | undefined;
+    onblur?: () => void;
+    onkeydown?: (event: KeyboardEvent) => void;
   }
 
   let {
     label,
     value = $bindable(),
     disabled = false,
+    prose = false,
+    most,
     note,
     problem,
     element = $bindable(),
+    onblur,
+    onkeydown,
   }: Props = $props();
 
   /** Letters that fit in a line of the narrowest field, and the most lines before it scrolls. */
@@ -43,14 +53,18 @@
     {id}
     {rows}
     {disabled}
+    maxlength={most}
     autocomplete="off"
-    spellcheck="false"
+    spellcheck={prose}
+    {onblur}
+    {onkeydown}
     bind:value
     bind:this={element}
     aria-invalid={problem === undefined ? undefined : "true"}
     aria-describedby={below === undefined ? undefined : `${id}-below`}
     class={[
-      "w-full min-w-0 resize-none rounded border bg-raised px-2 py-[0.3125rem] font-mono text-[0.8125rem] leading-5 text-text transition-colors duration-120 focus:border-accent disabled:text-text-3",
+      "w-full min-w-0 resize-none rounded border bg-raised px-2 py-[0.3125rem] leading-5 text-text transition-colors duration-120 focus:border-accent disabled:text-text-3",
+      prose ? "" : "font-mono text-[0.8125rem]",
       problem === undefined ? "border-rule-strong" : "border-problem",
     ]}></textarea>
   {#if below !== undefined}

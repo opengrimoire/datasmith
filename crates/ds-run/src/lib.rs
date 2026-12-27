@@ -5,6 +5,7 @@ mod again;
 pub mod compare;
 mod declared;
 mod destination;
+mod dictionary;
 pub mod error;
 pub mod evidence;
 pub mod files;

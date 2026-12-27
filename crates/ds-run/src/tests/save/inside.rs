@@ -17,7 +17,7 @@ const NEXT: &str =
 
 impl Saving {
     /// A database that a run made, whose rows stay from now on. The first column names each row.
-    fn kept(way: Way) -> Self {
+    pub(super) fn kept(way: Way) -> Self {
         let mut saving = Self::new("ventas.csv", PLAIN);
         let (table, columns) = (saving.test.recipe.tables[0].id, vec![saving.columns()[0]]);
         let key = Some(Key::Columns { columns });

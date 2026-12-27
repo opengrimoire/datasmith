@@ -3,7 +3,7 @@ import type { ColumnKind, ColumnView } from "../api/generated/commands.ts";
 import { type Target, canRefer, firstPairs, isWhole } from "./connect.ts";
 
 function column(id: string, name: string, kind: ColumnKind): ColumnView {
-  return { id, name, kind, required: false, strip: null, longest: null, asks: [], notices: [] };
+  return { id, name, kind, meaning: "", required: false, strip: null, longest: null, asks: [], notices: [] };
 }
 
 const clients: Target = {

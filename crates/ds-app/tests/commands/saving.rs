@@ -165,7 +165,7 @@ fn a_database_of_somebody_else_is_only_replaced_after_an_answer() {
     assert_eq!(saved["runs"][0]["outcome"], "saved");
     // Nothing waits for an answer now.
     let revision = settled(&app)["status"]["revision"].clone();
-    let input = json!({ "revision": revision, "answer": { "number": asked["asked"], "say": "accept" }, "number": "Number" });
+    let input = json!({ "revision": revision, "answer": { "number": asked["asked"], "say": "accept" }, "number": "Number", "language": "en" });
     assert_eq!(app.call("save", input), Err(Problem::Stale));
 
     // A source file is never the destination, and a text is not a database.
@@ -406,7 +406,7 @@ fn seeing_a_file_that_changed_is_not_the_same_as_accepting_it() {
 
     // An answer about another question changes nothing.
     let revision = settled(&app)["status"]["revision"].clone();
-    let input = json!({ "revision": revision, "answer": { "number": 999, "say": "accept" }, "number": "Number" });
+    let input = json!({ "revision": revision, "answer": { "number": 999, "say": "accept" }, "number": "Number", "language": "en" });
     assert_eq!(app.call("save", input), Err(Problem::Stale));
     start(&app, true);
     assert_eq!(saving(&app)["runs"][0]["outcome"], "saved");

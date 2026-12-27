@@ -1257,6 +1257,8 @@ pub struct ColumnView {
     pub name: String,
     /// Its type.
     pub kind: ColumnKind,
+    /// What it means, in the words of the person.
+    pub meaning: String,
     /// True when each row needs a value.
     pub required: bool,
     /// Its cells by their kind, when they are counted.
@@ -1279,6 +1281,8 @@ pub struct TableView {
     pub id: TableId,
     /// Its name.
     pub name: String,
+    /// What it means, in the words of the person.
+    pub meaning: String,
     /// The tables of files that it has.
     #[cfg_attr(test, ts(as = "Vec<String>"))]
     pub areas: Vec<AreaId>,

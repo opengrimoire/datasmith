@@ -13,6 +13,7 @@ mod formulas;
 mod json;
 mod looks;
 mod lookup;
+mod meaning;
 mod months;
 mod next;
 mod orders;
@@ -82,7 +83,7 @@ fn start(app: &App, accept: bool) -> Value {
     let input = json!({
         "revision": revision,
         "answer": (accept && !asked.is_null()).then(|| json!({ "number": asked, "say": "accept" })),
-        "number": "Number",
+        "number": "Number", "language": "en",
     });
     call(app, "save", input)
 }
@@ -96,7 +97,8 @@ fn has_nothing_new(after: &Value) -> bool {
 fn say(app: &App, asked: &Value, say: &str) -> Value {
     let revision = call(app, "project", json!({}))["status"]["revision"].clone();
     let answer = json!({ "number": asked["asked"], "say": say });
-    let input = json!({ "revision": revision, "answer": answer, "number": "Number" });
+    let input =
+        json!({ "revision": revision, "answer": answer, "number": "Number", "language": "en" });
     call(app, "save", input);
     saving(app)
 }

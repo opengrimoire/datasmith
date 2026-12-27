@@ -16,6 +16,7 @@ use ds_engine::{EngineError, Resources, Work};
 use ds_import::layout::Start;
 use ds_project::project::Project;
 use ds_recipe::check::Place;
+use ds_recipe::formula::Language;
 use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId, ValueId};
 use ds_recipe::private::Value;
 
@@ -244,6 +245,8 @@ pub(crate) struct SaveRequest {
     pub(crate) snapshot: Snapshot,
     pub(crate) place: PathBuf,
     pub(crate) accepted: Accepted,
+    /// The language of the dictionary.
+    pub(crate) language: Language,
 }
 
 /// Rows in the working data, with the source tables that they point to.
