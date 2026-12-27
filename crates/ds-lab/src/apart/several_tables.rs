@@ -29,6 +29,8 @@ pub(super) const CASES: &[(&str, Make)] = &[
     ("plantilla-de-personal", staff_list),
     ("museum-loans", museum),
     ("ferreteria-enero-febrero", hardware_store),
+    ("food-bank-parcels", food_bank),
+    ("cooperativa-de-miel", honey),
 ];
 
 fn enrolments(random: &mut Random) -> Case {
@@ -2221,6 +2223,360 @@ fn hardware_store(random: &mut Random) -> Case {
     .question(Question::NoPartner {
         column: "SKU".into(),
         choice: NoPartner::MakeEmpty,
+    })
+    .canaries([mark])
+}
+
+fn food_bank(random: &mut Random) -> Case {
+    const AGENCIES: [(&str, &str, &str); 8] = [
+        ("CAB", "Citizens Desk", "Advice"),
+        ("CHU", "Church Lane Mission", "Faith group"),
+        ("GPN", "North Surgery", "Health"),
+        ("GPS", "South Surgery", "Health"),
+        ("HOU", "Housing Office", "Council"),
+        ("SCH1", "Mill Road Primary", "School"),
+        ("SCH2", "Hillside Academy", "School"),
+        ("SOC", "Family Support", "Council"),
+    ];
+    /// An agency that sends people but is not in the list.
+    const UNLISTED: &str = "SCH3";
+    const HOUSEHOLDS: usize = 38;
+    /// The household with another area in one row.
+    const MISTYPED: usize = 9;
+    let mark = planted(random);
+    let mut agency_lines = vec![line!["Code", "Agency", "Kind", "Contact"]];
+    let mut agency_rows = Vec::new();
+    for (code, agency, kind) in AGENCIES {
+        let contact = name_en(random);
+        agency_lines.push(line![code, agency, kind, contact]);
+        agency_rows.push(row![code, agency, kind, contact]);
+    }
+    let households: Vec<(String, &str, i64, i64, &str)> = (0..HOUSEHOLDS)
+        .map(|number| {
+            let area = if number == MISTYPED {
+                "Westgate"
+            } else {
+                random.pick(&["Eastfield", "Harbour", "Millside", "Westgate"])
+            };
+            let (adults, children) = (random.between(1, 3), random.between(0, 5));
+            let agency = if number % 17 == 5 {
+                UNLISTED
+            } else {
+                AGENCIES[random.index(AGENCIES.len())].0
+            };
+            let household = format!("H{:04}", 118 + number * 5);
+            (household, area, adults, children, agency)
+        })
+        .collect();
+    let mut lines = vec![line![
+        "Parcel",
+        "Date",
+        "Household",
+        "Area",
+        "Adults",
+        "Children",
+        "Referred by",
+        "Bags",
+        "Weight kg",
+        "Notes"
+    ]];
+    let mut parcels = Vec::new();
+    for number in 0..214 {
+        let parcel = 7_340 + whole(number);
+        let day = Day::new(2026, 1, 6).plus(whole(number / 9) * 7 + random.between(0, 2));
+        // Every household comes two times or more.
+        let place = match number {
+            0..76 => number % HOUSEHOLDS,
+            76..80 => MISTYPED,
+            _ => random.index(HOUSEHOLDS),
+        };
+        let (household, area, adults, children, agency) = &households[place];
+        let shown = if number == HOUSEHOLDS + MISTYPED {
+            "Eastfield"
+        } else {
+            area
+        };
+        let bags = random.between(1, 6);
+        let weight = bags * 450 + random.between(0, 390);
+        let note = if number == 131 {
+            Some(format!("Collected by {mark}"))
+        } else {
+            random
+                .chance(20)
+                .then(|| random.pick(&["No nuts", "Halal", "Baby milk", "Delivered"]))
+                .map(str::to_owned)
+        };
+        lines.push(line![
+            parcel,
+            day.day_first(),
+            household,
+            shown,
+            adults,
+            children,
+            agency,
+            bags,
+            money(weight, '.', None),
+            note.as_deref().unwrap_or_default()
+        ]);
+        parcels.push(row![parcel, day, household, bags, Cents(weight), note]);
+    }
+    let read = agency_rows.len() + parcels.len();
+    // The person wants an entry for the agency. It does not come from a row of the files.
+    agency_rows.push(row![
+        UNLISTED,
+        None::<String>,
+        None::<String>,
+        None::<String>
+    ]);
+    let household_rows = households
+        .iter()
+        .map(|(household, area, adults, children, agency)| {
+            row![household, area, adults, children, agency]
+        })
+        .collect();
+    let agency_columns = [
+        ("Code", Kind::Text),
+        ("Agency", Kind::Text),
+        ("Kind", Kind::Text),
+        ("Contact", Kind::Text),
+    ];
+    let household_columns = [
+        ("Household", Kind::Text),
+        ("Area", Kind::Text),
+        ("Adults", Kind::Integer),
+        ("Children", Kind::Integer),
+        ("Referred by", Kind::Text),
+    ];
+    let parcel_columns = [
+        ("Parcel", Kind::Integer),
+        ("Date", Kind::Date),
+        ("Household", Kind::Text),
+        ("Bags", Kind::Integer),
+        ("Weight kg", Kind::Decimal),
+        ("Notes", Kind::Text),
+    ];
+    Case::new(
+        "food-bank-parcels",
+        Gate::SeveralTables,
+        "en",
+        "A food bank writes the household again with each parcel, and one agency that sends people is not in its list.",
+    )
+    .file("agencies.csv", text_file(&agency_lines, Encoding::Utf8))
+    .file("parcels.csv", text_file(&lines, Encoding::Utf8))
+    .table(
+        table("agencies", &agency_columns)
+            .key(&["Code"])
+            .rows(agency_rows),
+    )
+    .table(
+        table("households", &household_columns)
+            .key(&["Household"])
+            .relation("Referred by", "agencies", "Code")
+            .rows(household_rows),
+    )
+    .table(
+        table("parcels", &parcel_columns)
+            .also("Parcel", Kind::Text)
+            .key(&["Parcel"])
+            .relation("Household", "households", "Household")
+            .rows(parcels),
+    )
+    .counts(all_saved(read))
+    .question(Question::Exception {
+        column: "Area".into(),
+        key: households[MISTYPED].0.clone(),
+        value: Some(households[MISTYPED].1.into()),
+    })
+    .question(Question::NoPartner {
+        column: "Referred by".into(),
+        choice: NoPartner::AddEntry,
+    })
+    .canaries([mark])
+}
+
+fn honey(random: &mut Random) -> Case {
+    const PRODUCERS: usize = 24;
+    const APIARIES: usize = 41;
+    let mark = planted(random);
+    let producer = |number: usize| 12 + whole(number) * 3;
+    let apiary = |number: usize| format!("AP-{:03}", 7 + number * 6);
+    let mut producer_sheet = vec![cells(&["Clave", "Productor", "Localidad", "Ingreso"])];
+    let mut producer_rows = Vec::new();
+    for number in 0..PRODUCERS {
+        let person = persona(random, number);
+        let name = if number == 13 {
+            format!("{} {mark}", person.nombre)
+        } else {
+            person.completo()
+        };
+        let place = random.pick(&["El Encino", "La Loma", "Los Pocitos", "Agua Fría"]);
+        let joined = Day::new(2011, 3, 7).plus(random.between(0, 4_800));
+        producer_sheet.push(vec![
+            Cell::whole(producer(number)),
+            name.as_str().into(),
+            place.into(),
+            date(joined, "dd/mm/yyyy"),
+        ]);
+        producer_rows.push(row![producer(number), name, place, joined]);
+    }
+    let mut apiary_sheet = vec![cells(&["Apiario", "Clave prod.", "Colmenas", "Floración"])];
+    let mut apiary_rows = Vec::new();
+    for number in 0..APIARIES {
+        let owner = if number < PRODUCERS {
+            producer(number)
+        } else {
+            producer(random.index(PRODUCERS))
+        };
+        // The numbers of hives are also numbers of producers.
+        let hives = random.between(8, 60);
+        let flower = random.pick(&["Mezquite", "Naranjo", "Multifloral"]);
+        apiary_sheet.push(vec![
+            apiary(number).into(),
+            Cell::whole(owner),
+            Cell::whole(hives),
+            flower.into(),
+        ]);
+        apiary_rows.push(row![apiary(number), owner, hives, flower]);
+    }
+    let mut delivery_sheet = vec![cells(&[
+        "Folio", "Fecha", "Apiario", "Tambos", "Kilos", "Humedad",
+    ])];
+    let mut delivery_rows = Vec::new();
+    for number in 0..178 {
+        let folio = format!("E-{:04}", 903 + number);
+        let day = Day::new(2025, 10, 6).plus(whole(number / 3));
+        let from = apiary(random.index(APIARIES));
+        let drums = random.between(1, 5);
+        let weight = drums * 29_000 + random.between(-900, 900);
+        let humidity = random.between(165, 204) * 10;
+        delivery_sheet.push(vec![
+            folio.as_str().into(),
+            date(day, "dd/mm/yyyy"),
+            from.as_str().into(),
+            Cell::whole(drums),
+            Cell::cents(weight),
+            Cell::cents(humidity),
+        ]);
+        delivery_rows.push(row![
+            folio,
+            day,
+            from,
+            drums,
+            Cents(weight),
+            Cents(humidity)
+        ]);
+    }
+    let mut advance_lines = vec![line!["Recibo", "Fecha", "Productor", "Anticipo", "Forma"]];
+    let mut advance_rows = Vec::new();
+    let mut set_aside = 0;
+    for number in 0..87 {
+        let receipt = 2_204 + whole(number);
+        let day = Day::new(2025, 10, 9).plus(whole(number));
+        // Three receipts have the number of a producer who is not in the cooperative.
+        let known = number % 30 != 17;
+        let who = if known {
+            producer(random.index(PRODUCERS))
+        } else {
+            140 + whole(number)
+        };
+        let amount = random.between(8, 160) * 5_000;
+        let way = random.pick(&["Efectivo", "Cheque", "Transferencia"]);
+        advance_lines.push(line![
+            receipt,
+            day.day_first(),
+            who,
+            money(amount, '.', Some(',')),
+            way
+        ]);
+        if known {
+            advance_rows.push(row![receipt, day, who, Cents(amount), way]);
+        } else {
+            set_aside += 1;
+        }
+    }
+    let saved = producer_rows.len() + apiary_rows.len() + delivery_rows.len() + advance_rows.len();
+    let workbook = Workbook {
+        sheets: vec![
+            Sheet::new("Entregas", delivery_sheet),
+            Sheet::new("Productores", producer_sheet),
+            Sheet::new("Apiarios", apiary_sheet),
+        ],
+        system_1904: false,
+    };
+    let producer_columns = [
+        ("Clave", Kind::Integer),
+        ("Productor", Kind::Text),
+        ("Localidad", Kind::Text),
+        ("Ingreso", Kind::Date),
+    ];
+    let apiary_columns = [
+        ("Apiario", Kind::Text),
+        ("Clave prod.", Kind::Integer),
+        ("Colmenas", Kind::Integer),
+        ("Floración", Kind::Text),
+    ];
+    let delivery_columns = [
+        ("Folio", Kind::Text),
+        ("Fecha", Kind::Date),
+        ("Apiario", Kind::Text),
+        ("Tambos", Kind::Integer),
+        ("Kilos", Kind::Decimal),
+        ("Humedad", Kind::Decimal),
+    ];
+    let advance_columns = [
+        ("Recibo", Kind::Integer),
+        ("Fecha", Kind::Date),
+        ("Productor", Kind::Integer),
+        ("Anticipo", Kind::Decimal),
+        ("Forma", Kind::Text),
+    ];
+    Case::new(
+        "cooperativa-de-miel",
+        Gate::SeveralTables,
+        "es",
+        "Una cooperativa lleva sus productores, apiarios y entregas en un libro, y los anticipos en otro archivo.",
+    )
+    .file("cooperativa.xlsx", xlsx::write(&workbook))
+    .file(
+        "anticipos.csv",
+        text_file(&advance_lines, Encoding::Windows1252),
+    )
+    .table(
+        table("productores", &producer_columns)
+            .also("Clave", Kind::Text)
+            .key(&["Clave"])
+            .rows(producer_rows),
+    )
+    .table(
+        table("apiarios", &apiary_columns)
+            .also("Clave prod.", Kind::Text)
+            .key(&["Apiario"])
+            .relation("Clave prod.", "productores", "Clave")
+            .rows(apiary_rows),
+    )
+    .table(
+        table("entregas", &delivery_columns)
+            .key(&["Folio"])
+            .relation("Apiario", "apiarios", "Apiario")
+            .rows(delivery_rows),
+    )
+    .table(
+        table("anticipos", &advance_columns)
+            .also("Recibo", Kind::Text)
+            .also("Productor", Kind::Text)
+            .key(&["Recibo"])
+            .relation("Productor", "productores", "Clave")
+            .rows(advance_rows),
+    )
+    .counts(Counts {
+        read: saved + set_aside,
+        saved,
+        set_aside,
+        ..Counts::default()
+    })
+    .question(Question::NoPartner {
+        column: "Productor".into(),
+        choice: NoPartner::SetAside,
     })
     .canaries([mark])
 }
