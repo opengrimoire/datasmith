@@ -1,11 +1,11 @@
 //! Files that become several tables with keys and relations.
 
 use super::{DOS, cells, date, float, name_en, whole};
-use crate::case::{Case, Cents, all_saved, planted, table};
+use crate::case::{Case, Cents, all_saved, planted, some_removed, table};
 use crate::cases::Make;
 use crate::random::Random;
 use crate::truth::{Counts, Gate, Kind, NoPartner, Question};
-use crate::words::{CIUDADES, Day, PRODUCTOS, money, persona};
+use crate::words::{CIUDADES, Day, PRODUCTOS, Persona, money, persona};
 use crate::write::sheet::{Cell, Sheet, Workbook};
 use crate::write::text::{Encoding, csv, encode};
 use crate::write::{ods, xlsx};
@@ -30,6 +30,12 @@ pub(super) const CASES: &[(&str, Make)] = &[
     ("museum-loans", museum),
     ("ferreteria-enero-febrero", hardware_store),
     ("cooperativa-de-miel", honey),
+    ("swimming-gala", gala),
+    ("boiler-services", boilers),
+    ("translation-jobs", translations),
+    ("analisis-de-suelo", soil),
+    ("radio-comunitaria", radio),
+    ("estimaciones-de-obra", public_works),
 ];
 
 fn enrolments(random: &mut Random) -> Case {
@@ -2409,6 +2415,1065 @@ fn honey(random: &mut Random) -> Case {
     .question(Question::NoPartner {
         column: "Productor".into(),
         choice: NoPartner::SetAside,
+    })
+    .canaries([mark])
+}
+
+fn gala(random: &mut Random) -> Case {
+    const CLUBS: [(&str, &str); 5] = [
+        ("ASH", "Ashford Dolphins"),
+        ("BRK", "Brook Lane Swimmers"),
+        ("KNG", "Kingsmead Otters"),
+        ("RIV", "Riverside Juniors"),
+        ("WTN", "Weston Marlins"),
+    ];
+    /// Each event with its session and its fastest possible time in hundredths of a second.
+    const EVENTS: [(&str, &str, i64); 10] = [
+        ("50 m Freestyle", "Morning", 2_810),
+        ("50 m Backstroke", "Morning", 3_240),
+        ("100 m Breaststroke", "Morning", 7_650),
+        ("50 m Butterfly", "Morning", 3_020),
+        ("100 m Freestyle", "Morning", 6_180),
+        ("50 m Breaststroke", "Afternoon", 3_590),
+        ("100 m Backstroke", "Afternoon", 6_940),
+        ("100 m Butterfly", "Afternoon", 6_710),
+        ("100 m Medley", "Afternoon", 7_030),
+        ("200 m Freestyle", "Afternoon", 13_260),
+    ];
+    const SWIMMERS: usize = 48;
+    let mark = planted(random);
+    let swimmers: Vec<(i64, String, i64, usize)> = (0..SWIMMERS)
+        .map(|number| {
+            let name = if number == 17 {
+                format!("Robin {mark}")
+            } else {
+                name_en(random)
+            };
+            // Every club has a swimmer.
+            let club = if number < CLUBS.len() {
+                number
+            } else {
+                random.index(CLUBS.len())
+            };
+            let born = random.between(2009, 2015);
+            (104 + whole(number) * 3, name, born, club)
+        })
+        .collect();
+    let mut lines = vec![line![
+        "Event no",
+        "Event",
+        "Session",
+        "Heat",
+        "Swimmer no",
+        "Name",
+        "Born",
+        "Club",
+        "Club name",
+        "Time (s)",
+        "Place",
+        "Status"
+    ]];
+    let mut results = Vec::new();
+    for (number, (event, session, fastest)) in EVENTS.into_iter().enumerate() {
+        let event_number = 101 + whole(number);
+        // Every swimmer is in three events.
+        let mut entries: Vec<usize> = (0..SWIMMERS)
+            .filter(|swimmer| [0, 3, 7].contains(&((number + SWIMMERS * 10 - swimmer) % 10)))
+            .collect();
+        random.shuffle(&mut entries);
+        let mut time = fastest;
+        for (position, &swimmer) in entries.iter().enumerate() {
+            let (swimmer_number, name, born, club) = &swimmers[swimmer];
+            let (club, club_name) = CLUBS[*club];
+            let heat = random.between(1, 3);
+            time += random.between(4, 130);
+            let status = match number % 4 {
+                1 if position + 1 == entries.len() => Some("DQ"),
+                2 if position + 1 == entries.len() => Some("DNS"),
+                _ => None,
+            };
+            let finished = status.is_none().then_some((time, whole(position) + 1));
+            let (shown_time, shown_place) = finished
+                .map(|(time, place)| (money(time, '.', None), place.to_string()))
+                .unwrap_or_default();
+            lines.push(line![
+                event_number,
+                event,
+                session,
+                heat,
+                swimmer_number,
+                name,
+                born,
+                club,
+                club_name,
+                shown_time,
+                shown_place,
+                status.unwrap_or_default()
+            ]);
+            results.push(row![
+                event_number,
+                heat,
+                swimmer_number,
+                finished.map(|(time, _)| Cents(time)),
+                finished.map(|(_, place)| place),
+                status
+            ]);
+        }
+    }
+    let club_rows = CLUBS.iter().map(|(club, name)| row![club, name]).collect();
+    let event_rows = EVENTS
+        .iter()
+        .enumerate()
+        .map(|(number, (event, session, _))| row![101 + whole(number), event, session])
+        .collect();
+    let swimmer_rows = swimmers
+        .iter()
+        .map(|(number, name, born, club)| row![number, name, born, CLUBS[*club].0])
+        .collect();
+    let read = results.len();
+    let event_columns = [
+        ("Event no", Kind::Integer),
+        ("Event", Kind::Text),
+        ("Session", Kind::Text),
+    ];
+    let swimmer_columns = [
+        ("Swimmer no", Kind::Integer),
+        ("Name", Kind::Text),
+        ("Born", Kind::Integer),
+        ("Club", Kind::Text),
+    ];
+    let result_columns = [
+        ("Event no", Kind::Integer),
+        ("Heat", Kind::Integer),
+        ("Swimmer no", Kind::Integer),
+        ("Time (s)", Kind::Decimal),
+        ("Place", Kind::Integer),
+        ("Status", Kind::Text),
+    ];
+    Case::new(
+        "swimming-gala",
+        Gate::SeveralTables,
+        "en",
+        "The results of a swimming gala repeat the event, the swimmer and the club in each line.",
+    )
+    .file("gala results.csv", text_file(&lines, Encoding::Utf8Mark))
+    .table(
+        table("clubs", &[("Club", Kind::Text), ("Club name", Kind::Text)])
+            .key(&["Club"])
+            .rows(club_rows),
+    )
+    .table(
+        table("events", &event_columns)
+            .also("Event no", Kind::Text)
+            .key(&["Event no"])
+            .rows(event_rows),
+    )
+    .table(
+        table("swimmers", &swimmer_columns)
+            .also("Swimmer no", Kind::Text)
+            .key(&["Swimmer no"])
+            .relation("Club", "clubs", "Club")
+            .rows(swimmer_rows),
+    )
+    .table(
+        table("results", &result_columns)
+            .also("Event no", Kind::Text)
+            .also("Heat", Kind::Text)
+            .also("Swimmer no", Kind::Text)
+            .key(&["Event no", "Swimmer no"])
+            .relation("Event no", "events", "Event no")
+            .relation("Swimmer no", "swimmers", "Swimmer no")
+            .rows(results),
+    )
+    .counts(all_saved(read))
+    .canaries([mark])
+}
+
+fn boilers(random: &mut Random) -> Case {
+    const CUSTOMERS: usize = 64;
+    const BOILERS: usize = 78;
+    const POWERS: [i64; 4] = [24, 28, 30, 35];
+    /// Two boilers that were serviced and are not in the register.
+    const UNLISTED: [&str; 2] = ["1538900113", "1907900871"];
+    let mark = planted(random);
+    let mut customer_lines = vec![line!["Account", "Customer", "Address", "Postcode", "Phone"]];
+    let mut customer_rows = Vec::new();
+    let mut accounts = Vec::new();
+    for number in 0..CUSTOMERS {
+        let name = if number == 41 {
+            format!("Pat {mark}")
+        } else {
+            name_en(random)
+        };
+        let family = name.rsplit(' ').next().unwrap_or_default();
+        let letters: String = family
+            .chars()
+            .filter(char::is_ascii_alphabetic)
+            .take(4)
+            .collect();
+        let account = format!("{}{:03}", letters.to_uppercase(), 8 + number * 3);
+        let street = random.pick(&["Alder Road", "Station Street", "Hill View", "The Crescent"]);
+        let address = format!("{} {street}", random.between(1, 140));
+        let postcode = format!(
+            "QX{} {}{}",
+            random.between(1, 9),
+            random.between(1, 9),
+            random.pick(&["AB", "DH", "LN", "PT"])
+        );
+        let phone = format!("01632 960{:03}", 100 + number * 11);
+        customer_lines.push(line![account, name, address, postcode, phone]);
+        customer_rows.push(row![account, name, address, postcode, phone]);
+        accounts.push(account);
+    }
+    let mut boiler_lines = vec![line!["Serial no", "Account", "Make", "kW", "Installed"]];
+    let mut boiler_rows = Vec::new();
+    let mut serials = Vec::new();
+    for number in 0..BOILERS {
+        let owner = if number < CUSTOMERS {
+            number
+        } else {
+            random.index(CUSTOMERS)
+        };
+        let installed = Day::new(2008, 3, 3).plus(whole(number * 74));
+        // The year and the week of the factory, and then a number.
+        let serial = format!(
+            "{:02}{:02}{:06}",
+            installed.year - 2000,
+            random.between(1, 52),
+            4_019 + number * 137
+        );
+        let make = random.pick(&["Calor", "Heatwell", "Norburn", "Tharm"]);
+        let power = POWERS[random.index(POWERS.len())];
+        boiler_lines.push(line![
+            serial,
+            accounts[owner],
+            make,
+            power,
+            installed.day_first()
+        ]);
+        boiler_rows.push(row![serial, accounts[owner], make, power, installed]);
+        serials.push(serial);
+    }
+    let mut visits: Vec<(Day, String)> = Vec::new();
+    for number in 0..BOILERS + UNLISTED.len() {
+        let (serial, times) = if number < BOILERS {
+            (serials[number].clone(), random.between(1, 3))
+        } else {
+            (UNLISTED[number - BOILERS].to_owned(), 2)
+        };
+        let mut day = Day::new(2024, 1, 8).plus(random.between(0, 300));
+        for _ in 0..times {
+            visits.push((day, serial.clone()));
+            day = day.plus(180 + random.between(0, 40));
+        }
+    }
+    visits.sort();
+    let mut visit_lines = vec![line![
+        "Serial no",
+        "Date",
+        "Engineer",
+        "Pressure (bar)",
+        "Passed",
+        "Fee",
+        "Comment"
+    ]];
+    let mut visit_rows = Vec::new();
+    for (position, (day, serial)) in visits.iter().enumerate() {
+        let engineer = random.pick(&["Dave", "Mo", "Sheila", "Tom P"]);
+        let pressure = random.between(80, 210);
+        let passed = position % 40 != 9 && !random.chance(8);
+        let fee = 8_500 + random.between(0, 6) * 1_250;
+        let comment = random.chance(30).then(|| {
+            random.pick(&[
+                "Filter changed",
+                "New valve",
+                "Flue cleaned",
+                "Dog in garden",
+            ])
+        });
+        visit_lines.push(line![
+            serial,
+            day.day_first(),
+            engineer,
+            money(pressure, '.', None),
+            if passed { "Y" } else { "N" },
+            money(fee, '.', None),
+            comment.unwrap_or_default()
+        ]);
+        visit_rows.push(row![
+            serial,
+            day,
+            engineer,
+            Cents(pressure),
+            passed,
+            Cents(fee),
+            comment
+        ]);
+    }
+    let read = customer_rows.len() + boiler_rows.len() + visit_rows.len();
+    // The person wants an entry for these boilers. It does not come from a row of the files.
+    for serial in UNLISTED {
+        boiler_rows.push(row![
+            serial,
+            None::<String>,
+            None::<String>,
+            None::<i64>,
+            None::<Day>
+        ]);
+    }
+    let customer_columns = [
+        ("Account", Kind::Text),
+        ("Customer", Kind::Text),
+        ("Address", Kind::Text),
+        ("Postcode", Kind::Text),
+        ("Phone", Kind::Text),
+    ];
+    let boiler_columns = [
+        ("Serial no", Kind::Text),
+        ("Account", Kind::Text),
+        ("Make", Kind::Text),
+        ("kW", Kind::Integer),
+        ("Installed", Kind::Date),
+    ];
+    let visit_columns = [
+        ("Serial no", Kind::Text),
+        ("Date", Kind::Date),
+        ("Engineer", Kind::Text),
+        ("Pressure (bar)", Kind::Decimal),
+        ("Passed", Kind::Boolean),
+        ("Fee", Kind::Decimal),
+        ("Comment", Kind::Text),
+    ];
+    Case::new(
+        "boiler-services",
+        Gate::SeveralTables,
+        "en",
+        "A heating company has its customers, their boilers and the services, and two boilers are not in the register.",
+    )
+    .file("customers.csv", text_file(&customer_lines, Encoding::Utf8))
+    .file("boilers.csv", text_file(&boiler_lines, Encoding::Utf8))
+    .file("services.csv", text_file(&visit_lines, Encoding::Utf8))
+    .table(
+        table("customers", &customer_columns)
+            .key(&["Account"])
+            .rows(customer_rows),
+    )
+    .table(
+        table("boilers", &boiler_columns)
+            .key(&["Serial no"])
+            .relation("Account", "customers", "Account")
+            .rows(boiler_rows),
+    )
+    .table(
+        table("services", &visit_columns)
+            .key(&["Serial no", "Date"])
+            .relation("Serial no", "boilers", "Serial no")
+            .rows(visit_rows),
+    )
+    .counts(all_saved(read))
+    .question(Question::Identifier {
+        column: "Serial no".into(),
+        text: true,
+    })
+    .question(Question::YesNo {
+        column: "Passed".into(),
+        yes: Some("Y".into()),
+    })
+    .question(Question::NoPartner {
+        column: "Serial no".into(),
+        choice: NoPartner::AddEntry,
+    })
+    .canaries([mark])
+}
+
+fn translations(random: &mut Random) -> Case {
+    const LANGUAGES: [(&str, &str); 10] = [
+        ("ar", "Arabic"),
+        ("de", "German"),
+        ("en", "English"),
+        ("es", "Spanish"),
+        ("fr", "French"),
+        ("it", "Italian"),
+        ("nl", "Dutch"),
+        ("pl", "Polish"),
+        ("pt", "Portuguese"),
+        ("ro", "Romanian"),
+    ];
+    const TRANSLATORS: usize = 14;
+    let mark = planted(random);
+    let mut language_sheet = vec![cells(&["Code", "Language"])];
+    let mut language_rows = Vec::new();
+    for (code, language) in LANGUAGES {
+        language_sheet.push(cells(&[code, language]));
+        language_rows.push(row![code, language]);
+    }
+    let mut translator_sheet = vec![cells(&["Email", "Name", "Native", "Rate per word"])];
+    let mut translator_rows = Vec::new();
+    let mut emails = Vec::new();
+    for number in 0..TRANSLATORS {
+        let name = name_en(random);
+        let user = name.to_lowercase().replace(' ', ".").replace('\'', "");
+        let email = format!("{user}{}@example.com", number + 1);
+        let native = LANGUAGES[random.index(LANGUAGES.len())].0;
+        let rate = random.between(7, 16);
+        translator_sheet.push(vec![
+            email.as_str().into(),
+            name.as_str().into(),
+            native.into(),
+            Cell::cents(rate),
+        ]);
+        translator_rows.push(row![email, name, native, Cents(rate)]);
+        emails.push(email);
+    }
+    let mut job_sheet = vec![cells(&[
+        "Job no",
+        "Received",
+        "Client",
+        "From",
+        "To",
+        "Words",
+        "Translator",
+        "Due",
+    ])];
+    let mut job_rows = Vec::new();
+    let mut invoice_sheet = vec![cells(&["Invoice", "Job", "Date", "Amount", "Paid on"])];
+    let mut invoice_rows = Vec::new();
+    for number in 0..96 {
+        let job = format!("J26-{:03}", number + 1);
+        let received = Day::new(2026, 1, 5).plus(whole(number * 3 / 2));
+        let due = received.plus(random.between(3, 14));
+        let client = if number == 26 {
+            format!("{mark} Ltd")
+        } else {
+            random
+                .pick(&[
+                    "Bright Legal",
+                    "City Museum",
+                    "Fenwick Pumps",
+                    "Green Harbour",
+                    "Oak Clinic",
+                    "Sunny Travel",
+                ])
+                .to_owned()
+        };
+        let from = random.index(LANGUAGES.len());
+        let to = (from + 1 + random.index(LANGUAGES.len() - 1)) % LANGUAGES.len();
+        let (from, to) = (LANGUAGES[from].0, LANGUAGES[to].0);
+        let words = random.between(180, 9_400);
+        // The office does some jobs itself.
+        let translator = (number % 13 != 4).then(|| emails[random.index(TRANSLATORS)].as_str());
+        job_sheet.push(vec![
+            job.as_str().into(),
+            date(received, "dd/mm/yyyy"),
+            client.as_str().into(),
+            from.into(),
+            to.into(),
+            Cell::whole(words),
+            translator.map_or(Cell::Empty, Cell::from),
+            date(due, "dd/mm/yyyy"),
+        ]);
+        job_rows.push(row![
+            job, received, client, from, to, words, translator, due
+        ]);
+        // Some jobs have no invoice yet, and some have two.
+        let invoices = match number {
+            _ if number % 9 == 7 => 0,
+            _ if number % 8 == 3 => 2,
+            _ => 1,
+        };
+        for part in 0..invoices {
+            let invoice = format!("INV-{:04}", 311 + invoice_rows.len());
+            let day = due.plus(part * 14 + random.between(0, 4));
+            let amount = words * random.between(11, 19) + 2_500;
+            let paid = random.chance(80).then(|| day.plus(random.between(4, 40)));
+            invoice_sheet.push(vec![
+                invoice.as_str().into(),
+                job.as_str().into(),
+                date(day, "dd/mm/yyyy"),
+                Cell::cents(amount),
+                paid.map_or(Cell::Empty, |paid| date(paid, "dd/mm/yyyy")),
+            ]);
+            invoice_rows.push(row![invoice, job, day, Cents(amount), paid]);
+        }
+    }
+    let read = language_rows.len() + translator_rows.len() + job_rows.len() + invoice_rows.len();
+    let workbook = Workbook {
+        sheets: vec![
+            Sheet::new("Jobs", job_sheet),
+            Sheet::new("Invoices", invoice_sheet),
+            Sheet::new("Translators", translator_sheet),
+            Sheet::new("Languages", language_sheet),
+        ],
+        system_1904: false,
+    };
+    let translator_columns = [
+        ("Email", Kind::Text),
+        ("Name", Kind::Text),
+        ("Native", Kind::Text),
+        ("Rate per word", Kind::Decimal),
+    ];
+    let job_columns = [
+        ("Job no", Kind::Text),
+        ("Received", Kind::Date),
+        ("Client", Kind::Text),
+        ("From", Kind::Text),
+        ("To", Kind::Text),
+        ("Words", Kind::Integer),
+        ("Translator", Kind::Text),
+        ("Due", Kind::Date),
+    ];
+    let invoice_columns = [
+        ("Invoice", Kind::Text),
+        ("Job", Kind::Text),
+        ("Date", Kind::Date),
+        ("Amount", Kind::Decimal),
+        ("Paid on", Kind::Date),
+    ];
+    Case::new(
+        "translation-jobs",
+        Gate::SeveralTables,
+        "en",
+        "A translation agency keeps its jobs, invoices, translators and languages in one workbook.",
+    )
+    .file("agency.xlsx", xlsx::write(&workbook))
+    .table(
+        table(
+            "languages",
+            &[("Code", Kind::Text), ("Language", Kind::Text)],
+        )
+        .key(&["Code"])
+        .rows(language_rows),
+    )
+    .table(
+        table("translators", &translator_columns)
+            .key(&["Email"])
+            .relation("Native", "languages", "Code")
+            .rows(translator_rows),
+    )
+    .table(
+        table("jobs", &job_columns)
+            .key(&["Job no"])
+            .relation("From", "languages", "Code")
+            .relation("To", "languages", "Code")
+            .relation("Translator", "translators", "Email")
+            .rows(job_rows),
+    )
+    .table(
+        table("invoices", &invoice_columns)
+            .key(&["Invoice"])
+            .relation("Job", "jobs", "Job no")
+            .rows(invoice_rows),
+    )
+    .counts(all_saved(read))
+    .canaries([mark])
+}
+
+fn soil(random: &mut Random) -> Case {
+    /// Each test with its unit, and its lowest and highest value in hundredths.
+    const TESTS: [(&str, &str, Option<&str>, i64, i64); 8] = [
+        ("PH", "pH en agua", None, 550, 860),
+        ("CE", "Conductividad eléctrica", Some("dS/m"), 12, 340),
+        ("MO", "Materia orgánica", Some("%"), 80, 420),
+        ("P", "Fósforo Olsen", Some("mg/kg"), 400, 6_200),
+        ("K", "Potasio asimilable", Some("mg/kg"), 9_000, 42_000),
+        ("N", "Nitrógeno total", Some("%"), 6, 38),
+        ("CAL", "Caliza activa", Some("%"), 50, 1_900),
+        ("ARC", "Arcilla", Some("%"), 800, 5_200),
+    ];
+    /// The tests of the cheap package: the first ones of the list.
+    const BASIC: usize = 5;
+    const SAMPLES: usize = 57;
+    /// Samples of the last year. They are not in the list of this year.
+    const OLD: [&str; 2] = ["S25-0388", "S25-0391"];
+    let mark = planted(random);
+    let mut test_lines = vec![line!["Clave", "Parámetro", "Unidad"]];
+    let mut test_rows = Vec::new();
+    for (code, name, unit, _, _) in TESTS {
+        test_lines.push(line![code, name, unit.unwrap_or_default()]);
+        test_rows.push(row![code, name, unit]);
+    }
+    let mut growers: Vec<String> = (0..19)
+        .map(|number| persona(random, number).completo())
+        .collect();
+    growers[6] = format!("Finca {mark}");
+    let mut sample_lines = vec![line![
+        "Muestra",
+        "Recibida",
+        "Cliente",
+        "Parcela",
+        "Cultivo",
+        "Profundidad"
+    ]];
+    let mut sample_rows = Vec::new();
+    // Each sample with its number of tests. The old ones only have the cheap package.
+    let mut packages: Vec<(String, usize)> =
+        OLD.iter().map(|&old| (old.to_owned(), BASIC)).collect();
+    for number in 0..SAMPLES {
+        let sample = format!("S26-{:04}", 31 + number * 4);
+        let received = Day::new(2026, 1, 12).plus(whole(number * 2) + random.between(0, 1));
+        let grower = if number < growers.len() {
+            &growers[number]
+        } else {
+            &growers[random.index(growers.len())]
+        };
+        let plot = format!(
+            "Pol. {} parc. {}",
+            random.between(1, 24),
+            random.between(3, 310)
+        );
+        let crop = random.pick(&["Olivar", "Viñedo", "Trigo", "Almendro", "Cebada"]);
+        let depth = random.pick(&["0-20 cm", "0-30 cm", "30-60 cm"]);
+        sample_lines.push(line![
+            sample,
+            received.day_first(),
+            grower,
+            plot,
+            crop,
+            depth
+        ]);
+        sample_rows.push(row![sample, received, grower, plot, crop, depth]);
+        packages.push((
+            sample,
+            if number.is_multiple_of(3) {
+                TESTS.len()
+            } else {
+                BASIC
+            },
+        ));
+    }
+    let mut result_lines = vec![line!["Muestra", "Determinación", "Valor", "Analista"]];
+    let mut result_rows = Vec::new();
+    let mut set_aside = 0;
+    for (number, (sample, tests)) in packages.iter().enumerate() {
+        for &(code, _, _, low, high) in &TESTS[..*tests] {
+            // A few results are pending.
+            let value = (!random.chance(4)).then(|| random.between(low, high));
+            let analyst = random.pick(&["CGM", "JRP", "LTS"]);
+            let shown = value
+                .map(|value| money(value, ',', None))
+                .unwrap_or_default();
+            result_lines.push(line![sample, code, shown, analyst]);
+            if number < OLD.len() {
+                set_aside += 1;
+            } else {
+                result_rows.push(row![sample, code, value.map(Cents), analyst]);
+            }
+        }
+    }
+    let saved = test_rows.len() + sample_rows.len() + result_rows.len();
+    let file = |lines: &[Vec<String>]| encode(&csv(lines, ';', DOS), Encoding::Windows1252);
+    let test_columns = [
+        ("Clave", Kind::Text),
+        ("Parámetro", Kind::Text),
+        ("Unidad", Kind::Text),
+    ];
+    let sample_columns = [
+        ("Muestra", Kind::Text),
+        ("Recibida", Kind::Date),
+        ("Cliente", Kind::Text),
+        ("Parcela", Kind::Text),
+        ("Cultivo", Kind::Text),
+        ("Profundidad", Kind::Text),
+    ];
+    let result_columns = [
+        ("Muestra", Kind::Text),
+        ("Determinación", Kind::Text),
+        ("Valor", Kind::Decimal),
+        ("Analista", Kind::Text),
+    ];
+    Case::new(
+        "analisis-de-suelo",
+        Gate::SeveralTables,
+        "es",
+        "Un laboratorio de España exporta sus muestras, sus parámetros y un renglón por resultado, con dos muestras del año anterior.",
+    )
+    .file("muestras.csv", file(&sample_lines))
+    .file("resultados.csv", file(&result_lines))
+    .file("parametros.csv", file(&test_lines))
+    .table(
+        table("parámetros", &test_columns)
+            .key(&["Clave"])
+            .rows(test_rows),
+    )
+    .table(
+        table("muestras", &sample_columns)
+            .key(&["Muestra"])
+            .rows(sample_rows),
+    )
+    .table(
+        table("resultados", &result_columns)
+            .key(&["Muestra", "Determinación"])
+            .relation("Muestra", "muestras", "Muestra")
+            .relation("Determinación", "parámetros", "Clave")
+            .rows(result_rows),
+    )
+    .counts(Counts {
+        read: saved + set_aside,
+        saved,
+        set_aside,
+        ..Counts::default()
+    })
+    .question(Question::NoPartner {
+        column: "Muestra".into(),
+        choice: NoPartner::SetAside,
+    })
+    .canaries([mark])
+}
+
+fn radio(random: &mut Random) -> Case {
+    const HOSTS: usize = 7;
+    const PROGRAMS: [(&str, &str, &str); 11] = [
+        ("Amanecer en el valle", "06:00 a 08:00", "Lun a vie"),
+        ("Café con noticias", "08:00 a 10:00", "Lun a vie"),
+        ("Cuentos de la abuela", "17:00 a 18:00", "Lun a vie"),
+        ("Domingo ranchero", "09:00 a 12:00", "Domingo"),
+        ("El huerto en casa", "10:00 a 11:00", "Sábado"),
+        ("La hora de la salud", "11:00 a 12:00", "Lun a vie"),
+        ("Mercado abierto", "12:00 a 13:00", "Lun a vie"),
+        ("Rock de cochera", "20:00 a 22:00", "Sábado"),
+        ("Sones y jarabes", "18:00 a 20:00", "Lun a vie"),
+        ("Tarea en vivo", "16:00 a 17:00", "Lun a vie"),
+        ("Voces jóvenes", "12:00 a 14:00", "Sábado"),
+    ];
+    const ADVERTISERS: usize = 16;
+    const SECONDS: [i64; 4] = [20, 30, 40, 60];
+    let mark = planted(random);
+    let mut host_sheet = vec![cells(&["No.", "Nombre", "Ingresó"])];
+    let mut host_rows = Vec::new();
+    for number in 0..HOSTS {
+        let name = persona(random, number).completo();
+        let joined = Day::new(2014, 5, 2).plus(random.between(0, 3_900));
+        host_sheet.push(vec![
+            Cell::whole(whole(number) + 1),
+            name.as_str().into(),
+            date(joined, "dd/mm/yyyy"),
+        ]);
+        host_rows.push(row![whole(number) + 1, name, joined]);
+    }
+    let mut program_sheet = vec![cells(&["Programa", "Horario", "Días", "Locutor"])];
+    let mut program_rows = Vec::new();
+    for (number, (program, hours, days)) in PROGRAMS.into_iter().enumerate() {
+        let host = whole(number * 3 % HOSTS) + 1;
+        program_sheet.push(vec![
+            program.into(),
+            hours.into(),
+            days.into(),
+            Cell::whole(host),
+        ]);
+        program_rows.push(row![program, hours, days, host]);
+    }
+    let mut owners: Vec<Persona> = Vec::new();
+    while owners.len() < ADVERTISERS {
+        let owner = persona(random, owners.len());
+        if owners.iter().all(|known| known.rfc != owner.rfc) {
+            owners.push(owner);
+        }
+    }
+    let mut advertiser_sheet = vec![cells(&["RFC", "Negocio", "Contacto", "Teléfono"])];
+    let mut advertiser_rows = Vec::new();
+    for (number, owner) in owners.iter().enumerate() {
+        let shop = if number == 9 {
+            format!("Comercial {mark}")
+        } else {
+            let kind = random.pick(&["Abarrotes", "Farmacia", "Ferretería", "Taller", "Zapatería"]);
+            format!("{kind} {}", owner.paterno)
+        };
+        advertiser_sheet.push(vec![
+            owner.rfc.as_str().into(),
+            shop.as_str().into(),
+            owner.completo().into(),
+            owner.telefono.as_str().into(),
+        ]);
+        advertiser_rows.push(row![owner.rfc, shop, owner.completo(), owner.telefono]);
+    }
+    let mut spot_sheet = vec![cells(&[
+        "Folio", "Fecha", "Programa", "RFC", "Segundos", "Importe",
+    ])];
+    let mut spot_rows = Vec::new();
+    for number in 0..243 {
+        let folio = 5_012 + whole(number);
+        let day = Day::new(2026, 2, 2).plus(whole(number / 4));
+        let program = PROGRAMS[random.index(PROGRAMS.len())].0;
+        let seconds = SECONDS[random.index(SECONDS.len())];
+        // The messages of the community have no advertiser and no price.
+        let sold = (number % 11 != 6).then(|| {
+            let owner = &owners[random.index(ADVERTISERS)];
+            (owner.rfc.as_str(), seconds * random.between(6, 18) * 50)
+        });
+        spot_sheet.push(vec![
+            Cell::whole(folio),
+            date(day, "dd/mm/yyyy"),
+            program.into(),
+            sold.map_or(Cell::Empty, |(rfc, _)| rfc.into()),
+            Cell::whole(seconds),
+            sold.map_or(Cell::Empty, |(_, amount)| Cell::cents(amount)),
+        ]);
+        spot_rows.push(row![
+            folio,
+            day,
+            program,
+            sold.map(|(rfc, _)| rfc),
+            seconds,
+            sold.map(|(_, amount)| Cents(amount))
+        ]);
+    }
+    let read = host_rows.len() + program_rows.len() + advertiser_rows.len() + spot_rows.len();
+    let workbook = Workbook {
+        sheets: vec![
+            Sheet::new("Locutores", host_sheet),
+            Sheet::new("Programas", program_sheet),
+            Sheet::new("Anunciantes", advertiser_sheet),
+            Sheet::new("Spots", spot_sheet),
+        ],
+        system_1904: false,
+    };
+    let host_columns = [
+        ("No.", Kind::Integer),
+        ("Nombre", Kind::Text),
+        ("Ingresó", Kind::Date),
+    ];
+    let program_columns = [
+        ("Programa", Kind::Text),
+        ("Horario", Kind::Text),
+        ("Días", Kind::Text),
+        ("Locutor", Kind::Integer),
+    ];
+    let advertiser_columns = [
+        ("RFC", Kind::Text),
+        ("Negocio", Kind::Text),
+        ("Contacto", Kind::Text),
+        ("Teléfono", Kind::Text),
+    ];
+    let spot_columns = [
+        ("Folio", Kind::Integer),
+        ("Fecha", Kind::Date),
+        ("Programa", Kind::Text),
+        ("RFC", Kind::Text),
+        ("Segundos", Kind::Integer),
+        ("Importe", Kind::Decimal),
+    ];
+    Case::new(
+        "radio-comunitaria",
+        Gate::SeveralTables,
+        "es",
+        "Una radio comunitaria lleva en un libro sus locutores, programas, anunciantes y los anuncios que salieron al aire.",
+    )
+    .file("radio.xlsx", xlsx::write(&workbook))
+    .table(
+        table("locutores", &host_columns)
+            .also("No.", Kind::Text)
+            .key(&["No."])
+            .rows(host_rows),
+    )
+    .table(
+        table("programas", &program_columns)
+            .also("Locutor", Kind::Text)
+            .key(&["Programa"])
+            .relation("Locutor", "locutores", "No.")
+            .rows(program_rows),
+    )
+    .table(
+        table("anunciantes", &advertiser_columns)
+            .key(&["RFC"])
+            .rows(advertiser_rows),
+    )
+    .table(
+        table("spots", &spot_columns)
+            .also("Folio", Kind::Text)
+            .key(&["Folio"])
+            .relation("Programa", "programas", "Programa")
+            .relation("RFC", "anunciantes", "RFC")
+            .rows(spot_rows),
+    )
+    .counts(all_saved(read))
+    .question(Question::Identifier {
+        column: "Teléfono".into(),
+        text: true,
+    })
+    .canaries([mark])
+}
+
+fn public_works(random: &mut Random) -> Case {
+    const FILE: &str = "estimaciones.xlsx";
+    /// Each work with its neighbourhood and its contractor.
+    const WORKS: [(&str, &str, &str); 9] = [
+        ("Andador peatonal", "Las Palmas", "Constructora Tepeyac"),
+        ("Barda de la primaria", "Centro", "Obras del Bajío"),
+        ("Cancha techada", "El Roble", "Grupo Cimbra"),
+        ("Drenaje pluvial", "San Isidro", "Constructora Tepeyac"),
+        ("Guarniciones y banquetas", "La Joya", "Obras del Bajío"),
+        ("Jardín central", "Centro", "Edificaciones Sáenz"),
+        ("Pavimento", "El Roble", "Grupo Cimbra"),
+        ("Red de agua potable", "Santa Cruz", "Edificaciones Sáenz"),
+        ("Salón comunitario", "La Joya", "Constructora Tepeyac"),
+    ];
+    /// Each concept with its unit and its price in cents. The prices are even, so that a half unit is exact.
+    const CONCEPTS: [(&str, &str, &str, i64); 16] = [
+        ("PRE-01", "Limpieza y trazo", "m2", 1_854),
+        ("PRE-02", "Demolición de concreto", "m3", 48_620),
+        ("PRE-03", "Acarreo de escombro", "m3", 13_290),
+        ("TER-01", "Excavación a mano", "m3", 26_548),
+        ("TER-02", "Relleno compactado", "m3", 31_206),
+        ("TER-03", "Plantilla de concreto pobre", "m2", 17_432),
+        ("CIM-01", "Zapata corrida", "ml", 98_750),
+        ("CIM-02", "Cadena de desplante", "ml", 42_318),
+        ("ALB-01", "Muro de tabique", "m2", 39_864),
+        ("ALB-02", "Castillo de concreto", "ml", 36_120),
+        ("ALB-03", "Aplanado fino", "m2", 21_476),
+        ("ALB-04", "Firme de concreto", "m2", 28_992),
+        ("INS-01", "Tubo de PVC de 4 pulgadas", "ml", 18_534),
+        ("INS-02", "Registro sanitario", "pza", 145_300),
+        ("ACA-01", "Pintura vinílica", "m2", 9_648),
+        ("ACA-02", "Limpieza final", "m2", 2_416),
+    ];
+    /// The work with another contractor in one row.
+    const MISTYPED: usize = 4;
+    let mark = planted(random);
+    let code = |number: usize| format!("OP-2026-{:02}", number * 2 + 3);
+    let names: Vec<String> = WORKS
+        .iter()
+        .enumerate()
+        .map(|(number, (name, _, _))| {
+            if number == 6 {
+                format!("{name} de la calle {mark}")
+            } else {
+                (*name).to_owned()
+            }
+        })
+        .collect();
+    let mut sheet_rows = vec![
+        cells(&["Dirección de Obras Públicas: estimaciones 2026"]),
+        vec![],
+        cells(&[
+            "Obra",
+            "Nombre de la obra",
+            "Colonia",
+            "Contratista",
+            "Estimación",
+            "Captura",
+            "Concepto",
+            "Descripción",
+            "Unidad",
+            "Cantidad",
+            "P.U.",
+            "Importe",
+        ]),
+    ];
+    let mut entry_rows = Vec::new();
+    let mut total = 0;
+    for estimate in 0..3 {
+        for (number, (_, area, contractor)) in WORKS.into_iter().enumerate() {
+            // Five different concepts in each estimate. Every concept comes several times.
+            for step in [0, 1, 4, 7, 10] {
+                let place = (number * 5 + estimate * 3 + step) % CONCEPTS.len();
+                let (concept, description, unit, price) = CONCEPTS[place];
+                let day = Day::new(2026, 2, 16)
+                    .plus(whole(estimate * 30 + number) + random.between(0, 6));
+                let shown = if number == MISTYPED && estimate == 1 && step == 4 {
+                    "Grupo Cimbra"
+                } else {
+                    contractor
+                };
+                // A piece is never a half.
+                let halves = if unit == "pza" {
+                    random.between(1, 9) * 2
+                } else {
+                    random.between(9, 420)
+                };
+                let amount = halves * price / 2;
+                total += amount;
+                sheet_rows.push(vec![
+                    code(number).into(),
+                    names[number].as_str().into(),
+                    area.into(),
+                    shown.into(),
+                    Cell::whole(whole(estimate) + 1),
+                    date(day, "dd/mm/yyyy"),
+                    concept.into(),
+                    description.into(),
+                    unit.into(),
+                    Cell::cents(halves * 50),
+                    Cell::cents(price),
+                    Cell::cents(amount),
+                ]);
+                entry_rows.push(row![
+                    code(number),
+                    whole(estimate) + 1,
+                    day,
+                    concept,
+                    Cents(halves * 50),
+                    Cents(amount)
+                ]);
+            }
+        }
+    }
+    let mut total_row = cells(&["TOTAL", "", "", "", "", "", "", "", "", "", ""]);
+    total_row.push(Cell::cents(total));
+    sheet_rows.push(total_row);
+    let work_rows = WORKS
+        .iter()
+        .enumerate()
+        .map(|(number, (_, area, contractor))| row![code(number), names[number], area, contractor])
+        .collect();
+    let concept_rows = CONCEPTS
+        .iter()
+        .map(|(concept, description, unit, price)| row![concept, description, unit, Cents(*price)])
+        .collect();
+    let saved = entry_rows.len();
+    let work_columns = [
+        ("Obra", Kind::Text),
+        ("Nombre de la obra", Kind::Text),
+        ("Colonia", Kind::Text),
+        ("Contratista", Kind::Text),
+    ];
+    let concept_columns = [
+        ("Concepto", Kind::Text),
+        ("Descripción", Kind::Text),
+        ("Unidad", Kind::Text),
+        ("P.U.", Kind::Decimal),
+    ];
+    let entry_columns = [
+        ("Obra", Kind::Text),
+        ("Estimación", Kind::Integer),
+        ("Captura", Kind::Date),
+        ("Concepto", Kind::Text),
+        ("Cantidad", Kind::Decimal),
+        ("Importe", Kind::Decimal),
+    ];
+    Case::new(
+        "estimaciones-de-obra",
+        Gate::SeveralTables,
+        "es",
+        "Obras Públicas repite la obra y el concepto en cada renglón de sus estimaciones, y un renglón tiene otro contratista.",
+    )
+    .file(FILE, one_sheet("Estimaciones", sheet_rows))
+    .table(
+        table("obras", &work_columns)
+            .key(&["Obra"])
+            .rows(work_rows),
+    )
+    .table(
+        table("conceptos", &concept_columns)
+            .key(&["Concepto"])
+            .rows(concept_rows),
+    )
+    .table(
+        table("estimaciones", &entry_columns)
+            .also("Estimación", Kind::Text)
+            .key(&["Obra", "Estimación", "Concepto"])
+            .relation("Obra", "obras", "Obra")
+            .relation("Concepto", "conceptos", "Concepto")
+            .rows(entry_rows),
+    )
+    .counts(some_removed(saved, 1))
+    .question(Question::HeaderRow {
+        file: FILE.into(),
+        row: 3,
+    })
+    .question(Question::Exception {
+        column: "Contratista".into(),
+        key: code(MISTYPED),
+        value: Some(WORKS[MISTYPED].2.into()),
     })
     .canaries([mark])
 }
