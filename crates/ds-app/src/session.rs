@@ -14,7 +14,8 @@ use ds_engine::table::Plan;
 use ds_engine::{EngineError, Resources, Work};
 use ds_import::layout::Start;
 use ds_project::project::Project;
-use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
+use ds_recipe::check::Place;
+use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId, ValueId};
 use ds_recipe::private::Value;
 use ds_recipe::reading::text::TextFormat;
 use ds_recipe::recipe::{
@@ -277,6 +278,8 @@ pub(crate) struct Prepared {
     pub(crate) fits: Option<Vec<Fit>>,
     /// The rows that got nothing from the other table of a step, with the present decisions.
     pub(crate) alone: Vec<(StepId, AloneRows)>,
+    /// The rows that refer to nothing, for each relation, with the present decisions.
+    pub(crate) related: Vec<(RelationId, Listed)>,
     pub(crate) problem: Option<Problem>,
 }
 
@@ -323,6 +326,13 @@ pub(crate) enum DraftJob {
 }
 
 impl State {
+    /// True when a relation does nothing because one of its parts changed.
+    pub(crate) fn is_broken(&self, relation: RelationId) -> bool {
+        let place = Place::Relation(relation);
+        let mut broken = self.snapshot.checked.broken.iter();
+        broken.any(|fault| fault.place == place)
+    }
+
     fn new(project: Project) -> Self {
         Self {
             snapshot: snapshot(&project),
@@ -437,6 +447,7 @@ impl State {
         for table in self.tables.values_mut() {
             table.stages = None;
             table.count = None;
+            table.related.clear();
             table.fits = None;
             table.alone.clear();
             table.problem = None;

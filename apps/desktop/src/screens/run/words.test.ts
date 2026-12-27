@@ -20,6 +20,7 @@ function table(names: readonly string[]): TableView {
     name: "Sales",
     areas: [],
     reads: [],
+    relations: [],
     columns,
     steps: [],
     suggestions: [],

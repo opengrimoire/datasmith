@@ -1,6 +1,6 @@
 use super::{Found, Writer, look, remove_temporary};
 use crate::OutputError;
-use crate::table::{Column, Table};
+use crate::table::{Column, Reference, Table};
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::TableId;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
@@ -31,6 +31,7 @@ fn table(columns: Vec<Column>) -> Table {
         columns,
         generated: None,
         key: Vec::new(),
+        references: Vec::new(),
     }
 }
 
@@ -176,6 +177,61 @@ fn keys_and_required_columns_hold_for_other_programs() {
     });
     let row: &[Option<&str>] = &[Some("A"), Some("1"), Some("x")];
     assert_eq!(save(&place, &keyed, &[row, row]), Err(OutputError::Value));
+}
+
+/// Sales that refer to a customer, and the customers after them.
+fn related(customer: &str) -> (tempfile::TempDir, Result<(), OutputError>) {
+    let folder = tempfile::tempdir().unwrap();
+    let mut sales = table(vec![
+        column("folio", ColumnType::Text),
+        column("customer", ColumnType::Text),
+    ]);
+    sales.key = vec![0];
+    sales.references = vec![Reference {
+        columns: vec![1],
+        table: "customers".to_owned(),
+        key: vec!["code".to_owned()],
+        index: Some("sales_customer".to_owned()),
+    }];
+    let mut customers = table(vec![column("code", ColumnType::Text)]);
+    customers.name = "customers".to_owned();
+    customers.key = vec![0];
+    let write = || {
+        let mut writer = Writer::new(&folder.path().join("a.sqlite"))?;
+        let mut rows = writer.table(&sales)?;
+        rows.row(&[Some("A-1"), Some(customer)])?;
+        rows.row(&[Some("A-2"), None])?;
+        rows.finish()?;
+        let mut rows = writer.table(&customers)?;
+        rows.row(&[Some("C-1")])?;
+        rows.finish()?;
+        writer.finish()?.replace()?;
+        Ok(())
+    };
+    let result = write();
+    (folder, result)
+}
+
+#[test]
+fn a_reference_holds_for_other_programs() {
+    let (folder, result) = related("C-1");
+    result.unwrap();
+    let place = folder.path().join("a.sqlite");
+    let indexes = "SELECT name FROM sqlite_schema WHERE type = 'index' AND sql IS NOT NULL";
+    assert_eq!(texts(&place, indexes), ["sales_customer"]);
+    with(&place, async |connection| {
+        let lost = sqlx::query("INSERT INTO sales VALUES ('A-3', 'C-2')");
+        assert!(lost.execute(&mut *connection).await.is_err());
+        let good = sqlx::query("INSERT INTO sales VALUES ('A-3', 'C-1')");
+        good.execute(connection).await.unwrap();
+    });
+}
+
+#[test]
+fn a_reference_to_nothing_leaves_no_database() {
+    let (folder, result) = related("C-2");
+    assert_eq!(result, Err(OutputError::Write));
+    assert!(files(folder.path()).is_empty());
 }
 
 #[test]

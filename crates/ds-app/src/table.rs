@@ -180,7 +180,7 @@ pub(crate) fn steps_of(table: &Table, view: View) -> Result<usize, Problem> {
         View::All {}
         | View::Cells { .. }
         | View::Taken {
-            by: Taker::Required { .. },
+            by: Taker::Required { .. } | Taker::NoPartner { .. },
         } => Ok(table.steps.len()),
         View::Trial { .. } => Err(Problem::Request),
     }
@@ -310,6 +310,23 @@ pub(crate) fn find(state: &mut State, table: TableId, view: View) -> Result<Foun
         return match (&prepared.rows, problem) {
             (Some(rows), _) => Ok(Found::Rows(rows.clone(), prepared.count.is_some())),
             (None, Some(problem)) => Err(problem),
+            (None, None) => Ok(Found::Later),
+        };
+    }
+    if let View::Taken {
+        by: Taker::NoPartner { relation },
+    } = view
+    {
+        let mut known = state.snapshot.recipe.relations.iter();
+        if !known.any(|known| known.id == relation && known.from == table) {
+            return Err(Problem::NotThere);
+        }
+        let mut related = prepared.related.iter();
+        return match (related.find(|(id, _)| *id == relation), problem) {
+            (Some((_, rows)), _) => Ok(Found::Rows(rows.clone(), true)),
+            (None, Some(problem)) => Err(problem),
+            // A relation that waits for a decision looks for nothing.
+            (None, None) if state.is_broken(relation) => Ok(Found::None),
             (None, None) => Ok(Found::Later),
         };
     }

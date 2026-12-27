@@ -8,7 +8,7 @@ use ds_model::{ColumnQuestion, ColumnWarning, spellings};
 use ds_project::runs;
 use ds_recipe::cells;
 use ds_recipe::check::{self, ColumnType};
-use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
+use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId};
 use ds_recipe::private::{self, Private, Value};
 use ds_recipe::reading::date::{self, ShortYears};
 use ds_recipe::reading::number::{self, Unit};
@@ -64,6 +64,15 @@ mirror! {
         Last,
         /// They wait for a person.
         SetAside,
+    }
+    /// What happens with rows that refer to a row of another table that is not there.
+    PartnerChoice = recipe::WithoutPartner {
+        /// They wait for a person.
+        SetAside,
+        /// Their reference becomes empty.
+        Empty,
+        /// The other table gets a row that only has the key.
+        Add,
     }
     /// What happens with rows that are perhaps not data.
     RowChoice = recipe::RowChoice {
@@ -767,6 +776,12 @@ pub enum Taker {
         #[cfg_attr(test, ts(as = "String"))]
         column: ColumnId,
     },
+    /// A relation, for rows that refer to a row that is not there.
+    NoPartner {
+        /// The relation.
+        #[cfg_attr(test, ts(as = "String"))]
+        relation: RelationId,
+    },
 }
 
 impl From<Reason> for Taker {
@@ -785,6 +800,7 @@ impl From<Reason> for Taker {
             Reason::Tie(step) => Self::Tie { step },
             Reason::NoKey(step) => Self::NoKey { step },
             Reason::Required(column) => Self::Required { column },
+            Reason::NoPartner(relation) => Self::NoPartner { relation },
         }
     }
 }
@@ -818,6 +834,8 @@ pub struct Count {
     pub removed: u64,
     /// Rows of the result. One row of a file can become several, and several can become one.
     pub rows: u64,
+    /// Rows of the result that no file has: their key was needed by another table.
+    pub added: u64,
 }
 
 impl From<tables::Count> for Count {
@@ -829,6 +847,7 @@ impl From<tables::Count> for Count {
             set_aside: count.set_aside,
             removed: count.removed,
             rows: count.rows,
+            added: count.added,
         }
     }
 }
@@ -1208,6 +1227,8 @@ pub struct TableView {
     pub columns: Vec<ColumnView>,
     /// Its steps.
     pub steps: Vec<StepView>,
+    /// The tables that its rows refer to.
+    pub relations: Vec<RelationView>,
     /// What a person can clean next.
     pub suggestions: Vec<SuggestionView>,
     /// Its rows, when they are counted with the present decisions.
@@ -1216,6 +1237,30 @@ pub struct TableView {
     pub taken: Vec<Taken>,
     /// Why it cannot be prepared.
     pub problem: Option<crate::Problem>,
+}
+
+/// Columns of a table whose values are the key of rows in another table.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct RelationView {
+    /// Its id.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub id: RelationId,
+    /// The columns.
+    #[cfg_attr(test, ts(as = "Vec<String>"))]
+    pub columns: Vec<ColumnId>,
+    /// The other table.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub to: TableId,
+    /// What happens with rows that refer to nothing, when somebody decided it.
+    pub without_partner: Option<PartnerChoice>,
+    /// What a person can decide about them.
+    pub choices: Vec<PartnerChoice>,
+    /// Rows that refer to nothing, when they are counted with the present decisions.
+    pub alone: Option<u64>,
+    /// True when it does nothing because one of its parts changed.
+    pub broken: bool,
 }
 
 /// The kinds of suggestions.

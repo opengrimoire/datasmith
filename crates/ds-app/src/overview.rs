@@ -1,18 +1,18 @@
 //! Makes the view of the open project from its state.
 
-use crate::session::{Prepared, State, Subject};
+use crate::session::{Listed, Prepared, State, Subject};
 use crate::steps;
 use crate::suggestions;
 use crate::view::{
-    AreaView, ColumnView, DraftCard, FileView, ProjectView, SourceView, Status, StepAction,
-    StepView, Strip, TableView, Taken, Taker, WorkView, columns_of,
+    AreaView, ColumnView, DraftCard, FileView, ProjectView, RelationView, SourceView, Status,
+    StepAction, StepView, Strip, TableView, Taken, Taker, WorkView, columns_of,
 };
 use ds_engine::fit::Fit;
 use ds_recipe::cells::State as Cell;
-use ds_recipe::check::{Column, Place, made_by, readable};
-use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId};
+use ds_recipe::check::{Column, Place, can_choose, made_by, readable};
+use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId};
 use ds_recipe::private::FolderFile;
-use ds_recipe::recipe::{Action, Area, Input, Table};
+use ds_recipe::recipe::{Action, Area, Input, Relation, Table, WithoutPartner};
 use ds_run::new_headers;
 use ds_run::propose::ColumnStudy;
 use std::collections::HashMap;
@@ -245,11 +245,43 @@ fn table(state: &State, table: &Table) -> TableView {
         reads: readable(&state.snapshot.recipe, table.id),
         columns: last.iter().map(column).collect(),
         steps,
+        relations: relations(state, table.id, &prepared.related),
         suggestions: suggestions::view(state, table),
         count: prepared.count.map(Into::into),
         taken,
         problem: prepared.problem,
     }
+}
+
+/// The relations of a table, with the rows that refer to nothing.
+fn relations(state: &State, table: TableId, related: &[(RelationId, Listed)]) -> Vec<RelationView> {
+    let recipe = &*state.snapshot.recipe;
+    let own = recipe.relations.iter().filter(|known| known.from == table);
+    let view = |relation: &Relation| {
+        let can = |choice: &WithoutPartner| {
+            let mut other = relation.clone();
+            other.without_partner = Some(*choice);
+            can_choose(recipe, &other)
+        };
+        let all = [
+            WithoutPartner::SetAside,
+            WithoutPartner::Empty,
+            WithoutPartner::Add,
+        ];
+        let mut related = related.iter();
+        RelationView {
+            id: relation.id,
+            columns: relation.columns.clone(),
+            to: relation.to,
+            without_partner: relation.without_partner.map(Into::into),
+            choices: all.into_iter().filter(can).map(Into::into).collect(),
+            alone: related
+                .find(|(id, _)| *id == relation.id)
+                .map(|(_, rows)| rows.order.rows),
+            broken: state.is_broken(relation.id),
+        }
+    };
+    own.map(view).collect()
 }
 
 fn took(taken: &[Taken], step: StepId) -> u64 {

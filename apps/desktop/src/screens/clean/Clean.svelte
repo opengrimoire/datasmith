@@ -22,6 +22,7 @@
   import { type Addition, additionsOf, columnsOf, startInput, withPicked } from "../../lib/project/input.ts";
   import { type LookupInput, onlyOne, readable } from "../../lib/project/lookup.ts";
   import type { Place as Where } from "../../lib/project/place.svelte.ts";
+  import { withoutPartnerText } from "../../lib/project/relations.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import Table from "../../lib/table/Table.svelte";
@@ -168,6 +169,7 @@
     if (by.type === "step") return stepOf(by.step);
     if (by.type === "tie") return t.steps.ties;
     if (by.type === "noKey") return t.steps.noKey;
+    if (by.type === "noPartner") return withoutPartnerText(t, by.relation, table, project.tables);
     return t.steps.required(table.columns.find((one) => one.id === by.column)?.name ?? "");
   });
 

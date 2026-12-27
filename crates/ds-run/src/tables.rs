@@ -231,6 +231,8 @@ pub struct Count {
     pub removed: u64,
     /// Rows of the database. One row of a file can become several, and several can become one.
     pub rows: u64,
+    /// Rows of the database that no file has: their key was needed by another table.
+    pub added: u64,
 }
 
 impl Count {
@@ -251,7 +253,8 @@ impl Count {
                 | Reason::NoColumn(_)
                 | Reason::Conflict(_)
                 | Reason::NoKey(_)
-                | Reason::Required(_) => {
+                | Reason::Required(_)
+                | Reason::NoPartner(_) => {
                     count.set_aside += found;
                 }
                 Reason::Read(RowChoice::Remove | RowChoice::Keep)
@@ -420,7 +423,7 @@ pub fn beginning(
 }
 
 /// Where the rows of the files ended, from the rows of all stages.
-fn end(
+pub(crate) fn end(
     work: &Work,
     checked: &Checked,
     areas: &Areas,
@@ -451,6 +454,7 @@ fn end(
             set_aside: ends.waiting,
             removed: ends.removed,
             rows: last.kept,
+            added: 0,
         }
     };
     if count.balances() {

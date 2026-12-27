@@ -160,6 +160,13 @@ impl Test {
                 Ready::Fits(table, fits) => format!("{table} fits {}", fits.len()),
                 Ready::Made(table, columns) => format!("{table} made {}", columns.len()),
                 Ready::Finished(table, _) => format!("{table} finished"),
+                Ready::Related(table, found) => {
+                    let found = found
+                        .iter()
+                        .map(|(id, order)| format!("{id} {}", order.rows));
+                    let found: Vec<String> = found.collect();
+                    format!("{table} related {}", found.join(", "))
+                }
                 Ready::Alone(table, steps) => {
                     let steps = steps.iter().map(|(step, alone)| {
                         format!("{step} {}+{}", alone.without_value, alone.without_partner)

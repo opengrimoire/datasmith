@@ -1,7 +1,7 @@
 //! Writes the new file, checks it, and gives it the name of the destination.
 
 use super::place::{Found, MAKER, Mark, look, resolve, sync, sync_folder, temporary};
-use super::schema::{Kept, create, quoted};
+use super::schema::{Kept, create, indexes, quoted};
 use crate::OutputError;
 use crate::table::Table;
 use sqlx::sqlite::{
@@ -92,6 +92,8 @@ impl Writer {
             .journal_mode(SqliteJournalMode::Off)
             .synchronous(SqliteSynchronous::Off)
             .locking_mode(SqliteLockingMode::Exclusive)
+            // A table can come before the one that it refers to. The check at the end looks at all of them.
+            .foreign_keys(false)
             .statement_cache_capacity(4)
             .disable_statement_logging();
         let connection = runtime.block_on(options.connect())?;
@@ -192,7 +194,7 @@ impl Writer {
     }
 }
 
-/// Reads all pages, keys and conditions of a new database, and counts its rows.
+/// Reads all pages, keys, conditions and references of a new database, and counts its rows.
 async fn check(path: &Path, written: &[(String, u64)]) -> Result<(), OutputError> {
     let options = SqliteConnectOptions::new()
         .filename(path)
@@ -203,7 +205,9 @@ async fn check(path: &Path, written: &[(String, u64)]) -> Result<(), OutputError
     let found: String = sqlx::query_scalar("PRAGMA integrity_check(1)")
         .fetch_one(&mut connection)
         .await?;
-    let mut is_good = found == "ok";
+    let lost = sqlx::query("PRAGMA foreign_key_check").fetch_optional(&mut connection);
+    let has_lost = lost.await?.is_some();
+    let mut is_good = found == "ok" && !has_lost;
     for (table, rows) in written {
         let sql = format!("SELECT count(*) FROM {}", quoted(table));
         let found: i64 = sqlx::query_scalar(AssertSqlSafe(sql))
@@ -294,6 +298,10 @@ impl TableWriter<'_> {
     /// When a value does not fit its column, or the disk is full.
     pub fn finish(mut self) -> Result<u64, OutputError> {
         self.write()?;
+        // An index over complete rows is faster than one that grows with each row.
+        for index in indexes(self.table) {
+            self.writer.run(index, SqliteArguments::default())?;
+        }
         let name = self.table.name.clone();
         self.writer.written.push((name, self.written));
         Ok(self.written)

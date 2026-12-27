@@ -333,6 +333,8 @@ export const es: Catalog = {
     read: "Filas de los archivos",
     byReading: { keep: "Filas conservadas", remove: "Totales y notas", setAside: "Filas dudosas" },
     required: (column) => `Falta ${column}`,
+    noPartner: (columns, table) => `${columns} no está en ${table}`,
+    added: "Agregadas para otras tablas",
     joined: "Unidas con otras",
     setAside: "apartadas",
     saved: "Se van a guardar",
@@ -970,6 +972,7 @@ export const es: Catalog = {
       joined: (count) => some(count, "unida", "unidas"),
       setAside: (count) => some(count, "apartada", "apartadas"),
       removed: (count) => some(count, "quitada", "quitadas"),
+      added: (count) => some(count, "agregada para otras tablas", "agregadas para otras tablas"),
     },
     of: (count) => `de ${rows(count)}`,
     several: (table, count) =>
@@ -980,6 +983,12 @@ export const es: Catalog = {
       `En ${table}, ${some(count, "fila no tiene", "filas no tienen")} nada donde otras filas con el mismo valor en ${key} tienen un valor. ${part} conserva ese valor.`,
     keepCommon: "Conservar los valores más comunes",
     keepLast: "Conservar los últimos valores",
+    noPartner: (table, count, columns, other, examples) =>
+      `En ${table}, ${some(count, "fila tiene", "filas tienen")} en ${columns} un valor que no está en ${other}, como ${examples}.`,
+    fewPartners: (name, now, of, columns, other, examples) =>
+      `En ${name}, ${n(now)} de ${rows(of)} tienen en ${columns} un valor que no está en ${other}, como ${examples}.`,
+    makeEmpty: (columns) => `Guardarlas sin ${columns}`,
+    addThere: (table) => `Agregar estos valores a ${table}`,
     setThemAside: "Apartar estas filas",
     isRight: "Es correcto",
     tooLarge: (table) =>

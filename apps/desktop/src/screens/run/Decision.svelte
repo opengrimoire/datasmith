@@ -8,6 +8,7 @@
     ConflictChoice,
     DecisionView,
     MoreView,
+    PartnerChoice,
     PortionView,
     ProjectView,
     Say,
@@ -17,6 +18,7 @@
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { editStep } from "../../lib/project/edit.ts";
   import { isStepKind } from "../../lib/project/input.ts";
+  import { type RelationNames, namesOf } from "../../lib/project/relations.ts";
   import { chooseOne, lookedIn } from "../../lib/project/repeated.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import { problemText } from "../../lib/text/problem.ts";
@@ -91,6 +93,7 @@
         return t.run.withoutSheets(cause.names.length);
       case "rows":
       case "noFit":
+      case "fewPartners":
         return t.run.treatAsBefore;
       case "noColumns":
         return cause.canMiss ? t.run.withoutColumns(cause.columns.length) : null;
@@ -250,6 +253,18 @@
         return t.run.several(name, cause.rows);
       case "conflicts":
         return conflicts(name, cause);
+      case "noPartner": {
+        const { columns, to } = related(cause.relation);
+        return t.run.noPartner(name, cause.rows, t.common.list(columns), to, t.common.list(cause.examples));
+      }
+      case "fewPartners": {
+        const { area, now, before, relation, examples } = cause;
+        const { columns, to } = related(relation);
+        const where = area === null ? name : file;
+        const names = t.common.list(columns);
+        const sentence = t.run.fewPartners(where, now.rows, now.of, names, to, t.common.list(examples));
+        return compared(sentence, before);
+      }
       case "resultTooLarge":
         return t.run.tooLarge(name);
       case "destination":
@@ -277,6 +292,31 @@
   /** Says what happens from now on with the rows that say something else. */
   function decide(table: string, step: string, choice: ConflictChoice): void {
     void workbench.change({ type: "setConflicts", table, step, choice });
+  }
+
+  /** The names of a relation of the table that the decision is about. */
+  function related(id: string): RelationNames {
+    const relation = table?.relations.find((relation) => relation.id === id);
+    if (table === undefined || relation === undefined) return { columns: [], to: "" };
+    return namesOf(relation, table, project.tables);
+  }
+
+  /** The answers that a relation allows about rows that refer to nothing. */
+  function choicesOf(id: string): { choice: PartnerChoice; label: string }[] {
+    const choices = table?.relations.find((relation) => relation.id === id)?.choices ?? [];
+    const { columns, to } = related(id);
+    const labels: Record<PartnerChoice, string> = {
+      setAside: t.run.setThemAside,
+      empty: t.run.makeEmpty(t.common.list(columns)),
+      add: t.run.addThere(to),
+    };
+    return choices.map((choice) => ({ choice, label: labels[choice] }));
+  }
+
+  /** Shows the rows of a table that refer to nothing. */
+  function seeAlone(table: string, relation: string): void {
+    place.open(table);
+    place.view = { type: "taken", by: { type: "noPartner", relation } };
   }
 
   /** A step, as the list of steps says it. */
@@ -404,6 +444,14 @@
       {:else}
         <Button onclick={() => decide(table, step, "setAside")}>{t.run.isRight}</Button>
       {/if}
+    {:else if decision.type === "noPartner"}
+      {const { table, relation } = $derived(decision)}
+      {#each choicesOf(relation) as { choice, label } (choice)}
+        <Button onclick={() => void workbench.change({ type: "setWithoutPartner", relation, choice })}>
+          {label}
+        </Button>
+      {/each}
+      <Button onclick={() => seeAlone(table, relation)}>{t.run.seeRows}</Button>
     {:else if decision.type === "key"}
       {const id = $derived(decision.table)}
       <Button onclick={() => onnumber(id)}>{t.run.useNumber}</Button>

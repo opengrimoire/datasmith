@@ -4,7 +4,7 @@ use super::Saving;
 use crate::save::Decision;
 use ds_recipe::check::check;
 use ds_recipe::ids::{ColumnId, StepId, TableId};
-use ds_recipe::recipe::{Action, Condition, Conflicts, Key, NewColumn};
+use ds_recipe::recipe::{Action, Condition, Conflicts, Key, NewColumn, WithoutPartner};
 
 const ORDERS: &str = "Folio;Cliente;Ciudad;Importe\n\
     A-1;Ana;Lima;1,50\nA-2;Luis;Cusco;2,00\nA-3;Ana;Lima;3,25\nA-4;Eva;Puno;4,00\nA-5;Luis;Cusco;5,75\n";
@@ -154,6 +154,15 @@ fn a_part_can_have_steps_and_lose_rows_of_its_own() {
         condition: Condition::NotEmpty { column: city },
     };
     recipe.add_step(shop.customers, filter).unwrap();
+    // The order of Rosa refers to a customer that the filter removed.
+    let relation = recipe.relations[0].id;
+    let decision = shop.saving.waits();
+    let is_right = matches!(decision, Decision::NoPartner { rows: 1, .. });
+    assert!(is_right, "{decision:?}");
+    let recipe = &mut shop.saving.test.recipe;
+    recipe
+        .set_without_partner(relation, WithoutPartner::Empty)
+        .unwrap();
     shop.saving.saves();
     let customers = ["Ana|Ana|Lima", "Luis|Luis|Cusco", "Eva|Eva|Puno"];
     assert_eq!(shop.rows("customers"), customers);

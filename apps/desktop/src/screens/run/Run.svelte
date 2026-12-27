@@ -126,6 +126,7 @@
     const parts = PARTS.filter((part) => count[part] > 0 || (part === "saved" && count.joined === 0));
     const texts = [t.common.list(parts.map((part) => t.run.counts[part](count[part]))), t.run.of(count.read)];
     // Steps can make more or fewer rows of the ones in the file.
+    if (count.added > 0) texts.push(t.run.counts.added(count.added));
     if (count.rows !== count.saved) texts.push(t.run.became(count.rows));
     return texts.join(", ");
   }

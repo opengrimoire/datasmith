@@ -31,7 +31,7 @@ impl Finished {
     /// A column as the text that the cells of a recipe have.
     ///
     /// The engine writes the zeros at the end of a number with decimals, and a space between a day and its time.
-    fn text(&self, wanted: ColumnId) -> Result<String, EngineError> {
+    pub(crate) fn text(&self, wanted: ColumnId) -> Result<String, EngineError> {
         let place = self.columns.iter().position(|known| known.id == wanted);
         let place = place.ok_or(EngineError::Query)?;
         let kind = self.columns.get(place).map(|known| known.kind);
@@ -46,7 +46,7 @@ impl Finished {
     }
 
     /// The name of a column in the table.
-    fn name(&self, wanted: ColumnId) -> Result<String, EngineError> {
+    pub(crate) fn name(&self, wanted: ColumnId) -> Result<String, EngineError> {
         let place = self.columns.iter().position(|known| known.id == wanted);
         Ok(quote::name(&column(place.ok_or(EngineError::Query)?)))
     }

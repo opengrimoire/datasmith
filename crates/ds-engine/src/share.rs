@@ -178,12 +178,12 @@ impl Share {
 }
 
 /// The first row of each file in a table that has them below each other.
-struct Files {
+pub(crate) struct Files {
     starts: Vec<String>,
 }
 
 impl Files {
-    fn new(rows: &[u64]) -> Self {
+    pub(crate) fn new(rows: &[u64]) -> Self {
         let mut before = 0;
         let mut starts = Vec::with_capacity(rows.len());
         for (file, count) in rows.iter().enumerate() {
@@ -198,7 +198,7 @@ impl Files {
 
     /// Asks something about the rows of each file. `rows` gives them with their `place`, and the file is the first
     /// column of the answer.
-    fn count(
+    pub(crate) fn count(
         &self,
         work: &Work,
         rows: &str,

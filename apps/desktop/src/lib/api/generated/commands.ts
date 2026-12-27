@@ -271,7 +271,31 @@ step: string,
 /**
  * The choice.
  */
-choice: ConflictChoice, } | { "type": "setOff", 
+choice: ConflictChoice, } | { "type": "relate", 
+/**
+ * The table with the columns.
+ */
+table: string, 
+/**
+ * The columns, in the order of the key.
+ */
+columns: Array<string>, 
+/**
+ * The other table.
+ */
+to: string, } | { "type": "unrelate", 
+/**
+ * The relation.
+ */
+relation: string, } | { "type": "setWithoutPartner", 
+/**
+ * The relation.
+ */
+relation: string, 
+/**
+ * The choice.
+ */
+choice: PartnerChoice, } | { "type": "setOff", 
 /**
  * The table.
  */
@@ -650,7 +674,11 @@ removed: number,
 /**
  * Rows of the result. One row of a file can become several, and several can become one.
  */
-rows: number, };
+rows: number, 
+/**
+ * Rows of the result that no file has: their key was needed by another table.
+ */
+added: number, };
 
 /**
  * How a date is written.
@@ -808,7 +836,47 @@ before: PortionView,
 /**
  * What arrives now.
  */
-now: PortionView, } | { "type": "otherWay", 
+now: PortionView, } | { "type": "noPartner", 
+/**
+ * The table of the rows.
+ */
+table: string, 
+/**
+ * The relation.
+ */
+relation: string, 
+/**
+ * How many.
+ */
+rows: number, 
+/**
+ * Some of the values that the other table does not have.
+ */
+examples: Array<string>, } | { "type": "fewPartners", 
+/**
+ * The table of the file. `null` when the rows of several files are in question.
+ */
+area: string | null, 
+/**
+ * The table of the rows.
+ */
+table: string, 
+/**
+ * The relation.
+ */
+relation: string, 
+/**
+ * Rows without a partner the last time.
+ */
+before: PortionView, 
+/**
+ * Rows without a partner now.
+ */
+now: PortionView, 
+/**
+ * Some of the values that the other table does not have.
+ */
+examples: Array<string>, } | { "type": "otherWay", 
 /**
  * The table of the file.
  */
@@ -1783,6 +1851,11 @@ stored: string | null,
 to: string | null, };
 
 /**
+ * What happens with rows that refer to a row of another table that is not there.
+ */
+export type PartnerChoice = "setAside" | "empty" | "add";
+
+/**
  * A new place for a file.
  */
 export type PlaceInput = { 
@@ -2036,6 +2109,39 @@ yes: string | null,
  * The word for no. Without it, an empty cell means no.
  */
 no: string | null, };
+
+/**
+ * Columns of a table whose values are the key of rows in another table.
+ */
+export type RelationView = { 
+/**
+ * Its id.
+ */
+id: string, 
+/**
+ * The columns.
+ */
+columns: Array<string>, 
+/**
+ * The other table.
+ */
+to: string, 
+/**
+ * What happens with rows that refer to nothing, when somebody decided it.
+ */
+withoutPartner: PartnerChoice | null, 
+/**
+ * What a person can decide about them.
+ */
+choices: Array<PartnerChoice>, 
+/**
+ * Rows that refer to nothing, when they are counted with the present decisions.
+ */
+alone: number | null, 
+/**
+ * True when it does nothing because one of its parts changed.
+ */
+broken: boolean, };
 
 /**
  * Another text for a cell. All equal cells of the column change with it, also in the next files.
@@ -3085,6 +3191,10 @@ columns: Array<ColumnView>,
  */
 steps: Array<StepView>, 
 /**
+ * The tables that its rows refer to.
+ */
+relations: Array<RelationView>, 
+/**
  * What a person can clean next.
  */
 suggestions: Array<SuggestionView>, 
@@ -3154,7 +3264,11 @@ step: string, } | { "type": "required",
 /**
  * The column.
  */
-column: string, };
+column: string, } | { "type": "noPartner", 
+/**
+ * The relation.
+ */
+relation: string, };
 
 /**
  * The number of a trial.

@@ -1,7 +1,7 @@
 //! The part of a project that never leaves this computer with the recipe: the values of its steps, the paths of its
 //! files and what the files looked like the last time.
 
-use crate::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
+use crate::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId, ValueId};
 use crate::reading::Stored;
 use crate::reading::text::Encoding;
 use crate::recipe::AreaDoubt;
@@ -188,6 +188,10 @@ pub struct Share {
     /// Rows that a step could not use, among the ones that no filter took. A step that is not here could use all.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub steps: BTreeMap<StepId, Portion>,
+    /// Rows that refer to nothing, among the ones that are there after the steps, for each relation with a decision. A
+    /// relation that is not here had no decision then.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub relations: BTreeMap<RelationId, Portion>,
 }
 
 impl Share {

@@ -1488,7 +1488,11 @@ impl<'a> Checker<'a> {
             columns
                 .iter()
                 .find(|column| column.id == *id)
-                .map(|column| column.kind)
+                .map(|column| match column.kind {
+                    // A column that nobody gave a type is a text in the result.
+                    ColumnType::Raw => ColumnType::Text,
+                    kind => kind,
+                })
         };
         let same = key.len() == relation.columns.len()
             && relation
@@ -2260,6 +2264,21 @@ pub(crate) mod tests {
             broken(|recipe| recipe.relations[0].columns = vec![ColumnId(11), ColumnId(12)]),
             [fault(Place::Relation(RelationId(30)), Reason::Key)]
         );
+    }
+
+    #[test]
+    fn a_new_column_without_a_type_can_refer_to_a_text() {
+        let first = |recipe: &mut Recipe| {
+            let action = Action::Cut {
+                column: ColumnId(12),
+                at: Separator::Dash,
+                from: Side::Start,
+                to: vec![new(41, "first"), new(42, "second")],
+            };
+            recipe.tables[1].steps.insert(0, step(40, action));
+            recipe.relations[0].columns = vec![ColumnId(41)];
+        };
+        assert_eq!(broken(first), []);
     }
 
     #[test]

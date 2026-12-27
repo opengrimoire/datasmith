@@ -21,7 +21,17 @@ function step(id: string): StepView {
 }
 
 function table(id: string, columns: string[], steps: string[]): TableView {
-  const view = { id, name: id, areas: [], reads: [], suggestions: [], count: null, taken: [], problem: null };
+  const view = {
+    id,
+    name: id,
+    areas: [],
+    reads: [],
+    relations: [],
+    suggestions: [],
+    count: null,
+    taken: [],
+    problem: null,
+  };
   return { ...view, columns: columns.map(column), steps: steps.map(step) };
 }
 

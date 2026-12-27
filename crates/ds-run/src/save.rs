@@ -9,7 +9,9 @@ use crate::evidence::repeated;
 use crate::files::{FoundArea, Placed};
 use crate::folder::Needs;
 use crate::looks::{Unlike, other_look};
+use crate::partners::partners;
 use crate::prepare::{Context, Snapshot, open, wanted};
+use crate::relations::{Ended, end_all};
 use crate::renamed::{Missing, Same, becomes_rows, needed, no_columns};
 use crate::run::{Run, State};
 use crate::shares::{Compared, Measured, More, less_fits, measure, shares_before};
@@ -25,7 +27,7 @@ use ds_output::sqlite::{Found, Mark, Writer, look, remove_temporary, resolve};
 use ds_output::table::tables;
 use ds_project::runs::{Cause, Outcome, Record, RunId, Runs, TableCount};
 use ds_recipe::check::ColumnType;
-use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
+use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId};
 use ds_recipe::private::{FolderFile, Looks, Portion, Private, Shape, Share};
 use ds_recipe::recipe::{Action, Area, AreaColumn, AreaDoubt, Input, Key, Recipe, TypeChoice};
 use jiff::Timestamp;
@@ -427,6 +429,34 @@ pub enum Decision {
         /// Rows without a value that another row of the key has.
         filled: u64,
     },
+    /// Rows refer to a row of another table that is not there, and nobody said yet what happens then.
+    NoPartner {
+        /// The table of the rows.
+        table: TableId,
+        /// The relation.
+        relation: RelationId,
+        /// How many.
+        rows: u64,
+        /// Some of the values that the other table does not have, for the screen.
+        examples: Vec<String>,
+    },
+    /// Clearly more rows than before refer to a row of another table that is not there.
+    FewPartners {
+        /// The table of the file, when one file is the reason.
+        area: Option<AreaId>,
+        /// The table of the rows.
+        table: TableId,
+        /// The relation.
+        relation: RelationId,
+        /// Rows without a partner the last time.
+        before: Portion,
+        /// Rows without a partner now.
+        now: Portion,
+        /// Some of the values that the other table does not have, for the screen.
+        examples: Vec<String>,
+        /// The hash of what was compared.
+        hash: String,
+    },
     /// A step would make more rows than the program can work with.
     TooLarge {
         /// The table of the step.
@@ -483,6 +513,7 @@ impl Decision {
             } => Some((Asked::NoColumns(*area), hash)),
             Self::NoFit { step, hash, .. } => Some((Asked::NoFit(*step), hash)),
             Self::FewSaved { table, hash, .. } => Some((Asked::FewSaved(*table), hash)),
+            Self::FewPartners { relation, hash, .. } => Some((Asked::NoPartner(*relation), hash)),
             Self::OtherLook {
                 columns,
                 unlike,
@@ -507,6 +538,7 @@ impl Decision {
             | Self::NotUnique { .. }
             | Self::Several { .. }
             | Self::Conflicts { .. }
+            | Self::NoPartner { .. }
             | Self::TooLarge { .. }
             | Self::Destination { .. } => None,
         }
@@ -528,13 +560,14 @@ impl Decision {
             | Self::OtherWay { .. }
             | Self::NoFit { .. }
             | Self::FewSaved { .. }
+            | Self::FewPartners { .. }
             | Self::OtherLook { .. }
             | Self::Rows { .. }
             | Self::FilesGone { .. } => Cause::Shape,
             Self::InFolder { why, .. } => why.cause(),
             Self::Misfits { .. } => Cause::Misfits,
             Self::Rule { .. } => Cause::Rule,
-            Self::Key { .. } | Self::NotUnique { .. } => Cause::Key,
+            Self::Key { .. } | Self::NotUnique { .. } | Self::NoPartner { .. } => Cause::Key,
             Self::Several { .. } | Self::Conflicts { .. } | Self::TooLarge { .. } => Cause::Step,
             Self::Destination { .. } => Cause::Destination,
         }
@@ -1054,6 +1087,7 @@ fn prepare(
             set_aside: count.set_aside,
             removed: count.removed,
             rows: count.rows,
+            added: 0,
         });
         counted.push((*id, stages, count));
     }
@@ -1096,9 +1130,25 @@ fn prepare(
         }));
     }
     run.go(State::Checking);
+    let ended = end_all(work, decisions, areas, counted)?;
+    for (id, table) in &ended {
+        let mut records = book.record.tables.iter_mut();
+        if let Some(record) = records.find(|record| record.table == *id) {
+            record.saved = table.count.saved;
+            record.joined = table.count.joined;
+            record.set_aside = table.count.set_aside;
+            record.rows = table.count.rows;
+            record.added = table.count.added;
+        }
+        let measured = shares.entry(*id).or_default();
+        let own = (*id, table);
+        if let Some(decision) = partners(work, decisions, own, files, measured, accepted)? {
+            return Ok(Err(decision));
+        }
+    }
     let mut finished = BTreeMap::new();
-    for (id, stages, count) in counted {
-        let name = tables::finished(work, decisions, areas, (id, &stages))?;
+    for (id, Ended { count, table, .. }) in ended {
+        let name = table.table;
         let columns = &checked.tables.get(&id).ok_or(RunError::Unknown)?.last;
         if let Some(Key::Columns { columns: key }) = &known(id)?.key {
             let rows = repeated(work, &name, columns, key)?;

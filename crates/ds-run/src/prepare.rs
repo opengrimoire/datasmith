@@ -4,6 +4,7 @@
 
 use crate::files::{FoundArea, Opened, Placed, known};
 use crate::propose::{ColumnStudy, study};
+use crate::relations::{end_all, is_related};
 use crate::run::{Run, State};
 use crate::tables::{Areas, Chain, Count, Decisions, chain, finish_read, plan};
 use crate::{RunError, folder, made};
@@ -11,10 +12,10 @@ use ds_engine::Work;
 use ds_engine::borders::Border;
 use ds_engine::fit::{Fit, fit};
 use ds_engine::lookup::{Alone, alone};
-use ds_engine::rows::{Order, Rows, order, rows};
+use ds_engine::rows::{Order, Rows, order, rows, staying};
 use ds_import::{Limits, ReadError};
 use ds_recipe::check::Checked;
-use ds_recipe::ids::{AreaId, ColumnId, StepId, TableId};
+use ds_recipe::ids::{AreaId, ColumnId, RelationId, StepId, TableId};
 use ds_recipe::private::{Private, Twin};
 use ds_recipe::recipe::{Action, Area, FileFormat, Input, Recipe, Source};
 use std::collections::BTreeSet;
@@ -54,6 +55,8 @@ pub enum Ready {
     Finished(TableId, String),
     /// What happened to each row of a table, and the rows that stay.
     Counted(TableId, Box<Counted>),
+    /// Rows of a table that refer to nothing, for each of its relations.
+    Related(TableId, Vec<(RelationId, Order)>),
     /// A step of a table cannot run. These are the stages before it, with the tables between them.
     Partly(TableId, Vec<Rows>, Borders, RunError),
     /// What the cells of each column are.
@@ -151,10 +154,7 @@ pub fn prepare(
         let borders: Borders = borders.collect();
         match end {
             Ok(count) => {
-                let last = snapshot.checked.last_stage(table);
-                let plan = plan(decisions, &areas, table, last)?;
-                let rows = stages.last().ok_or(RunError::Unknown)?;
-                let last = order(work, &plan, rows, plan.table.steps.len())?;
+                let last = remaining(work, &stages)?;
                 see(Ready::Counted(
                     table,
                     Box::new(Counted {
@@ -164,14 +164,37 @@ pub fn prepare(
                         last,
                     }),
                 ));
-                counted.push((table, stages));
+                counted.push((table, stages, count));
             }
             Err(error) if stages.is_empty() => see(Ready::NoTable(table, error)),
             Err(error) => see(Ready::Partly(table, stages, borders, error)),
         }
     }
     run.go(State::Checking);
-    for (table, stages) in counted {
+    let recipe = snapshot.checked.usable(&snapshot.recipe);
+    let (related, mut counted): (Vec<_>, Vec<_>) = counted
+        .into_iter()
+        .partition(|(table, ..)| is_related(recipe, *table));
+    for (table, ended) in end_all(work, decisions, &areas, related.clone())? {
+        let steps = related.iter().find(|(known, ..)| *known == table);
+        if steps.is_none_or(|(_, _, count)| *count != ended.count) {
+            let last = remaining(work, &ended.stages)?;
+            see(Ready::Counted(
+                table,
+                Box::new(Counted {
+                    stages: ended.stages.clone(),
+                    borders: Borders::new(),
+                    count: ended.count,
+                    last,
+                }),
+            ));
+        }
+        if let Some(found) = ended.related {
+            see(Ready::Related(table, found.orders(work)?));
+        }
+        counted.push((table, ended.stages, ended.count));
+    }
+    for (table, stages, _) in counted {
         describe(work, decisions, &areas, (table, &stages), context, see)?;
     }
     let sources = &snapshot.recipe.sources;
@@ -182,6 +205,12 @@ pub fn prepare(
         }
     }
     Ok(())
+}
+
+/// The rows of the last stage of a table that stay, in their order.
+fn remaining(work: &Work, stages: &[Rows]) -> Result<Order, RunError> {
+    let rows = stages.last().ok_or(RunError::Unknown)?;
+    Ok(staying(work, rows)?)
 }
 
 /// Finds out what a person sees around the rows of a table.

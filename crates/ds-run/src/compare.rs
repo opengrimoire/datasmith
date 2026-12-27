@@ -12,7 +12,7 @@ use ds_engine::column::results;
 use ds_engine::table::{Part, Plan};
 use ds_recipe::cells::{Outcome, State};
 use ds_recipe::check::{columns_of, made_by};
-use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
+use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId};
 use ds_recipe::private::{Private, Shape};
 use ds_recipe::program::Program;
 use ds_recipe::reading::date::month_number;
@@ -40,6 +40,8 @@ pub enum Asked {
     NoFit(StepId),
     /// Far fewer rows that arrive in a table.
     FewSaved(TableId),
+    /// More rows that refer to nothing.
+    NoPartner(RelationId),
     /// Values of some columns that are written in another way. It has the first one, and what is different.
     OtherLook(ColumnId, Reason),
     /// Values of a step that only fit the other order of a date or the other decimal mark.
@@ -109,6 +111,22 @@ impl Accepted {
                     table.map(|table| table.steps.clone())
                 };
                 steps(before) == steps(now)
+            }
+            Asked::NoPartner(relation) => {
+                let compared = |recipe: &Recipe| {
+                    let mut relations = recipe.relations.iter();
+                    let relation = relations.find(|known| known.id == *relation)?;
+                    let other = recipe.tables.iter().find(|table| table.id == relation.to)?;
+                    let key = other.key.clone();
+                    Some((relation.columns.clone(), other.steps.clone(), key))
+                };
+                let columns = |recipe: &Recipe| {
+                    let columns = compared(recipe).map(|(columns, ..)| columns);
+                    columns.into_iter().flatten().collect::<BTreeSet<_>>()
+                };
+                let (old, new) = (columns(before), columns(now));
+                compared(before) == compared(now)
+                    && steps_with(before, &old) == steps_with(now, &new)
             }
             Asked::Letters(_)
             | Asked::FewRows(_)

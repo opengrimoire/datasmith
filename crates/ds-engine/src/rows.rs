@@ -11,7 +11,7 @@ use crate::work::{Work, unfinished};
 use crate::{EngineError, cache, quote};
 use ds_recipe::cells::State;
 use ds_recipe::check::{ColumnType, made_by};
-use ds_recipe::ids::{ColumnId, StepId};
+use ds_recipe::ids::{ColumnId, RelationId, StepId};
 use ds_recipe::recipe::{Action, Condition, Misfits, NoValue, RowChoice, RowChoices, Rule};
 use ds_recipe::rows::RowKind;
 use duckdb::{params, params_from_iter};
@@ -24,7 +24,7 @@ pub(crate) const PART: &str = "part";
 /// The position of the row in its source table, or in all of them for a final table.
 pub const ORIGIN: &str = "origin";
 /// Final tables have names that start with it.
-const FINISHED: &str = "t";
+pub(crate) const FINISHED: &str = "t";
 
 /// Why a table cannot be prepared.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -77,6 +77,8 @@ pub enum Reason {
     NoKey(StepId),
     /// A column that needs a value has none.
     Required(ColumnId),
+    /// It refers to a row of another table that is not there.
+    NoPartner(RelationId),
 }
 
 impl Reason {
@@ -93,7 +95,7 @@ impl Reason {
             | Self::NoKey(step)
             | Self::Misfit(step, _)
             | Self::Rule(step, _) => Some(step),
-            Self::Read(_) | Self::Required(_) => None,
+            Self::Read(_) | Self::Required(_) | Self::NoPartner(_) => None,
         }
     }
 
@@ -203,7 +205,7 @@ fn pass(
     })
 }
 
-fn counts(work: &Work, table: &str) -> Result<Vec<(usize, u64)>, EngineError> {
+pub(crate) fn counts(work: &Work, table: &str) -> Result<Vec<(usize, u64)>, EngineError> {
     let sql = format!(
         "SELECT CAST({GONE} AS UBIGINT), CAST(count(*) AS UBIGINT) FROM {} GROUP BY 1 ORDER BY 1",
         quote::name(table)
@@ -479,6 +481,15 @@ pub fn order(work: &Work, plan: &Plan<'_>, rows: &Rows, steps: usize) -> Result<
     )
 }
 
+/// Writes the order of the rows that nothing took: neither a step, nor a required column, nor a relation.
+///
+/// # Errors
+///
+/// When the engine fails or the work was stopped.
+pub fn staying(work: &Work, rows: &Rows) -> Result<Order, Problem> {
+    listed(work, rows, &format!("{GONE} = 0"), rows.kept)
+}
+
 /// The largest number of a reason that already took rows after some steps.
 pub(crate) fn gone_after(plan: &Plan<'_>, rows: &Rows, steps: usize) -> usize {
     let last = rows.reasons.iter().rposition(|(reason, _)| match reason {
@@ -492,7 +503,7 @@ pub(crate) fn gone_after(plan: &Plan<'_>, rows: &Rows, steps: usize) -> usize {
         | Reason::NoKey(step)
         | Reason::Rule(step, _)
         | Reason::Misfit(step, _) => plan.steps_until(*step).is_some_and(|place| place <= steps),
-        Reason::Required(_) => false,
+        Reason::Required(_) | Reason::NoPartner(_) => false,
     });
     last.map_or(0, |place| place + 1)
 }

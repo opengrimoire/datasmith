@@ -18,6 +18,7 @@
   import { type Addition, additionsOf, isStepKind, startInput } from "../../lib/project/input.ts";
   import { readable } from "../../lib/project/lookup.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
+  import { withoutPartnerText } from "../../lib/project/relations.ts";
   import { openSuggestion, suggestedColumns, suggestionText } from "../../lib/project/suggestions.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
@@ -62,7 +63,7 @@
   const made = $derived.by(() => {
     if (table.count === null) return 0;
     const gone = table.taken.reduce((sum, taken) => sum + taken.rows, table.count.joined);
-    return table.count.rows + gone - table.count.read;
+    return table.count.rows - table.count.added + gone - table.count.read;
   });
   const apart = $derived(table.count?.setAside ?? 0);
 
@@ -76,7 +77,10 @@
     if (!joins || step.off || step.broken !== null) return 0;
     return waits(step) ? apart - step.took : apart;
   }
-  const byRequired = $derived(table.taken.filter((taken) => taken.by.type === "required"));
+  /** The rows that no step takes: an empty column, or a value that another table does not have. */
+  const bySchema = $derived(
+    table.taken.filter(({ by }) => by.type === "required" || by.type === "noPartner"),
+  );
 
   let menu = $state.raw<{ step: StepView; anchor: Element } | null>(null);
   let adds = $state(false);
@@ -176,6 +180,7 @@
   function nameOf(taken: Taken): string {
     const { by } = taken;
     if (by.type === "reading") return t.steps.byReading[by.choice];
+    if (by.type === "noPartner") return withoutPartnerText(t, by.relation, table, tables);
     const column = by.type === "required" ? table.columns.find((one) => one.id === by.column) : undefined;
     return t.steps.required(column?.name ?? "");
   }
@@ -295,7 +300,7 @@
         </button>
       </li>
     {/if}
-    {#each byRequired as one (JSON.stringify(one.by))}
+    {#each bySchema as one (JSON.stringify(one.by))}
       <li class="flex min-h-8 items-center justify-between gap-2 py-1">
         <span class="line-clamp-2 min-w-0 wrap-break-word">{nameOf(one)}</span>
         {@render taken(one.by, one.rows, one.waits)}
@@ -311,6 +316,12 @@
       <li class="flex min-h-8 items-center justify-between gap-2">
         <span>{t.steps.newRows}</span>
         <span class="text-text-2">{preferences.change(made)}</span>
+      </li>
+    {/if}
+    {#if table.count !== null && table.count.added > 0}
+      <li class="flex min-h-8 items-center justify-between gap-2">
+        <span>{t.steps.added}</span>
+        <span class="text-text-2">{preferences.change(table.count.added)}</span>
       </li>
     {/if}
     {#if table.count !== null}

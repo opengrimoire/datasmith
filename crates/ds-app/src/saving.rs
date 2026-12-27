@@ -7,7 +7,7 @@ use crate::view::{AreaDoubt, ColumnKind, Feature, KeyChoice, RunCause, RunOutcom
 use crate::{App, Folders, Problem, view};
 use ds_output::names::names;
 use ds_recipe::check::ColumnType;
-use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
+use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId};
 use ds_recipe::private::{Portion, Private};
 use ds_recipe::recipe::{Action, Destination, Input, Key, Recipe, Way};
 use ds_run::evidence::KeyFacts;
@@ -216,6 +216,37 @@ pub enum DecisionView {
         before: PortionView,
         /// What arrives now.
         now: PortionView,
+    },
+    /// Rows refer to a row of another table that is not there. Somebody must say what happens then.
+    NoPartner {
+        /// The table of the rows.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The relation.
+        #[cfg_attr(test, ts(as = "String"))]
+        relation: RelationId,
+        /// How many.
+        rows: u64,
+        /// Some of the values that the other table does not have.
+        examples: Vec<String>,
+    },
+    /// Clearly more rows refer to a row of another table that is not there. A person can accept it.
+    FewPartners {
+        /// The table of the file. `null` when the rows of several files are in question.
+        #[cfg_attr(test, ts(as = "Option<String>"))]
+        area: Option<AreaId>,
+        /// The table of the rows.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The relation.
+        #[cfg_attr(test, ts(as = "String"))]
+        relation: RelationId,
+        /// Rows without a partner the last time.
+        before: PortionView,
+        /// Rows without a partner now.
+        now: PortionView,
+        /// Some of the values that the other table does not have.
+        examples: Vec<String>,
     },
     /// Values of a new file only fit the other order of the date, or the other decimal mark. A person can accept it.
     OtherWay {
@@ -751,6 +782,33 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             before: before.into(),
             now: now.into(),
         },
+        Decision::NoPartner {
+            table,
+            relation,
+            rows,
+            examples,
+        } => DecisionView::NoPartner {
+            table: *table,
+            relation: *relation,
+            rows: *rows,
+            examples: examples.clone(),
+        },
+        Decision::FewPartners {
+            area,
+            table,
+            relation,
+            before,
+            now,
+            examples,
+            ..
+        } => DecisionView::FewPartners {
+            area: *area,
+            table: *table,
+            relation: *relation,
+            before: before.into(),
+            now: now.into(),
+            examples: examples.clone(),
+        },
         Decision::Rows { area, doubts, .. } => DecisionView::Rows {
             area: *area,
             doubts: doubts.iter().map(|&doubt| doubt.into()).collect(),
@@ -990,6 +1048,7 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
                             set_aside: table.set_aside,
                             removed: table.removed,
                             rows: table.rows,
+                            added: table.added,
                         },
                         name: table.name,
                     })

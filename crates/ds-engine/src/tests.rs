@@ -5,6 +5,7 @@ mod duplicates;
 mod formulas;
 mod lookup;
 mod made;
+mod relations;
 mod rules;
 mod shares;
 mod splits;

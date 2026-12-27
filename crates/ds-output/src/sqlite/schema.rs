@@ -1,6 +1,6 @@
 //! The only place that writes names and comments into the SQL of SQLite.
 
-use crate::table::{Column, Table};
+use crate::table::{Column, Reference, Table};
 use ds_recipe::check::ColumnType;
 
 /// Digits of a number that SQLite gives back exactly. It keeps decimals as binary numbers.
@@ -84,6 +84,31 @@ fn kind(column: &Column) -> (String, Option<String>) {
     }
 }
 
+fn list<'a>(names: impl Iterator<Item = &'a String>) -> String {
+    let names: Vec<String> = names.map(|name| quoted(name)).collect();
+    names.join(", ")
+}
+
+/// The columns of a reference.
+fn columns(table: &Table, reference: &Reference) -> String {
+    let columns = reference.columns.iter();
+    list(columns.filter_map(|place| Some(&table.columns.get(*place)?.name)))
+}
+
+/// The statements that create the indexes of a table. SQLite makes the one of the key by itself.
+pub(super) fn indexes(table: &Table) -> Vec<String> {
+    let references = table.references.iter();
+    let index = |reference: &Reference| {
+        let name = quoted(reference.index.as_deref()?);
+        let columns = columns(table, reference);
+        Some(format!(
+            "CREATE INDEX {name} ON {} ({columns})",
+            quoted(&table.name)
+        ))
+    };
+    references.filter_map(index).collect()
+}
+
 /// The statement that creates a table. SQLite has no comments of its own, but it keeps this text with the ones inside.
 pub(super) fn create(table: &Table) -> String {
     let mut lines: Vec<(String, Option<String>)> = Vec::with_capacity(table.columns.len() + 2);
@@ -115,6 +140,15 @@ pub(super) fn create(table: &Table) -> String {
     };
     if !key.is_empty() {
         lines.push((format!("PRIMARY KEY ({})", key.join(", ")), None));
+    }
+    for reference in &table.references {
+        let line = format!(
+            "FOREIGN KEY ({}) REFERENCES {} ({})",
+            columns(table, reference),
+            quoted(&reference.table),
+            list(reference.key.iter())
+        );
+        lines.push((line, None));
     }
     let mut sql = format!("CREATE TABLE {} (\n", quoted(&table.name));
     if let Some(text) = &table.comment {

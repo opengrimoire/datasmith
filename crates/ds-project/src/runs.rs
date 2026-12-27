@@ -85,6 +85,15 @@ pub struct TableCount {
     pub removed: u64,
     /// Rows of the database. One row of a file can become several, and several can become one.
     pub rows: u64,
+    /// Rows of the database that no file has: their key was needed by another table.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub added: u64,
+}
+
+/// True when there is nothing to write down.
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde gives a reference")]
+const fn is_none(rows: &u64) -> bool {
+    *rows == 0
 }
 
 /// One run.

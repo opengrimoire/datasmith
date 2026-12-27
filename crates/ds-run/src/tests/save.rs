@@ -18,6 +18,7 @@ use std::path::PathBuf;
 
 mod later;
 mod lookup;
+mod relations;
 mod renamed;
 mod shape;
 mod split;

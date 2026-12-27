@@ -340,6 +340,8 @@ export const en = {
     read: "Rows of the files",
     byReading: { keep: "Kept rows", remove: "Totals and notes", setAside: "Unclear rows" },
     required: (column: string) => `${column} is missing`,
+    noPartner: (columns: string, table: string) => `${columns} is not in ${table}`,
+    added: "Added for other tables",
     joined: "Joined with others",
     setAside: "set aside",
     saved: "To save",
@@ -990,6 +992,7 @@ export const en = {
       joined: (count: number) => `${n(count)} joined`,
       setAside: (count: number) => `${n(count)} set aside`,
       removed: (count: number) => `${n(count)} removed`,
+      added: (count: number) => `${n(count)} added for other tables`,
     },
     of: (count: number) => `of ${rows(count)}`,
     several: (table: string, count: number) =>
@@ -1000,6 +1003,12 @@ export const en = {
       `In ${table}, ${some(count, "row has", "rows have")} nothing where other rows with the same ${key} have a value. ${part} keeps that value.`,
     keepCommon: "Keep the most common values",
     keepLast: "Keep the last values",
+    noPartner: (table: string, count: number, columns: string, other: string, examples: string) =>
+      `In ${table}, ${some(count, "row has", "rows have")} a value in ${columns} that is not in ${other}, such as ${examples}.`,
+    fewPartners: (name: string, now: number, of: number, columns: string, other: string, examples: string) =>
+      `In ${name}, ${n(now)} of ${rows(of)} have a value in ${columns} that is not in ${other}, such as ${examples}.`,
+    makeEmpty: (columns: string) => `Save them without ${columns}`,
+    addThere: (table: string) => `Add these values to ${table}`,
     setThemAside: "Set these rows aside",
     isRight: "That is right",
     tooLarge: (table: string) =>

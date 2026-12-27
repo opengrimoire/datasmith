@@ -6,13 +6,13 @@ use crate::steps::{kinds_at, works};
 use crate::suggestions::refusals;
 use crate::table::{Found, PageCell, find, steps_of, table_of};
 use crate::view::{
-    AreaDoubt, ConflictChoice, KeyChoice, Misfits, ProjectView, Reading, RowChoice, SuggestionKind,
-    View,
+    AreaDoubt, ConflictChoice, KeyChoice, Misfits, PartnerChoice, ProjectView, Reading, RowChoice,
+    SuggestionKind, View,
 };
 use crate::{App, Problem, overview};
 use ds_engine::{Work, preview};
-use ds_recipe::check::{Column, Found as Types, check};
-use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
+use ds_recipe::check::{Column, Found as Types, Place, check};
+use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId, ValueId};
 use ds_recipe::names::Names;
 use ds_recipe::private::{Pair, Value};
 use ds_recipe::program::Program;
@@ -157,6 +157,32 @@ pub enum Change {
         step: StepId,
         /// The choice.
         choice: ConflictChoice,
+    },
+    /// Says that the values of some columns are the key of rows in another table.
+    Relate {
+        /// The table with the columns.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// The columns, in the order of the key.
+        #[cfg_attr(test, ts(as = "Vec<String>"))]
+        columns: Vec<ColumnId>,
+        /// The other table.
+        #[cfg_attr(test, ts(as = "String"))]
+        to: TableId,
+    },
+    /// Takes a relation away.
+    Unrelate {
+        /// The relation.
+        #[cfg_attr(test, ts(as = "String"))]
+        relation: RelationId,
+    },
+    /// What happens with rows that refer to nothing.
+    SetWithoutPartner {
+        /// The relation.
+        #[cfg_attr(test, ts(as = "String"))]
+        relation: RelationId,
+        /// The choice.
+        choice: PartnerChoice,
     },
     /// Lets a step rest, or uses it again.
     SetOff {
@@ -370,13 +396,22 @@ fn apply(change: Change, recipe: &mut Recipe, keep: &mut Keep<'_>) -> Result<(),
             step,
             choice,
         } => recipe.set_conflicts(table, step, choice.into())?,
+        Change::Relate { table, columns, to } => {
+            let relation = recipe.relate(table, columns, to)?;
+            works(recipe, Place::Relation(relation))?;
+        }
+        Change::Unrelate { relation } => recipe.unrelate(relation)?,
+        Change::SetWithoutPartner { relation, choice } => {
+            recipe.set_without_partner(relation, choice.into())?;
+            works(recipe, Place::Relation(relation))?;
+        }
         Change::SetOff { table, step, off } => recipe.set_off(table, step, off)?,
         Change::RemoveStep { table, step } => {
             recipe.remove_step(table, step)?;
         }
         Change::MoveStep { table, step, to } => {
             recipe.move_step(table, step, to)?;
-            works(recipe, step)?;
+            works(recipe, Place::Step(step))?;
         }
         Change::SetKey { table, key } => set_key(recipe, table, key)?,
     }

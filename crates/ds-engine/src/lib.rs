@@ -17,6 +17,7 @@ pub mod lookup;
 pub mod pages;
 pub mod preview;
 pub mod quote;
+pub mod relations;
 pub mod rows;
 pub mod share;
 pub mod source;

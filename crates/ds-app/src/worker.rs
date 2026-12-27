@@ -647,6 +647,14 @@ fn see(shared: &Shared, revision: u64, snapshot: &Snapshot, ready: Ready) {
             let steps = steps.iter().map(|(step, alone)| (*step, alone.into()));
             state.tables.entry(id).or_default().alone = steps.collect();
         }
+        Ready::Related(id, found) => {
+            let last = snapshot.checked.last_stage(id);
+            if let Ok(plan) = plan(snapshot.decisions(), &state.areas, id, last) {
+                let found = found.into_iter();
+                let found = found.map(|(relation, order)| (relation, Listed::new(order, &plan)));
+                state.tables.entry(id).or_default().related = found.collect();
+            }
+        }
         Ready::Fits(id, fits) => state.tables.entry(id).or_default().fits = Some(fits),
         Ready::Studied(id, columns) => {
             state.studies.insert(id, columns);
@@ -933,6 +941,10 @@ fn look(
     let rows = stages.get(stage).ok_or(RunError::Unknown)?;
     let found = match view {
         View::All {} | View::After { .. } => order(work, &plan, rows, own)?,
+        // They come with the relations, whatever happens with them.
+        View::Taken {
+            by: Taker::NoPartner { .. },
+        } => return Ok(None),
         View::Taken { by } => {
             let mut reasons = rows.reasons.iter().map(|(reason, _)| *reason);
             match reasons.find(|reason| Taker::from(*reason) == by) {

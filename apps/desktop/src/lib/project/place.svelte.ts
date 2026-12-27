@@ -171,6 +171,7 @@ export class Place {
 function exists(table: TableView, view: View): boolean {
   const hasStep = (id: string): boolean => table.steps.some((step) => step.id === id);
   const hasColumn = (id: string): boolean => table.columns.some((column) => column.id === id);
+  const hasRelation = (id: string): boolean => table.relations.some((relation) => relation.id === id);
   switch (view.type) {
     case "all":
       return true;
@@ -191,6 +192,8 @@ function exists(table: TableView, view: View): boolean {
           return hasStep(view.by.step);
         case "required":
           return hasColumn(view.by.column);
+        case "noPartner":
+          return hasRelation(view.by.relation);
       }
   }
 }

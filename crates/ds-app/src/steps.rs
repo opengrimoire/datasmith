@@ -948,7 +948,7 @@ fn write(
             }
         }
     }
-    works(recipe, id)?;
+    works(recipe, Place::Step(id))?;
     Ok(id)
 }
 
@@ -967,10 +967,11 @@ pub(crate) fn kinds_at(
     Ok(states.after(known, place).into_owned())
 }
 
-/// Refuses a step that cannot work at its place. Other steps that stop working are shown, and a person repairs them.
-pub(crate) fn works(recipe: &Recipe, step: StepId) -> Result<(), Problem> {
+/// Refuses a step or a relation that cannot work as it is. Others that stop working are shown, and a person repairs
+/// them.
+pub(crate) fn works(recipe: &Recipe, place: Place) -> Result<(), Problem> {
     let checked = check(recipe).map_err(|_| Problem::DoesNotFit)?;
-    let own = |fault: &&Fault| fault.place == Place::Step(step);
+    let own = |fault: &&Fault| fault.place == place;
     match checked.broken.iter().find(own).map(|fault| fault.reason) {
         None => Ok(()),
         Some(Reason::SameName) => Err(Problem::NameTaken),

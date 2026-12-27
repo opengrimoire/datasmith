@@ -17,10 +17,10 @@ use ds_engine::table::{Part, Plan};
 use ds_model::{Unread, wider};
 use ds_recipe::cells::Outcome;
 use ds_recipe::check::made_by;
-use ds_recipe::ids::{AreaId, ColumnId, StepId, TableId};
+use ds_recipe::ids::{AreaId, ColumnId, RelationId, StepId, TableId};
 use ds_recipe::private::{FolderFile, Portion, Private, Shape, Share};
 use ds_recipe::program::Program;
-use ds_recipe::recipe::{Action, Input, Misfits, Rule, Step, TypeChoice};
+use ds_recipe::recipe::{Action, Input, Misfits, Recipe, Rule, Step, TypeChoice};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A step that suddenly cannot use more than these rows of each hundred is a question.
@@ -28,7 +28,7 @@ const MORE_PERCENT: u128 = 5;
 /// One bad value is normal, also in a small file. It is counted, and nobody is asked.
 const LEAST: u64 = 2;
 /// Values that a question shows.
-const EXAMPLES: usize = 3;
+pub(crate) const EXAMPLES: usize = 3;
 
 /// What the steps of a table did with its files.
 #[derive(Clone, Debug, Default)]
@@ -55,6 +55,21 @@ impl Measured {
             .iter()
             .map(|(area, place, one)| (*area, *place, &one.share))
     }
+
+    /// The share of one file.
+    pub fn share_of(&self, area: AreaId, place: usize) -> Option<&Share> {
+        let mut files = self.files();
+        let file = files.find(|(own, file, _)| (*own, *file) == (area, place));
+        file.map(|(_, _, share)| share)
+    }
+
+    /// Adds what the relations of the table found for the rows of a file.
+    pub fn relate(&mut self, file: (AreaId, usize), found: BTreeMap<RelationId, Portion>) {
+        let mut files = self.files.iter_mut();
+        if let Some((_, _, one)) = files.find(|(area, place, _)| (*area, *place) == file) {
+            one.share.relations = found;
+        }
+    }
 }
 
 /// Measures a table that has all its stages.
@@ -68,7 +83,7 @@ pub(crate) fn measure(
         table: Share {
             rows: count.read,
             arrived: count.saved + count.joined,
-            steps: BTreeMap::new(),
+            ..Share::default()
         },
         ..Measured::default()
     };
@@ -150,6 +165,7 @@ fn one(plan: &Plan<'_>, found: &share::Share) -> One {
                 .filter(|(_, rows)| *rows > 0)
                 .map(|(step, rows)| (step, portion(rows)))
                 .collect(),
+            relations: BTreeMap::new(),
         },
         taken,
     }
@@ -208,6 +224,12 @@ fn worst(shapes: &[Shape]) -> BTreeMap<TableId, Share> {
                 *known = *portion;
             }
         }
+        for (relation, portion) in &share.relations {
+            let known = known.relations.entry(*relation).or_insert(*portion);
+            if is_less(*known, *portion) {
+                *known = *portion;
+            }
+        }
     }
     all
 }
@@ -225,7 +247,7 @@ fn is_less(one: Portion, other: Portion) -> bool {
 }
 
 /// True when a step cannot use clearly more rows than before.
-fn is_worse(now: Portion, before: Portion) -> bool {
+pub(crate) fn is_worse(now: Portion, before: Portion) -> bool {
     let ((rows, of), (rows_before, of_before)) = (numbers(now), numbers(before));
     let more = (rows * of_before).saturating_sub(rows_before * of);
     now.rows >= LEAST && more.saturating_mul(100) > (of * of_before).saturating_mul(MORE_PERCENT)
@@ -240,6 +262,23 @@ fn is_far_fewer(now: Portion, before: Option<Portion>) -> bool {
         }
         None => now.of > 0 && now.rows == 0,
     }
+}
+
+/// The files that some tables are made of. The table of a split has none of its own.
+pub(crate) fn areas_of<'a>(
+    recipe: &Recipe,
+    read: &'a [ReadArea],
+    tables: &[TableId],
+) -> Vec<&'a ReadArea> {
+    let known = recipe.tables.iter();
+    let known = known.filter(|known| tables.contains(&known.id));
+    let areas = known.flat_map(|known| match &known.input {
+        Input::Areas { areas, .. } => areas.as_slice(),
+        Input::Split { .. } => &[],
+    });
+    let areas: BTreeSet<AreaId> = areas.copied().collect();
+    let read = read.iter().filter(|read| areas.contains(&read.area));
+    read.collect()
 }
 
 /// A table with everything that a comparison needs.
@@ -282,23 +321,9 @@ pub(crate) fn less_fits(
     }
 
     // What a file cannot say alone: the other tables that a step reads, and the steps after a new kind of rows.
-    let areas_of = |tables: &[TableId]| -> Vec<&ReadArea> {
-        let known = recipe
-            .tables
-            .iter()
-            .filter(|known| tables.contains(&known.id));
-        let areas = known.flat_map(|known| match &known.input {
-            Input::Areas { areas, .. } => areas.as_slice(),
-            Input::Split { .. } => &[],
-        });
-        let areas: BTreeSet<AreaId> = areas.copied().collect();
-        read.iter()
-            .filter(|read| areas.contains(&read.area))
-            .collect()
-    };
     let is_changed = |areas: &[&ReadArea]| areas.iter().any(|area| !area.changed.is_empty());
-    let own = areas_of(&[table.id]);
-    let others = areas_of(&reads(recipe, checked, table.id));
+    let own = areas_of(recipe, read, &[table.id]);
+    let others = areas_of(recipe, read, &reads(recipe, checked, table.id));
     let is_other = is_changed(&others);
     if !is_other && (table.plans.len() < 2 || !is_changed(&own)) {
         return Ok(None);
@@ -704,6 +729,7 @@ mod tests {
                     rows: 10,
                     arrived,
                     steps: [(step, portion(misfits, 10))].into(),
+                    ..Share::default()
                 },
             )]
             .into(),
