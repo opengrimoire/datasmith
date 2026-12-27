@@ -12,6 +12,8 @@ pub struct Table {
     pub id: TableId,
     /// Its name in the database.
     pub name: String,
+    /// Its name as the person sees it.
+    pub title: String,
     /// What a developer needs to know about it.
     pub comment: Option<String>,
     /// Its columns, without the generated one.
@@ -52,6 +54,8 @@ pub struct Column {
     pub id: ColumnId,
     /// Its name in the database.
     pub name: String,
+    /// Its name as the person sees it.
+    pub title: String,
     /// What a developer needs to know about it, such as its header in the file.
     pub comment: Option<String>,
     /// What its values are.
@@ -204,6 +208,7 @@ fn describe(
                 id: column.id,
                 comment: comment(&name, header, note(Some(column.id))),
                 name,
+                title: column.name.clone(),
                 kind: column.kind,
                 digits: digits(place),
                 required: table.required.contains(&column.id),
@@ -221,6 +226,7 @@ fn describe(
         id: table.id,
         comment: comment(&name, &table.name, note(None)),
         name,
+        title: table.name.clone(),
         columns,
         generated,
         key,
@@ -245,6 +251,7 @@ mod tests {
         let columns = columns.iter().zip(1..).map(|((name, digits), id)| Column {
             id: ColumnId(id),
             name: (*name).to_owned(),
+            title: (*name).to_owned(),
             comment: None,
             kind: ColumnType::Decimal { scale: 2 },
             digits: *digits,
@@ -253,6 +260,7 @@ mod tests {
         Table {
             id: TableId(id),
             name: name.to_owned(),
+            title: name.to_owned(),
             comment: None,
             columns: columns.collect(),
             generated: None,

@@ -165,6 +165,8 @@ pub enum DestinationProblem {
     NoFolder,
     /// The place has something that is not a database.
     NotADatabase,
+    /// The place has something else than the files that go there.
+    Occupied,
     /// Another program uses it.
     InUse,
     /// Another program changed it during the work.
@@ -184,6 +186,7 @@ impl From<OutputError> for Problem {
             OutputError::Value => return Self::Internal,
             OutputError::NoFolder => DestinationProblem::NoFolder,
             OutputError::NotADatabase => DestinationProblem::NotADatabase,
+            OutputError::Occupied => DestinationProblem::Occupied,
             OutputError::InUse => DestinationProblem::InUse,
             OutputError::Changed => DestinationProblem::Changed,
             OutputError::Denied => DestinationProblem::Denied,

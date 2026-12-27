@@ -12,9 +12,10 @@ It is free and open source, and it works on your own computer. It needs no accou
 - **Change** the table with steps: filters, formulas, similar spellings, months that become rows, groups, values of another table, and rules. The app shows the result before you accept a step.
 - **Repeat** the work with the next file, or with a folder of files. The app says what changed and asks only about that.
 - **Count** every row. A row is saved, removed for a reason that you can see, or set aside. The numbers open the rows.
-- **Save** into a SQLite database with exact types and keys. The old database stays as it was until the new one is complete.
+- **Connect** the tables. The app proposes the keys, the relations and the tables that hide inside another one, with its evidence. You decide.
+- **Save** into a SQLite database with exact types and keys, or as an Excel workbook, CSV files or Parquet files. What was there before stays as it was until the new result is complete.
 
-The interface is in English and Spanish. Relations between tables, Postgres, protected copies and runs without the app are not ready.
+The interface is in English and Spanish. Postgres, protected copies and runs without the app are not ready.
 
 ## Build
 

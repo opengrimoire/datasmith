@@ -162,7 +162,7 @@ fn a_new_structure_keeps_the_table_of_others_when_a_run_adds_rows() {
     saving.test.recipe.set_key(table, key).unwrap();
     saving.saves();
     saving.change_by_hand("CREATE TABLE notas (nota TEXT)");
-    saving.test.recipe.set_way(Way::Add);
+    saving.test.recipe.set_way(Way::Add).expect("a database");
     saving.renames(2, "Total");
     let decision = saving.waits();
     assert!(

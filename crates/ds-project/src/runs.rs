@@ -8,6 +8,7 @@ use crate::project::ProjectError;
 use crate::store::storage;
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{ColumnId, SourceId, TableId};
+use ds_recipe::recipe::FilesFormat;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -60,6 +61,8 @@ pub enum Cause {
     Tables,
     /// The destination has something that this project did not write.
     Destination,
+    /// A workbook cannot have one of the tables.
+    Workbook,
     /// The destination cannot be written.
     Write,
     /// A step has no values on this computer, or a value that does not fit.
@@ -98,6 +101,12 @@ pub struct TableCount {
     /// the table are not the same anymore.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub new_numbers: bool,
+    /// Texts of a file that got a mark, so that a spreadsheet does not run them as formulas.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub guarded: u64,
+    /// The names of the columns whose numbers or days went as texts, because a workbook would change them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub as_text: Vec<String>,
 }
 
 /// What a run did with a table of a database that keeps its rows. [`TableCount::rows`] is the sum of the first three.
@@ -207,6 +216,16 @@ const fn is_none(rows: &u64) -> bool {
     *rows == 0
 }
 
+/// A folder that a run replaces.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Aside {
+    /// Its name while the new one gets its place.
+    pub place: PathBuf,
+    /// The names of the files that an earlier run wrote there.
+    pub names: Vec<String>,
+}
+
 /// One run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -226,9 +245,18 @@ pub struct Record {
     pub version: String,
     /// The place of the database.
     pub destination: PathBuf,
-    /// The unfinished file. A crash leaves it there.
+    /// The kind of files that the run writes. A database has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<FilesFormat>,
+    /// The names of the files in the folder after the run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
+    /// The unfinished file or folder. A crash leaves it there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temporary: Option<PathBuf>,
+    /// The old folder, which gets another name just before the new one gets its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aside: Option<Aside>,
     /// What says that a database is the one of this run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<String>,
@@ -264,7 +292,10 @@ impl Record {
             cause: None,
             version: env!("CARGO_PKG_VERSION").to_owned(),
             destination,
+            files: None,
+            names: Vec::new(),
             temporary: None,
+            aside: None,
             mark: None,
             number: None,
             structure: Vec::new(),

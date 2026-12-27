@@ -1,8 +1,9 @@
-//! Writes finished tables into a database that other programs use.
+//! Writes finished tables into a database or into files that other programs use.
 //!
 //! The destination gets everything or nothing. It has names that need no quotes, a type and a check for each column,
 //! and a key for each table.
 
+pub mod files;
 pub mod names;
 pub mod sqlite;
 pub mod table;
@@ -18,6 +19,9 @@ pub enum OutputError {
     /// The place has something that is not a database.
     #[error("the place has something that is not a database")]
     NotADatabase,
+    /// The place has something else than the files that go there.
+    #[error("the place has something else")]
+    Occupied,
     /// Another program uses the database, or stopped in the middle of its work.
     #[error("another program uses the database")]
     InUse,

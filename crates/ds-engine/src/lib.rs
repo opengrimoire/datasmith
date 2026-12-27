@@ -9,6 +9,7 @@ mod duplicates;
 mod error;
 pub mod export;
 pub mod facts;
+pub mod files;
 mod filter;
 pub mod fit;
 mod groups;

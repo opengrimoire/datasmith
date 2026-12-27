@@ -28,7 +28,7 @@ impl Saving {
         let key = Some(Key::Generated { column });
         recipe.set_key(recipe.tables[0].id, key).unwrap();
         saving.saves();
-        saving.test.recipe.set_way(way);
+        saving.test.recipe.set_way(way).expect("a database");
         saving
     }
 
@@ -230,7 +230,11 @@ fn a_table_that_joins_rows_of_files_needs_a_key() {
         .unwrap();
     assert_eq!(saving.waits(), Decision::NeedsKey { table });
     // A database that is made again has no old rows.
-    saving.test.recipe.set_way(Way::Replace);
+    saving
+        .test
+        .recipe
+        .set_way(Way::Replace)
+        .expect("a database");
     saving.saves();
     assert_eq!(saving.numbers(), ["1 A-1", "2 A-2", "3 A-3"]);
 }
@@ -256,7 +260,7 @@ fn a_database_that_no_run_knows_is_only_made_again() {
 fn a_table_without_any_key_gets_new_rows_too() {
     let mut saving = Saving::new("ventas.csv", PLAIN);
     saving.saves();
-    saving.test.recipe.set_way(Way::Add);
+    saving.test.recipe.set_way(Way::Add).expect("a database");
     saving.has_all();
     saving.write("ventas.csv", LATER);
     saving.saves();
@@ -312,8 +316,12 @@ fn other_columns_give_all_rows_a_new_number() {
     assert!(saving.last().tables[0].new_numbers);
     // The next run knows these numbers.
     saving.write("ventas.csv", LATER.replace("A-5;Luz;5,00", "A-1;Ana;1,50"));
-    saving.test.recipe.set_way(Way::Update);
-    saving.test.recipe.set_way(Way::Replace);
+    saving.test.recipe.set_way(Way::Update).expect("a database");
+    saving
+        .test
+        .recipe
+        .set_way(Way::Replace)
+        .expect("a database");
     saving.saves();
     let numbers = saving.numbers();
     assert_eq!(numbers.last().map(String::as_str), Some("9 A-6"));
@@ -355,7 +363,11 @@ fn numbers_stay_after_a_run_that_added_rows() {
     saving.write("ventas.csv", LATER);
     saving.saves();
     // Now only the rows of the last file are wanted.
-    saving.test.recipe.set_way(Way::Replace);
+    saving
+        .test
+        .recipe
+        .set_way(Way::Replace)
+        .expect("a database");
     saving.write("ventas.csv", format!("{LATER}A-7;Eva;7,00\n"));
     saving.saves();
     assert_eq!(saving.numbers(), ["5 A-5", "6 A-6", "7 A-7"]);

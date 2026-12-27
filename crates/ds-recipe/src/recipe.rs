@@ -55,6 +55,44 @@ pub enum Destination {
         /// What happens with the rows that are there.
         way: Way,
     },
+    /// Files, for a spreadsheet or for other programs. New ones always replace the old ones.
+    Files {
+        /// The kind of files.
+        format: FilesFormat,
+    },
+}
+
+/// A kind of files that a run can write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FilesFormat {
+    /// A folder with one text file for each table.
+    Csv,
+    /// One workbook with a sheet for each table.
+    Excel,
+    /// A folder with one Parquet file for each table.
+    Parquet,
+}
+
+impl FilesFormat {
+    /// How the name of each file ends, without the point.
+    #[must_use]
+    pub const fn ending(self) -> &'static str {
+        match self {
+            Self::Csv => "csv",
+            Self::Excel => "xlsx",
+            Self::Parquet => "parquet",
+        }
+    }
+
+    /// True when the tables go into a folder of their own.
+    #[must_use]
+    pub const fn is_folder(self) -> bool {
+        match self {
+            Self::Csv | Self::Parquet => true,
+            Self::Excel => false,
+        }
+    }
 }
 
 /// What a run does with the rows that a destination has.

@@ -247,7 +247,7 @@ fn later(way: Way, choice: WithoutPartner) -> Shop {
     });
     recipe.set_key(shop.orders, key).unwrap();
     shop.saving.saves();
-    shop.saving.test.recipe.set_way(way);
+    shop.saving.test.recipe.set_way(way).expect("a database");
     let clients = "Clave;Nombre\nC-1;Ana\nC-4;Leo\n";
     shop.saving.write("clients.csv", clients);
     shop.saving.write("orders.csv", LATER);
@@ -346,7 +346,11 @@ fn a_partner_that_comes_later_brings_a_row_of_a_loaded_file() {
     shop.decide(WithoutPartner::SetAside);
     shop.saving.saves();
     assert_eq!(shop.count(shop.orders), [5, 4, 1, 4, 0]);
-    shop.saving.test.recipe.set_way(Way::Add);
+    shop.saving
+        .test
+        .recipe
+        .set_way(Way::Add)
+        .expect("a database");
     shop.saving.has_all();
     shop.saving
         .write("clients.csv", "Clave;Nombre\nC-8;Leo\nC-9;Sol\n");

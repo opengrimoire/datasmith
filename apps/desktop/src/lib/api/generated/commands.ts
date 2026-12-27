@@ -280,7 +280,11 @@ step: string,
 /**
  * The choice.
  */
-choice: ConflictChoice, } | { "type": "setWay", 
+choice: ConflictChoice, } | { "type": "setDestination", 
+/**
+ * The kind.
+ */
+kind: DestinationKind, } | { "type": "setWay", 
 /**
  * The way.
  */
@@ -1190,6 +1194,22 @@ things: Array<OtherView>, } | { "type": "nameTaken",
 /**
  * The name.
  */
+name: string, } | { "type": "notInExcel", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * Why not.
+ */
+why: ExcelLimit, 
+/**
+ * The column with a text that is too long.
+ */
+column: string | null, } | { "type": "strangeFile", 
+/**
+ * Its name.
+ */
 name: string, } | { "type": "destination", 
 /**
  * True when this project wrote it, and somebody changed it after that.
@@ -1201,9 +1221,14 @@ changed: boolean,
 othersStay: boolean, };
 
 /**
+ * What a run makes.
+ */
+export type DestinationKind = "sqlite" | "excel" | "csv" | "parquet";
+
+/**
  * Why a database cannot be saved.
  */
-export type DestinationProblem = "no_folder" | "not_a_database" | "in_use" | "changed" | "denied" | "is_source" | "write";
+export type DestinationProblem = "no_folder" | "not_a_database" | "occupied" | "in_use" | "changed" | "denied" | "is_source" | "write";
 
 /**
  * A cell that is not the same in the database and in the files.
@@ -1599,6 +1624,11 @@ name: string,
  * The language.
  */
 language: Language, };
+
+/**
+ * What a workbook cannot have.
+ */
+export type ExcelLimit = "name" | "sameName" | "rows" | "columns" | "cell";
 
 /**
  * Something that some values of a column have.
@@ -2635,7 +2665,7 @@ export type RuleKind = "notEmpty" | "unique" | "range" | "list" | "like" | "emai
 /**
  * What a run needed, or what was wrong.
  */
-export type RunCause = "questions" | "file" | "shape" | "misfits" | "rule" | "key" | "tables" | "destination" | "write" | "step" | "program";
+export type RunCause = "questions" | "file" | "shape" | "misfits" | "rule" | "key" | "tables" | "destination" | "workbook" | "write" | "step" | "program";
 
 /**
  * How a run ended.
@@ -2661,7 +2691,15 @@ changed: ChangedView | null,
 /**
  * True when no row could keep the number that it had in the old database.
  */
-newNumbers: boolean, };
+newNumbers: boolean, 
+/**
+ * Texts that start with a mark now, so that a spreadsheet does not run them as formulas.
+ */
+guarded: number, 
+/**
+ * Columns whose numbers or days went to a workbook as texts, because it would change them.
+ */
+asText: Array<string>, };
 
 /**
  * One run.
@@ -2684,7 +2722,11 @@ outcome: RunOutcome,
  */
 cause: RunCause | null, 
 /**
- * The file of the database.
+ * What it made.
+ */
+kind: DestinationKind, 
+/**
+ * The file, or the folder of the files.
  */
 destination: string, 
 /**
@@ -2739,7 +2781,11 @@ number: string, };
  */
 export type SavingView = { 
 /**
- * The file of the database.
+ * What a run makes.
+ */
+kind: DestinationKind, 
+/**
+ * The file, or the folder of the files.
  */
 place: string, 
 /**

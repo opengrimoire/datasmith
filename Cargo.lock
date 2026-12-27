@@ -1155,9 +1155,12 @@ dependencies = [
 name = "ds-output"
 version = "0.1.0"
 dependencies = [
+ "calamine",
  "ds-recipe",
  "getrandom 0.4.4",
+ "rust_xlsxwriter",
  "serde",
+ "sha2",
  "sqlx",
  "tempfile",
  "thiserror 2.0.24",
@@ -3364,6 +3367,16 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rust_xlsxwriter"
+version = "0.107.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa9eb129d2e27b0ae98885cabe9e6389acfd98c31181294552828b0c6907a248"
+dependencies = [
+ "tempfile",
+ "zip",
 ]
 
 [[package]]

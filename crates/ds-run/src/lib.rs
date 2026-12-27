@@ -28,6 +28,7 @@ pub mod settle;
 mod shares;
 pub mod suggest;
 pub mod tables;
+mod written;
 
 pub use added::NewColumn;
 pub use ds_output::sqlite::Difference;

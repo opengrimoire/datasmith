@@ -22,6 +22,7 @@ fn column(name: &str, kind: ColumnType) -> Column {
     Column {
         id: ColumnId(1),
         name: name.to_owned(),
+        title: name.to_owned(),
         comment: None,
         kind,
         digits: 10,
@@ -33,6 +34,7 @@ fn table(columns: Vec<Column>) -> Table {
     Table {
         id: TableId(1),
         name: "sales".to_owned(),
+        title: "Sales".to_owned(),
         comment: None,
         columns,
         generated: None,

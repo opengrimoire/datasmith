@@ -136,6 +136,9 @@ const RESERVED: &[&str] = &[
     "xmin",
 ];
 
+/// Names that Windows keeps for devices, also with an ending.
+const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
+
 /// The words of a text. In Spanish `año` without its tilde is another word, so it becomes `anio`, as people write it.
 fn plain_words(text: &str) -> Vec<String> {
     let has_tilde = text.nfc().any(|letter| matches!(letter, 'ñ' | 'Ñ'));
@@ -154,6 +157,19 @@ fn start(text: &str, most: usize) -> &str {
         end -= 1;
     }
     &text[..end]
+}
+
+/// The name of a file, without its ending, for a name of [`names`]. Each system accepts it.
+#[must_use]
+pub fn file_stem(name: &str) -> String {
+    // A word such as `order` gets a mark as the name of a table, but a file does not need it.
+    let name = name.trim_end_matches('_');
+    let is_port = |start: &str| {
+        let number = name.strip_prefix(start);
+        number.is_some_and(|number| number.len() == 1 && number.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let is_device = DEVICES.contains(&name) || is_port("com") || is_port("lpt");
+    format!("{}{name}", if is_device { "_" } else { "" })
 }
 
 /// Makes a name for each text, all of them different. `other` is the name of a text without letters.

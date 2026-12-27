@@ -1,12 +1,13 @@
 <!--
   @component
-  What the last run needs from the person, with its answers. The database did not change.
+  What the last run needs from the person, with its answers. What was saved before did not change.
 -->
 <script lang="ts">
   import type {
     AreaDoubt,
     ConflictChoice,
     DecisionView,
+    DestinationKind,
     MoreView,
     PartnerChoice,
     PortionView,
@@ -31,19 +32,21 @@
     decision: DecisionView;
     project: ProjectView;
     place: Place;
-    /** The name of the file of the database. */
+    /** The name of the file, or of the folder of the files. */
     database: string;
     /** True when the answer of the person starts another run. */
     canAnswer: boolean;
     /** Starts another run, with an answer or as before. */
     onsave: (say: Say | null) => void;
-    /** Chooses another file for the database. */
+    /** What the run makes. */
+    kind: DestinationKind;
+    /** Chooses another place for the result. */
     onplace: () => void;
     /** Gives each row of a table a number. */
     onnumber: (table: string) => void;
   }
 
-  const { decision, canAnswer, project, place, database, onsave, onplace, onnumber }: Props = $props();
+  const { decision, canAnswer, project, place, database, kind, onsave, onplace, onnumber }: Props = $props();
 
   const t = $derived(preferences.t);
   const source = $derived(sourceOf(decision));
@@ -296,11 +299,19 @@
       case "destination":
         return cause.changed
           ? t.run.changedDatabase(database, cause.othersStay)
-          : t.run.otherDatabase(database);
+          : kind === "sqlite"
+            ? t.run.otherDatabase(database)
+            : t.run.otherFile(database);
       case "others":
         return t.run.others(database, cause.things);
       case "nameTaken":
         return t.run.nameTaken(database, cause.name);
+      case "notInExcel": {
+        const column = table?.columns.find((column) => column.id === cause.column)?.name ?? "";
+        return t.run.notInExcel(name, cause.why, column);
+      }
+      case "strangeFile":
+        return t.run.strangeFile(database, cause.name);
       // Rust never puts a file of a folder into another one.
       case "inFolder":
         return file;
@@ -340,8 +351,8 @@
     return choices.map((choice) => ({ choice, label: labels[choice] }));
   }
 
-  /** Opens the place where a person chooses the columns that name each row. */
-  function chooseKey(table: string): void {
+  /** Opens a table where its name and its key can change. */
+  function openDetails(table: string): void {
     place.choose(table);
     place.isDetailed = true;
     place.tab = "database";
@@ -519,7 +530,7 @@
       <Button onclick={seeFile}>{seeSource}</Button>
     {:else if decision.type === "needsKey"}
       {const id = $derived(decision.table)}
-      <Button onclick={() => chooseKey(id)}>{t.run.chooseKey}</Button>
+      <Button onclick={() => openDetails(id)}>{t.run.chooseKey}</Button>
       <Button onclick={onplace}>{t.run.otherPlace}</Button>
     {:else if decision.type === "structure"}
       <Button kind="danger" onclick={() => onsave("accept")}>{t.run.makeAgain}</Button>
@@ -527,7 +538,13 @@
     {:else if decision.type === "others"}
       <Button kind="danger" onclick={() => onsave("accept")}>{t.run.saveAnyway}</Button>
       <Button onclick={onplace}>{t.run.otherPlace}</Button>
-    {:else if decision.type === "nameTaken"}
+    {:else if decision.type === "notInExcel"}
+      {const id = $derived(decision.table)}
+      {#if decision.why === "name" || decision.why === "sameName"}
+        <Button onclick={() => openDetails(id)}>{t.clean.rename}</Button>
+      {/if}
+      <Button onclick={() => (place.tab = "database")}>{t.run.otherKind}</Button>
+    {:else if decision.type === "nameTaken" || decision.type === "strangeFile"}
       <Button onclick={onplace}>{t.run.otherPlace}</Button>
     {:else if decision.type === "destination"}
       <Button kind="danger" onclick={() => onsave("accept")}>

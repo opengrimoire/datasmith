@@ -20,8 +20,8 @@ const HEADER: usize = 100;
 const MAGIC: &[u8] = b"SQLite format 3\0";
 
 /// How the names of unfinished files start and end.
-const PREFIX: &str = ".datasmith-";
-const ENDING: &str = ".unfinished";
+pub(crate) const PREFIX: &str = ".datasmith-";
+pub(crate) const ENDING: &str = ".unfinished";
 
 /// Links that lead to other links, before the place counts as one that is not there.
 const MOST_LINKS: usize = 40;
@@ -35,6 +35,11 @@ const PATIENCE: Duration = Duration::from_secs(2);
 pub struct Mark(String);
 
 impl Mark {
+    /// The mark of files that are not a database. It is a hash of what they have.
+    pub(crate) const fn of_files(hash: String) -> Self {
+        Self(hash)
+    }
+
     fn new(header: &[u8; HEADER], file: &Metadata) -> Self {
         let start: String = header.iter().map(|byte| format!("{byte:02x}")).collect();
         let changed = file.modified().ok();
@@ -240,7 +245,7 @@ pub(super) fn create(path: &Path, place: &Path) -> Result<(), OutputError> {
     Ok(())
 }
 
-/// Removes an unfinished file that a crash left. Another file is never touched.
+/// Removes an unfinished file, or an unfinished folder with its files, that a crash left. Another file is never touched.
 ///
 /// # Errors
 ///
@@ -250,19 +255,36 @@ pub fn remove_temporary(path: &Path) -> Result<(), OutputError> {
     if !name.is_some_and(|name| name.starts_with(PREFIX) && name.ends_with(ENDING)) {
         return Ok(());
     }
-    match fs::remove_file(path) {
+    let is_folder = fs::symlink_metadata(path).is_ok_and(|about| about.is_dir());
+    let result = if is_folder {
+        remove_folder(path)
+    } else {
+        fs::remove_file(path)
+    };
+    match result {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
     }
 }
 
+/// Removes a folder that only has files. A folder with folders stays, because no run makes one.
+fn remove_folder(path: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    fs::remove_dir(path)
+}
+
 /// Writes a complete file to the disk, and not only to the memory of the system.
-pub(super) fn sync(path: &Path) -> io::Result<()> {
+pub(crate) fn sync(path: &Path) -> io::Result<()> {
     File::options().write(true).open(path)?.sync_all()
 }
 
 /// Makes the new name of a file durable. Windows does it with the file.
-pub(super) fn sync_folder(place: &Path) {
+pub(crate) fn sync_folder(place: &Path) {
     if cfg!(unix)
         && let Some(folder) = place.parent()
     {

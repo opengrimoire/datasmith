@@ -303,9 +303,11 @@ mirror! {
         Key,
         /// Rows do not fit with another table.
         Tables,
-        /// The place has another database.
+        /// The place has something else.
         Destination,
-        /// The database cannot be written.
+        /// A workbook cannot have one of the tables.
+        Workbook,
+        /// The result cannot be written.
         Write,
         /// A step has no values on this computer.
         Step,

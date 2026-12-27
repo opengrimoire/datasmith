@@ -1,6 +1,7 @@
 //! Commands that save the open project into a database, and what a screen shows about it.
 
 use crate::changes::set_key;
+use crate::destination::{DestinationKind, chosen, place, written};
 use crate::projects::{FilePath, Nothing};
 use crate::session::{KeyLook, SaveRequest, State, Subject};
 use crate::view::{
@@ -8,7 +9,7 @@ use crate::view::{
     ThingKind, WayChoice,
 };
 use crate::{App, Folders, Problem, view};
-use ds_output::names::names;
+use ds_output::files::Misfit;
 use ds_output::sqlite::Other;
 use ds_project::runs::Cause;
 use ds_recipe::check::ColumnType;
@@ -20,22 +21,17 @@ use ds_run::save::Decision;
 use ds_run::settle::settle;
 use ds_run::{Difference, More, RunError, Same, Unlike, has_rows_of_files};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
 
 /// How many runs a screen shows.
 const RUNS: usize = 20;
-
-/// What a database file is called when nobody wrote an ending.
-const ENDING: &str = "sqlite";
-
-/// Names that Windows keeps for devices, with any ending.
-const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
 
 /// How the project is saved, and what happened before.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SavingView {
-    /// The file of the database.
+    /// What a run makes.
+    pub kind: DestinationKind,
+    /// The file, or the folder of the files.
     pub place: String,
     /// True when a person chose the place, or a run used it already.
     pub chosen: bool,
@@ -553,6 +549,22 @@ pub enum DecisionView {
         /// The name.
         name: String,
     },
+    /// A workbook cannot have a table.
+    NotInExcel {
+        /// The table.
+        #[cfg_attr(test, ts(as = "String"))]
+        table: TableId,
+        /// Why not.
+        why: ExcelLimit,
+        /// The column with a text that is too long.
+        #[cfg_attr(test, ts(as = "Option<String>"))]
+        column: Option<ColumnId>,
+    },
+    /// The folder for the files has something that no run wrote.
+    StrangeFile {
+        /// Its name.
+        name: String,
+    },
     /// The place has another database. A person can accept to replace it.
     Destination {
         /// True when this project wrote it, and somebody changed it after that.
@@ -561,6 +573,23 @@ pub enum DecisionView {
         #[serde(rename = "othersStay")]
         others_stay: bool,
     },
+}
+
+/// What a workbook cannot have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum ExcelLimit {
+    /// The name of the table as the name of a sheet.
+    Name,
+    /// Two sheets with the same name.
+    SameName,
+    /// So many rows.
+    Rows,
+    /// So many columns.
+    Columns,
+    /// A text that is so long.
+    Cell,
 }
 
 /// One run.
@@ -576,7 +605,9 @@ pub struct RunView {
     pub outcome: RunOutcome,
     /// Why it did not save.
     pub cause: Option<RunCause>,
-    /// The file of the database.
+    /// What it made.
+    pub kind: DestinationKind,
+    /// The file, or the folder of the files.
     pub destination: String,
     /// The names of the sources whose columns came in another order, or with another writing, than before.
     pub other_form: Vec<String>,
@@ -597,6 +628,11 @@ pub struct RunTableView {
     /// True when no row could keep the number that it had in the old database.
     #[serde(rename = "newNumbers")]
     pub new_numbers: bool,
+    /// Texts that start with a mark now, so that a spreadsheet does not run them as formulas.
+    pub guarded: u64,
+    /// Columns whose numbers or days went to a workbook as texts, because it would change them.
+    #[serde(rename = "asText")]
+    pub as_text: Vec<String>,
 }
 
 /// What a run changed in a table of a database that was already there.
@@ -1118,6 +1154,21 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             things: things.iter().map(OtherView::from).collect(),
         },
         Decision::NameTaken { name } => DecisionView::NameTaken { name: name.clone() },
+        Decision::NotInExcel { table, why } => {
+            let (why, column) = match why {
+                Misfit::Name => (ExcelLimit::Name, None),
+                Misfit::SameName => (ExcelLimit::SameName, None),
+                Misfit::Rows => (ExcelLimit::Rows, None),
+                Misfit::Columns => (ExcelLimit::Columns, None),
+                Misfit::Cell(column) => (ExcelLimit::Cell, Some(*column)),
+            };
+            DecisionView::NotInExcel {
+                table: *table,
+                why,
+                column,
+            }
+        }
+        Decision::StrangeFile { name } => DecisionView::StrangeFile { name: name.clone() },
         Decision::Destination {
             changed,
             others_stay,
@@ -1199,54 +1250,6 @@ fn key_view(state: &State, table: &ds_recipe::recipe::Table) -> TableKeyView {
     }
 }
 
-/// A name for the file of the database that each system accepts.
-fn file_name(project: &str) -> String {
-    let name = names([project], "database").pop().unwrap_or_default();
-    // A word such as `order` gets a mark as the name of a table, but a file does not need it.
-    let name = name.trim_end_matches('_');
-    let is_port = |start: &str| {
-        let number = name.strip_prefix(start);
-        number.is_some_and(|number| number.len() == 1 && number.bytes().all(|b| b.is_ascii_digit()))
-    };
-    let mark = if DEVICES.contains(&name) || is_port("com") || is_port("lpt") {
-        "_"
-    } else {
-        ""
-    };
-    format!("{mark}{name}.{ENDING}")
-}
-
-/// Where the database goes: the place that a person chose, or beside the first file.
-fn place(state: &State, folders: &Folders) -> PathBuf {
-    let private = &state.snapshot.private;
-    if let Some(place) = &private.destination {
-        return place.clone();
-    }
-    let recipe = &state.snapshot.recipe;
-    let mut files = recipe.sources.iter();
-    let first = files.find_map(|source| private.places.get(&source.id));
-    let folder = first
-        .and_then(|file| file.parent())
-        // Nobody finds a database in the folder of the app.
-        .filter(|folder| folder.is_absolute() && !folder.starts_with(&folders.data))
-        .unwrap_or(&folders.documents);
-    // A project of a database often has the name of that database. The result goes beside it, never into it.
-    let is_source = |place: &PathBuf| {
-        let place = place.to_string_lossy().to_lowercase();
-        let mut files = private.places.values();
-        files.any(|file| file.to_string_lossy().to_lowercase() == place)
-    };
-    let name = file_name(&recipe.name);
-    let mut place = folder.join(&name);
-    let mut number = 2_u32;
-    while is_source(&place) {
-        let start = name.trim_end_matches(ENDING).trim_end_matches('.');
-        place = folder.join(format!("{start}_{number}.{ENDING}"));
-        number += 1;
-    }
-    place
-}
-
 fn is_ready(state: &State) -> bool {
     let tables = &state.snapshot.recipe.tables;
     let is_known = |table: &ds_recipe::recipe::Table| {
@@ -1269,6 +1272,7 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
     let recipe = &state.snapshot.recipe;
     let runs = state.project.runs().last(RUNS)?.into_iter();
     Ok(SavingView {
+        kind: DestinationKind::of(recipe),
         place: place(state, folders).to_string_lossy().into_owned(),
         chosen: state.snapshot.private.destination.is_some(),
         way: recipe.way().into(),
@@ -1301,6 +1305,9 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
                 ended: record.ended.map(|ended| ended.to_string()),
                 outcome: record.outcome.into(),
                 cause: record.cause.map(Into::into),
+                kind: record
+                    .files
+                    .map_or(DestinationKind::Sqlite, DestinationKind::of_files),
                 destination: written(&record.destination),
                 other_form: record
                     .other_form
@@ -1329,6 +1336,8 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
                             total: changed.total,
                         }),
                         new_numbers: table.new_numbers,
+                        guarded: table.guarded,
+                        as_text: table.as_text,
                         name: table.name,
                     })
                     .collect(),
@@ -1464,17 +1473,6 @@ fn start(state: &mut State, folders: &Folders, input: &SaveInput) -> Result<(), 
     Ok(())
 }
 
-/// The place that a person chose, with an ending.
-fn chosen(path: &Path) -> Result<PathBuf, Problem> {
-    if !path.is_absolute() || path.file_name().is_none() {
-        return Err(Problem::Request);
-    }
-    if path.extension().is_some() {
-        return Ok(path.to_path_buf());
-    }
-    Ok(path.with_extension(ENDING))
-}
-
 impl App {
     /// Shows how the project is saved. The first question after a decision starts to look at the keys.
     pub(crate) fn saving(&self, _: Nothing) -> Result<SavingView, Problem> {
@@ -1501,8 +1499,9 @@ impl App {
     /// Changes the file of the database. The next run writes there.
     pub(crate) fn save_to(&self, input: FilePath) -> Result<SavingView, Problem> {
         self.with(|session| {
-            let place = chosen(&input.path)?;
             let mut state = session.state();
+            let kind = DestinationKind::of(&state.snapshot.recipe);
+            let place = chosen(&input.path, kind)?;
             state
                 .project
                 .change_private(|private| private.destination = Some(place))?;
@@ -1515,55 +1514,5 @@ impl App {
             state.save_problem = None;
             saving(&state, &self.folders)
         })
-    }
-}
-
-/// A place as a person writes it. Windows starts the real place of a file with `\\?\`, which nobody types.
-fn written(place: &Path) -> String {
-    let text = place.to_string_lossy();
-    match text.strip_prefix(r"\\?\") {
-        Some(rest) => match rest.strip_prefix(r"UNC\") {
-            Some(share) => format!(r"\\{share}"),
-            None => rest.to_owned(),
-        },
-        None => text.into_owned(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{chosen, file_name, written};
-    use crate::Problem;
-    use std::path::Path;
-
-    #[test]
-    fn the_file_has_a_name_that_each_system_accepts() {
-        assert_eq!(file_name("Ventas de marzo"), "ventas_de_marzo.sqlite");
-        assert_eq!(file_name("Order"), "order.sqlite");
-        assert_eq!(file_name("CON"), "_con.sqlite");
-        assert_eq!(file_name("com1"), "_com1.sqlite");
-        assert_eq!(file_name("Company"), "company.sqlite");
-        assert_eq!(file_name("../.."), "database.sqlite");
-    }
-
-    #[test]
-    fn a_place_is_shown_as_a_person_writes_it() {
-        let shown = |place: &str| written(Path::new(place));
-        assert_eq!(shown(r"\\?\C:\Sales\a.sqlite"), r"C:\Sales\a.sqlite");
-        assert_eq!(
-            shown(r"\\?\UNC\server\all\a.sqlite"),
-            r"\\server\all\a.sqlite"
-        );
-        assert_eq!(shown(r"\\server\all\a.sqlite"), r"\\server\all\a.sqlite");
-        assert_eq!(shown("/home/sales/a.sqlite"), "/home/sales/a.sqlite");
-    }
-
-    #[test]
-    fn a_chosen_place_gets_an_ending_when_it_has_none() {
-        let folder = std::env::temp_dir();
-        let place = chosen(&folder.join("sales")).unwrap();
-        assert_eq!(place, folder.join("sales.sqlite"));
-        assert_eq!(chosen(&folder.join("a.db")).unwrap(), folder.join("a.db"));
-        assert_eq!(chosen(Path::new("sales")), Err(Problem::Request));
     }
 }

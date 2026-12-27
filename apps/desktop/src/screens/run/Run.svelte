@@ -113,6 +113,7 @@
         {project}
         {place}
         {database}
+        kind={saving.kind}
         canAnswer={saving.asked !== null}
         onsave={save}
         onplace={() => next.choosePlace()}
@@ -165,7 +166,17 @@
                     {#if table.changed !== null}
                       <p class="text-text-2">{changedText(table.changed)}</p>
                     {/if}
-                    {#if table.newNumbers}<p class="text-text-2">{t.run.newNumbers}</p>{/if}
+                    {#if table.newNumbers}
+                      <p class="text-text-2">
+                        {run.kind === "sqlite" ? t.run.newNumbers : t.run.newNumbersOfFiles}
+                      </p>
+                    {/if}
+                    {#if table.guarded > 0}
+                      <p class="text-text-2">{t.run.guarded(table.guarded)}</p>
+                    {/if}
+                    {#if table.asText.length > 0}
+                      <p class="text-text-2">{t.run.asText(t.common.list(table.asText))}</p>
+                    {/if}
                   {/each}
                   {#if run.otherForm.length > 0}
                     <p class="text-text-2">{t.run.otherForm(t.common.list(run.otherForm))}</p>

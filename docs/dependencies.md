@@ -16,6 +16,7 @@ Every direct dependency that ships in the app has a line here. Licenses are perm
 | `encoding_rs`           | Decodes text files. Browsers use it.                                                                                                        | (Apache 2.0 or MIT) and BSD 3-Clause |
 | `getrandom`             | Random numbers of the system, for ids and keys                                                                                              | MIT or Apache 2.0                    |
 | `jiff`                  | Dates and times, with time zones                                                                                                            | MIT or Unlicense                     |
+| `rust_xlsxwriter`       | Writes Excel workbooks. It keeps only a few rows in memory.                                                                                 | MIT or Apache 2.0                    |
 | `serde`, `serde_json`   | Typed reading and writing of the recipe and of the messages between Rust and the interface                                                  | MIT or Apache 2.0                    |
 | `sha2`                  | Hashes: the content of a file, and the names of saved partial results                                                                       | MIT or Apache 2.0                    |
 | `sqlx`                  | Reads and writes databases of SQLite. Its own SQLite is inside the app, so the computer needs none.                                         | MIT or Apache 2.0                    |

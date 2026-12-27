@@ -152,8 +152,8 @@ export const es: Catalog = {
     database: "Base de datos",
     run: "Guardar",
     questions: (count) => some(count, "pregunta abierta", "preguntas abiertas"),
-    leaving: "La base de datos todavía no se guarda",
-    leavingStops: "Si sales ahora, el proceso se detiene y la base de datos queda como estaba antes.",
+    leaving: "La aplicación todavía está guardando",
+    leavingStops: "Si sales ahora, el proceso se detiene y lo que había antes queda como estaba.",
     stay: "Seguir guardando",
     leave: "Detener y salir",
     work: {
@@ -873,6 +873,16 @@ export const es: Catalog = {
     remove: "Quitar",
     removeRelation: (table, to) => `Quitar la conexión de ${table} con ${to}`,
     where: "Dónde se guarda",
+    kind: "Guardar como:",
+    kinds: {
+      sqlite: { label: "Base de datos SQLite", note: "Un archivo para aplicaciones y desarrolladores." },
+      excel: { label: "Libro de Excel", note: "Una hoja para cada tabla." },
+      csv: { label: "Archivos CSV", note: "Una carpeta con un archivo de texto para cada tabla." },
+      parquet: {
+        label: "Archivos Parquet",
+        note: "Una carpeta con un archivo para cada tabla, para herramientas de datos.",
+      },
+    },
     how: "Cuando la base de datos ya existe:",
     ways: {
       replace: { label: "Hacer sus tablas de nuevo", note: "Solo tienen lo que hay ahora en los archivos." },
@@ -889,9 +899,8 @@ export const es: Catalog = {
       `Cuando una celda de ${table} está vacía en los archivos y la base de datos tiene un valor:`,
   },
   run: {
-    title: (tables) =>
-      tables === 1 ? "Guardar esta tabla en la base de datos" : "Guardar estas tablas en la base de datos",
-    choosePlace: "Cambiar dónde se guarda la base de datos",
+    title: (tables) => (tables === 1 ? "Guardar esta tabla en" : "Guardar estas tablas en"),
+    choosePlace: "Cambiar dónde se guarda",
     looking: "Buscando qué distingue a cada fila",
     number: "un número nuevo",
     numberName: "número",
@@ -1031,6 +1040,21 @@ export const es: Catalog = {
       stays
         ? `Alguien cambió ${name} después de la última vez. Al guardar se hacen de nuevo las tablas de este proyecto, sin esos cambios. Todo lo demás en la base de datos se queda.`
         : `Alguien cambió ${name} después de la última vez. Al guardar se reemplazan esos cambios.`,
+    otherFile: (name) =>
+      `Ya hay un archivo llamado ${name} y este proyecto no lo hizo. Al guardar se reemplaza.`,
+    strangeFile: (folder, name) =>
+      `La carpeta ${folder} tiene ${name}, que este proyecto no hizo. La aplicación no lo quita. Elige otra carpeta o muévelo a otro lugar.`,
+    notInExcel: (table, why, column) => {
+      const reasons = {
+        name: `Excel no acepta el nombre ${table} para una hoja. Puede tener 31 caracteres y ninguno de estos: [ ] : * ? / \\`,
+        sameName: `Para Excel, el nombre ${table} es igual al de otra tabla. Cambia el nombre de una de ellas.`,
+        rows: `${table} tiene más filas de las que caben en una hoja de Excel.`,
+        columns: `${table} tiene más columnas de las que caben en una hoja de Excel.`,
+        cell: `${column} en ${table} tiene un texto demasiado largo para una celda de Excel.`,
+      };
+      return reasons[why];
+    },
+    otherKind: "Guardar de otra forma",
     others: (name, others) => {
       const named = (isLost: boolean) => {
         const found = others.filter((other) => other.isLost === isLost);
@@ -1060,8 +1084,8 @@ export const es: Catalog = {
     treatAsBefore: "Guardar de todos modos",
     filesGone: (folder, names, count) =>
       count === 1
-        ? `El contenido de ${names} ya no está en ${folder}, así que sus filas saldrían de la base de datos.`
-        : `El contenido de estos archivos ya no está en ${folder}, así que sus filas saldrían de la base de datos: ${names}.`,
+        ? `El contenido de ${names} ya no está en ${folder}, así que sus filas saldrían del resultado.`
+        : `El contenido de estos archivos ya no está en ${folder}, así que sus filas saldrían del resultado: ${names}.`,
     withoutGone: "Guardar sin esas filas",
     unclearInFolder: (name) => `${name} tiene más de una tabla con las columnas de los demás archivos.`,
     newFile: {
@@ -1096,7 +1120,7 @@ export const es: Catalog = {
     empty: "vacía",
     otherPlace: "Elegir otro lugar",
     last: "Guardados anteriores",
-    nothingNew: "La base de datos ya está al día con estos archivos y pasos.",
+    nothingNew: "Lo guardado ya está al día con estos archivos y pasos.",
     otherForm: (names) =>
       `Las columnas de ${names} llegaron en otro orden o escritas de otra forma. Cada una quedó en su lugar.`,
     outcomes: {
@@ -1115,8 +1139,9 @@ export const es: Catalog = {
       rule: "Algunas filas no cumplían una regla.",
       key: "Algunas filas no se podían distinguir.",
       tables: "Algunas filas no coincidían con otra tabla.",
-      destination: "La base de datos ya tenía algo diferente.",
-      write: "No se pudo escribir la base de datos.",
+      destination: "En ese lugar ya había algo diferente.",
+      workbook: "Una de las tablas no cabe en Excel.",
+      write: "No se pudo escribir el resultado.",
       step: "Un paso no pudo terminar.",
       program: "La aplicación se cerró antes del final, o algo falló en ella.",
     },
@@ -1133,6 +1158,11 @@ export const es: Catalog = {
       there: (count) => `${n(count)} ya ${count === 1 ? "estaba" : "estaban"}`,
     },
     newNumbers: "Sus columnas cambiaron, así que todas sus filas tienen un número nuevo.",
+    newNumbersOfFiles: "Todas sus filas tienen un número nuevo.",
+    guarded: (count) =>
+      `${some(count, "texto empieza", "textos empiezan")} ahora con ' para que una hoja de cálculo no ${count === 1 ? "lo" : "los"} ejecute como fórmula.`,
+    asText: (names) =>
+      `Se guardó como texto, porque Excel cambiaría algunos de sus números o días: ${names}.`,
     inDatabase: (parts, total) => `En la base de datos: ${parts}, ${rows(total)} en total`,
     keeps: (count) =>
       `${rows(count)} de los archivos ${count === 1 ? "tenía" : "tenían"} otros valores, y la base de datos conservó los suyos`,
@@ -1155,7 +1185,7 @@ export const es: Catalog = {
     isRight: "Es correcto",
     tooLarge: (table) =>
       `El resultado de un paso de ${table} sería demasiado grande. Tiene demasiadas filas, o una suma tiene demasiadas cifras.`,
-    became: (count) => `${rows(count)} en la base de datos`,
+    became: (count) => `${rows(count)} en el resultado`,
   },
   kinds,
   formats,
@@ -1195,14 +1225,15 @@ export const es: Catalog = {
     internal: "Algo falló en la aplicación. Tus archivos no cambiaron.",
   },
   destinationProblems: {
-    no_folder: "La carpeta de la base de datos no está. Elige otro lugar.",
+    no_folder: "La carpeta donde se guarda no está. Elige otro lugar.",
     not_a_database: "En ese lugar hay un archivo que no es una base de datos. Elige otro nombre.",
-    in_use: "Otro programa usa la base de datos. Ciérrala ahí e inténtalo de nuevo.",
+    occupied: "En ese lugar hay otra cosa con este nombre. Elige otro nombre.",
+    in_use: "Otro programa usa lo que hay ahí. Ciérralo e inténtalo de nuevo.",
     changed:
-      "Otro programa cambió la base de datos durante el trabajo. No se reemplazó nada. Inténtalo de nuevo.",
+      "Otro programa cambió lo que hay ahí durante el trabajo. No se reemplazó nada. Inténtalo de nuevo.",
     denied: "El sistema no permite escribir ahí. Elige otro lugar.",
-    is_source: "Este es uno de los archivos que lee el proyecto. Elige otro nombre.",
-    write: "No se pudo escribir la base de datos. La anterior no cambió.",
+    is_source: "En ese lugar están los archivos que lee el proyecto. Elige otro nombre.",
+    write: "No se pudo escribir el resultado. Lo que había no cambió.",
   },
   fileProblems: {
     unreadable: "Este archivo no se puede leer como una tabla.",

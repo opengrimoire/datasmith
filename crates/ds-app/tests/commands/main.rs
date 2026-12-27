@@ -7,6 +7,7 @@
 
 mod cases;
 mod database;
+mod files;
 mod folder;
 mod formulas;
 mod json;

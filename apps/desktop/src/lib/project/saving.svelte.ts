@@ -61,7 +61,7 @@ export class Saving {
     return (this.view?.tables ?? []).some((one) => one.key === null && one.problem === null);
   }
 
-  /** Lets the person choose where the database is saved. */
+  /** Lets the person choose where the result is saved. */
   choosePlace(): void {
     const now = this.view?.place;
     if (now === undefined) return;

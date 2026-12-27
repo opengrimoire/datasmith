@@ -23,7 +23,7 @@ impl Saving {
         let key = Some(Key::Columns { columns });
         saving.test.recipe.set_key(table, key).unwrap();
         saving.saves();
-        saving.test.recipe.set_way(way);
+        saving.test.recipe.set_way(way).expect("a database");
         saving
     }
 

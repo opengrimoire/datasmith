@@ -23,6 +23,7 @@ use crate::renamed::{Missing, Same, can_be_absent, needed, no_columns};
 use crate::run::{Run, State};
 use crate::shares::{Compared, Measured, More, less_fits, measure, shares_before};
 use crate::tables::{self, Areas, Count, Stop, chain, finish_read, plan, stop};
+use crate::written::{self, FILES};
 use crate::{RunError, folder};
 use ds_engine::export::texts;
 use ds_engine::facts::digits;
@@ -30,6 +31,7 @@ use ds_engine::rows::{Rows, keep_finished};
 use ds_engine::{Work, cache};
 use ds_import::ReadError;
 use ds_output::OutputError;
+use ds_output::files::Misfit;
 use ds_output::sqlite::{
     Difference, Found, Mark, Other, TableWriter, Writer, look, remove_temporary, resolve, sign,
     unfinished,
@@ -559,6 +561,18 @@ pub enum Decision {
         /// The name.
         name: String,
     },
+    /// A workbook cannot have a table.
+    NotInExcel {
+        /// The table.
+        table: TableId,
+        /// Why not.
+        why: Misfit,
+    },
+    /// The folder for the files has something that no run wrote.
+    StrangeFile {
+        /// Its name.
+        name: String,
+    },
     /// The destination has a database that this project did not write, or that somebody changed after the last run.
     Destination {
         /// What to accept.
@@ -656,6 +670,8 @@ impl Decision {
             | Self::RowsThere { .. }
             | Self::NeedsKey { .. }
             | Self::NameTaken { .. }
+            | Self::NotInExcel { .. }
+            | Self::StrangeFile { .. }
             | Self::Destination { .. } => None,
         }
     }
@@ -696,7 +712,9 @@ impl Decision {
             | Self::RowsThere { .. }
             | Self::Others { .. }
             | Self::NameTaken { .. }
+            | Self::StrangeFile { .. }
             | Self::Destination { .. } => Cause::Destination,
+            Self::NotInExcel { .. } => Cause::Workbook,
         }
     }
 }
@@ -749,6 +767,7 @@ impl Book<'_> {
         self.record.cause = cause;
         self.record.ended = Some(Timestamp::now());
         self.record.temporary = None;
+        written::clear(&mut self.record);
         // The destination is what it is, also when the disk is full now. [`tidy`] completes the record later.
         let _ = self.write();
     }
@@ -809,12 +828,20 @@ fn job(
         is_read && folder.is_some() && folder.as_deref() == place.parent()
     };
     let mut places = snapshot.private.places.values();
-    if places.any(|source| same(source) || around(source)) {
+    let files = snapshot.recipe.files();
+    if places.any(|source| same(source) || around(source))
+        || (files.is_some() && written::has_source(snapshot, place))
+    {
         return Err(RunError::IsSource);
     }
-    let there = match (snapshot.recipe.way(), look_or_see(snapshot, place)?) {
-        (_, None) => None,
-        (way, Some(mark)) => Some((way != Way::Replace, mark)),
+    let there = if let Some(format) = files {
+        match written::before(snapshot, (place, format), target)? {
+            Ok(mark) => mark.map(|mark| (false, Some(mark))),
+            Err(decision) => return Ok(End::Waits(decision)),
+        }
+    } else {
+        let way = snapshot.recipe.way();
+        look_or_see(snapshot, place)?.map(|mark| (way != Way::Replace, mark))
     };
     // A database that is not there anymore has nobody who expects its form.
     let (last, known) = match &there {
@@ -830,7 +857,7 @@ fn job(
         _ => None,
     };
     let mark = there.as_ref().and_then(|(_, mark)| mark.as_ref());
-    if there.is_some() && kept.is_none() {
+    if there.is_some() && kept.is_none() && files.is_none() {
         let mark = mark.ok_or(OutputError::InUse)?;
         if let Some(decision) = asks_to_replace(mark, last.as_ref(), (place, target))? {
             return Ok(End::Waits(decision));
@@ -929,7 +956,8 @@ fn job(
         }
         break (finished, looks, described);
     };
-    if kept.is_none()
+    if files.is_none()
+        && kept.is_none()
         && !is_made_again
         && let Some(decision) = asks_about_numbers(&described, last.as_ref(), (target, &content))
     {
@@ -939,9 +967,22 @@ fn job(
     // The screen can still show rows of the tables between the steps.
     let names: Vec<String> = names.chain(areas.made()).collect();
     keep_finished(work, &names)?;
-    run.go(State::Saving);
     book.record.other_form = read.with_other_form(&snapshot.recipe);
     let tables = (&*described, &finished);
+    if let Some(format) = files {
+        let place = (place, format);
+        let learn = || read.learned(&finished, looks);
+        let known = (last.as_ref(), target);
+        let written = written::write((run, work), place, tables, known, book, learn)?;
+        return Ok(match written {
+            Ok(learned) => End::Saved(Saved {
+                tables: counts(&finished),
+                learned,
+            }),
+            Err(decision) => End::Waits(decision),
+        });
+    }
+    run.go(State::Saving);
     let recipe = snapshot.checked.usable(&snapshot.recipe);
     let loads = Loads::new(work, recipe, &areas, &read, tables)?;
     if let Some(kept) = kept {
@@ -1065,7 +1106,7 @@ impl Files {
         let values = serde_json::to_vec(&snapshot.private.values).map_err(|_| RunError::Unknown)?;
         let mut parts = vec![
             env!("CARGO_PKG_VERSION").as_bytes().to_vec(),
-            vec![DATABASE],
+            vec![DATABASE, FILES],
             recipe,
             values,
         ];
@@ -1382,6 +1423,8 @@ fn prepare(
             added: 0,
             changed: None,
             new_numbers: false,
+            guarded: 0,
+            as_text: Vec::new(),
         });
         counted.push((*id, stages, count));
     }
@@ -1516,6 +1559,9 @@ pub(crate) fn fill(
 
 /// Looks if the destination has what a run wrote. Its number stays when somebody changed the database since then.
 fn has_result(record: &Record) -> Result<bool, OutputError> {
+    if let Some(format) = record.files {
+        return written::has_result(record, format);
+    }
     if let Some(number) = record.number {
         let sign = sign(&record.destination)?;
         return Ok(sign.is_some_and(|sign| sign.is_ours && sign.number == number));
@@ -1537,8 +1583,15 @@ pub fn tidy(runs: &Runs) -> Result<(), RunError> {
         // A run that got this far could have changed the destination, and then failed to say so.
         let could_save = record.mark.is_some() || record.number.is_some();
         if is_finished || !(is_open || could_save) {
+            let aside = record.aside.clone();
+            written::recover(&record);
+            written::clear(&mut record);
+            if record.aside != aside {
+                runs.write(&id, &record).map_err(|_| RunError::Record)?;
+            }
             continue;
         }
+        written::recover(&record);
         if let Some(temporary) = record.temporary.take() {
             // A disk that is not connected now does not come back only for this.
             let _ = remove_temporary(&temporary);
@@ -1560,6 +1613,7 @@ pub fn tidy(runs: &Runs) -> Result<(), RunError> {
                 continue;
             }
         }
+        written::clear(&mut record);
         runs.write(&id, &record).map_err(|_| RunError::Record)?;
     }
     Ok(())

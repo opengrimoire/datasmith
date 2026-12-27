@@ -6,8 +6,8 @@ use crate::check::{Checked, ColumnType, columns_of};
 use crate::edit::NotThere;
 use crate::ids::{ColumnId, RelationId, StepId, TableId};
 use crate::recipe::{
-    Action, Blanks, Conflicts, Destination, Existing, Input, Key, Misfits, Others, Recipe,
-    Relation, Step, Table, TypeChoice, Way, WithoutPartner,
+    Action, Blanks, Conflicts, Destination, Existing, FilesFormat, Input, Key, Misfits, Others,
+    Recipe, Relation, Step, Table, TypeChoice, Way, WithoutPartner,
 };
 use std::collections::BTreeSet;
 
@@ -250,21 +250,47 @@ impl Recipe {
     /// What a run does with the rows that the destination has.
     #[must_use]
     pub fn way(&self) -> Way {
-        self.destination
-            .map_or_else(Way::default, |Destination::Sqlite { way }| way)
+        match self.destination {
+            Some(Destination::Sqlite { way }) => way,
+            Some(Destination::Files { .. }) | None => Way::default(),
+        }
     }
 
-    /// Says what a run does with the rows that the destination has. What a person said about the rows of each table was
-    /// an answer about another way, so it goes away. Without a destination, the recipe gets a database in one file.
-    pub fn set_way(&mut self, chosen: Way) {
-        let default = Destination::Sqlite { way: Way::Replace };
-        let Destination::Sqlite { way } = self.destination.get_or_insert(default);
-        if *way != chosen {
-            *way = chosen;
+    /// The kind of files that a run writes. `None` for a database.
+    #[must_use]
+    pub const fn files(&self) -> Option<FilesFormat> {
+        match self.destination {
+            Some(Destination::Files { format }) => Some(format),
+            Some(Destination::Sqlite { .. }) | None => None,
+        }
+    }
+
+    /// Says what a run does with the rows that the destination has. Without a destination, the recipe gets a database in
+    /// one file.
+    ///
+    /// # Errors
+    ///
+    /// When the destination is files, which have only one way.
+    pub fn set_way(&mut self, way: Way) -> Result<(), NotThere> {
+        if self.files().is_some() {
+            return Err(NotThere);
+        }
+        self.set_destination(Destination::Sqlite { way });
+        Ok(())
+    }
+
+    /// Says where the tables go. What a person said about the rows of each table was an answer about another
+    /// destination or another way, so it goes away.
+    pub fn set_destination(&mut self, chosen: Destination) {
+        let usual = Destination::Sqlite {
+            way: Way::default(),
+        };
+        if self.destination.unwrap_or(usual) != chosen {
             for table in &mut self.tables {
                 table.existing = Existing::default();
             }
         }
+        self.destination = Some(chosen);
     }
 
     /// Says what happens with a row of the database when the files have other values for its key.
@@ -624,14 +650,33 @@ mod tests {
     fn another_way_forgets_the_answers_of_the_old_one() {
         let mut recipe = flat();
         let table = recipe.tables[0].id;
-        recipe.set_way(Way::Add);
+        recipe.set_way(Way::Add).expect("a database");
         recipe.set_others(table, Others::Keep).expect("a table");
         recipe.set_blanks(table, Blanks::Empty).expect("a table");
-        recipe.set_way(Way::Add);
+        recipe.set_way(Way::Add).expect("a database");
         assert!(!recipe.tables[0].existing.is_open());
-        recipe.set_way(Way::Update);
+        recipe.set_way(Way::Update).expect("a database");
         assert!(recipe.tables[0].existing.is_open());
         let expected = Destination::Sqlite { way: Way::Update };
         assert_eq!(recipe.destination, Some(expected));
+    }
+
+    #[test]
+    fn files_have_no_way_and_do_not_become_a_database_alone() {
+        let mut recipe = flat();
+        let table = recipe.tables[0].id;
+        recipe.set_way(Way::Add).expect("a database");
+        recipe.set_others(table, Others::Keep).expect("a table");
+        let files = Destination::Files {
+            format: FilesFormat::Csv,
+        };
+        recipe.set_destination(files);
+        assert!(recipe.tables[0].existing.is_open());
+        assert_eq!(recipe.way(), Way::Replace);
+        assert_eq!(recipe.files(), Some(FilesFormat::Csv));
+        assert_eq!(recipe.set_way(Way::Add), Err(NotThere));
+        assert_eq!(recipe.destination, Some(files));
+        let text = serde_json::to_string(&files).expect("a text");
+        assert_eq!(text, r#"{"type":"files","format":"csv"}"#);
     }
 }

@@ -1,5 +1,6 @@
 //! Commands that change the decisions of the open project.
 
+use crate::destination::DestinationKind;
 use crate::projects::Nothing;
 use crate::session::{Session, State, lock};
 use crate::steps::{kinds_at, works};
@@ -157,6 +158,11 @@ pub enum Change {
         step: StepId,
         /// The choice.
         choice: ConflictChoice,
+    },
+    /// What a run makes: a database, a workbook or other files.
+    SetDestination {
+        /// The kind.
+        kind: DestinationKind,
     },
     /// What a run does with a database that is already there.
     SetWay {
@@ -420,7 +426,8 @@ fn apply(change: Change, recipe: &mut Recipe, keep: &mut Keep<'_>) -> Result<(),
             step,
             choice,
         } => recipe.set_conflicts(table, step, choice.into())?,
-        Change::SetWay { way } => recipe.set_way(way.into()),
+        Change::SetDestination { kind } => recipe.set_destination(kind.into()),
+        Change::SetWay { way } => recipe.set_way(way.into())?,
         Change::SetOthers { table, choice } => recipe.set_others(table, choice.into())?,
         Change::SetBlanks { table, choice } => recipe.set_blanks(table, choice.into())?,
         Change::Relate {

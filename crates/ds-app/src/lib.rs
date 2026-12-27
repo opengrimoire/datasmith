@@ -6,6 +6,7 @@
 mod changes;
 mod column;
 mod commands;
+mod destination;
 mod drafts;
 mod example;
 mod formula;

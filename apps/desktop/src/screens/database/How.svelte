@@ -1,10 +1,12 @@
 <!--
   @component
-  What a run does with a database that is already there, and the answers that a person gave about its rows.
+  What a run makes, what it does with a database that is already there, and the answers that a person gave
+  about its rows.
 -->
 <script lang="ts">
   import type {
     BlanksChoice,
+    DestinationKind,
     OthersChoice,
     SavingView,
     TableKeyView,
@@ -26,8 +28,10 @@
 
   const { view, tables, onkey }: Props = $props();
 
+  const KINDS: readonly DestinationKind[] = ["sqlite", "excel", "csv", "parquet"];
   const WAYS: readonly WayChoice[] = ["replace", "add", "update"];
   const t = $derived(preferences.t);
+  const kinds = $derived(KINDS.map((kind) => ({ value: kind, ...t.database.kinds[kind] })));
   const ways = $derived(WAYS.map((way) => ({ value: way, ...t.database.ways[way] })));
   const others = $derived<{ value: OthersChoice; label: string }[]>([
     { value: "update", label: t.run.useFiles },
@@ -74,9 +78,14 @@
 {/snippet}
 
 <div class="flex max-w-3xl flex-col gap-1 pt-3">
-  {@render answer(t.database.how, view.way, ways, (way: WayChoice) => {
-    if (way !== view.way) void workbench.change({ type: "setWay", way });
+  {@render answer(t.database.kind, view.kind, kinds, (kind: DestinationKind) => {
+    if (kind !== view.kind) void workbench.change({ type: "setDestination", kind });
   })}
+  {#if view.kind === "sqlite"}
+    {@render answer(t.database.how, view.way, ways, (way: WayChoice) => {
+      if (way !== view.way) void workbench.change({ type: "setWay", way });
+    })}
+  {/if}
   {#if shown.length > 0}
     <ul class="mt-2 border-t border-rule">
       {#each shown as one (one.id)}

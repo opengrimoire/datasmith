@@ -6,6 +6,7 @@ import type {
   DateFormat,
   Encoding,
   Evidence,
+  ExcelLimit,
   OtherView,
   RuleKind,
   RunCause,
@@ -160,8 +161,8 @@ export const en = {
     database: "Database",
     run: "Run",
     questions: (count: number) => some(count, "open question", "open questions"),
-    leaving: "The database is not saved yet",
-    leavingStops: "If you leave now, the run stops and the database stays as it was before.",
+    leaving: "The app is still saving",
+    leavingStops: "If you leave now, the run stops and what was there before stays as it was.",
     stay: "Keep saving",
     leave: "Stop and leave",
     work: {
@@ -888,6 +889,13 @@ export const en = {
     remove: "Remove",
     removeRelation: (table: string, to: string) => `Remove the connection of ${table} with ${to}`,
     where: "Where it is saved",
+    kind: "Save as:",
+    kinds: {
+      sqlite: { label: "SQLite database", note: "One file for apps and developers." },
+      excel: { label: "Excel workbook", note: "A sheet for each table." },
+      csv: { label: "CSV files", note: "A folder with a text file for each table." },
+      parquet: { label: "Parquet files", note: "A folder with a file for each table, for data tools." },
+    },
     how: "When the database is already there:",
     ways: {
       replace: { label: "Make its tables again", note: "They only have what the files have now." },
@@ -904,9 +912,8 @@ export const en = {
       `When a cell of ${table} is empty in the files and the database has a value:`,
   },
   run: {
-    title: (tables: number): string =>
-      tables === 1 ? "Save this table in the database" : "Save these tables in the database",
-    choosePlace: "Change where the database is saved",
+    title: (tables: number): string => (tables === 1 ? "Save this table in" : "Save these tables in"),
+    choosePlace: "Change where it is saved",
     looking: "Looking for what makes each row different",
     number: "a new number",
     numberName: "number",
@@ -1045,6 +1052,21 @@ export const en = {
       stays
         ? `Somebody changed ${name} after the last time. Saving makes the tables of this project again, without those changes. Everything else in the database stays.`
         : `Somebody changed ${name} after the last time. Saving replaces those changes.`,
+    otherFile: (name: string) =>
+      `There is already a file called ${name}, and this project did not make it. Saving replaces it.`,
+    strangeFile: (folder: string, name: string) =>
+      `The folder ${folder} has ${name}, which this project did not make. The app does not remove it. Choose another folder, or move it to another place.`,
+    notInExcel: (table: string, why: ExcelLimit, column: string): string => {
+      const reasons: Record<ExcelLimit, string> = {
+        name: `Excel does not accept the name ${table} for a sheet. It can have 31 characters, but none of these: [ ] : * ? / \\`,
+        sameName: `Excel sees the name ${table} as the same as the one of another table. Give one of them another name.`,
+        rows: `${table} has more rows than a sheet of Excel can have.`,
+        columns: `${table} has more columns than a sheet of Excel can have.`,
+        cell: `${column} in ${table} has a text that is too long for a cell of Excel.`,
+      };
+      return reasons[why];
+    },
+    otherKind: "Save it as something else",
     others: (name: string, others: readonly OtherView[]) => {
       const named = (isLost: boolean) => {
         const found = others.filter((other) => other.isLost === isLost);
@@ -1075,8 +1097,8 @@ export const en = {
     treatAsBefore: "Save anyway",
     filesGone: (folder: string, names: string, count: number) =>
       count === 1
-        ? `The content of ${names} is not in ${folder} anymore, so its rows would go from the database.`
-        : `The content of these files is not in ${folder} anymore, so their rows would go from the database: ${names}.`,
+        ? `The content of ${names} is not in ${folder} anymore, so its rows would go from the result.`
+        : `The content of these files is not in ${folder} anymore, so their rows would go from the result: ${names}.`,
     withoutGone: "Save without those rows",
     unclearInFolder: (name: string) => `${name} has more than one table with the columns of the other files.`,
     newFile: {
@@ -1114,7 +1136,7 @@ export const en = {
     empty: "empty",
     otherPlace: "Choose another place",
     last: "Saved before",
-    nothingNew: "The database is already up to date with these files and steps.",
+    nothingNew: "What was saved is already up to date with these files and steps.",
     otherForm: (names: string) =>
       `The columns of ${names} came in another order or with another writing. Each one went to its place.`,
     outcomes: {
@@ -1133,8 +1155,9 @@ export const en = {
       rule: "Some rows did not pass a rule.",
       key: "Some rows could not be told apart.",
       tables: "Some rows did not fit with another table.",
-      destination: "The database already had something different.",
-      write: "The database could not be written.",
+      destination: "The place already had something different.",
+      workbook: "Excel cannot have one of the tables.",
+      write: "The result could not be written.",
       step: "A step could not finish.",
       program: "The app closed before the end, or something failed in it.",
     } satisfies Record<RunCause, string>,
@@ -1151,6 +1174,11 @@ export const en = {
       there: (count: number) => `${n(count)} already there`,
     },
     newNumbers: "Its columns changed, so all its rows have a new number.",
+    newNumbersOfFiles: "All its rows have a new number.",
+    guarded: (count: number) =>
+      `${some(count, "text starts", "texts start")} with ' now, so that a spreadsheet does not run ${count === 1 ? "it as a formula" : "them as formulas"}.`,
+    asText: (names: string) =>
+      `Saved as text, because Excel would change some of its numbers or days: ${names}.`,
     inDatabase: (parts: string, total: number) => `In the database: ${parts}, ${rows(total)} in total`,
     keeps: (count: number) => `${rows(count)} of the files had other values, and the database kept its own`,
     of: (count: number) => `of ${rows(count)}`,
@@ -1172,7 +1200,7 @@ export const en = {
     isRight: "That is right",
     tooLarge: (table: string) =>
       `The result of a step of ${table} would be too large. It has too many rows, or a sum has too many digits.`,
-    became: (count: number) => `${rows(count)} in the database`,
+    became: (count: number) => `${rows(count)} in the result`,
   },
   kinds,
   formats,
@@ -1210,13 +1238,14 @@ export const en = {
     internal: "Something went wrong in the app. Your files were not changed.",
   },
   destinationProblems: {
-    no_folder: "The folder of the database is not there. Choose another place.",
+    no_folder: "The folder where it is saved is not there. Choose another place.",
     not_a_database: "The place has a file that is not a database. Choose another name.",
-    in_use: "Another program uses the database. Close it there and try again.",
-    changed: "Another program changed the database during the work. Nothing was replaced. Try again.",
+    occupied: "The place has something else with this name. Choose another name.",
+    in_use: "Another program uses what is there. Close it there and try again.",
+    changed: "Another program changed what is there during the work. Nothing was replaced. Try again.",
     denied: "The system does not allow to write there. Choose another place.",
-    is_source: "This is one of the files that the project reads. Choose another name.",
-    write: "The database could not be written. The old one did not change.",
+    is_source: "The files that the project reads are in this place. Choose another name.",
+    write: "The result could not be written. What was there did not change.",
   },
   fileProblems: {
     unreadable: "This file cannot be read as a table.",
