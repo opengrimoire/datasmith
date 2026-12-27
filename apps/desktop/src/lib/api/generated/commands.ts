@@ -1998,6 +1998,10 @@ sources: Array<SourceView>,
  */
 tables: Array<TableView>, 
 /**
+ * What a person can decide about the tables of the database.
+ */
+proposals: Array<ProposalView>, 
+/**
  * Files that are not in the project yet.
  */
 drafts: Array<DraftCard>, 
@@ -2013,6 +2017,109 @@ questions: number,
  * Why the last work did not finish.
  */
 problem: Problem | null, };
+
+/**
+ * What a proposal changes.
+ */
+export type ProposalKind = { "type": "same", 
+/**
+ * The table that disappears.
+ */
+table: string, 
+/**
+ * The table that takes its rows.
+ */
+into: string, } | { "type": "split", 
+/**
+ * The table that has them.
+ */
+table: string, 
+/**
+ * The name of the new table.
+ */
+name: string, 
+/**
+ * The column that names each thing.
+ */
+key: string, 
+/**
+ * The columns that move.
+ */
+columns: Array<string>, 
+/**
+ * Different things.
+ */
+things: number, 
+/**
+ * Rows that name a thing.
+ */
+rows: number, 
+/**
+ * Rows that say something else than most rows of the same thing.
+ */
+conflicts: number, 
+/**
+ * Rows that say something about a thing without its name.
+ */
+withoutKey: number, 
+/**
+ * Rows without a value that other rows of the same thing have.
+ */
+filled: number, } | { "type": "relation", 
+/**
+ * The table that has them.
+ */
+table: string, 
+/**
+ * The columns.
+ */
+columns: Array<string>, 
+/**
+ * The other table.
+ */
+to: string, 
+/**
+ * Different values.
+ */
+different: number, 
+/**
+ * Different values that the other table does not have.
+ */
+withoutPartner: number, 
+/**
+ * Rows with such a value.
+ */
+rows: number, };
+
+/**
+ * Something that a person can decide about the tables of the database.
+ */
+export type ProposalView = { 
+/**
+ * Its number. It stays the same while the proposal is about the same thing.
+ */
+number: number, 
+/**
+ * True when no row says something else, so "Accept all" takes it.
+ */
+certain: boolean, 
+/**
+ * What changes.
+ */
+what: ProposalKind, };
+
+/**
+ * An answer to proposals.
+ */
+export type ProposalsInput = { 
+/**
+ * The revision that the person saw.
+ */
+revision: number, 
+/**
+ * The numbers of the proposals.
+ */
+proposals: Array<number>, };
 
 /**
  * A row of a file as it is.
@@ -3651,6 +3758,10 @@ export interface Commands {
   unions: { input: TableInput; output: UnionsView };
   /** Puts the rows of one table below the rows of another one. The first table disappears. */
   unite: { input: UniteInput; output: ProjectView };
+  /** Accepts proposals about the tables of the database. Several at once only when no row says something else. */
+  accept_proposals: { input: ProposalsInput; output: ProjectView };
+  /** Keeps the tables as they are. The proposals do not come back. */
+  refuse_proposals: { input: ProposalsInput; output: ProjectView };
   /** Takes the last decision back. */
   undo: { input: Nothing; output: ProjectView };
   /** Makes the decision again that was taken back. */

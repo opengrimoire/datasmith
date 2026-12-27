@@ -4,8 +4,8 @@ use super::Make;
 use super::one_table::{DOS, name_en};
 use crate::case::{Case, Cents, all_saved, planted, some_removed, table};
 use crate::random::Random;
-use crate::truth::{Gate, Kind, NoPartner, Question, Relation, Table};
-use crate::words::{APELLIDOS, CIUDADES, Day, LAST_NAMES, clabe, money, persona};
+use crate::truth::{Counts, Gate, Kind, NoPartner, Question, Relation, Table};
+use crate::words::{APELLIDOS, CIUDADES, Day, LAST_NAMES, PRODUCTS, clabe, money, persona};
 use crate::write::sheet::{Cell, Sheet, Workbook};
 use crate::write::text::{Encoding, csv, encode};
 use crate::write::xlsx;
@@ -20,6 +20,10 @@ pub(super) const CASES: &[(&str, Make)] = &[
     ("payees-for-the-bank", payees),
     ("socios-veteranos", veteran_members),
     ("compras-de-limpieza", cleaning_purchases),
+    ("quarters-in-sheets", quarters),
+    ("animal-clinic-visits", animal_visits),
+    ("comite-de-vecinos", neighbours),
+    ("projects-and-expenses", projects),
 ];
 
 /// A position as a number of the truth.
@@ -697,5 +701,560 @@ fn cleaning_purchases(random: &mut Random) -> Case {
     )
     .table(table("compras", &columns).rows(rows))
     .counts(all_saved(read))
+    .canaries([mark])
+}
+
+fn quarters(random: &mut Random) -> Case {
+    const FILE: &str = "sales.xlsx";
+    const QUARTERS: [(&str, u32); 3] = [("Q1", 1), ("Q2", 4), ("Q3", 7)];
+    const ROWS: i64 = 26;
+    /// A product that somebody removed from the list.
+    const REMOVED: &str = "P-099";
+    let mark = planted(random);
+    let mut sheets = Vec::new();
+    let mut sales = Vec::new();
+    let mut sale_number = 0;
+    for (name, month) in QUARTERS {
+        let last = name == "Q3";
+        let header = if last {
+            ["Sold", "Sale no", "Units", "Amount", "Product code"]
+        } else {
+            ["Sale no", "Sold", "Product code", "Units", "Amount"]
+        };
+        let mut sheet_rows = vec![cells(&header)];
+        for number in 0..ROWS {
+            sale_number += 1;
+            let sale = format!("SL-{sale_number:05}");
+            let day = Day::new(2025, month, 2).plus(number * 3);
+            let code = if number == 11 && name != "Q1" {
+                REMOVED.to_owned()
+            } else {
+                format!("P-{:03}", random.between(1, whole(PRODUCTS.len())))
+            };
+            let units = random.between(1, 40);
+            let amount = random.between(900, 480_000);
+            let sold = date(day, "yyyy-mm-dd");
+            sheet_rows.push(if last {
+                vec![
+                    sold,
+                    sale.as_str().into(),
+                    Cell::whole(units),
+                    Cell::cents(amount),
+                    code.as_str().into(),
+                ]
+            } else {
+                vec![
+                    sale.as_str().into(),
+                    sold,
+                    code.as_str().into(),
+                    Cell::whole(units),
+                    Cell::cents(amount),
+                ]
+            });
+            sales.push(row![sale, day, code, units, Cents(amount)]);
+        }
+        sheets.push(Sheet::new(name, sheet_rows));
+    }
+    let mut sheet_rows = vec![cells(&["Product code", "Product", "List price"])];
+    let mut products = Vec::new();
+    for (number, &(name, price)) in PRODUCTS.iter().enumerate() {
+        let code = format!("P-{:03}", number + 1);
+        let name = if number == 6 {
+            format!("{name} {mark}")
+        } else {
+            name.to_owned()
+        };
+        sheet_rows.push(vec![
+            code.as_str().into(),
+            name.as_str().into(),
+            Cell::cents(price),
+        ]);
+        products.push(row![code, name, Cents(price)]);
+    }
+    sheets.push(Sheet::new("Products", sheet_rows));
+    let read = sales.len() + products.len();
+    // The person wants an entry for the removed product. It does not come from a row of the files.
+    products.push(row![REMOVED, None::<String>, None::<String>]);
+
+    let product_columns = [
+        ("Product code", Kind::Text),
+        ("Product", Kind::Text),
+        ("List price", Kind::Decimal),
+    ];
+    let sale_columns = [
+        ("Sale no", Kind::Text),
+        ("Sold", Kind::Date),
+        ("Product code", Kind::Text),
+        ("Units", Kind::Integer),
+        ("Amount", Kind::Decimal),
+    ];
+    let mut case = Case::new(
+        "quarters-in-sheets",
+        Gate::SeveralTables,
+        "en",
+        "One sheet for each quarter, the last one with its columns in another order, and a list of products.",
+    )
+    .file(FILE, xlsx::write(&Workbook { sheets, system_1904: false }));
+    for name in ["Q2", "Q3"] {
+        case = case.question(Question::SameTable {
+            file: format!("{FILE}#{name}"),
+            with: Some(format!("{FILE}#Q1")),
+        });
+    }
+    case.table(
+        table("products", &product_columns)
+            .key(&["Product code"])
+            .rows(products),
+    )
+    .table(
+        table("sales", &sale_columns)
+            .key(&["Sale no"])
+            .relation("Product code", "products", "Product code")
+            .rows(sales),
+    )
+    .counts(all_saved(read))
+    .question(Question::NoPartner {
+        column: "Product code".into(),
+        choice: NoPartner::AddEntry,
+    })
+    .canaries([mark])
+}
+
+fn animal_visits(random: &mut Random) -> Case {
+    const OWNERS: usize = 15;
+    const PETS: usize = 26;
+    /// The pet whose owner has an old phone in one row.
+    const MOVED: usize = 3;
+    let mark = planted(random);
+    let mut owners: Vec<(i64, String, String)> = (0..OWNERS)
+        .map(|number| {
+            (
+                301 + whole(number),
+                name_en(random),
+                format!("020 7946 0{}", 110 + number * 37),
+            )
+        })
+        .collect();
+    // Two owners have the same name.
+    owners[11].1 = owners[6].1.clone();
+    let pets: Vec<(String, String, &str, usize)> = (0..PETS)
+        .map(|number| {
+            let name = random.pick(&["Bella", "Coco", "Max", "Luna", "Rocky", "Daisy", "Oscar"]);
+            let name = if number == 8 {
+                format!("{name} {mark}")
+            } else {
+                name.to_owned()
+            };
+            let owner = if number < OWNERS {
+                number
+            } else {
+                random.index(OWNERS)
+            };
+            let species = random.pick(&["Dog", "Cat", "Rabbit"]);
+            (format!("PT-{:03}", 41 + number), name, species, owner)
+        })
+        .collect();
+    let mut lines = vec![line![
+        "Visit",
+        "Visit date",
+        "Pet ID",
+        "Pet",
+        "Species",
+        "Owner no",
+        "Owner",
+        "Owner phone",
+        "Reason",
+        "Fee"
+    ]];
+    let mut visits = Vec::new();
+    for number in 0..104 {
+        // Every pet has two visits or more, and the pet with the old phone has many.
+        let place = match number {
+            0..52 => number % PETS,
+            52..62 => MOVED,
+            _ => random.index(PETS),
+        };
+        let (pet, pet_name, species, owner) = &pets[place];
+        let (owner_number, owner_name, phone) = &owners[*owner];
+        let shown_phone = if number == MOVED {
+            "020 7946 0055"
+        } else {
+            phone.as_str()
+        };
+        let visit = format!("V{:05}", 1_830 + number);
+        let day = Day::new(2026, 1, 5).plus(whole(number / 3));
+        let reason = random.pick(&["Vaccine", "Check-up", "Surgery", "Dental", "Skin"]);
+        let fee = random.between(2_500, 38_000);
+        lines.push(line![
+            visit,
+            day.day_first(),
+            pet,
+            pet_name,
+            species,
+            owner_number,
+            owner_name,
+            shown_phone,
+            reason,
+            money(fee, '.', None)
+        ]);
+        visits.push(row![visit, day, pet, reason, Cents(fee)]);
+    }
+    let read = visits.len();
+    let owner_rows = owners
+        .iter()
+        .map(|(number, name, phone)| row![number, name, phone])
+        .collect();
+    let pet_rows = pets
+        .iter()
+        .map(|(id, name, species, owner)| row![id, name, species, owners[*owner].0])
+        .collect();
+    let moved = &owners[pets[MOVED].3];
+    let owner_columns = [
+        ("Owner no", Kind::Integer),
+        ("Owner", Kind::Text),
+        ("Owner phone", Kind::Text),
+    ];
+    let pet_columns = [
+        ("Pet ID", Kind::Text),
+        ("Pet", Kind::Text),
+        ("Species", Kind::Text),
+        ("Owner no", Kind::Integer),
+    ];
+    let visit_columns = [
+        ("Visit", Kind::Text),
+        ("Visit date", Kind::Date),
+        ("Pet ID", Kind::Text),
+        ("Reason", Kind::Text),
+        ("Fee", Kind::Decimal),
+    ];
+    Case::new(
+        "animal-clinic-visits",
+        Gate::SeveralTables,
+        "en",
+        "Each visit repeats the pet and the owner of the pet, and one visit still has the old phone of an owner.",
+    )
+    .file(
+        "visits.csv",
+        encode(&csv(&lines, ',', DOS), Encoding::Utf8),
+    )
+    .table(
+        table("owners", &owner_columns)
+            .also("Owner no", Kind::Text)
+            .key(&["Owner no"])
+            .rows(owner_rows),
+    )
+    .table(
+        table("pets", &pet_columns)
+            .also("Owner no", Kind::Text)
+            .key(&["Pet ID"])
+            .relation("Owner no", "owners", "Owner no")
+            .rows(pet_rows),
+    )
+    .table(
+        table("visits", &visit_columns)
+            .key(&["Visit"])
+            .relation("Pet ID", "pets", "Pet ID")
+            .rows(visits),
+    )
+    .counts(all_saved(read))
+    .question(Question::Exception {
+        column: "Owner phone".into(),
+        key: moved.0.to_string(),
+        value: Some(moved.2.clone()),
+    })
+    .canaries([mark])
+}
+
+fn neighbours(random: &mut Random) -> Case {
+    let mark = planted(random);
+    // Two of the lists count their rows from 1 under the same header, but they count different things.
+    let mut event_lines = vec![line!["Número", "Evento", "Fecha", "Asistentes"]];
+    let mut event_rows = Vec::new();
+    for number in 1..=34_i64 {
+        let event = random.pick(&[
+            "Asamblea",
+            "Kermés",
+            "Limpieza del parque",
+            "Taller",
+            "Cine",
+        ]);
+        let day = Day::new(2025, 1, 11).plus(number * 10);
+        let people = random.between(12, 140);
+        event_lines.push(line![number, event, day.day_first(), people]);
+        event_rows.push(row![number, event, day, people]);
+    }
+    let mut item_sheet = vec![cells(&["Número", "Artículo", "Cantidad", "Estado"])];
+    let mut item_rows = Vec::new();
+    for number in 1..=52_i64 {
+        let item = if number == 19 {
+            format!("Lona {mark}")
+        } else {
+            format!(
+                "{} {}",
+                random.pick(&["Silla", "Mesa", "Carpa", "Bocina", "Escoba"]),
+                random.pick(&["azul", "blanca", "chica", "grande", "plegable"])
+            )
+        };
+        let units = random.between(1, 20);
+        let state = random.pick(&["Bueno", "Regular", "Por reparar"]);
+        item_sheet.push(vec![
+            Cell::whole(number),
+            item.as_str().into(),
+            Cell::whole(units),
+            state.into(),
+        ]);
+        item_rows.push(row![number, item, units, state]);
+    }
+    let mut gift_lines = vec![line!["Recibo", "Donante", "Recibido", "Monto"]];
+    let mut gift_rows = Vec::new();
+    for number in 0..45 {
+        let receipt = format!("D-{:04}", 77 + number);
+        let giver = persona(random, number).completo();
+        let day = Day::new(2025, 1, 6).plus(whole(number) * 7);
+        let amount = random.between(5_000, 350_000);
+        gift_lines.push(line![
+            receipt,
+            giver,
+            day.day_first(),
+            money(amount, '.', Some(','))
+        ]);
+        gift_rows.push(row![receipt, giver, day, Cents(amount)]);
+    }
+    let read = event_rows.len() + item_rows.len() + gift_rows.len();
+    let event_columns = [
+        ("Número", Kind::Integer),
+        ("Evento", Kind::Text),
+        ("Fecha", Kind::Date),
+        ("Asistentes", Kind::Integer),
+    ];
+    let item_columns = [
+        ("Número", Kind::Integer),
+        ("Artículo", Kind::Text),
+        ("Cantidad", Kind::Integer),
+        ("Estado", Kind::Text),
+    ];
+    let gift_columns = [
+        ("Recibo", Kind::Text),
+        ("Donante", Kind::Text),
+        ("Recibido", Kind::Date),
+        ("Monto", Kind::Decimal),
+    ];
+    let content = |lines: &[Vec<String>]| encode(&csv(lines, ',', DOS), Encoding::Windows1252);
+    Case::new(
+        "comite-de-vecinos",
+        Gate::SeveralTables,
+        "es",
+        "Un comité junta sus eventos, su inventario y sus donativos, que no tienen nada que ver entre sí.",
+    )
+    .file("eventos.csv", content(&event_lines))
+    .file(
+        "inventario.xlsx",
+        xlsx::write(&Workbook::one(Sheet::new("Inventario", item_sheet))),
+    )
+    .file("donativos.csv", content(&gift_lines))
+    .table(
+        table("eventos", &event_columns)
+            .also("Número", Kind::Text)
+            .key(&["Número"])
+            .rows(event_rows),
+    )
+    .table(
+        table("inventario", &item_columns)
+            .also("Número", Kind::Text)
+            .key(&["Número"])
+            .rows(item_rows),
+    )
+    .table(
+        table("donativos", &gift_columns)
+            .key(&["Recibo"])
+            .rows(gift_rows),
+    )
+    .counts(all_saved(read))
+    .canaries([mark])
+}
+
+fn projects(random: &mut Random) -> Case {
+    const STAFF: usize = 24;
+    const PROJECTS: usize = 12;
+    /// The first people of the list approve the expenses of the others.
+    const MANAGERS: usize = 3;
+    let mark = planted(random);
+    let employee = |number: usize| format!("{:05}", 417 + number * 13);
+    let project = |number: usize| format!("J-{}", 2_041 + number * 4);
+    let mut staff_sheet = vec![cells(&["Employee no", "Name", "Role", "Started"])];
+    let mut staff_rows = Vec::new();
+    for number in 0..STAFF {
+        let (id, name) = (employee(number), name_en(random));
+        let role = if number < MANAGERS {
+            "Manager"
+        } else {
+            random.pick(&["Fitter", "Designer", "Electrician"])
+        };
+        let started = Day::new(2016, 3, 1).plus(random.between(0, 3_200));
+        staff_sheet.push(vec![
+            id.as_str().into(),
+            name.as_str().into(),
+            role.into(),
+            date(started, "dd/mm/yyyy"),
+        ]);
+        staff_rows.push(row![id, name, role, started]);
+    }
+    let mut project_lines = vec![line![
+        "Code",
+        "Title",
+        "Customer",
+        "Purchase order",
+        "Budget"
+    ]];
+    let mut project_rows = Vec::new();
+    for number in 0..PROJECTS {
+        let code = project(number);
+        let title = if number == 7 {
+            format!("Extension {mark}")
+        } else {
+            let work = random.pick(&["Kitchen", "Loft", "Shop front", "Office"]);
+            format!("{work} {}", random.pick(&["refit", "repair", "design"]))
+        };
+        let customer = format!("{} & Sons", random.pick(LAST_NAMES));
+        // The number of the customer's order looks like the number of an employee.
+        let order = format!("{:05}", 402 + number * 29);
+        let budget = random.between(400_000, 9_500_000);
+        project_lines.push(line![
+            code,
+            title,
+            customer,
+            order,
+            money(budget, '.', None)
+        ]);
+        project_rows.push(row![code, title, customer, order, Cents(budget)]);
+    }
+    let mut hour_lines = vec![line!["Week ending", "Emp no", "Project code", "Hours"]];
+    let mut hour_rows = Vec::new();
+    for week in 0..4 {
+        let day = Day::new(2026, 3, 6).plus(week * 7);
+        for number in 0..STAFF {
+            let first = random.index(PROJECTS);
+            for place in 0..=random.index(2) {
+                let (id, code) = (employee(number), project((first + place * 5) % PROJECTS));
+                let hours = random.between(4, 40) * 50;
+                hour_lines.push(line![day.iso(), id, code, money(hours, '.', None)]);
+                hour_rows.push(row![day, id, code, Cents(hours)]);
+            }
+        }
+    }
+    let mut claim_lines = vec![line![
+        "Claim",
+        "Claimed by",
+        "Approved by",
+        "Project",
+        "Spent on",
+        "Amount"
+    ]];
+    let mut claim_rows = Vec::new();
+    let mut set_aside = 0;
+    for number in 0..58 {
+        let claim = format!("EX-{}", 301 + number);
+        let by = employee(MANAGERS + random.index(STAFF - MANAGERS));
+        let approver = employee(random.index(MANAGERS));
+        // Three claims are for projects that the list does not have.
+        let known = number % 19 != 6;
+        let code = if known {
+            project(random.index(PROJECTS))
+        } else {
+            format!("J-{}", 1_900 + number)
+        };
+        let day = Day::new(2026, 3, 2).plus(whole(number / 2));
+        let amount = random.between(450, 62_000);
+        claim_lines.push(line![
+            claim,
+            by,
+            approver,
+            code,
+            day.iso(),
+            money(amount, '.', None)
+        ]);
+        if known {
+            claim_rows.push(row![claim, by, approver, code, day, Cents(amount)]);
+        } else {
+            set_aside += 1;
+        }
+    }
+    let saved = staff_rows.len() + project_rows.len() + hour_rows.len() + claim_rows.len();
+    let staff_columns = [
+        ("Employee no", Kind::Text),
+        ("Name", Kind::Text),
+        ("Role", Kind::Text),
+        ("Started", Kind::Date),
+    ];
+    let project_columns = [
+        ("Code", Kind::Text),
+        ("Title", Kind::Text),
+        ("Customer", Kind::Text),
+        ("Purchase order", Kind::Text),
+        ("Budget", Kind::Decimal),
+    ];
+    let hour_columns = [
+        ("Week ending", Kind::Date),
+        ("Emp no", Kind::Text),
+        ("Project code", Kind::Text),
+        ("Hours", Kind::Decimal),
+    ];
+    let claim_columns = [
+        ("Claim", Kind::Text),
+        ("Claimed by", Kind::Text),
+        ("Approved by", Kind::Text),
+        ("Project", Kind::Text),
+        ("Spent on", Kind::Date),
+        ("Amount", Kind::Decimal),
+    ];
+    let content = |lines: &[Vec<String>]| encode(&csv(lines, ',', DOS), Encoding::Utf8Mark);
+    Case::new(
+        "projects-and-expenses",
+        Gate::SeveralTables,
+        "en",
+        "A company has its staff, projects, hours and expenses in four files, and each one has its own headers.",
+    )
+    .file(
+        "staff.xlsx",
+        xlsx::write(&Workbook::one(Sheet::new("Staff", staff_sheet))),
+    )
+    .file("projects.csv", content(&project_lines))
+    .file("timesheets.csv", content(&hour_lines))
+    .file("expenses.csv", content(&claim_lines))
+    .table(
+        table("staff", &staff_columns)
+            .key(&["Employee no"])
+            .rows(staff_rows),
+    )
+    .table(
+        table("projects", &project_columns)
+            .key(&["Code"])
+            .rows(project_rows),
+    )
+    .table(
+        table("timesheets", &hour_columns)
+            .key(&["Week ending", "Emp no", "Project code"])
+            .relation("Emp no", "staff", "Employee no")
+            .relation("Project code", "projects", "Code")
+            .rows(hour_rows),
+    )
+    .table(
+        table("expenses", &claim_columns)
+            .key(&["Claim"])
+            .relation("Claimed by", "staff", "Employee no")
+            .relation("Approved by", "staff", "Employee no")
+            .relation("Project", "projects", "Code")
+            .rows(claim_rows),
+    )
+    .counts(Counts {
+        read: saved + set_aside,
+        saved,
+        set_aside,
+        ..Counts::default()
+    })
+    .question(Question::NoPartner {
+        column: "Project".into(),
+        choice: NoPartner::SetAside,
+    })
     .canaries([mark])
 }

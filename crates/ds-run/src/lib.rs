@@ -11,6 +11,7 @@ mod looks;
 pub mod made;
 mod partners;
 pub mod prepare;
+pub mod proposals;
 pub mod propose;
 pub mod relations;
 mod renamed;

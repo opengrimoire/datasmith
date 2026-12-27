@@ -4,6 +4,7 @@
 //! see.
 
 use crate::Problem;
+use crate::proposals::{self, ProposeTask};
 use crate::session::{
     Current, DraftJob, KeyLook, Listed, SaveRequest, Shared, SheetChoice, State, Subject, lock,
 };
@@ -99,6 +100,7 @@ enum Task {
         stages: Arc<Vec<Rows>>,
     },
     Suggest(Box<SuggestTask>),
+    Propose(Box<ProposeTask>),
 }
 
 /// A step to try, with everything that it needs.
@@ -190,6 +192,10 @@ pub(crate) fn run(shared: &Shared, base: &Work) {
                 let result = run.work(|_| suggestions::search(shared, &work, *task));
                 suggestions::finish(shared, revision, result);
             }
+            Task::Propose(task) => {
+                let result = run.work(|_| proposals::search(shared, &work, &task));
+                proposals::finish(shared, task.revision, result);
+            }
         }
     }
 }
@@ -215,7 +221,7 @@ fn next(shared: &Shared, base: &Work) -> Option<(Task, Work, Arc<Run>)> {
             continue;
         };
         // Nothing that a screen shows changes when work starts that nobody waits for.
-        if !matches!(task, Task::Suggest(_)) {
+        if !matches!(task, Task::Suggest(_) | Task::Propose(_)) {
             state.changes += 1;
         }
         match base.another() {
@@ -231,7 +237,7 @@ fn next(shared: &Shared, base: &Work) -> Option<(Task, Work, Arc<Run>)> {
                         | Task::Keys { .. }
                         | Task::View { .. }
                         | Task::Values { .. } => Subject::Tables,
-                        Task::Suggest(_) => Subject::Idle,
+                        Task::Suggest(_) | Task::Propose(_) => Subject::Idle,
                     },
                     by_person: false,
                 });
@@ -261,6 +267,7 @@ fn next(shared: &Shared, base: &Work) -> Option<(Task, Work, Arc<Run>)> {
                     state.values.insert(wanted, Err(error.into()));
                 }
                 Task::Suggest(_) => suggestions::give_up(&mut state),
+                Task::Propose(_) => proposals::give_up(&mut state),
             },
         }
     }
@@ -346,7 +353,10 @@ fn pick(state: &mut State) -> Option<Task> {
             });
         }
     }
-    suggestions::pick(state).map(|task| Task::Suggest(Box::new(task)))
+    if let Some(task) = suggestions::pick(state) {
+        return Some(Task::Suggest(Box::new(task)));
+    }
+    proposals::pick(state).map(|task| Task::Propose(Box::new(task)))
 }
 
 /// The step that a person tries. It goes before the tables, but it needs their files.
@@ -606,6 +616,7 @@ fn see(shared: &Shared, revision: u64, snapshot: &Snapshot, ready: Ready) {
             known.finished.clear();
             known.borders.clear();
             state.suggestions.clear();
+            state.proposed.look_again();
         }
         Ready::NoArea(id, error) => {
             state.area_problems.insert(id, error.into());

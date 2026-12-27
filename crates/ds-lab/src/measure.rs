@@ -1,9 +1,10 @@
 //! Runs the path of the app over a case, with the answers that the truth has, and gives the result to the score.
 //!
 //! The files go into the working data, the proposal becomes a recipe, and the finished tables come out of the engine.
-//! Keys and relations are only measured as proposals.
+//! A case about several tables also takes the complete path to a database.
 
 mod next;
+mod several;
 
 use crate::THIS_YEAR;
 use crate::score::{Outcome, Produced, Score, Totals, answer, score, wanted};
@@ -16,9 +17,10 @@ use ds_engine::{Resources, Work};
 use ds_import::{Limits, ReadError};
 use ds_model::guess::{reading_with_mark, reading_with_order};
 use ds_model::{ColumnGuess, ColumnQuestion, ColumnSummary, ColumnWarning};
-use ds_recipe::check::{ColumnType, check_with};
+use ds_recipe::check::{Column as CheckedColumn, ColumnType, check_with};
 use ds_recipe::file;
 use ds_recipe::ids::{ColumnId, ProjectId, TableId, ValueId};
+use ds_recipe::names::Names;
 use ds_recipe::private::{Private, Value};
 use ds_recipe::reading::number::Mark;
 use ds_recipe::reading::{Reading, YesNo};
@@ -26,12 +28,13 @@ use ds_recipe::recipe::{AreaDoubt, Input, Recipe, RowChoice};
 use ds_run::RunError;
 use ds_run::evidence::keys;
 use ds_run::files::Opened;
-use ds_run::join::Target;
+use ds_run::join::{Studies, Target, fittings};
 use ds_run::prepare::Snapshot;
+use ds_run::proposals::{Proposal, proposals};
 use ds_run::propose::{ColumnStudy, Draft, DraftTable};
 use ds_run::suggest::{Suggestion, Summaries, quick, slow};
-use ds_run::tables::{Areas, chain, finished};
-use std::collections::{BTreeMap, HashMap};
+use ds_run::tables::{Areas, Count, chain, finished};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -40,6 +43,11 @@ use std::sync::Arc;
 pub struct Measured {
     /// The score of the complete values. Only for cases where one file is one table.
     pub score: Option<Score>,
+    /// The score of the complete database, with its keys and relations. Only for cases about several tables.
+    pub database: Option<Score>,
+    /// The tables that the app finds inside the table of a file: the ones without an exception, and the others. Only for
+    /// cases where one file is one table, so all of them are false.
+    pub proposals: (Vec<String>, Vec<String>),
     /// Columns whose type is right without a question, right after a question, and wrong in silence.
     pub columns: (usize, usize, usize),
     /// The proposed tables, keys and relations. Only for cases about them.
@@ -113,6 +121,15 @@ pub fn measure(folder: &Path) -> std::io::Result<Measured> {
     }
     let (tables, counts) = run.finish().map_err(std::io::Error::other)?;
     let offered = run.suggestions().map_err(std::io::Error::other)?;
+    let is_several = truth.gate == Gate::SeveralTables;
+    let proposals = match is_several {
+        true => (Vec::new(), Vec::new()),
+        false => run.proposals().map_err(std::io::Error::other)?,
+    };
+    let database = match is_several {
+        true => several::measure(&truth, folder)?,
+        false => None,
+    };
     let (mut right, mut asked, mut wrong) = (0, 0, Vec::new());
     for column in truth.tables.iter().flat_map(|table| &table.columns) {
         let found = tables
@@ -132,7 +149,7 @@ pub fn measure(folder: &Path) -> std::io::Result<Measured> {
         Some(_) => Vec::new(),
         None => next::measure(&run, folder)?,
     };
-    let structure = (truth.gate == Gate::SeveralTables).then(|| structure(&truth, &tables));
+    let structure = is_several.then(|| structure(&truth, &tables));
     let outcome = match refused {
         Some(refusal) => Outcome::Refused(refusal),
         None => Outcome::Finished(Produced {
@@ -144,6 +161,8 @@ pub fn measure(folder: &Path) -> std::io::Result<Measured> {
     };
     Ok(Measured {
         score: (truth.gate == Gate::OneTable).then(|| score(&truth, &outcome)),
+        database,
+        proposals,
         columns,
         structure,
         wrong,
@@ -156,6 +175,9 @@ pub fn measure(folder: &Path) -> std::io::Result<Measured> {
 #[derive(Clone, Debug, Default)]
 pub struct Report {
     scores: Vec<Score>,
+    databases: Vec<Score>,
+    /// False tables without an exception, and with one.
+    proposals: (usize, usize),
     columns: (usize, usize, usize),
     structures: Vec<Structure>,
     /// Offered and wanted, wanted and not offered, offered and not wanted.
@@ -168,6 +190,9 @@ impl Report {
     /// Adds a case.
     pub fn add(&mut self, measured: Measured) {
         self.scores.extend(measured.score);
+        self.databases.extend(measured.database);
+        self.proposals.0 += measured.proposals.0.len();
+        self.proposals.1 += measured.proposals.1.len();
         self.columns.0 += measured.columns.0;
         self.columns.1 += measured.columns.1;
         self.columns.2 += measured.columns.2;
@@ -183,6 +208,12 @@ impl Report {
 impl std::fmt::Display for Report {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(formatter, "files: {}", Totals::of(&self.scores))?;
+        writeln!(formatter, "databases: {}", Totals::of(&self.databases))?;
+        let (sure, others) = self.proposals;
+        writeln!(
+            formatter,
+            "tables inside one table: {sure} without an exception, {others} with some"
+        )?;
         let next = |change: Option<Change>| {
             let scores: Vec<Score> = self
                 .next
@@ -242,8 +273,52 @@ pub fn measure_apart(folders: &[std::path::PathBuf]) -> std::io::Result<Report> 
     Ok(report)
 }
 
+/// Adds the rows of the files of one table.
+fn add(counts: &mut Counts, count: &Count) {
+    let size = |count: u64| usize::try_from(count).unwrap_or(usize::MAX);
+    counts.read += size(count.read);
+    counts.saved += size(count.saved);
+    counts.joined += size(count.joined);
+    counts.set_aside += size(count.set_aside);
+    counts.removed += size(count.removed);
+}
+
+/// The cells of a row, as the truth writes them.
+type Cells = Vec<Option<String>>;
+
+/// The columns and rows of a finished table, with the headers of the files.
+fn plain_rows(
+    work: &Work,
+    finished: &str,
+    kinds: &[CheckedColumn],
+    headers: &BTreeMap<ColumnId, String>,
+) -> Result<(Vec<Column>, Vec<Cells>), RunError> {
+    let columns: Vec<Column> = kinds
+        .iter()
+        .map(|column| Column {
+            header: headers.get(&column.id).cloned().unwrap_or_default(),
+            kind: kind(column.kind),
+            also: None,
+        })
+        .collect();
+    let types: Vec<ColumnType> = kinds.iter().map(|column| column.kind).collect();
+    let mut rows = Vec::new();
+    texts::<RunError>(work, finished, &types, |row| {
+        let cells = row.iter().zip(&columns);
+        rows.push(
+            cells
+                .map(|(text, column)| text.map(|text| plain(text, column.kind)))
+                .collect(),
+        );
+        Ok(())
+    })?;
+    Ok((columns, rows))
+}
+
 struct Run<'a> {
     truth: &'a Truth,
+    /// True when a file with the same columns continues a table, as in the app.
+    joins: bool,
     work: Work,
     recipe: Recipe,
     private: Private,
@@ -257,6 +332,8 @@ struct Run<'a> {
     asked: Vec<String>,
     /// What the values of the columns of each table show, in the order of the table.
     summaries: BTreeMap<TableId, Vec<ColumnSummary>>,
+    /// What the values of each table of a file show.
+    studies: Studies,
 }
 
 impl<'a> Run<'a> {
@@ -268,6 +345,7 @@ impl<'a> Run<'a> {
         };
         Ok(Self {
             truth,
+            joins: false,
             work: Work::open(folder, "work.duckdb", resources)?,
             recipe: Recipe::new(ProjectId(1), truth.id.clone()),
             private: Private::default(),
@@ -277,6 +355,7 @@ impl<'a> Run<'a> {
             questions: 0,
             asked: Vec::new(),
             summaries: BTreeMap::new(),
+            studies: Studies::new(),
         })
     }
 
@@ -305,10 +384,43 @@ impl<'a> Run<'a> {
                     .extend(warnings.filter_map(|warning| to_warning(header, *warning)));
             }
         }
-        let mut chosen = draft.proposed(file);
+        // The names are the ones of the app, because they say what the rows are.
+        let title = path.file_stem().unwrap_or(path.as_os_str());
+        let mut chosen = draft.proposed(&title.to_string_lossy());
+        let mut names = Names::default();
+        self.recipe
+            .tables
+            .iter()
+            .for_each(|known| names.take(&known.name));
         for chosen in &mut chosen {
-            chosen.name = format!("{file}/{}/{}", chosen.name, chosen.table);
+            chosen.name = names.make(&chosen.name);
+            if self.joins {
+                let table = draft.tables.get(chosen.table).ok_or(RunError::Unknown)?;
+                chosen.into = self.continued(&draft, table, file);
+            }
         }
+        let work = self.work.another()?;
+        let added = self.change(|target| draft.add(&work, target, file, &chosen, None))?;
+        for ((table, area, found), chosen) in added.tables.into_iter().zip(chosen) {
+            let studies = draft.tables.get(chosen.table);
+            let studies = studies.ok_or(RunError::Unknown)?.columns.clone();
+            let summaries = studies.iter().map(|study| study.summary.clone());
+            self.summaries.insert(table, summaries.collect());
+            self.studies.insert(area, studies);
+            if !self.named.iter().any(|(known, ..)| *known == table) {
+                let headers = found.loaded.columns.clone();
+                self.named.push((table, chosen.name, headers));
+            }
+            self.areas.files.insert(area, found);
+        }
+        Ok(())
+    }
+
+    /// Changes the recipe, and keeps its values in the private part.
+    fn change<T>(
+        &mut self,
+        change: impl FnOnce(&mut Target<'_, '_>) -> Result<T, RunError>,
+    ) -> Result<T, RunError> {
         let before = self.private.values.clone();
         let values = &mut self.private.values;
         let mut keep = |value: Value| {
@@ -316,24 +428,91 @@ impl<'a> Run<'a> {
             values.insert(id, value);
             Ok(id)
         };
-        let added = {
-            let mut target = Target {
-                recipe: &mut self.recipe,
-                keep: &mut keep,
-                values: &before,
-            };
-            draft.add(&self.work, &mut target, file, &chosen, None)?
+        change(&mut Target {
+            recipe: &mut self.recipe,
+            keep: &mut keep,
+            values: &before,
+        })
+    }
+
+    /// The table of the project that a table of a file continues. The person sees it before the rows go there.
+    fn continued(&mut self, draft: &Draft, table: &DraftTable, file: &str) -> Option<TableId> {
+        let headers = draft.headers(table);
+        let studies = table.columns.get(..headers.len())?;
+        let found = fittings(&self.recipe, &headers, studies);
+        let into = found.first().filter(|fitting| fitting.is_complete())?.table;
+        let asked = Question::SameTable {
+            file: file.to_owned(),
+            with: None,
         };
-        for ((table, area, found), chosen) in added.tables.into_iter().zip(chosen) {
-            let studies = draft.tables.get(chosen.table);
-            let studies = studies.ok_or(RunError::Unknown)?.columns.iter();
-            let summaries = studies.map(|study| study.summary.clone()).collect();
-            self.summaries.insert(table, summaries);
-            self.named
-                .push((table, chosen.name, found.loaded.columns.clone()));
-            self.areas.files.insert(area, found);
+        match self.ask(&asked) {
+            Some(Question::SameTable { with: None, .. }) => None,
+            _ => Some(into),
         }
-        Ok(())
+    }
+
+    fn snapshot(&self) -> Result<Snapshot, RunError> {
+        let checked = check_with(&self.recipe, &self.private).map_err(|_| RunError::Unknown)?;
+        Ok(Snapshot {
+            recipe: Arc::new(self.recipe.clone()),
+            checked: Arc::new(checked),
+            private: Arc::new(self.private.clone()),
+        })
+    }
+
+    /// The header that each column of the project has in its file.
+    fn headers(&self) -> Result<BTreeMap<ColumnId, String>, RunError> {
+        let checked = self.snapshot()?.checked;
+        let mut all = BTreeMap::new();
+        for table in &self.recipe.tables {
+            let columns = match &table.input {
+                Input::Areas { columns, .. } => columns.as_slice(),
+                Input::Split { .. } => &[],
+            };
+            let named = self.named.iter().find(|(id, ..)| *id == table.id);
+            let headers = named.map_or(&[] as &[String], |(_, _, headers)| headers);
+            let columns = columns.iter().map(|column| column.id);
+            all.extend(columns.zip(headers.iter().cloned()));
+        }
+        if checked.tables.len() < self.recipe.tables.len() {
+            return Err(RunError::Unknown);
+        }
+        Ok(all)
+    }
+
+    /// The tables that the app finds inside the tables, without an exception and with some.
+    fn proposals(&self) -> Result<(Vec<String>, Vec<String>), RunError> {
+        let headers = self.headers()?;
+        let name = |id: &ColumnId| headers.get(id).map_or("?", String::as_str);
+        let (mut sure, mut others) = (Vec::new(), Vec::new());
+        let waiting = BTreeSet::new();
+        for proposal in proposals(&self.work, &self.snapshot()?, &self.areas, &waiting)? {
+            let text = match &proposal {
+                Proposal::Split(things) => {
+                    let columns: Vec<&str> = things.columns.iter().map(name).collect();
+                    format!(
+                        "{} ({} in {} rows) has {}; {} conflicts, {} without key, {} filled",
+                        name(&things.key),
+                        things.things,
+                        things.rows,
+                        columns.join(", "),
+                        things.conflicts,
+                        things.without_key,
+                        things.filled
+                    )
+                }
+                Proposal::Relation(reference) => {
+                    let columns: Vec<&str> = reference.columns.iter().map(name).collect();
+                    format!("{} refers to a table", columns.join(" + "))
+                }
+            };
+            let list = match proposal.is_certain() {
+                true => &mut sure,
+                false => &mut others,
+            };
+            list.push(text);
+        }
+        Ok((sure, others))
     }
 
     /// The decision of a person about rows, or the present one when the truth has none.
@@ -384,33 +563,12 @@ impl<'a> Run<'a> {
         for (id, name, headers) in &self.named {
             let decisions = (&recipe, &checked, &self.private);
             let (stages, count) = chain(&self.work, decisions, &mut areas, *id)?.whole()?;
-            let size = |count: u64| usize::try_from(count).unwrap_or(usize::MAX);
-            counts.read += size(count.read);
-            counts.saved += size(count.saved);
-            counts.set_aside += size(count.set_aside);
-            counts.removed += size(count.removed);
+            add(&mut counts, &count);
             let finished = finished(&self.work, decisions, &areas, (*id, &stages))?;
             let kinds = &checked.tables.get(id).ok_or(RunError::Unknown)?.last;
-            let columns: Vec<Column> = headers
-                .iter()
-                .zip(kinds)
-                .map(|(header, column)| Column {
-                    header: header.clone(),
-                    kind: kind(column.kind),
-                    also: None,
-                })
-                .collect();
-            let mut rows = Vec::new();
-            let types: Vec<ColumnType> = kinds.iter().map(|column| column.kind).collect();
-            texts::<RunError>(&self.work, &finished, &types, |row| {
-                let cells = row.iter().zip(&columns);
-                rows.push(
-                    cells
-                        .map(|(text, column)| text.map(|text| plain(text, column.kind)))
-                        .collect(),
-                );
-                Ok(())
-            })?;
+            let ids = kinds.iter().map(|column| column.id);
+            let headers = ids.zip(headers.iter().cloned()).collect();
+            let (columns, rows) = plain_rows(&self.work, &finished, kinds, &headers)?;
             tables.push(Table {
                 name: name.clone(),
                 columns,
@@ -424,12 +582,7 @@ impl<'a> Run<'a> {
 
     /// What the app suggests for the tables, in the words of the truth.
     fn suggestions(&self) -> Result<Vec<Cleaning>, RunError> {
-        let checked = check_with(&self.recipe, &self.private).map_err(|_| RunError::Unknown)?;
-        let snapshot = Snapshot {
-            recipe: Arc::new(self.recipe.clone()),
-            checked: Arc::new(checked),
-            private: Arc::new(self.private.clone()),
-        };
+        let snapshot = self.snapshot()?;
         let keys = keys(&self.work, &snapshot, &self.areas)?;
         let mut found = Vec::new();
         for table in &self.recipe.tables {

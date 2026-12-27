@@ -9,24 +9,23 @@ use ds_project::runs::Runs;
 use ds_recipe::recipe::Recipe;
 use ds_run::RunError;
 use ds_run::compare::Accepted;
-use ds_run::prepare::{Context, Snapshot};
+use ds_run::prepare::Context;
 use ds_run::save::{Decision, End, Learned, Target, remember, save};
 use ds_run::settle::settle;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 /// More questions than this in one run are a circle.
 const MOST_ANSWERS: usize = 12;
 
 /// The folders of one project.
-struct Places {
+pub(super) struct Places {
     files: PathBuf,
     database: PathBuf,
     runs: Runs,
 }
 
 impl Places {
-    fn new(folder: &Path, first: &Path) -> std::io::Result<Self> {
+    pub(super) fn new(folder: &Path, first: &Path) -> std::io::Result<Self> {
         let places = Self {
             files: folder.join("files"),
             database: folder.join("result.sqlite"),
@@ -66,10 +65,7 @@ fn after(
     places: &Places,
     folder: &Path,
 ) -> std::io::Result<NextOutcome> {
-    let sources: Vec<_> = run.recipe.sources.iter().map(|source| source.id).collect();
-    for (source, file) in sources.into_iter().zip(&run.truth.files) {
-        run.private.places.insert(source, places.files.join(file));
-    }
+    run.find_files(places);
     let mut accepted = Accepted::default();
     match run.save(places, &accepted).map_err(std::io::Error::other)? {
         End::Saved(saved) => run.take(saved.learned),
@@ -173,6 +169,7 @@ impl Run<'_> {
         Ok(Self {
             truth: self.truth,
             work: self.work.another()?,
+            joins: self.joins,
             recipe: self.recipe.clone(),
             private: self.private.clone(),
             areas: self.areas.clone(),
@@ -181,16 +178,20 @@ impl Run<'_> {
             questions: 0,
             asked: Vec::new(),
             summaries: self.summaries.clone(),
+            studies: self.studies.clone(),
         })
     }
 
-    fn save(&self, places: &Places, accepted: &Accepted) -> Result<End, RunError> {
-        let checked = ds_recipe::check::check_with(&self.recipe, &self.private);
-        let snapshot = Snapshot {
-            recipe: Arc::new(self.recipe.clone()),
-            checked: Arc::new(checked.map_err(|_| RunError::Unknown)?),
-            private: Arc::new(self.private.clone()),
-        };
+    /// Says where the files of the project are.
+    pub(super) fn find_files(&mut self, places: &Places) {
+        for (source, file) in self.recipe.sources.iter().zip(&self.truth.files) {
+            let place = places.files.join(file);
+            self.private.places.insert(source.id, place);
+        }
+    }
+
+    pub(super) fn save(&self, places: &Places, accepted: &Accepted) -> Result<End, RunError> {
+        let snapshot = self.snapshot()?;
         let context = Context {
             limits: Limits::default(),
             this_year: THIS_YEAR,

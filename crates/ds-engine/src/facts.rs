@@ -257,6 +257,8 @@ pub struct Texts {
     pub longest: u64,
     /// True when every one has a digit. It is false for an empty column.
     pub has_digits: bool,
+    /// True when every one has something else than digits. It is false for an empty column.
+    pub has_letters: bool,
 }
 
 /// Looks at the texts of the first `columns` columns.
@@ -270,7 +272,8 @@ pub fn texts(work: &Work, table: &str, columns: usize) -> Result<Vec<Texts>, Eng
             let text = format!("CAST({} AS VARCHAR)", name(index));
             format!(
                 "CAST(coalesce(max(length({text})), 0) AS UBIGINT), \
-                 coalesce(bool_and(regexp_matches({text}, '[0-9]')), false)"
+                 coalesce(bool_and(regexp_matches({text}, '[0-9]')), false), \
+                 coalesce(bool_and(regexp_matches({text}, '[^0-9]')), false)"
             )
         })
         .collect();
@@ -282,8 +285,9 @@ pub fn texts(work: &Work, table: &str, columns: usize) -> Result<Vec<Texts>, Eng
         (0..columns)
             .map(|place| {
                 Ok(Texts {
-                    longest: row.get(place * 2)?,
-                    has_digits: row.get(place * 2 + 1)?,
+                    longest: row.get(place * 3)?,
+                    has_digits: row.get(place * 3 + 1)?,
+                    has_letters: row.get(place * 3 + 2)?,
                 })
             })
             .collect::<Result<Vec<_>, duckdb::Error>>()
@@ -384,12 +388,13 @@ mod tests {
     fn codes_have_a_digit_in_every_value() {
         let data = data();
         let found = texts(data.get(), "t_b", 2).unwrap();
-        let of = |longest, has_digits| Texts {
+        let of = |longest, has_digits, has_letters| Texts {
             longest,
             has_digits,
+            has_letters,
         };
-        assert_eq!(found, [of(1, true), of(0, false)]);
-        assert_eq!(texts(data.get(), "t_a", 1).unwrap(), [of(1, false)]);
+        assert_eq!(found, [of(1, true, false), of(0, false, false)]);
+        assert_eq!(texts(data.get(), "t_a", 1).unwrap(), [of(1, false, true)]);
     }
 
     #[test]

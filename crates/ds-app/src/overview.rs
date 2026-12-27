@@ -1,5 +1,6 @@
 //! Makes the view of the open project from its state.
 
+use crate::proposals;
 use crate::session::{Listed, Prepared, State, Subject};
 use crate::steps;
 use crate::suggestions;
@@ -22,7 +23,7 @@ pub(crate) fn status(state: &State) -> Status {
         revision: state.revision,
         changes: state.changes,
         busy: state.is_busy(),
-        suggests: suggestions::is_looking(state),
+        suggests: suggestions::is_looking(state) || proposals::is_looking(state),
         work: state.waited().map(|current| {
             let progress = current.run.progress();
             WorkView {
@@ -100,6 +101,7 @@ pub(crate) fn project(state: &State) -> ProjectView {
             })
             .collect(),
         tables: recipe.tables.iter().map(|one| table(state, one)).collect(),
+        proposals: proposals::view(state),
         drafts: state
             .drafts
             .iter()

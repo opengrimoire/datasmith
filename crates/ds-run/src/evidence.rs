@@ -19,12 +19,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Version of the rules for a key. Results of another version are not found, so they are looked for again.
-const VERSION: u8 = 1;
+const VERSION: u8 = 3;
 
 /// Counts of finished tables, by their place in the list.
-struct Tables<'a> {
-    work: &'a Work,
-    names: &'a [String],
+pub(crate) struct Tables<'a> {
+    pub(crate) work: &'a Work,
+    pub(crate) names: &'a [String],
 }
 
 impl Tables<'_> {
@@ -97,11 +97,11 @@ const fn reading(kind: ColumnType) -> Reading {
     }
 }
 
-fn describe(
+pub(crate) fn describe(
     work: &Work,
+    name: &str,
     table: &str,
-    rows: u64,
-    columns: &[Column],
+    (rows, columns): (u64, &[Column]),
 ) -> Result<TableFacts, RunError> {
     let texts = facts::texts(work, table, columns.len())?;
     let columns = columns.iter().zip(texts).map(|(column, text)| ColumnFacts {
@@ -109,8 +109,10 @@ fn describe(
         reading: reading(column.kind),
         longest: usize::try_from(text.longest).unwrap_or(usize::MAX),
         has_digits: text.has_digits,
+        has_letters: text.has_letters,
     });
     Ok(TableFacts {
+        name: name.to_owned(),
         rows,
         columns: columns.collect(),
     })
@@ -152,7 +154,7 @@ pub fn keys(work: &Work, snapshot: &Snapshot, areas: &Areas) -> Result<Keys, Run
     Ok(found)
 }
 
-fn key(
+pub(crate) fn key(
     work: &Work,
     snapshot: &Snapshot,
     areas: &mut Areas,
@@ -199,7 +201,7 @@ fn look(
             repeated: repeated(work, &name, columns, chosen)?,
         }));
     }
-    let facts = describe(work, &name, rows, columns)?;
+    let facts = describe(work, &table.name, &name, (rows, columns))?;
     let mut tables = Tables {
         work,
         names: &[name],
@@ -226,7 +228,7 @@ pub(crate) fn versions(
     rows: u64,
     columns: &[Column],
 ) -> Result<Option<Versions>, RunError> {
-    let facts = describe(work, table, rows, columns)?;
+    let facts = describe(work, "", table, (rows, columns))?;
     let mut tables = Tables {
         work,
         names: &[table.to_owned()],

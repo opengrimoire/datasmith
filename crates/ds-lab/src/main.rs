@@ -89,6 +89,21 @@ fn measure_all(folder: &Path) -> std::io::Result<String> {
                 println!("    {reason}");
             }
         }
+        if let Some(score) = &measured.database {
+            println!(
+                "{name}: database {:?}, {} questions",
+                score.verdict, score.questions
+            );
+            for reason in &score.reasons {
+                println!("    {reason}");
+            }
+        }
+        for table in &measured.proposals.0 {
+            println!("{name}: a table inside without an exception: {table}");
+        }
+        for table in &measured.proposals.1 {
+            println!("{name}: a table inside with exceptions: {table}");
+        }
         for (_, score) in &measured.next {
             println!(
                 "{}: {:?}, {} questions",

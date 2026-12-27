@@ -44,6 +44,7 @@ function project(change: Partial<ProjectView>): ProjectView {
     canRedo: false,
     sources: [],
     tables: [],
+    proposals: [],
     drafts: [],
     trial: null,
     questions: 0,

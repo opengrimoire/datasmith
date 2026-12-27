@@ -1,0 +1,427 @@
+//! The tables and relations that a database can have. Each proposal comes from the finished rows of the tables, and a
+//! person decides about it.
+
+use crate::RunError;
+use crate::evidence::{KeyFacts, Tables, describe, key};
+use crate::files::{read_note, write_note};
+use crate::prepare::Snapshot;
+use crate::tables::{Areas, Decisions, chain, exceptions, finished};
+use ds_engine::rows::keep_finished;
+use ds_engine::{Work, cache};
+use ds_model::structure::{
+    self, Evidence, Key as KeyPlaces, Place, TableFacts, name_of_things, splits,
+};
+use ds_recipe::check::{Column, ColumnType, check_with};
+use ds_recipe::edit::NotThere;
+use ds_recipe::ids::{ColumnId, TableId};
+use ds_recipe::names::Names;
+use ds_recipe::recipe::{Key, Recipe, Refused, Table};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+/// Version of the rules. Results of another version are not found, so they are looked for again.
+const VERSION: u8 = 2;
+
+/// Columns that say something about a thing, and not about each row. They can move to a table of these things.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Things {
+    /// The table that has the columns.
+    pub table: TableId,
+    /// A name for the new table.
+    pub name: String,
+    /// The column that names each thing.
+    pub key: ColumnId,
+    /// The columns that move.
+    pub columns: Vec<ColumnId>,
+    /// Different things.
+    pub things: u64,
+    /// Rows of the table that name a thing.
+    pub rows: u64,
+    /// Rows that say something else about a thing than most of its rows.
+    pub conflicts: u64,
+    /// Rows that say something about a thing without its name.
+    pub without_key: u64,
+    /// Rows without a value that other rows of the same thing have.
+    pub filled: u64,
+    /// True when the column is the usual name of a thing.
+    pub is_clear: bool,
+}
+
+/// Columns whose values are the key of rows in another table.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reference {
+    /// The table that has the columns.
+    pub table: TableId,
+    /// The columns, in the order of the key.
+    pub columns: Vec<ColumnId>,
+    /// The other table.
+    pub to: TableId,
+    /// The key of the other table. Accepting the relation also decides it.
+    pub key: Vec<ColumnId>,
+    /// Different values.
+    pub different: u64,
+    /// Different values that the other table does not have.
+    pub without_partner: u64,
+    /// Rows with such a value.
+    pub rows: u64,
+    /// True when the names or the values say it without a doubt.
+    pub is_clear: bool,
+}
+
+/// Something that a database can have.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Proposal {
+    /// A table inside another one.
+    Split(Things),
+    /// A relation between two tables.
+    Relation(Reference),
+}
+
+impl Proposal {
+    /// True when some rows say something else, so a person has to decide about them.
+    #[must_use]
+    pub const fn has_exceptions(&self) -> bool {
+        match self {
+            Self::Split(things) => {
+                things.conflicts > 0 || things.without_key > 0 || things.filled > 0
+            }
+            Self::Relation(reference) => reference.rows > 0,
+        }
+    }
+
+    /// True when every row agrees and nothing else explains it, so a person can accept it together with others. The
+    /// other ones need a look, one by one.
+    #[must_use]
+    pub const fn is_certain(&self) -> bool {
+        let is_clear = match self {
+            Self::Split(things) => things.is_clear,
+            Self::Relation(reference) => reference.is_clear,
+        };
+        is_clear && !self.has_exceptions()
+    }
+
+    /// The table that changes.
+    #[must_use]
+    pub const fn table(&self) -> TableId {
+        match self {
+            Self::Split(things) => things.table,
+            Self::Relation(reference) => reference.table,
+        }
+    }
+
+    /// What the recipe remembers when a person does not want it.
+    #[must_use]
+    pub fn refusals(&self) -> Vec<Refused> {
+        match self {
+            Self::Split(things) => vec![Refused::Split { column: things.key }],
+            Self::Relation(Reference { columns, to, .. }) => columns
+                .iter()
+                .map(|&column| Refused::Relation { column, to: *to })
+                .collect(),
+        }
+    }
+
+    /// Changes the recipe as the proposal says.
+    ///
+    /// # Errors
+    ///
+    /// When the recipe does not have its tables or columns any more.
+    pub fn accept(&self, recipe: &mut Recipe) -> Result<(), NotThere> {
+        match self {
+            Self::Split(things) => {
+                let mut names = Names::default();
+                recipe
+                    .tables
+                    .iter()
+                    .for_each(|known| names.take(&known.name));
+                let name = names.make(&things.name);
+                recipe.split(things.table, name, vec![things.key], things.columns.clone())?;
+            }
+            Self::Relation(reference) => {
+                let mut tables = recipe.tables.iter();
+                let other = tables.find(|known| known.id == reference.to);
+                if other.ok_or(NotThere)?.key.is_none() {
+                    let columns = reference.key.clone();
+                    recipe.set_key(reference.to, Some(Key::Columns { columns }))?;
+                }
+                recipe.relate(reference.table, reference.columns.clone(), reference.to)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A finished table with what the rules need.
+struct Known<'a> {
+    table: &'a Table,
+    columns: &'a [Column],
+    rows: u64,
+    key: Option<KeyFacts>,
+}
+
+impl Known<'_> {
+    fn id(&self, place: usize) -> Option<ColumnId> {
+        Some(self.columns.get(place)?.id)
+    }
+
+    fn ids(&self, places: &[usize]) -> Option<Vec<ColumnId>> {
+        places.iter().map(|&place| self.id(place)).collect()
+    }
+
+    fn place(&self, id: ColumnId) -> Option<usize> {
+        self.columns.iter().position(|column| column.id == id)
+    }
+
+    /// The key when it names each row, so other tables can refer to it.
+    fn names_rows(&self) -> Option<KeyPlaces> {
+        let key = self.key.as_ref().filter(|key| key.repeated == 0)?;
+        let columns: Option<Vec<usize>> = key.columns.iter().map(|&id| self.place(id)).collect();
+        Some(KeyPlaces {
+            columns: columns?,
+            repeated: 0,
+        })
+    }
+}
+
+/// Everything that can change the proposals, besides the rows.
+#[derive(Serialize)]
+struct Seen<'a> {
+    table: TableId,
+    name: &'a str,
+    finished: &'a str,
+    columns: Vec<(ColumnId, &'a str, ColumnType)>,
+    key: Option<&'a KeyFacts>,
+    refused: &'a [Refused],
+}
+
+/// Looks for the tables and relations that nobody decided about. The ones that a person refused do not come back, and
+/// neither does one that cannot be used.
+///
+/// The areas have all files that can be read. A table that cannot be calculated has no proposal, and neither has one of
+/// `waiting`: a person first decides if it is a table of its own.
+///
+/// # Errors
+///
+/// When the engine fails or the work was stopped.
+pub fn proposals(
+    work: &Work,
+    snapshot: &Snapshot,
+    areas: &Areas,
+    waiting: &BTreeSet<TableId>,
+) -> Result<Vec<Proposal>, RunError> {
+    let decisions = snapshot.decisions();
+    let mut areas = areas.clone();
+    let mut names = Vec::new();
+    let mut tables = Vec::new();
+    let all = &snapshot.checked.usable(&snapshot.recipe).tables;
+    for table in all.iter().filter(|table| !waiting.contains(&table.id)) {
+        match finish(work, snapshot, &mut areas, table, &mut names) {
+            Ok(known) => tables.push(known),
+            Err(error) if error.is_of_table() => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let seen: Vec<Seen<'_>> = tables
+        .iter()
+        .zip(&names)
+        .map(|(known, name)| Seen {
+            table: known.table.id,
+            name: &known.table.name,
+            finished: name,
+            columns: known
+                .columns
+                .iter()
+                .map(|column| (column.id, column.name.as_str(), column.kind))
+                .collect(),
+            key: known.key.as_ref(),
+            refused: &known.table.refused,
+        })
+        .collect();
+    let seen = serde_json::to_vec(&(seen, &snapshot.recipe.relations));
+    let seen = seen.map_err(|_| RunError::Unknown)?;
+    let note = cache::name("p", &[&[VERSION], b"proposals", &seen]);
+    if let Some(found) = read_note(work, &note)? {
+        return Ok(found);
+    }
+    let found = look(work, decisions, &areas, (&tables, &names))?;
+    names.extend(areas.made());
+    keep_finished(work, &names)?;
+    write_note(work, &note, &found)?;
+    Ok(found)
+}
+
+/// Finishes a table and adds its name to the others.
+fn finish<'a>(
+    work: &Work,
+    snapshot: &'a Snapshot,
+    areas: &mut Areas,
+    table: &'a Table,
+    names: &mut Vec<String>,
+) -> Result<Known<'a>, RunError> {
+    let decisions = snapshot.decisions();
+    let key = key(work, snapshot, areas, table, &mut Vec::new())?;
+    let (stages, count) = chain(work, decisions, areas, table.id)?.whole()?;
+    let states = snapshot.checked.tables.get(&table.id);
+    let columns = &states.ok_or(RunError::Unknown)?.last;
+    names.push(finished(work, decisions, areas, (table.id, &stages))?);
+    Ok(Known {
+        table,
+        columns,
+        rows: count.rows,
+        key,
+    })
+}
+
+fn look(
+    work: &Work,
+    decisions: Decisions<'_>,
+    areas: &Areas,
+    (tables, names): (&[Known<'_>], &[String]),
+) -> Result<Vec<Proposal>, RunError> {
+    let facts: Result<Vec<TableFacts>, RunError> = tables
+        .iter()
+        .zip(names)
+        .map(|(known, name)| describe(work, &known.table.name, name, (known.rows, known.columns)))
+        .collect();
+    let facts = facts?;
+    let mut evidence = Tables { work, names };
+    let mut references = references(decisions.0, tables, &facts, &mut evidence)?;
+    references.retain(|known| after(decisions, &Proposal::Relation(known.clone())).is_some());
+    let mut found = Vec::new();
+    for (place, (known, facts)) in tables.iter().zip(&facts).enumerate() {
+        // A column that already refers to a table names nothing new. The second table would have the same things.
+        let refers = |id: ColumnId| {
+            let known = decisions.0.relations.iter().map(|known| &known.columns);
+            let mut columns = known.chain(references.iter().map(|known| &known.columns));
+            columns.any(|columns| *columns == [id])
+        };
+        let refused = |column: ColumnId| known.table.refused.contains(&Refused::Split { column });
+        let without: Vec<usize> = known
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, column)| refers(column.id) || refused(column.id))
+            .map(|(place, _)| place)
+            .collect();
+        let mut offered = Vec::new();
+        for split in splits(place, facts, &without, &mut evidence)? {
+            let columns: Vec<usize> = split.columns.iter().map(|(column, _)| *column).collect();
+            let (Some(key), Some(moved)) = (known.id(split.key), known.ids(&columns)) else {
+                continue;
+            };
+            let header = |place: usize| Some(facts.columns.get(place)?.header.as_str());
+            let texts: Vec<&str> = columns.iter().filter_map(|&place| header(place)).collect();
+            let rows = evidence.spread(&Place {
+                table: place,
+                columns: vec![split.key],
+            })?;
+            let things = Things {
+                table: known.table.id,
+                name: name_of_things(header(split.key).unwrap_or_default(), &texts),
+                key,
+                columns: moved,
+                things: split.things,
+                rows: rows.filled,
+                conflicts: 0,
+                without_key: 0,
+                filled: 0,
+                is_clear: split.is_clear,
+            };
+            offered.extend(tried(work, decisions, areas, things)?);
+        }
+        // Pets have an owner: the table of the owners comes first. Without the number of the owner in this table, the
+        // phone would be the next best name for one, and the rows that do not agree would not be seen.
+        let keys: Vec<ColumnId> = offered.iter().map(|things| things.key).collect();
+        let is_last = |things: &Things| !things.columns.iter().any(|column| keys.contains(column));
+        if offered.iter().any(is_last) {
+            offered.retain(is_last);
+        } else {
+            offered.truncate(1);
+        }
+        found.extend(offered.into_iter().map(Proposal::Split));
+    }
+    found.extend(references.into_iter().map(Proposal::Relation));
+    Ok(found)
+}
+
+/// The project after a proposal, or nothing when a part of it would not work.
+#[must_use]
+pub fn accepted(snapshot: &Snapshot, proposal: &Proposal) -> Option<Snapshot> {
+    after(snapshot.decisions(), proposal)
+}
+
+fn after((recipe, checked, private): Decisions<'_>, proposal: &Proposal) -> Option<Snapshot> {
+    let mut next = recipe.clone();
+    proposal.accept(&mut next).ok()?;
+    let found = check_with(&next, private).ok()?;
+    (found.broken.len() <= checked.broken.len()).then(|| Snapshot {
+        recipe: Arc::new(next),
+        checked: Arc::new(found),
+        private: Arc::new(private.clone()),
+    })
+}
+
+/// Makes the table in the working data, to count the rows that do not repeat it exactly as a run does.
+fn tried(
+    work: &Work,
+    decisions: Decisions<'_>,
+    areas: &Areas,
+    mut things: Things,
+) -> Result<Option<Things>, RunError> {
+    let Some(next) = after(decisions, &Proposal::Split(things.clone())) else {
+        return Ok(None);
+    };
+    let is_new = |table: &&Table| !decisions.0.tables.iter().any(|known| known.id == table.id);
+    let Some(new) = next.recipe.tables.iter().find(is_new) else {
+        return Ok(None);
+    };
+    match exceptions(work, next.decisions(), areas, new.id) {
+        Ok(Some((_, _, found))) => {
+            things.conflicts = found.conflicts;
+            things.without_key = found.without_key;
+            things.filled = found.filled;
+            Ok(Some(things))
+        }
+        Ok(None) => Ok(None),
+        Err(error) if error.is_of_table() => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn references(
+    recipe: &Recipe,
+    tables: &[Known<'_>],
+    facts: &[TableFacts],
+    evidence: &mut Tables<'_>,
+) -> Result<Vec<Reference>, RunError> {
+    let keys: Vec<Option<KeyPlaces>> = tables.iter().map(Known::names_rows).collect();
+    let refused = |known: &Known<'_>, column: ColumnId, to: TableId| {
+        let refused = Refused::Relation { column, to };
+        known.table.refused.contains(&refused)
+    };
+    let found = structure::relations(facts, &keys, evidence)?;
+    Ok(found
+        .into_iter()
+        .filter_map(|relation| {
+            let from = tables.get(relation.from.table)?;
+            let to = tables.get(relation.to.table)?;
+            let columns = from.ids(&relation.from.columns)?;
+            let mut known = recipe.relations.iter();
+            let is_decided = known.any(|known| known.columns == columns);
+            let is_refused = columns
+                .iter()
+                .all(|&column| refused(from, column, to.table.id));
+            (!is_decided && !is_refused).then_some(Reference {
+                table: from.table.id,
+                columns,
+                to: to.table.id,
+                key: to.ids(&relation.to.columns)?,
+                different: relation.overlap.different,
+                without_partner: relation.overlap.without_partner,
+                rows: relation.overlap.rows_without_partner,
+                is_clear: relation.is_clear,
+            })
+        })
+        .collect())
+}

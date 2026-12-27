@@ -1472,6 +1472,8 @@ pub struct ProjectView {
     pub sources: Vec<SourceView>,
     /// Its tables.
     pub tables: Vec<TableView>,
+    /// What a person can decide about the tables of the database.
+    pub proposals: Vec<crate::proposals::ProposalView>,
     /// Files that are not in the project yet.
     pub drafts: Vec<DraftCard>,
     /// The step that a person tries.

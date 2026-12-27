@@ -3,6 +3,7 @@
 //! One thread does all long work, see [`crate::worker`]. Commands change the state in short steps and never wait for
 //! it. Every decision raises the revision, and a result of an older revision is dropped.
 
+use crate::proposals::Proposed;
 use crate::steps::{AloneRows, Trial};
 use crate::suggestions::Suggested;
 use crate::values::{Found, Wanted};
@@ -160,6 +161,7 @@ pub(crate) struct State {
     pub(crate) made: BTreeMap<TableId, BTreeMap<ColumnId, ColumnStudy>>,
     /// What a person can clean next.
     pub(crate) suggestions: BTreeMap<TableId, Suggested>,
+    pub(crate) proposed: Proposed,
     pub(crate) tables: BTreeMap<TableId, Prepared>,
     /// Rows that a person looks at, besides the result. `None` when there is no such row.
     pub(crate) views: BTreeMap<(TableId, View), Result<Option<Listed>, Problem>>,
@@ -344,6 +346,7 @@ impl State {
             studies: BTreeMap::new(),
             made: BTreeMap::new(),
             suggestions: BTreeMap::new(),
+            proposed: Proposed::default(),
             tables: BTreeMap::new(),
             views: BTreeMap::new(),
             drafts: BTreeMap::new(),
@@ -439,6 +442,7 @@ impl State {
         self.values.clear();
         self.wanted_values.clear();
         self.trial = None;
+        self.proposed.decided(&self.snapshot, &self.studies);
         let recipe = &self.snapshot.recipe;
         self.accepted.forget(&before, recipe);
         let is_there = |id: &TableId| recipe.tables.iter().any(|table| table.id == *id);

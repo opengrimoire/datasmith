@@ -384,6 +384,11 @@ pub enum Refused {
         /// The column.
         column: ColumnId,
     },
+    /// The rows go below the rows of another table with the same columns.
+    Same {
+        /// The other table.
+        with: TableId,
+    },
     /// Columns move to a table of their own.
     Split {
         /// A column of the key.
@@ -418,7 +423,7 @@ impl Refused {
             | Self::Split { column }
             | Self::Relation { column, .. }
             | Self::Repeated { column } => Some(column),
-            Self::Copies {} => None,
+            Self::Same { .. } | Self::Copies {} => None,
         }
     }
 }

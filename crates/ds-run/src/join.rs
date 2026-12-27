@@ -15,7 +15,7 @@ use ds_recipe::reading::Reading;
 use ds_recipe::reading::date::DateFormat;
 use ds_recipe::reading::number::{Mark, Unit};
 use ds_recipe::recipe::{
-    Action, Area, AreaColumn, Input, InputColumn, Key, Recipe, Step, Table, TypeChoice,
+    Action, Area, AreaColumn, Input, InputColumn, Key, Recipe, Refused, Step, Table, TypeChoice,
 };
 use ds_recipe::words::plain;
 use std::borrow::Cow;
@@ -142,6 +142,48 @@ pub fn unions(recipe: &Recipe, into: TableId, studies: &Studies) -> Vec<Union> {
         let fitting = &union.fitting;
         (!fitting.is_complete(), Reverse(fitting.same))
     });
+    found
+}
+
+/// Two tables of the project with the same columns, such as the sheets of two months.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SameTables {
+    /// The table that goes below the other one.
+    pub table: TableId,
+    /// The table that takes its rows. It comes first in the project.
+    pub into: TableId,
+}
+
+/// The tables that probably are one table. A person decides, because their names can say something that no column says,
+/// such as two branches. A table that has steps of its own is not here, and neither is a pair that a person refused.
+#[must_use]
+pub fn same_tables(recipe: &Recipe, studies: &Studies) -> Vec<SameTables> {
+    let mut found: Vec<SameTables> = Vec::new();
+    for (place, into) in recipe.tables.iter().enumerate() {
+        if found.iter().any(|same| same.table == into.id) {
+            continue;
+        }
+        let later = recipe.tables.get(place + 1..).unwrap_or_default();
+        let union = unions(recipe, into.id, studies);
+        let is_same = |table: &&Table| {
+            let refused = Refused::Same { with: into.id };
+            let mut union = union.iter();
+            !table.refused.contains(&refused)
+                && !found.iter().any(|same| same.table == table.id)
+                && union.any(|union| {
+                    union.table == table.id && union.fitting.is_complete() && union.lost.is_empty()
+                })
+        };
+        let new: Vec<SameTables> = later
+            .iter()
+            .filter(is_same)
+            .map(|table| SameTables {
+                table: table.id,
+                into: into.id,
+            })
+            .collect();
+        found.extend(new);
+    }
     found
 }
 

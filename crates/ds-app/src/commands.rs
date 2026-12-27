@@ -9,6 +9,7 @@ use crate::drafts::{
 use crate::projects::{
     CopyInput, Done, ExampleInput, FilePath, Nothing, ProjectCard, ProjectKey, ProjectName,
 };
+use crate::proposals::ProposalsInput;
 use crate::saving::{SaveInput, SavingView};
 use crate::steps::{OpenStepInput, StepInput, TrialNumber, TryStepInput};
 use crate::table::{ColumnHead, CopyCellsInput, PageCell, TablePage, TablePageInput, ViewInput};
@@ -107,6 +108,10 @@ commands! {
     unions(TableInput) -> UnionsView;
     /// Puts the rows of one table below the rows of another one. The first table disappears.
     unite(UniteInput) -> ProjectView;
+    /// Accepts proposals about the tables of the database. Several at once only when no row says something else.
+    accept_proposals(ProposalsInput) -> ProjectView;
+    /// Keeps the tables as they are. The proposals do not come back.
+    refuse_proposals(ProposalsInput) -> ProjectView;
     /// Takes the last decision back.
     undo(Nothing) -> ProjectView;
     /// Makes the decision again that was taken back.
