@@ -6,7 +6,6 @@ import type {
   DateFormat,
   Encoding,
   Evidence,
-  MadeNames,
   OtherView,
   RuleKind,
   RunCause,
@@ -252,7 +251,7 @@ export const en = {
     database: "database",
     json: "JSON",
     /** The names of the columns that the app makes for the lists of a file. */
-    made: { id: "id", place: "place", value: "value" } as MadeNames,
+    made: { id: "id", place: "place", value: "value" },
     rowsOfData: (count: number) => `${some(count, "row", "rows")} of data`,
     unread: "Not read from this file:",
     columnOf: (column: string, table: string) => `${column} in ${table}`,
