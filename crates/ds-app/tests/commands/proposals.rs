@@ -310,3 +310,145 @@ fn a_table_with_its_own_steps_is_not_joined() {
     let mut left = proposals(&after).iter();
     assert!(left.all(|one| one["what"]["type"] != "same"));
 }
+
+/// Pupils with a number that its header calls a name of them, so it is a text.
+fn pupils() -> String {
+    let mut text = "Adm no,Name\n".to_owned();
+    for row in 0..40 {
+        writeln!(text, "{},Person {row}", 4021 + row * 3).unwrap();
+    }
+    text
+}
+
+/// Slips that say the pupil with a plain number. The last three have a number that no pupil has.
+fn slips() -> String {
+    let mut text = "Slip,Pupil,Paid\n".to_owned();
+    for row in 0..90 {
+        let pupil = if row < 87 {
+            4021 + row * 7 % 40 * 3
+        } else {
+            3876
+        };
+        writeln!(text, "S-{row:03},{pupil},{}.50", row * 11 % 23).unwrap();
+    }
+    text
+}
+
+fn kind(project: &Value, table: &str, column: &str) -> Value {
+    named(&named(&project["tables"], table)["columns"], column)["kind"]["type"].clone()
+}
+
+#[test]
+fn a_number_refers_to_the_same_number_written_as_a_text() {
+    let home = tempfile::tempdir().unwrap();
+    let (pupils, slips) = (pupils(), slips());
+    let files = [
+        ("pupils.csv", pupils.as_str()),
+        ("slips.csv", slips.as_str()),
+    ];
+    let (app, project) = open(home.path(), &files);
+    assert_eq!(kind(&project, "pupils", "Adm no"), "raw");
+    assert_eq!(kind(&project, "slips", "Pupil"), "integer");
+    let relation = proposal(&project, "relation");
+    let slips = named(&project["tables"], "slips");
+    let pupil = named(&slips["columns"], "Pupil")["id"].clone();
+    let texts = json!([{ "table": slips["id"], "column": pupil }]);
+    assert_eq!(relation["what"]["texts"], texts);
+    assert_eq!(relation["what"]["withoutPartner"], 1);
+    assert_eq!(relation["what"]["rows"], 3);
+    assert_eq!(relation["certain"], false);
+
+    let after = decide(&app, "accept_proposals", &project, &[&relation["number"]]);
+    assert_eq!(kind(&after, "slips", "Pupil"), "text");
+    let relation = &named(&after["tables"], "slips")["relations"][0];
+    assert_eq!(relation["broken"], false);
+    // One undo takes back the relation and the type.
+    call(&app, "undo", json!({}));
+    let back = suggested(&app);
+    assert_eq!(kind(&back, "slips", "Pupil"), "integer");
+    call(&app, "redo", json!({}));
+    suggested(&app);
+
+    // The run finds the same rows as the proposal.
+    saving(&app);
+    call(
+        &app,
+        "save_to",
+        json!({ "path": home.path().join("trips.sqlite") }),
+    );
+    saving(&app);
+    start(&app, false);
+    let asked = saving(&app);
+    assert_eq!(asked["decision"]["type"], "noPartner");
+    assert_eq!(asked["decision"]["rows"], 3);
+}
+
+#[test]
+fn a_key_that_becomes_a_text_takes_its_relations_with_it() {
+    let home = tempfile::tempdir().unwrap();
+    let mut pupils = "Pupil,Name\n".to_owned();
+    let mut visits = "Visit,Pupil,Hours\n".to_owned();
+    let mut bills = "Bill,Pupil no,Total\n".to_owned();
+    for row in 0..40 {
+        writeln!(pupils, "{},Person {row}", 210 + row * 3).unwrap();
+    }
+    for row in 0..90 {
+        let pupil = 210 + row * 7 % 40 * 3;
+        writeln!(visits, "V-{row:03},{pupil},{}.25", row * 11 % 23).unwrap();
+        writeln!(bills, "B-{row:03},{pupil},{}.75", row * 13 % 29).unwrap();
+    }
+    let files = [
+        ("pupils.csv", pupils.as_str()),
+        ("visits.csv", visits.as_str()),
+    ];
+    let (app, project) = open(home.path(), &files);
+    let relation = proposal(&project, "relation");
+    assert_eq!(relation["what"]["texts"], json!([]));
+    let project = decide(&app, "accept_proposals", &project, &[&relation["number"]]);
+    assert_eq!(kind(&project, "visits", "Pupil"), "integer");
+
+    let file = write(home.path(), "bills.csv", &bills);
+    call(&app, "read_files", json!({ "paths": [file] }));
+    add_all(&app);
+    let project = suggested(&app);
+    assert_eq!(kind(&project, "bills", "Pupil no"), "raw");
+    let relation = proposal(&project, "relation");
+    assert_eq!(relation["what"]["texts"].as_array().unwrap().len(), 2);
+    assert_eq!(relation["what"]["rows"], 0);
+    let after = decide(&app, "accept_proposals", &project, &[&relation["number"]]);
+    for (table, column) in [("pupils", "Pupil"), ("visits", "Pupil")] {
+        assert_eq!(kind(&after, table, column), "text");
+    }
+    for table in ["visits", "bills"] {
+        let relation = &named(&after["tables"], table)["relations"][0];
+        assert_eq!(relation["broken"], false);
+    }
+}
+
+#[test]
+fn a_number_with_a_thousands_mark_is_another_text() {
+    let home = tempfile::tempdir().unwrap();
+    let mut slips = "Slip,Pupil,Paid\n".to_owned();
+    for row in 0..90 {
+        let pupil = 21 + row * 7 % 40 * 3;
+        writeln!(
+            slips,
+            "S-{row:03},\"1,234,{pupil:03}\",{}.50",
+            row * 11 % 23
+        )
+        .unwrap();
+    }
+    let mut pupils = "Adm no,Name\n".to_owned();
+    for row in 0..40 {
+        writeln!(pupils, "1234{:03},Person {row}", 21 + row * 3).unwrap();
+    }
+    let files = [
+        ("pupils.csv", pupils.as_str()),
+        ("slips.csv", slips.as_str()),
+    ];
+    let (_, project) = open(home.path(), &files);
+    assert_eq!(kind(&project, "slips", "Pupil"), "integer");
+    // As numbers all of them have a partner. As texts, `1,234,021` is not `1234021`.
+    let mut found = proposals(&project).iter();
+    assert!(!found.any(|one| one["what"]["type"] == "relation"));
+}

@@ -261,7 +261,21 @@ pub enum ProposalKind {
         without_partner: u64,
         /// Rows with such a value.
         rows: u64,
+        /// The columns with whole numbers that become texts, because the other side has texts.
+        texts: Vec<TextColumn>,
     },
+}
+
+/// A column that becomes a text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct TextColumn {
+    /// Its table.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub table: TableId,
+    /// The column.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub column: ColumnId,
 }
 
 impl From<&Offer> for ProposalKind {
@@ -289,6 +303,11 @@ impl From<&Offer> for ProposalKind {
                 different: reference.different,
                 without_partner: reference.without_partner,
                 rows: reference.rows,
+                texts: reference
+                    .texts
+                    .iter()
+                    .map(|&(table, column)| TextColumn { table, column })
+                    .collect(),
             },
         }
     }

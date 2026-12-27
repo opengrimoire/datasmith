@@ -2093,7 +2093,11 @@ withoutPartner: number,
 /**
  * Rows with such a value.
  */
-rows: number, };
+rows: number, 
+/**
+ * The columns with whole numbers that become texts, because the other side has texts.
+ */
+texts: Array<TextColumn>, };
 
 /**
  * Something that a person can decide about the tables of the database.
@@ -3380,6 +3384,19 @@ column: string, } | { "type": "noPartner",
  * The relation.
  */
 relation: string, };
+
+/**
+ * A column that becomes a text.
+ */
+export type TextColumn = { 
+/**
+ * Its table.
+ */
+table: string, 
+/**
+ * The column.
+ */
+column: string, };
 
 /**
  * The number of a trial.

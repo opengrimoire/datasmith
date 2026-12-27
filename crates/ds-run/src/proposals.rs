@@ -9,9 +9,9 @@ use crate::tables::{Areas, Decisions, chain, exceptions, finished};
 use ds_engine::rows::keep_finished;
 use ds_engine::{Work, cache};
 use ds_model::structure::{
-    self, Evidence, Key as KeyPlaces, Place, TableFacts, name_of_things, splits,
+    self, Evidence, Key as KeyPlaces, Place, TableFacts, name_of_things, splits, still_holds,
 };
-use ds_recipe::check::{Column, ColumnType, check_with};
+use ds_recipe::check::{Checked, Column, ColumnType, check_with};
 use ds_recipe::edit::NotThere;
 use ds_recipe::ids::{ColumnId, TableId};
 use ds_recipe::names::Names;
@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// Version of the rules. Results of another version are not found, so they are looked for again.
-const VERSION: u8 = 3;
+const VERSION: u8 = 4;
 
 /// Columns that say something about a thing, and not about each row. They can move to a table of these things.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +65,8 @@ pub struct Reference {
     pub without_partner: u64,
     /// Rows with such a value.
     pub rows: u64,
+    /// The columns with whole numbers that become texts, because the other side of the relation has texts.
+    pub texts: Vec<(TableId, ColumnId)>,
     /// True when the names or the values say it without a doubt.
     pub is_clear: bool,
 }
@@ -122,12 +124,12 @@ impl Proposal {
         }
     }
 
-    /// Changes the recipe as the proposal says.
+    /// Changes the recipe as the proposal says. `checked` has the types from before.
     ///
     /// # Errors
     ///
     /// When the recipe does not have its tables or columns any more.
-    pub fn accept(&self, recipe: &mut Recipe) -> Result<(), NotThere> {
+    fn accept(&self, recipe: &mut Recipe, checked: &Checked) -> Result<(), NotThere> {
         match self {
             Self::Split(things) => {
                 let mut names = Names::default();
@@ -145,7 +147,8 @@ impl Proposal {
                     let columns = reference.key.clone();
                     recipe.set_key(reference.to, Some(Key::Columns { columns }))?;
                 }
-                recipe.relate(reference.table, reference.columns.clone(), reference.to)?;
+                let columns = reference.columns.clone();
+                recipe.relate_as_text(checked, reference.table, columns, reference.to)?;
             }
         }
         Ok(())
@@ -286,8 +289,10 @@ fn look(
         .collect();
     let facts = facts?;
     let mut evidence = Tables { work, names };
-    let mut references = references(decisions.0, tables, &facts, &mut evidence)?;
-    references.retain(|known| after(decisions, &Proposal::Relation(known.clone())).is_some());
+    let mut references = Vec::new();
+    for reference in self::references(decisions.0, tables, &facts, &mut evidence)? {
+        references.extend(measured(work, decisions, areas, reference)?);
+    }
     let mut found = Vec::new();
     for (place, (known, facts)) in tables.iter().zip(&facts).enumerate() {
         // A column that already refers to a table names nothing new. The second table would have the same things.
@@ -353,7 +358,7 @@ pub fn accepted(snapshot: &Snapshot, proposal: &Proposal) -> Option<Snapshot> {
 
 fn after((recipe, checked, private): Decisions<'_>, proposal: &Proposal) -> Option<Snapshot> {
     let mut next = recipe.clone();
-    proposal.accept(&mut next).ok()?;
+    proposal.accept(&mut next, checked).ok()?;
     let found = check_with(&next, private).ok()?;
     (found.broken.len() <= checked.broken.len()).then(|| Snapshot {
         recipe: Arc::new(next),
@@ -389,6 +394,78 @@ fn tried(
     }
 }
 
+/// Finds what a relation changes. When columns become texts, their values can be written in another way than before, so
+/// they are looked for again as a run does. A relation that cannot be used, or that loses its reason, is nothing.
+fn measured(
+    work: &Work,
+    decisions: Decisions<'_>,
+    areas: &Areas,
+    mut reference: Reference,
+) -> Result<Option<Reference>, RunError> {
+    let Some(next) = after(decisions, &Proposal::Relation(reference.clone())) else {
+        return Ok(None);
+    };
+    reference.texts = texts(decisions.1, &next.checked);
+    if reference.texts.is_empty() {
+        return Ok(Some(reference));
+    }
+    // Only the tables of the files are the same after a change of a type.
+    let mut areas = Areas {
+        files: areas.files.clone(),
+        ..Areas::default()
+    };
+    let mut names = Vec::new();
+    let mut places = Vec::new();
+    for (table, columns) in [
+        (reference.table, &reference.columns),
+        (reference.to, &reference.key),
+    ] {
+        let mut tables = next.recipe.tables.iter();
+        let table = tables.find(|known| known.id == table);
+        let table = table.ok_or(RunError::Unknown)?;
+        let known = match finish(work, &next, &mut areas, table, &mut names) {
+            Ok(known) => known,
+            Err(error) if error.is_of_table() => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let columns: Option<Vec<usize>> = columns.iter().map(|&id| known.place(id)).collect();
+        places.push(Place {
+            table: places.len(),
+            columns: columns.ok_or(RunError::Unknown)?,
+        });
+    }
+    let [from, to] = places.as_slice() else {
+        return Err(RunError::Unknown);
+    };
+    let mut evidence = Tables {
+        work,
+        names: &names,
+    };
+    let found = evidence.overlap(from, to)?;
+    reference.different = found.different;
+    reference.without_partner = found.without_partner;
+    reference.rows = found.rows_without_partner;
+    Ok(still_holds(found, reference.is_clear).then_some(reference))
+}
+
+/// The columns with whole numbers that are texts after a change.
+fn texts(before: &Checked, after: &Checked) -> Vec<(TableId, ColumnId)> {
+    let mut found = Vec::new();
+    for (table, states) in &before.tables {
+        let Some(after) = after.tables.get(table) else {
+            continue;
+        };
+        let numbers = states.last.iter();
+        let numbers = numbers.filter(|column| column.kind == ColumnType::Integer);
+        let turned = numbers.filter(|column| {
+            let mut after = after.last.iter();
+            after.any(|known| known.id == column.id && known.kind == ColumnType::Text)
+        });
+        found.extend(turned.map(|column| (*table, column.id)));
+    }
+    found
+}
+
 fn references(
     recipe: &Recipe,
     tables: &[Known<'_>],
@@ -420,6 +497,7 @@ fn references(
                 different: relation.overlap.different,
                 without_partner: relation.overlap.without_partner,
                 rows: relation.overlap.rows_without_partner,
+                texts: Vec::new(),
                 is_clear: relation.is_clear,
             })
         })

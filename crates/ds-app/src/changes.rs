@@ -397,7 +397,8 @@ fn apply(change: Change, recipe: &mut Recipe, keep: &mut Keep<'_>) -> Result<(),
             choice,
         } => recipe.set_conflicts(table, step, choice.into())?,
         Change::Relate { table, columns, to } => {
-            let relation = recipe.relate(table, columns, to)?;
+            let checked = check(recipe).map_err(|_| Problem::DoesNotFit)?;
+            let relation = recipe.relate_as_text(&checked, table, columns, to)?;
             works(recipe, Place::Relation(relation))?;
         }
         Change::Unrelate { relation } => recipe.unrelate(relation)?,

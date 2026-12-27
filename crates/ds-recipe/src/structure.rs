@@ -2,10 +2,14 @@
 //!
 //! A change can make another part impossible, so check the recipe again before you keep it.
 
-use crate::check::columns_of;
+use crate::check::{Checked, ColumnType, columns_of};
 use crate::edit::NotThere;
 use crate::ids::{ColumnId, RelationId, StepId, TableId};
-use crate::recipe::{Action, Conflicts, Input, Key, Recipe, Relation, Step, Table, WithoutPartner};
+use crate::recipe::{
+    Action, Conflicts, Input, Key, Misfits, Recipe, Relation, Step, Table, TypeChoice,
+    WithoutPartner,
+};
+use std::collections::BTreeSet;
 
 impl Recipe {
     /// Moves columns to a table of their own, with one row for each value of the key. The first table keeps the key, and
@@ -152,6 +156,67 @@ impl Recipe {
             without_partner: None,
         });
         Ok(id)
+    }
+
+    /// Relates two tables as [`Self::relate`] does, when one can have as whole numbers what the other has as texts. What
+    /// names a thing is a text, so the numbers become texts. A key that changes takes the columns that already refer to
+    /// it with it.
+    ///
+    /// `checked` has the types from before.
+    ///
+    /// # Errors
+    ///
+    /// When the recipe does not have one of the tables.
+    pub fn relate_as_text(
+        &mut self,
+        checked: &Checked,
+        from: TableId,
+        columns: Vec<ColumnId>,
+        to: TableId,
+    ) -> Result<RelationId, NotThere> {
+        let id = self.relate(from, columns, to)?;
+        let mut texts = BTreeSet::new();
+        while let Some((table, column)) = self.number_of_text(checked, id, &texts) {
+            self.set_type(table, column, TypeChoice::Text {}, Misfits::SetAside)?;
+            texts.insert(column);
+        }
+        Ok(id)
+    }
+
+    /// The next column with whole numbers whose partner is a text, in a relation or in another one of the columns that
+    /// became texts.
+    fn number_of_text(
+        &self,
+        checked: &Checked,
+        relation: RelationId,
+        texts: &BTreeSet<ColumnId>,
+    ) -> Option<(TableId, ColumnId)> {
+        let kind = |(table, column): (TableId, ColumnId)| {
+            if texts.contains(&column) {
+                return Some(ColumnType::Text);
+            }
+            let mut columns = checked.tables.get(&table)?.last.iter();
+            match columns.find(|known| known.id == column)?.kind {
+                ColumnType::Raw => Some(ColumnType::Text),
+                kind => Some(kind),
+            }
+        };
+        self.relations.iter().find_map(|known| {
+            let target = self.tables.iter().find(|table| table.id == known.to)?;
+            let Some(Key::Columns { columns: key }) = &target.key else {
+                return None;
+            };
+            known.columns.iter().zip(key).find_map(|(&own, &other)| {
+                let changes =
+                    known.id == relation || texts.contains(&own) || texts.contains(&other);
+                let (own, other) = ((known.from, own), (known.to, other));
+                match (kind(own)?, kind(other)?) {
+                    (ColumnType::Integer, ColumnType::Text) if changes => Some(own),
+                    (ColumnType::Text, ColumnType::Integer) if changes => Some(other),
+                    _ => None,
+                }
+            })
+        })
     }
 
     /// Takes a relation away. The tables and their columns stay.

@@ -115,6 +115,8 @@ fn a_relation_that_cannot_work_is_refused() {
     let mut wrong = relate(&project);
     wrong["columns"] = json!([id(&project, "Amount")]);
     refused(&app, &wrong);
+    // The refused change left nothing behind.
+    assert_eq!(settled(&app)["tables"], project["tables"]);
     // The key of a row can only be there.
     let key = json!({
         "type": "setKey", "table": orders(&project)["id"],
@@ -168,4 +170,37 @@ fn a_run_asks_about_the_rows_that_refer_to_nothing() {
     assert_eq!(crate::number(&place, lost), 0);
     let clients = "SELECT count(*) FROM clients WHERE name IS NULL AND code IN ('C-8', 'C-9')";
     assert_eq!(crate::number(&place, clients), 2);
+}
+
+#[test]
+fn a_relation_by_hand_also_makes_a_text_of_a_number() {
+    let home = tempfile::tempdir().unwrap();
+    let app = app(home.path());
+    call(&app, "create_project", json!({ "name": "Club" }));
+    let members = "Member no,Name\n101,Ana\n102,Luis\n103,Eva\n";
+    let fees = "Fee,Person,Total\nF-1,101,10.50\nF-2,103,20.25\nF-3,101,30.75\n";
+    for (name, text) in [("members.csv", members), ("fees.csv", fees)] {
+        let file = write(home.path(), name, text);
+        call(&app, "read_files", json!({ "paths": [file] }));
+        add_all(&app);
+    }
+    let project = settled(&app);
+    let table = |project: &Value, name: &str| named(&project["tables"], name).clone();
+    let (members, fees) = (table(&project, "members"), table(&project, "fees"));
+    let kind = |table: &Value, name: &str| named(&table["columns"], name)["kind"]["type"].clone();
+    assert_eq!(kind(&members, "Member no"), "raw");
+    assert_eq!(kind(&fees, "Person"), "integer");
+    let key = json!({
+        "type": "setKey", "table": members["id"],
+        "key": { "type": "columns", "columns": [column(&members, "Member no")] },
+    });
+    change(&app, &key);
+    let relate = json!({
+        "type": "relate", "table": fees["id"], "columns": [column(&fees, "Person")],
+        "to": members["id"],
+    });
+    change(&app, &relate);
+    let fees = table(&settled(&app), "fees");
+    assert_eq!(kind(&fees, "Person"), "text");
+    assert_eq!(fees["relations"][0]["broken"], false);
 }

@@ -5,7 +5,7 @@
 
 mod relations;
 
-pub use relations::relations;
+pub use relations::{relations, still_holds};
 
 use crate::names::{Hint, hint};
 use ds_recipe::reading::Reading;

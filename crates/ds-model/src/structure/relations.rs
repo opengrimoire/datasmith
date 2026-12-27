@@ -408,9 +408,23 @@ fn name((table, from): (&TableFacts, &[usize]), (target, key): (&TableFacts, &[u
     }
 }
 
-/// True when a column can have the values of a part of a key.
+/// True when a relation still has a reason after its columns became texts. A name says more than chance.
+#[must_use]
+pub const fn still_holds(overlap: Overlap, is_clear: bool) -> bool {
+    let partners = overlap.different.saturating_sub(overlap.without_partner);
+    let least = if is_clear { 50 } else { 90 };
+    partners > 0 && partners * 100 >= overlap.different * least
+}
+
+/// True when a column can have the values of a part of a key. One header can say that its numbers are names, and the
+/// other one not, so whole numbers can be the same as texts.
 fn fits(from: &ColumnFacts, to: &ColumnFacts) -> bool {
-    can_name(from) && std::mem::discriminant(&from.reading) == std::mem::discriminant(&to.reading)
+    let is_same = match (&from.reading, &to.reading) {
+        (Reading::Integer { .. }, Reading::Text) => !to.has_letters,
+        (Reading::Text, Reading::Integer { .. }) => !from.has_letters,
+        (from, to) => std::mem::discriminant(from) == std::mem::discriminant(to),
+    };
+    can_name(from) && is_same
 }
 
 /// True when a column has more than numbers in every value.
