@@ -171,8 +171,8 @@ impl Dictionary {
         }
     }
 
-    /// Describes a protected copy. It says nothing about where a table comes from, and `changed` says what happened to
-    /// the values of a column.
+    /// Describes a protected copy. It says nothing about where a table comes from and nothing that a person wrote about
+    /// it, because a note can name somebody. `changed` says what happened to the values of a column.
     #[must_use]
     pub fn of_copy(
         recipe: &Recipe,
@@ -184,8 +184,10 @@ impl Dictionary {
         dictionary.protected = true;
         for (entry, table) in dictionary.tables.iter_mut().zip(tables) {
             entry.from.clear();
+            entry.meaning = None;
             for column in &mut entry.columns {
                 column.from.clear();
+                column.meaning = None;
                 let own = table.columns.iter().find(|own| own.name == column.name);
                 column.changed = own.and_then(|own| changed(table.id, own.id));
             }

@@ -55,6 +55,27 @@ test("a wide table with long texts stays readable", async ({ page }) => {
   await look(page, "hard-wide-end");
 });
 
+test("a protected copy of a wide table stays readable", async ({ page }) => {
+  test.slow();
+  await prefer(page, "en", "light");
+  await open(page, t.files.choose, wide());
+  await page.getByRole("button", { name: t.files.add(1) }).click();
+  await page.getByRole("tab", { name: t.project.protect }).click();
+  await page.getByLabel(t.protect.name).fill(LONG_NAME);
+  await page.getByRole("button", { name: t.protect.make }).click();
+  const who = page.getByRole("combobox", { name: `wide: ${t.protect.about}` });
+  await expect(who).toBeVisible();
+  await expect(page.getByText(t.protect.whoAsk)).toBeVisible();
+  await look(page, "hard-wide-protect-open");
+  await who.click();
+  await page.getByRole("option", { name: t.protect.whoNobody }).click();
+  await page.getByRole("button", { name: t.protect.confirm(COLUMNS) }).click();
+  await expect(page.getByRole("button", { name: t.protect.save, exact: true })).toBeEnabled({
+    timeout: 60_000,
+  });
+  await look(page, "hard-wide-protect");
+});
+
 test("text at twice its size loses nothing", async ({ page }) => {
   await prefer(page, "en", "dark");
   await page.addInitScript(() => {
@@ -76,6 +97,11 @@ test("text at twice its size loses nothing", async ({ page }) => {
   await add.click();
   await expect(page.getByRole("grid")).toContainText("C001");
   await look(page, "hard-large-clean");
+  await page.getByRole("tab", { name: t.project.protect }).click();
+  await page.getByLabel(t.protect.name).fill("For the team");
+  await page.getByRole("button", { name: t.protect.make }).click();
+  await expect(page.getByRole("heading", { name: t.protect.remains })).toBeVisible();
+  await look(page, "hard-large-protect");
   await page.getByRole("tab", { name: t.project.run }).click();
   await expect(page.getByText(t.run.questions(2))).toBeVisible();
   await look(page, "hard-large-run");

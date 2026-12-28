@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { messageProblems } from "./commit-messages.ts";
-import { dataFileProblem, fileProblems } from "./repository-rules.ts";
+import { claimProblems, dataFileProblem, fileProblems } from "./repository-rules.ts";
 
 describe("commit messages", () => {
   it("accepts one conventional line", () => {
@@ -20,6 +20,16 @@ describe("repository rules", () => {
       { file: "apps/desktop/src/App.svelte", line: 2, message: "Use a color token: #ff0000" },
     ]);
     expect(fileProblems("apps/desktop/src/lib/styles/tokens.css", "a: #ff0000;")).toEqual([]);
+  });
+
+  it("finds a claim whose test does not exist", () => {
+    const code = [
+      "#[test]\nfn a_key_is_secret() {}\n\n#[test]\n#[cfg(unix)]\nfn only_one_user_reads() {}\n\nfn not_a_real_test() {}",
+    ];
+    const page = "A key is secret. (`a_key_is_secret`, `only_one_user_reads`)\nNot true. (`not_a_real_test`)";
+    expect(claimProblems(page, code)).toEqual([
+      { file: "docs/protection.md", line: 2, message: "No test has this name: not_a_real_test" },
+    ]);
   });
 
   it("refuses a data file", () => {

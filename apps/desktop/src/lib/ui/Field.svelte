@@ -32,7 +32,7 @@
   const below = $derived(problem ?? note);
 </script>
 
-<div class="flex min-w-0 flex-col gap-1">
+<div class="relative flex min-w-0 flex-col gap-1">
   <label for={id} class={showLabel ? "text-text-2" : "sr-only"}>{label}</label>
   <input
     type="text"

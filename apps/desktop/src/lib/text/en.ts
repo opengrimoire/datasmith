@@ -1,5 +1,7 @@
 import type {
   AreaDoubt,
+  BlockView,
+  ClassName,
   ColumnAsk,
   ColumnKind,
   ColumnNotice,
@@ -7,13 +9,20 @@ import type {
   DateFormat,
   Encoding,
   Evidence,
+  IdentifierName,
+  Language,
+  MethodName,
   ExcelLimit,
   OtherView,
+  PeriodName,
+  ReasonName,
+  ReceiverName,
   RuleKind,
   RunCause,
   RunOutcome,
   ServerProblem,
   ThingKind,
+  WayName,
   WhyOut,
 } from "../api/generated/commands.ts";
 
@@ -33,6 +42,39 @@ const list = (names: readonly string[], format = lists): string => {
   const more = names.length - shown.length;
   return format.format(more > 0 ? [...shown, `${n(more)} more`] : shown);
 };
+
+const PERIODS = {
+  month: ["month", "month"],
+  quarter: ["quarter", "quarter"],
+  year: ["year", "year"],
+  fiveYears: ["periods of 5 years", "period of 5 years"],
+  tenYears: ["periods of 10 years", "period of 10 years"],
+} satisfies Record<PeriodName, [now: string, old: string]>;
+
+/** What a less exact column becomes, and what the person can no longer do with it. */
+function priceOf(column: string, before: MethodName, after: MethodName): string {
+  switch (after.type) {
+    case "period": {
+      const old = before.type === "period" ? PERIODS[before.to][1] : "day";
+      return `${column}: ${PERIODS[after.to][0]} in place of ${old}. You can no longer compare by ${old}.`;
+    }
+    case "range": {
+      const old = before.type === "range" ? `groups of ${before.size}` : "the exact number";
+      return `${column}: groups of ${after.size} in place of ${old}. You can no longer tell apart two numbers of one group.`;
+    }
+    case "start": {
+      const old = before.type === "start" ? `the first ${n(before.letters)}` : "the complete text";
+      const now = after.letters === 1 ? "the first letter" : `the first ${n(after.letters)} letters`;
+      return `${column}: ${now} in place of ${old}. You can no longer tell apart values with the same start.`;
+    }
+    case "common":
+      return `${column}: only common values. You can no longer see the ones that few people have.`;
+    case "remove":
+      return `${column}: not in the copy. You can no longer use it.`;
+    default:
+      return column;
+  }
+}
 
 const kinds: Record<ColumnKind["type"], string> = {
   raw: "Not decided",
@@ -163,6 +205,7 @@ export const en = {
     files: "Files",
     clean: "Clean",
     database: "Database",
+    protect: "Protect",
     run: "Run",
     questions: (count: number) => some(count, "open question", "open questions"),
     leaving: "The app is still saving",
@@ -956,6 +999,245 @@ export const en = {
     otherValues: (table: string) => `When a row of ${table} has other values in the files:`,
     blankValues: (table: string) =>
       `When a cell of ${table} is empty in the files and the database has a value:`,
+  },
+  protect: {
+    firstTitle: "Make a copy that you can share",
+    first:
+      "The copy leaves out or changes what says who a person is. The app then measures what somebody could still find out.",
+    name: "Name of the copy",
+    receives: "Who receives it?",
+    receivers: {
+      team: { label: "My team", note: "They already work with these people." },
+      organization: { label: "Another organization", note: "They can know some of the people." },
+      everybody: { label: "Everybody", note: "Anybody can combine it with other information, for ever." },
+    } satisfies Record<ReceiverName, { label: string; note: string }>,
+    add: "New copy",
+    make: "Make the copy",
+
+    rename: "Change the name of the copy",
+    drop: "Remove from the project",
+    dropTitle: (name: string) => `Remove ${name} from the project?`,
+    dropNote: "The files that it already made stay where they are.",
+    looking: "Looking at what the columns say about people",
+    measuring: "Measuring again",
+    about: "Each row is about:",
+    whoColumn: (column: string) => `the person of ${column}`,
+    whoThrough: (table: string) => `the person of its row in ${table}`,
+    whoNobody: "no person",
+    whoOpen: "Choose",
+    whoAsk: "No column shows a person here. Choose who the rows are about, or “no person”.",
+    whoFirst: (tables: string) =>
+      `Say first who the rows of ${tables} are about. That changes what the columns mean.`,
+    column: "Column",
+    is: "What it is",
+    happens: "In the copy",
+    before: "Original",
+    after: "Copy",
+    notThere: "not in the copy",
+    waiting: (count: number) =>
+      `${some(count, "column waits", "columns wait")} for you. A column stays out of the copy until you confirm it.`,
+    confirm: (count: number): string => (count === 1 ? "Confirm the proposal" : `Confirm all ${n(count)}`),
+    confirmOne: "Confirm",
+    classes: {
+      identifies: "Another identifier",
+      describes: "Describes the person",
+      sensitive: "Sensitive",
+      freeText: "Free text",
+      other: "Not about a person",
+    } satisfies Record<ClassName, string>,
+    identifiers: {
+      curp: "CURP",
+      rfc: "RFC",
+      nss: "Social security number",
+      clabe: "CLABE",
+      iban: "IBAN",
+      card: "Card number",
+      email: "Email address",
+      phone: "Phone number",
+      ip: "Internet address",
+      coordinates: "Coordinates",
+      name: "Full name",
+      firstName: "First name",
+      surname: "Surname",
+      company: "Name of a company",
+      address: "Street address",
+      code: "Code of a person",
+    } satisfies Record<IdentifierName, string>,
+    reasons: {
+      shape: (it) => `${n(it.percent)}% of the values look like this.`,
+      name: () => "The name of the column says it.",
+      key: () => "It tells the rows apart.",
+      file: () => "It has the names of your files, and they can tell a month or a place.",
+      allDifferent: () => "Nearly every value is different.",
+      inside: () => "Some texts have a phone, an email or another identifier inside.",
+      long: () => "The texts are long, and can say anything.",
+      when: () => "It says when something happened.",
+      onePerPerson: () => "Each person has only one value.",
+      nothing: () => "Nothing shows that it is about a person.",
+    } satisfies Texts<ReasonName>,
+    ways: {
+      keep: "Stays as it is",
+      remove: "Not in the copy",
+      token: "Secret code",
+      invented: "Invented value",
+      period: "Less exact date",
+      range: "Group of numbers",
+      start: "First letters",
+      common: "Only common values",
+      moveDates: "Moved dates",
+      changeAmounts: "Changed amounts",
+      exchange: "Exchanged in small groups",
+    } satisfies Record<WayName, string>,
+    wayNotes: {
+      keep: "Everybody who gets the copy sees the original value.",
+      remove: "Nothing of this column leaves.",
+      token: "The same value has the same code, so tables still fit together.",
+      invented: "It looks real, but it is made up. Two people can get the same one.",
+      period: "The first day of the month, the year or a longer time.",
+      range: "The lowest number of its group.",
+      start: "The rest of the text goes away.",
+      common: "A value that few people have becomes empty.",
+      moveDates: "Each person has another number of days, so the time between two dates stays.",
+      changeAmounts: "Each person has another factor, so their amounts still fit together.",
+      exchange: "People who look alike get the value of each other.",
+    } satisfies Record<WayName, string>,
+    period: "Exact to",
+    periods: {
+      month: "Month",
+      quarter: "Quarter",
+      year: "Year",
+      fiveYears: "5 years",
+      tenYears: "10 years",
+    } satisfies Record<PeriodName, string>,
+    size: "Size of a group",
+    least: "Lowest",
+    most: "Highest",
+    noLimit: "Empty for no limit.",
+    letters: "Letters that stay",
+    calculated: "Calculated from other columns:",
+    link: (result: string, parts: readonly string[], product: boolean) =>
+      `${result} = ${parts.join(product ? " \u00d7 " : " + ")}`,
+    linkRows: (right: number, of: number) => `in ${n(right)} of ${rows(of)}`,
+    remains: "What remains",
+    /** The only place that has the word, to say why nothing else does. */
+    limits:
+      "The app never calls a copy anonymous. These numbers are about this file alone. They do not know what the person who receives it already knows, or which other files they have.",
+    alone: (alone: number, people: number, columns: string) =>
+      alone === 0
+        ? `Nobody is alone with their ${columns}.`
+        : `${n(alone)} of ${some(people, "person", "people")} ${alone === 1 ? "is" : "are"} the only one with their ${columns}. Somebody who knows that can find their rows.`,
+    few: (few: number, group: number) =>
+      few === 0
+        ? `Every group has at least ${n(group)} people.`
+        : `${some(few, "person is", "people are")} in a group of fewer than ${n(group)}.`,
+    noDescriptions: "No column of the copy describes a person.",
+    secret: (count: number, columns: string) =>
+      count === 0
+        ? `Nobody's group gives away their ${columns}.`
+        : `${some(count, "person is", "people are")} in a group where everybody has the same ${columns}. Knowing the group is enough to know it.`,
+    found: ([one, two, three]: readonly [number, number, number], tried: number, columns: string) =>
+      `Somebody who knows one event of a person (${columns}) finds ${n(one)} of ${some(tried, "person", "people")}. With two events, ${n(two)}. With three, ${n(three)}.`,
+    matched: (count: number, people: number) =>
+      count === 0
+        ? "Somebody who has the original finds nobody by comparing both files."
+        : `Somebody who has the original finds ${n(count)} of ${some(people, "person", "people")} by comparing both files.`,
+    leftOut: (people: number, count: number) =>
+      `${some(people, "person", "people")} with ${rows(count)} ${people === 1 ? "is" : "are"} not in the copy, because their group is too small.`,
+    worse: "More people can be found than in the copy that you accepted. Saving accepts the new numbers.",
+    see: "See",
+    improve: "Improve",
+    searching: "Looking for the smallest loss",
+    better: (group: number) => `To have at least ${n(group)} people in every group:`,
+    nearly: (people: number) => `Or lose less, and leave ${some(people, "person", "people")} out:`,
+    use: "Use this",
+    lost: (percent: number) => `These columns lose about ${n(percent)}% of their detail.`,
+    heavy: "That is a lot. A copy without one of these columns can be more useful.",
+    noBetter: (group: number) =>
+      `No change of these columns gives every group ${n(group)} people. Remove one of them, or choose smaller groups.`,
+    already: "Every group already has enough people.",
+    incomplete: "There were too many ways to try all of them, so a smaller loss can exist.",
+    tooMany: "People are too different for this search. Make one of the columns less exact first.",
+    /** What a change does, and what the person can no longer do with the data. */
+    change: priceOf,
+    blocks: {
+      noPerson: (it) => `Say who the rows of ${it.name} are about.`,
+      noColumns: () => "The copy has no column yet.",
+      leftover: (it) =>
+        `${it.column.name} of ${it.column.tableName} still has identifiers of ${some(it.people, "person", "people")}.`,
+      name: (it) =>
+        `The name ${it.column ?? it.table ?? ""} has something of a person in it. Give it another name.`,
+      pattern: (it) =>
+        `All values of ${it.column.name} moved in the same way, so one known value gives away all of them.`,
+      telling: (it) =>
+        `${it.column.name} still tells when ${it.date.name} was, so moving that date hides nothing. Remove ${it.column.name}, or make both less exact.`,
+      key: (it) =>
+        `${rows(it.rows)} of ${it.table} could not be told apart anymore. Use a secret code for what identifies them.`,
+      repeated: (it) =>
+        `${it.column.name} must be different in every row, and ${rows(it.rows)} would have the same value.`,
+      rule: (it) => `${rows(it.rows)} would break the rule of ${it.column.name}.`,
+      noValue: (it) => `${it.column.name} must have a value, and ${rows(it.rows)} would have none.`,
+    } satisfies Texts<BlockView>,
+    showAll: "Show all",
+    useful: "What the data is still good for",
+    average: (column: string, before: string, after: string) =>
+      before === after
+        ? `The average of ${column} stays ${before}.`
+        : `The average of ${column} goes from ${before} to ${after}.`,
+    different: (column: string, before: number, after: number) =>
+      before === after
+        ? `${column} keeps its ${some(before, "different value", "different values")}.`
+        : `${column} goes from ${some(before, "different value", "different values")} to ${n(after)}.`,
+    related: (one: string, other: string, before: string, after: string) =>
+      `${one} and ${other} move together ${after}, and ${before} in the original (from −1 to 1).`,
+    settings: "Groups and codes",
+    group: "Smallest group",
+    groupNote: (offered: number) =>
+      `People. The app offers ${n(offered)} here. The number is ours, not from a law.`,
+    badGroup: "A whole number from 2.",
+    leaveOut: "Leave out the people whose group is smaller",
+    language: "Invented values in",
+    languages: { en: "English", es: "Spanish" } satisfies Record<Language, string>,
+    key: "Secret of the codes",
+    keys: {
+      kept: "Its own, kept on this computer",
+      once: "A new one each time, never kept",
+      same: (name: string) => `The same as ${name}`,
+      missing: "Not on this computer",
+      fresh: "Another new one",
+    },
+    keyNotes: {
+      kept: (copies: number): string =>
+        copies < 2
+          ? "The next copy has the same codes, so both can be joined."
+          : `${n(copies)} copies have the same codes. Somebody who has several can join them.`,
+      once: "Two copies never have the same codes, so nobody can join them.",
+      missing:
+        "The secret of this copy is on another computer. With a new one, the codes do not match the ones of earlier copies.",
+    },
+    where: "Where it is saved",
+    kind: "Save as",
+    choosePlace: "Choose another place",
+    save: "Save the copy",
+    saving: "Saving the copy",
+    accepts: "Saving means that you accept what remains.",
+    why: {
+      blocks: (count: number) => `${some(count, "problem does", "problems do")} not let the copy leave`,
+      leftovers: (count: number) =>
+        `${some(count, "column still contains", "columns still contain")} original values`,
+      place: "Choose the server first",
+      questions: "The project has open questions",
+    },
+    ends: {
+      saved: "Saved.",
+      waits: "Not saved. The files need an answer first, in Run.",
+      blocked: "Not saved. The rows that were read now do not let the copy leave:",
+      worse:
+        "Not saved. With the rows that were read now, more people can be found than you accepted. Look at the numbers and save again.",
+      original: "Not saved. That place has the original, a source file or another copy.",
+      shared: "Not saved. That database has tables that this copy did not make. Choose an empty one.",
+    },
+    last: "Last copies",
+    report: (name: string) => `The page ${name} says how the copy was made and what remains.`,
   },
   run: {
     title: (tables: number): string => (tables === 1 ? "Save this table in" : "Save these tables in"),

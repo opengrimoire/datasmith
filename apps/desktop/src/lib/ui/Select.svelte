@@ -90,7 +90,7 @@
   });
 </script>
 
-<div class={inline ? "inline-block" : "flex min-w-0 flex-col gap-1"}>
+<div class={["relative", inline ? "inline-block" : "flex min-w-0 flex-col gap-1"]}>
   <span id="{id}-label" class={showLabel && !inline ? "text-text-2" : "sr-only"}>{label}</span>
   <button
     bind:this={button}

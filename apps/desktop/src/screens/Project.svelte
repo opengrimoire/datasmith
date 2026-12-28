@@ -10,6 +10,7 @@
   import type { ProjectView } from "../lib/api/generated/commands.ts";
   import { system } from "../lib/api/system.ts";
   import { Place, type Tab } from "../lib/project/place.svelte.ts";
+  import { Protection } from "../lib/project/protection.svelte.ts";
   import { workbench } from "../lib/project/workbench.svelte.ts";
   import Settings from "../lib/settings/Settings.svelte";
   import { preferences } from "../lib/settings/preferences.svelte.ts";
@@ -23,6 +24,8 @@
   import Steps from "./clean/Steps.svelte";
   import FileList from "./files/FileList.svelte";
   import Files from "./files/Files.svelte";
+  import Copies from "./protect/Copies.svelte";
+  import Protect from "./protect/Protect.svelte";
   import Run from "./run/Run.svelte";
   import Sums from "./run/Sums.svelte";
   import Progress from "./Progress.svelte";
@@ -32,7 +35,13 @@
 
   const place = new Place(() => project);
   const t = $derived(preferences.t);
-  const tabs = $derived<Tab[]>(project.tables.length > 0 ? ["files", "clean", "database", "run"] : ["files"]);
+  const tabs = $derived<Tab[]>(
+    project.tables.length > 0 ? ["files", "clean", "database", "protect", "run"] : ["files"],
+  );
+  const protection = new Protection(
+    () => project,
+    () => place.tab === "protect",
+  );
 
   const isSaving = $derived(workbench.work?.saving === true);
 
@@ -65,7 +74,8 @@
   /** Questions that a tab has. */
   function questions(tab: Tab): number {
     const { drafts, proposals } = project;
-    return { files: drafts.length, clean: project.questions, database: proposals.length, run: 0 }[tab];
+    const waiting = { files: drafts.length, clean: project.questions, database: proposals.length };
+    return { ...waiting, protect: 0, run: 0 }[tab];
   }
 
   /** True when the person writes in a field, where the keys belong to the text. */
@@ -77,7 +87,13 @@
   /** True when something stands beside the table or the database. */
   function isOpen(): boolean {
     if (place.tab === "database") return place.isDetailed;
+    if (place.tab === "protect") return false;
     return place.form !== null || place.unites || place.column !== null;
+  }
+
+  /** True when the keys that save go to the tab with the save. A protected copy has its own save. */
+  function savesElsewhere(): boolean {
+    return place.tab !== "run" && place.tab !== "protect" && tabs.includes("run");
   }
 
   function closeBeside(): void {
@@ -100,7 +116,7 @@
       if (event.shiftKey ? project.canRedo : project.canUndo) void workbench.act(command, {});
     } else if (control && tab !== undefined) {
       place.tab = tab;
-    } else if (control && event.key === "Enter" && place.tab !== "run" && tabs.includes("run")) {
+    } else if (control && event.key === "Enter" && savesElsewhere()) {
       place.tab = "run";
     } else if (event.key === "Escape" && !writes(event) && isOpen()) {
       closeBeside();
@@ -147,6 +163,8 @@
     <div class="min-h-0 flex-1 overflow-y-auto">
       {#if place.tab === "files"}
         <FileList {project} {place} />
+      {:else if place.tab === "protect"}
+        <Copies {protection} />
       {:else if place.tab === "run"}
         <Sums {project} onchoose={(table: string) => place.open(table)} />
       {:else if place.tab === "database"}
@@ -161,7 +179,7 @@
     <div
       class="flex min-h-11 shrink-0 flex-wrap items-stretch justify-between gap-x-4 border-b border-rule pr-3 pl-4"
     >
-      <div bind:this={tabList} role="tablist" class="flex gap-5">
+      <div bind:this={tabList} role="tablist" class="flex flex-wrap gap-x-5">
         {#each tabs as tab (tab)}
           {const waiting = $derived(questions(tab))}
           <button
@@ -217,6 +235,8 @@
     <div class="min-h-0 flex-1">
       {#if place.tab === "files"}
         <Files {project} {place} />
+      {:else if place.tab === "protect"}
+        <Protect {project} {protection} />
       {:else if place.tab === "run"}
         <Run {project} {place} />
       {:else if place.tab === "database"}

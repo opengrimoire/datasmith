@@ -5,6 +5,8 @@ import type {
   DateFormat,
   Encoding,
   Evidence,
+  MethodName,
+  PeriodName,
   ThingKind,
 } from "../api/generated/commands.ts";
 import type { Catalog, Texts } from "./en.ts";
@@ -25,6 +27,39 @@ const list = (names: readonly string[], format = lists): string => {
   const more = names.length - shown.length;
   return format.format(more > 0 ? [...shown, `${n(more)} más`] : shown);
 };
+
+const PERIODS = {
+  month: ["mes", "mes"],
+  quarter: ["trimestre", "trimestre"],
+  year: ["año", "año"],
+  fiveYears: ["periodos de 5 años", "periodo de 5 años"],
+  tenYears: ["periodos de 10 años", "periodo de 10 años"],
+} satisfies Record<PeriodName, [now: string, old: string]>;
+
+/** What a less exact column becomes, and what the person can no longer do with it. */
+function priceOf(column: string, before: MethodName, after: MethodName): string {
+  switch (after.type) {
+    case "period": {
+      const old = before.type === "period" ? PERIODS[before.to][1] : "día";
+      return `${column}: ${PERIODS[after.to][0]} en lugar de ${old}. Ya no podrás comparar por ${old}.`;
+    }
+    case "range": {
+      const old = before.type === "range" ? `grupos de ${before.size}` : "el número exacto";
+      return `${column}: grupos de ${after.size} en lugar de ${old}. Ya no podrás distinguir dos números del mismo grupo.`;
+    }
+    case "start": {
+      const old = before.type === "start" ? `las primeras ${n(before.letters)}` : "el texto completo";
+      const now = after.letters === 1 ? "la primera letra" : `las primeras ${n(after.letters)} letras`;
+      return `${column}: ${now} en lugar de ${old}. Ya no podrás distinguir valores que empiezan igual.`;
+    }
+    case "common":
+      return `${column}: solo valores comunes. Ya no verás los que tienen pocas personas.`;
+    case "remove":
+      return `${column}: fuera de la copia. Ya no podrás usarla.`;
+    default:
+      return column;
+  }
+}
 
 const kinds: Record<ColumnKind["type"], string> = {
   raw: "Sin decidir",
@@ -152,6 +187,7 @@ export const es: Catalog = {
     files: "Archivos",
     clean: "Limpiar",
     database: "Base de datos",
+    protect: "Proteger",
     run: "Guardar",
     questions: (count) => some(count, "pregunta abierta", "preguntas abiertas"),
     leaving: "La aplicación todavía está guardando",
@@ -944,6 +980,249 @@ export const es: Catalog = {
     otherValues: (table) => `Cuando una fila de ${table} tiene otros valores en los archivos:`,
     blankValues: (table) =>
       `Cuando una celda de ${table} está vacía en los archivos y la base de datos tiene un valor:`,
+  },
+  protect: {
+    firstTitle: "Haz una copia que puedas compartir",
+    first:
+      "La copia quita o cambia lo que dice quién es una persona. Después la app mide qué podría averiguar alguien todavía.",
+    name: "Nombre de la copia",
+    receives: "¿Quién la recibe?",
+    receivers: {
+      team: { label: "Mi equipo", note: "Ya trabaja con estas personas." },
+      organization: { label: "Otra organización", note: "Puede conocer a algunas de las personas." },
+      everybody: {
+        label: "Todo el mundo",
+        note: "Cualquiera puede combinarla con otra información, para siempre.",
+      },
+    },
+    add: "Nueva copia",
+    make: "Crear la copia",
+    rename: "Cambiar el nombre de la copia",
+    drop: "Quitar del proyecto",
+    dropTitle: (name: string) => `¿Quitar ${name} del proyecto?`,
+    dropNote: "Los archivos que ya creó se quedan donde están.",
+    looking: "Viendo qué dicen las columnas sobre personas",
+    measuring: "Midiendo otra vez",
+    about: "Cada fila es sobre:",
+    whoColumn: (column: string) => `la persona de ${column}`,
+    whoThrough: (table: string) => `la persona de su fila en ${table}`,
+    whoNobody: "ninguna persona",
+    whoOpen: "Elige",
+    whoAsk:
+      "Aquí ninguna columna muestra a una persona. Elige sobre quién son las filas, o “ninguna persona”.",
+    whoFirst: (tables: string) =>
+      `Primero di sobre quién son las filas de ${tables}. Eso cambia lo que significan las columnas.`,
+    column: "Columna",
+    is: "Qué es",
+    happens: "En la copia",
+    before: "Original",
+    after: "Copia",
+    notThere: "no está en la copia",
+    waiting: (count: number) =>
+      `${some(count, "columna te espera", "columnas te esperan")}. Una columna no entra en la copia hasta que la confirmes.`,
+    confirm: (count: number): string =>
+      count === 1 ? "Confirmar la propuesta" : `Confirmar las ${n(count)}`,
+    confirmOne: "Confirmar",
+    classes: {
+      identifies: "Otro identificador",
+      describes: "Describe a la persona",
+      sensitive: "Sensible",
+      freeText: "Texto libre",
+      other: "No es sobre una persona",
+    },
+    identifiers: {
+      curp: "CURP",
+      rfc: "RFC",
+      nss: "Número de seguridad social",
+      clabe: "CLABE",
+      iban: "IBAN",
+      card: "Número de tarjeta",
+      email: "Correo electrónico",
+      phone: "Teléfono",
+      ip: "Dirección de internet",
+      coordinates: "Coordenadas",
+      name: "Nombre completo",
+      firstName: "Nombre",
+      surname: "Apellido",
+      company: "Nombre de una empresa",
+      address: "Domicilio",
+      code: "Código de una persona",
+    },
+    reasons: {
+      shape: (it) => `El ${n(it.percent)}% de los valores se ve así.`,
+      name: () => "Lo dice el nombre de la columna.",
+      key: () => "Distingue las filas.",
+      file: () => "Tiene los nombres de tus archivos, y pueden revelar un mes o un lugar.",
+      allDifferent: () => "Casi todos los valores son diferentes.",
+      inside: () => "Algunos textos tienen dentro un teléfono, un correo u otro identificador.",
+      long: () => "Los textos son largos y pueden decir cualquier cosa.",
+      when: () => "Dice cuándo pasó algo.",
+      onePerPerson: () => "Cada persona tiene un solo valor.",
+      nothing: () => "Nada muestra que sea sobre una persona.",
+    },
+    ways: {
+      keep: "Se queda igual",
+      remove: "Fuera de la copia",
+      token: "Código secreto",
+      invented: "Valor inventado",
+      period: "Fecha menos exacta",
+      range: "Grupo de números",
+      start: "Primeras letras",
+      common: "Solo valores comunes",
+      moveDates: "Fechas movidas",
+      changeAmounts: "Cantidades cambiadas",
+      exchange: "Intercambiado en grupos pequeños",
+    },
+    wayNotes: {
+      keep: "Todos los que reciben la copia ven el valor original.",
+      remove: "Nada de esta columna sale.",
+      token: "El mismo valor tiene el mismo código, así que las tablas siguen coincidiendo.",
+      invented: "Parece real, pero es inventado. Dos personas pueden recibir el mismo.",
+      period: "El primer día del mes, del año o de un tiempo más largo.",
+      range: "El número más bajo de su grupo.",
+      start: "El resto del texto se quita.",
+      common: "Un valor que tienen pocas personas queda vacío.",
+      moveDates: "Cada persona tiene otro número de días, así que el tiempo entre dos fechas se conserva.",
+      changeAmounts: "Cada persona tiene otro factor, así que sus cantidades siguen coincidiendo.",
+      exchange: "Las personas parecidas reciben el valor de otra.",
+    },
+    period: "Exacta hasta",
+    periods: {
+      month: "Mes",
+      quarter: "Trimestre",
+      year: "Año",
+      fiveYears: "5 años",
+      tenYears: "10 años",
+    },
+    size: "Tamaño de un grupo",
+    least: "Más bajo",
+    most: "Más alto",
+    noLimit: "Vacío para no poner límite.",
+    letters: "Letras que se quedan",
+    calculated: "Se calcula con otras columnas:",
+    link: (result: string, parts: readonly string[], product: boolean) =>
+      `${result} = ${parts.join(product ? " \u00d7 " : " + ")}`,
+    linkRows: (right: number, of: number) => `en ${n(right)} de ${rows(of)}`,
+    remains: "Lo que queda",
+    limits:
+      "La app nunca dice que una copia es anónima. Estos números hablan solo de este archivo. No saben qué sabe ya la persona que lo recibe, ni qué otros archivos tiene.",
+    alone: (alone: number, people: number, columns: string) =>
+      alone === 0
+        ? `Nadie es la única persona con su ${columns}.`
+        : `${n(alone)} de ${some(people, "persona", "personas")} ${alone === 1 ? "es la única" : "son las únicas"} con su ${columns}. Quien sepa eso puede encontrar sus filas.`,
+    few: (few: number, group: number) =>
+      few === 0
+        ? `Cada grupo tiene al menos ${n(group)} personas.`
+        : `${some(few, "persona está", "personas están")} en un grupo de menos de ${n(group)}.`,
+    noDescriptions: "Ninguna columna de la copia describe a una persona.",
+    secret: (count: number, columns: string) =>
+      count === 0
+        ? `El grupo de una persona no revela su ${columns}.`
+        : `${some(count, "persona está", "personas están")} en un grupo donde todos tienen lo mismo en ${columns}. Basta conocer el grupo para saberlo.`,
+    found: ([one, two, three]: readonly [number, number, number], tried: number, columns: string) =>
+      `Quien sepa un evento de una persona (${columns}) encuentra a ${n(one)} de ${some(tried, "persona", "personas")}. Con dos eventos, a ${n(two)}. Con tres, a ${n(three)}.`,
+    matched: (count: number, people: number) =>
+      count === 0
+        ? "Quien tenga el original no encuentra a nadie al comparar los dos archivos."
+        : `Quien tenga el original encuentra a ${n(count)} de ${some(people, "persona", "personas")} al comparar los dos archivos.`,
+    leftOut: (people: number, count: number) =>
+      `${some(people, "persona", "personas")} con ${rows(count)} ${people === 1 ? "queda" : "quedan"} fuera de la copia, porque su grupo es muy pequeño.`,
+    worse:
+      "Se puede encontrar a más personas que en la copia que aceptaste. Al guardar aceptas los números nuevos.",
+    see: "Ver",
+    improve: "Mejorar",
+    searching: "Buscando la pérdida más pequeña",
+    better: (group: number) => `Para tener al menos ${n(group)} personas en cada grupo:`,
+    nearly: (people: number) => `O perder menos y dejar fuera a ${some(people, "persona", "personas")}:`,
+    use: "Usar esto",
+    lost: (percent: number) => `Estas columnas pierden cerca del ${n(percent)}% de su detalle.`,
+    heavy: "Es mucho. Una copia sin una de estas columnas puede ser más útil.",
+    noBetter: (group: number) =>
+      `Ningún cambio de estas columnas da ${n(group)} personas a cada grupo. Quita una de ellas o elige grupos más pequeños.`,
+    already: "Cada grupo ya tiene suficientes personas.",
+    incomplete:
+      "Había demasiadas formas para probarlas todas, así que puede existir una pérdida más pequeña.",
+    tooMany:
+      "Las personas son demasiado diferentes para esta búsqueda. Primero haz menos exacta una de las columnas.",
+    change: priceOf,
+    blocks: {
+      noPerson: (it) => `Di sobre quién son las filas de ${it.name}.`,
+      noColumns: () => "La copia todavía no tiene columnas.",
+      leftover: (it) =>
+        `${it.column.name} de ${it.column.tableName} todavía tiene identificadores de ${some(it.people, "persona", "personas")}.`,
+      name: (it) => `El nombre ${it.column ?? it.table ?? ""} tiene algo de una persona. Ponle otro nombre.`,
+      pattern: (it) =>
+        `Todos los valores de ${it.column.name} se movieron igual, así que un valor conocido revela todos.`,
+      telling: (it) =>
+        `${it.column.name} todavía dice cuándo fue ${it.date.name}, así que mover esa fecha no oculta nada. Quita ${it.column.name} o haz menos exactas las dos.`,
+      key: (it) =>
+        `${rows(it.rows)} de ${it.table} ya no se podrían distinguir. Usa un código secreto para lo que las identifica.`,
+      repeated: (it) =>
+        `${it.column.name} debe ser diferente en cada fila, y ${rows(it.rows)} tendrían el mismo valor.`,
+      rule: (it) => `${rows(it.rows)} no cumplirían la regla de ${it.column.name}.`,
+      noValue: (it) => `${it.column.name} debe tener un valor, y ${rows(it.rows)} no lo tendrían.`,
+    },
+    showAll: "Mostrar todo",
+    useful: "Para qué sirven todavía los datos",
+    average: (column: string, before: string, after: string) =>
+      before === after
+        ? `El promedio de ${column} sigue en ${before}.`
+        : `El promedio de ${column} pasa de ${before} a ${after}.`,
+    different: (column: string, before: number, after: number) =>
+      before === after
+        ? `${column} conserva ${some(before, "valor diferente", "valores diferentes")}.`
+        : `${column} pasa de ${some(before, "valor diferente", "valores diferentes")} a ${n(after)}.`,
+    related: (one: string, other: string, before: string, after: string) =>
+      `${one} y ${other} se mueven juntos ${after}, y ${before} en el original (de −1 a 1).`,
+    settings: "Grupos y códigos",
+    group: "Grupo más pequeño",
+    groupNote: (offered: number) =>
+      `Personas. Aquí la app ofrece ${n(offered)}. El número es nuestro, no de una ley.`,
+    badGroup: "Un número entero desde 2.",
+    leaveOut: "Dejar fuera a las personas con un grupo más pequeño",
+    language: "Valores inventados en",
+    languages: { en: "Inglés", es: "Español" },
+    key: "Secreto de los códigos",
+    keys: {
+      kept: "El suyo, guardado en esta computadora",
+      once: "Uno nuevo cada vez, sin guardarlo",
+      same: (name: string) => `El mismo que ${name}`,
+      missing: "No está en esta computadora",
+      fresh: "Otro nuevo",
+    },
+    keyNotes: {
+      kept: (copies: number): string =>
+        copies < 2
+          ? "La siguiente copia tendrá los mismos códigos, así que se podrán unir."
+          : `${n(copies)} copias tienen los mismos códigos. Quien tenga varias puede unirlas.`,
+      once: "Dos copias nunca tienen los mismos códigos, así que nadie puede unirlas.",
+      missing:
+        "El secreto de esta copia está en otra computadora. Con uno nuevo, los códigos no coincidirán con los de copias anteriores.",
+    },
+    where: "Dónde se guarda",
+    kind: "Guardar como",
+    choosePlace: "Elegir otro lugar",
+    save: "Guardar la copia",
+    saving: "Guardando la copia",
+    accepts: "Guardar significa que aceptas lo que queda.",
+    why: {
+      blocks: (count: number) => `${some(count, "problema no deja", "problemas no dejan")} salir la copia`,
+      leftovers: (count: number) =>
+        `${some(count, "columna todavía contiene", "columnas todavía contienen")} valores originales`,
+      place: "Primero elige el servidor",
+      questions: "El proyecto tiene preguntas abiertas",
+    },
+    ends: {
+      saved: "Guardada.",
+      waits: "No se guardó. Los archivos necesitan antes una respuesta, en la pestaña Guardar.",
+      blocked: "No se guardó. Las filas que se leyeron ahora no dejan salir la copia:",
+      worse:
+        "No se guardó. Con las filas que se leyeron ahora se puede encontrar a más personas de las que aceptaste. Mira los números y guarda otra vez.",
+      original: "No se guardó. En ese lugar está el original, un archivo de origen u otra copia.",
+      shared: "No se guardó. Esa base de datos tiene tablas que esta copia no creó. Elige una vacía.",
+    },
+    last: "Últimas copias",
+    report: (name: string) => `La página ${name} dice cómo se hizo la copia y qué queda.`,
   },
   run: {
     title: (tables) => (tables === 1 ? "Guardar esta tabla en" : "Guardar estas tablas en"),

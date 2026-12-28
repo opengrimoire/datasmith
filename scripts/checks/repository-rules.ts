@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 /** One broken rule, with its place. */
@@ -82,6 +82,31 @@ export function dataFileProblem(file: string): Problem[] {
     : [];
 }
 
+/** The page where each claim has the name of its test. */
+const CLAIMS = "docs/protection.md";
+
+/**
+ * Returns the tests that the page of claims names and that do not exist.
+ *
+ * @param page - The text of the page.
+ * @param code - The texts of all Rust files.
+ */
+export function claimProblems(page: string, code: readonly string[]): Problem[] {
+  const tests = new Set(
+    code.flatMap((source) =>
+      [...source.matchAll(/#\[test\]\s+(?:#\[[^\n]*\]\s+)*fn (\w+)/gu)].map(([, name]) => name),
+    ),
+  );
+  // The name of a test is a sentence, so it has several words.
+  return [...page.matchAll(/`([a-z\d]+(?:_[a-z\d]+){2,})`/gu)]
+    .filter(([, name]) => !tests.has(name))
+    .map((match) => ({
+      file: CLAIMS,
+      line: page.slice(0, match.index).split("\n").length,
+      message: `No test has this name: ${match[1] ?? ""}`,
+    }));
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], {
     encoding: "utf8",
@@ -101,6 +126,11 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     }
     return fileProblems(file, source);
   });
+  if (files.includes(CLAIMS)) {
+    const code = files.filter((file) => file.endsWith(".rs") && existsSync(file));
+    const sources = code.map((file) => readFileSync(file, "utf8"));
+    problems.push(...claimProblems(readFileSync(CLAIMS, "utf8"), sources));
+  }
   for (const problem of problems) console.error(`${problem.file}:${problem.line} ${problem.message}`);
   if (problems.length > 0) process.exit(1);
 }

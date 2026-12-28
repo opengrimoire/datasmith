@@ -17,6 +17,10 @@ use ds_recipe::ids::{ColumnId, RelationId, TableId};
 use ds_recipe::recipe::{Input, Key, Recipe, Table};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Under this percent of different values, a number that belongs to one person stands in several rows.
+const OWN: u64 = 98;
+/// The same for what several people can share, such as a name.
+const SHARED: u64 = 80;
 /// The rows that a guess looks at.
 const ROWS: u64 = 2_000;
 /// The different values of a column that a guess looks at.
@@ -60,6 +64,7 @@ pub fn guesses(
         let kinds: Vec<ColumnType> = states.last.iter().map(|column| column.kind).collect();
         let rows = sample(work, original.name, &kinds, ROWS)?;
         let mut guessed = Guessed::default();
+        let mut repeated = BTreeSet::new();
         for (place, column) in states.last.iter().enumerate() {
             let count = spread(work, original.name, &[place])?;
             let values: Vec<String> = different(&rows, place);
@@ -91,6 +96,9 @@ pub fn guesses(
                     guess => guess,
                 }
             };
+            if repeats(guess.identifier, count.filled, count.different) {
+                repeated.insert(column.id);
+            }
             guessed.columns.insert(column.id, guess);
             if let Some(before) = values.into_iter().next() {
                 let example = Example {
@@ -100,7 +108,7 @@ pub fn guesses(
                 guessed.examples.insert(column.id, example);
             }
         }
-        guessed.who = who(recipe, table, &guessed.columns, &found);
+        guessed.who = who(recipe, table, (&guessed.columns, &repeated), &found);
         // What a person said about the rows goes before the guess.
         if let Some(Who::Column { column }) = table.about.who.or(guessed.who)
             && let Some(person) = states.last.iter().position(|own| own.id == column)
@@ -237,13 +245,24 @@ const fn rank(identifier: Option<Identifier>) -> u8 {
     }
 }
 
+/// True when the same people are in several rows. Two people can have the same name, and a family can share its phone or
+/// email, so these need more repeated values than a number that belongs to one person.
+const fn repeats(identifier: Option<Identifier>, filled: u64, different: u64) -> bool {
+    let limit = match identifier {
+        Some(Identifier::Curp | Identifier::Rfc | Identifier::Nss | Identifier::Code) => OWN,
+        _ => SHARED,
+    };
+    different * 100 < filled * limit
+}
+
 /// The most probable person of the rows: the key when it identifies, then the person of a table that the rows refer to,
 /// and then the best identifier of the row. A code can also be the number of a sale or of a product, so it only counts
-/// when its name says a person or the rows have something else of one. Without any sign, the app asks.
+/// when its name says a person, or when the rows have something else of one and nobody is in several rows. Without any
+/// sign, the app asks.
 fn who(
     recipe: &Recipe,
     table: &Table,
-    columns: &BTreeMap<ColumnId, Guess>,
+    (columns, repeated): (&BTreeMap<ColumnId, Guess>, &BTreeSet<ColumnId>),
     before: &BTreeMap<TableId, Guessed>,
 ) -> Option<Who> {
     let identifies = |column: &ColumnId| {
@@ -259,13 +278,16 @@ fn who(
         _ => None,
     };
     let is_code = |rank: u8| rank == self::rank(Some(Identifier::Code));
-    let mut others = columns.keys().filter_map(identifies);
-    let has_person = others.any(|(rank, _)| !is_code(rank));
-    let is_person = |(rank, column): &(u8, ColumnId)| {
+    let is_sign = |(rank, column): &(u8, ColumnId)| {
         let guess = columns.get(column);
-        let is_named = guess.is_some_and(|guess| guess.reason == Reason::Name);
-        has_person || !is_code(*rank) || is_named
+        !is_code(*rank) || guess.is_some_and(|guess| guess.reason == Reason::Name)
     };
+    let own = || columns.keys().filter_map(identifies);
+    let has_person = own().any(|(rank, _)| !is_code(rank));
+    let is_one_each = !own()
+        .filter(is_sign)
+        .any(|(_, column)| repeated.contains(&column));
+    let is_person = |known: &(u8, ColumnId)| is_sign(known) || (has_person && is_one_each);
     if let Some((_, column)) = key.filter(is_person) {
         return Some(Who::Column { column });
     }
@@ -279,8 +301,7 @@ fn who(
     if let Some(relation) = relation {
         return Some(Who::Through { relation });
     }
-    let all = columns.keys().filter_map(identifies);
-    let best = all.filter(is_person).min();
+    let best = own().filter(is_person).min();
     best.map(|(_, column)| Who::Column { column })
 }
 

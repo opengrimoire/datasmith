@@ -509,6 +509,47 @@ fn the_guesses_name_the_people_and_the_calculated_column() {
     assert_eq!(link.result, clinic.column(other, 5));
 }
 
+/// The guesses about the only table of a file.
+fn guesses_of(test: &Test, name: &str, table: TableId) -> Guessed {
+    let snapshot = test.snapshot();
+    let text = std::fs::read(test.folder.path().join(name)).unwrap();
+    let mut areas = test.areas(&mut test.open(name, text));
+    let finished = Finished::new(&test.work, &snapshot, &mut areas).unwrap();
+    let mut found = guesses(&test.work, &snapshot, &finished.originals()).unwrap();
+    found.remove(&table).unwrap()
+}
+
+#[test]
+fn the_number_of_a_visit_is_not_taken_for_the_person() {
+    let mut test = Test::new();
+    // The number of the visit is different in each row, and comes before the person.
+    let mut visits = "Folio,Patient,Full name,Email\n".to_owned();
+    // Here each row is one person, and nothing but the number says who.
+    let mut guests = "Folio,Full name,Email\n".to_owned();
+    for row in 0..90 {
+        let person = row % 30;
+        let name = format!("Ana {}", ["Rivas", "Luna", "Solis"][person % 3]);
+        visits.push_str(&format!(
+            "V-{},P-{person},{name},{}\n",
+            500 + row,
+            mail(person)
+        ));
+        guests.push_str(&format!("G-{},Ana Rivas {row},{}\n", 700 + row, mail(row)));
+    }
+    let visits = test.add_file("visits.csv", visits)[0];
+    let found = guesses_of(&test, "visits.csv", visits);
+    let columns = &test.snapshot().checked.tables[&visits].last;
+    let column = columns[1].id;
+    assert_eq!(found.who, Some(Who::Column { column }));
+
+    let mut test = Test::new();
+    let guests = test.add_file("guests.csv", guests)[0];
+    let found = guesses_of(&test, "guests.csv", guests);
+    let columns = &test.snapshot().checked.tables[&guests].last;
+    let column = columns[0].id;
+    assert_eq!(found.who, Some(Who::Column { column }));
+}
+
 #[test]
 fn a_value_that_each_person_has_only_one_time_describes_them() {
     let mut test = Test::new();

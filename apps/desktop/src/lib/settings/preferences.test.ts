@@ -45,11 +45,18 @@ function texts(part: unknown, path = ""): [string, string][] {
   return Object.entries(part).flatMap(([name, value]) => texts(value, `${path}.${name}`));
 }
 
+/** The only text with the word "anonymous": it explains why the app does not say it. */
+const EXPLAINS = ".protect.limits";
+
 it("has good texts in both languages", () => {
   const spanish = new Map(texts(es));
   for (const [path, text] of texts(en)) {
     expect(text.trim(), path).not.toBe("");
     expect(spanish.get(path)?.trim(), path).toBeTruthy();
-    expect(`${text}${spanish.get(path) ?? ""}`, path).not.toMatch(/\u2014|\banonymous\b|\banónim/iu);
+    const both = `${text}${spanish.get(path) ?? ""}`;
+    expect(both, path).not.toMatch(/\u2014/u);
+    if (path !== EXPLAINS) expect(both, path).not.toMatch(/\banonym|\banónim/iu);
   }
+  expect(en.protect.limits).toContain("never calls a copy anonymous");
+  expect(es.protect.limits).toContain("nunca dice que una copia es anónima");
 });

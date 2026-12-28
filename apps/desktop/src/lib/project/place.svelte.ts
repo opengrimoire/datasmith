@@ -4,7 +4,7 @@ import { StepForm } from "./form.svelte.ts";
 import type { FormKind } from "./input.ts";
 
 /** The parts of a project that the window can show. */
-export type Tab = "files" | "clean" | "database" | "run";
+export type Tab = "files" | "clean" | "database" | "protect" | "run";
 /** A file: one that is not in the project yet, or one that is. */
 export type Chosen =
   | { type: "draft"; id: number }

@@ -1,7 +1,8 @@
-use super::{Dictionary, NAMES, STARTS, Written};
+use super::{Changed, Dictionary, NAMES, STARTS, Written};
 use crate::OutputError;
-use crate::table::tables;
+use crate::table::{Table, tables};
 use ds_recipe::check::check;
+use ds_recipe::copies::Method;
 use ds_recipe::formula::Language;
 use ds_recipe::ids::{ColumnId, TableId};
 use ds_recipe::recipe::Recipe;
@@ -49,19 +50,55 @@ fn recipe() -> Recipe {
     serde_json::from_value(recipe).unwrap()
 }
 
-fn dictionary(recipe: &Recipe) -> Dictionary {
+/// Describes the tables of a recipe with `describe`.
+fn with(recipe: &Recipe, describe: impl Fn(&[Table], &Written<'_>) -> Dictionary) -> Dictionary {
     let checked = check(recipe).unwrap();
     let described = tables(recipe, |id| checked.tables.get(&id), |_, _| 0);
     let stored = |_: TableId, column: ColumnId| (column == ColumnId(21)).then(|| "TEXT".to_owned());
     let guarded = |table: TableId| if table == TableId(20) { 3 } else { 0 };
-    Dictionary::new(
-        recipe,
-        &described,
-        &Written {
-            stored: &stored,
-            guarded: &guarded,
-        },
-    )
+    let written = Written {
+        stored: &stored,
+        guarded: &guarded,
+    };
+    describe(&described, &written)
+}
+
+fn dictionary(recipe: &Recipe) -> Dictionary {
+    with(recipe, |tables, written| {
+        Dictionary::new(recipe, tables, written)
+    })
+}
+
+#[test]
+fn a_protected_copy_says_what_happened_and_nothing_of_its_origin() {
+    let recipe = recipe();
+    let copy = with(&recipe, |tables, written| {
+        Dictionary::of_copy(&recipe, tables, written, &|_, column| {
+            (column == ColumnId(21)).then_some(Changed::By(Method::Token {}))
+        })
+    });
+    let text = copy.json().unwrap();
+    let all: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(all["protected"], true);
+    let columns = all["tables"][0]["columns"].as_array().unwrap();
+    assert_eq!(columns[0]["changed"], json!({ "type": "token" }));
+    assert!(columns[1].get("changed").is_none());
+    for text in [
+        text,
+        copy.page(Language::English),
+        copy.page(Language::Spanish),
+    ] {
+        // The files, their headers, and what a person wrote about the tables stay in the project.
+        for origin in [
+            "north.xlsx",
+            "south.xlsx",
+            "Folio No.",
+            "Column 1",
+            "ticket",
+        ] {
+            assert!(!text.contains(origin), "{origin}");
+        }
+    }
 }
 
 #[test]
