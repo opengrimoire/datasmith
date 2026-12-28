@@ -78,6 +78,9 @@ jobs:
       - name: Run every check
         run: pnpm run validate
 
+      - name: Run the complete path
+        run: pnpm run scenario
+
   windows:
     name: Windows
     runs-on: windows-2022
@@ -127,3 +130,7 @@ jobs:
       # The rules, the licenses and the audit do not depend on the system, so Linux checks them.
       - name: Run the checks
         run: pnpm run validate --skip rules,licenses,audit
+
+      # No server of Postgres and no way to take the network away here. Linux has both.
+      - name: Run the complete path
+        run: pnpm run scenario

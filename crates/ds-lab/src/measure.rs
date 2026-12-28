@@ -7,7 +7,7 @@ mod next;
 mod several;
 
 use crate::THIS_YEAR;
-use crate::score::{Outcome, Produced, Score, Totals, answer, score, wanted};
+use crate::score::{Outcome, Produced, Score, Totals, Verdict, answer, score, wanted};
 use crate::structure::{Structure, structure};
 use crate::truth::{
     Change, Cleaning, Column, Counts, Gate, Kind, Question, Refusal, Table, Truth, Warning,
@@ -205,6 +205,16 @@ impl Report {
         self.suggestions.0 += found.right.len();
         self.suggestions.1 += found.missing.len();
         self.suggestions.2 += found.extra.len();
+    }
+
+    /// The results that are wrong without a word, in files, databases and files of the next month.
+    #[must_use]
+    pub fn wrong_in_silence(&self) -> usize {
+        let next = self.next.iter().map(|(_, score)| score);
+        let scores = self.scores.iter().chain(&self.databases).chain(next);
+        scores
+            .filter(|score| score.verdict == Verdict::WrongInSilence)
+            .count()
     }
 }
 

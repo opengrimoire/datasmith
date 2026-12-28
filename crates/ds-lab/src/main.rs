@@ -2,14 +2,16 @@
 //!
 //! - `ds-lab generate <folder> [seed]` writes the cases, and `generate-apart` writes the held-out ones.
 //! - `ds-lab measure <folder>` measures cases, and `measure-apart` gives only the totals.
+//! - `ds-lab check <empty folder>` writes and measures all cases, and fails when one is wrong in silence.
 //! - `ds-lab look <file>` prints what the app guesses about a file.
 
+use ds_lab::case::Case;
 use ds_lab::measure::{Report, measure, measure_apart};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USE: &str =
-    "use: ds-lab generate|generate-apart|measure|measure-apart|look <folder or file> [seed]";
+    "use: ds-lab generate|generate-apart|measure|measure-apart|check|look <folder or file> [seed]";
 
 fn main() -> ExitCode {
     match run(&std::env::args().skip(1).collect::<Vec<_>>()) {
@@ -40,20 +42,50 @@ fn run(arguments: &[String]) -> Result<String, String> {
         "generate" => ds_lab::cases::all(seed),
         "generate-apart" => ds_lab::apart::all(seed),
         "measure" => return measure_all(&folder).map_err(|error| error.to_string()),
+        "check" => return check(&folder, seed),
         "look" => return ds_lab::look::look(&folder).map_err(|error| error.to_string()),
         "measure-apart" => {
-            let report = folders(&folder)
-                .and_then(|folders| measure_apart(&folders))
-                .map_err(|_| "a held-out case cannot be read".to_owned())?;
-            return Ok(report.to_string());
+            return totals(&folder).map(|report| report.to_string());
         }
         _ => return Err(USE.to_owned()),
     };
-    for case in &cases {
-        case.save(&folder)
+    write(&cases, &folder)?;
+    Ok(format!("{} cases written", cases.len()))
+}
+
+fn write(cases: &[Case], folder: &Path) -> Result<(), String> {
+    for case in cases {
+        case.save(folder)
             .map_err(|error| format!("cannot write the case {}: {error}", case.truth.id))?;
     }
-    Ok(format!("{} cases written", cases.len()))
+    Ok(())
+}
+
+/// The sums of a folder, without a word about one case.
+fn totals(folder: &Path) -> Result<Report, String> {
+    folders(folder)
+        .and_then(|folders| measure_apart(&folders))
+        .map_err(|_| "a case cannot be read".to_owned())
+}
+
+/// Writes and measures both sets of cases.
+fn check(folder: &Path, seed: u64) -> Result<String, String> {
+    let sets = [
+        ("The messy files", ds_lab::cases::all(seed)),
+        ("The messy files kept apart", ds_lab::apart::all(seed)),
+    ];
+    let mut wrong = 0;
+    for (number, (name, cases)) in sets.iter().enumerate() {
+        let own = folder.join(number.to_string());
+        write(cases, &own)?;
+        let report = totals(&own)?;
+        println!("{name}: {} cases\n{report}", cases.len());
+        wrong += report.wrong_in_silence();
+    }
+    if wrong > 0 {
+        return Err(format!("WRONG: {wrong} results are wrong in silence"));
+    }
+    Ok("  ok  0 results are wrong in silence".to_owned())
 }
 
 fn folders(folder: &Path) -> std::io::Result<Vec<PathBuf>> {

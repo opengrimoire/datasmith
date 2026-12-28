@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 const SETTINGS: &str = "DATASMITH_TEST_POSTGRES";
 /// The user that can do everything.
 const OWNER: &str = "postgres";
+/// The port in the name of the socket: the one of the server inside its container.
+const SOCKET_PORT: u16 = 5432;
 
 static NEXT: AtomicU32 = AtomicU32::new(1);
 
@@ -42,6 +44,20 @@ impl Database {
     /// When the server is there and does not work.
     #[must_use]
     pub fn new() -> Option<Self> {
+        Self::make(false)
+    }
+
+    /// The same through the socket in the file system, for a program that has no network.
+    ///
+    /// # Panics
+    ///
+    /// When the server is there and does not work.
+    #[must_use]
+    pub fn by_socket() -> Option<Self> {
+        Self::make(true)
+    }
+
+    fn make(is_by_socket: bool) -> Option<Self> {
         let Some(port) = setting("PORT") else {
             eprintln!("skipped: no server of Postgres, see scripts/postgres.ts");
             return None;
@@ -49,10 +65,16 @@ impl Database {
         let needed = |name| setting(name).unwrap_or_else(|| panic!("{SETTINGS}_{name} is missing"));
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("test_{}_{number}", std::process::id());
+        let socket = needed("SOCKET");
+        let (host, port) = if is_by_socket {
+            (socket.clone(), SOCKET_PORT)
+        } else {
+            ("127.0.0.1".to_owned(), port.parse().unwrap())
+        };
         let mut database = Self {
             server: Server {
-                host: "127.0.0.1".to_owned(),
-                port: port.parse().unwrap(),
+                host,
+                port,
                 database: OWNER.to_owned(),
                 schema: "public".to_owned(),
                 user: OWNER.to_owned(),
@@ -60,7 +82,7 @@ impl Database {
             },
             password: Password::new(needed("PASSWORD")),
             authority: PathBuf::from(needed("AUTHORITY")),
-            socket: PathBuf::from(needed("SOCKET")),
+            socket: PathBuf::from(socket),
         };
         database.run(&format!("CREATE DATABASE {name} TEMPLATE template0"));
         database.server.database = name;
