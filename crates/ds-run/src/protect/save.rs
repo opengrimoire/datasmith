@@ -4,7 +4,8 @@
 use super::about::guesses;
 use super::measure::{Block, is_worse};
 use super::plan::{CopiedKey, Plan};
-use super::{Finished, Made, try_copy};
+use super::report::{self, Facts};
+use super::{Finished, Made, still, try_copy};
 use crate::again::beside_others;
 use crate::destination::{asks_to_replace, last_saved, structure};
 use crate::loads::Loads;
@@ -18,17 +19,17 @@ use crate::{RunError, server, written};
 use ds_engine::Work;
 use ds_engine::copied::in_order;
 use ds_engine::facts::digits;
-use ds_engine::risk::Risk;
+use ds_engine::risk::{Risk, Use};
 use ds_engine::rows::keep_finished;
 use ds_output::OutputError;
-use ds_output::dictionary::{Changed, Dictionary};
+use ds_output::dictionary::Dictionary;
 use ds_output::sqlite::{Found, Writer, resolve, unfinished};
 use ds_output::table::{Table, tables};
 use ds_project::runs::{self, Cause, Outcome, Record, TableCount};
 use ds_protect::key::Key;
 use ds_recipe::about::About;
 use ds_recipe::check::{Column, ColumnType, States};
-use ds_recipe::copies::{Method, ProtectedCopy};
+use ds_recipe::copies::ProtectedCopy;
 use ds_recipe::ids::{ColumnId, TableId};
 use ds_recipe::place::Place;
 use ds_recipe::recipe::{self, Input, Recipe, Way};
@@ -66,7 +67,8 @@ pub enum Refusal {
     Shared,
 }
 
-/// Reads the files again, makes the copy, measures it and writes it. The old copy stays when something stops it.
+/// Reads the files again, makes the copy, measures it and writes it, with its dictionary and its report. The old copy
+/// stays when something stops it. `copies` is the number of copies that were written with the same key before.
 ///
 /// # Errors
 ///
@@ -75,7 +77,7 @@ pub fn save(
     run: &Run,
     work: &Work,
     (snapshot, context): (&Snapshot, Context),
-    (copy, key): (&ProtectedCopy, &Key),
+    (copy, key, copies): (&ProtectedCopy, &Key, u64),
     target: Target<'_>,
 ) -> Result<End, RunError> {
     run.read_servers_again();
@@ -97,7 +99,14 @@ pub fn save(
     let mut book = Book::start(target.runs, record)?;
     let result = site.map_err(RunError::from).and_then(|site| {
         let project = (snapshot, context);
-        job(run, work, project, (copy, key), (site, target), &mut book)
+        job(
+            run,
+            work,
+            project,
+            (copy, key, copies),
+            (site, target),
+            &mut book,
+        )
     });
     let (outcome, cause) = match &result {
         Ok(End::Saved { .. }) => (Outcome::Saved, None),
@@ -117,7 +126,7 @@ fn job(
     run: &Run,
     work: &Work,
     (snapshot, context): (&Snapshot, Context),
-    (copy, key): (&ProtectedCopy, &Key),
+    (copy, key, copies): (&ProtectedCopy, &Key, u64),
     (site, target): (Site<'_>, Target<'_>),
     book: &mut Book<'_>,
 ) -> Result<End, RunError> {
@@ -135,7 +144,9 @@ fn job(
     if is_taken(snapshot, copy, site) {
         return Ok(End::Refused(Refusal::Original));
     }
+    // Only a database can have tables of others. A folder or a workbook of others is found before the writing.
     if let Site::File(place) = site
+        && files(copy, site).is_none()
         && beside_others(target.runs, place)?.is_some()
     {
         return Ok(End::Refused(Refusal::Shared));
@@ -174,7 +185,10 @@ fn job(
         let risk = Box::new(made.remains.risk.clone());
         Ok(End::Refused(Refusal::Worse(risk)))
     } else {
-        write(run, work, (snapshot, copy), &made, (site, target), book)
+        still(work, snapshot, &made, &originals, &guesses).and_then(|used| {
+            let made = (&made, &used, copies);
+            write(run, work, (snapshot, copy), made, (site, target), book)
+        })
     };
     let removed = made.remove(work);
     // After the writing the copy is there, so a problem with the working data is not one of the run. The next one
@@ -215,7 +229,7 @@ fn write(
     run: &Run,
     work: &Work,
     (snapshot, copy): (&Snapshot, &ProtectedCopy),
-    made: &Made,
+    (made, used, copies): (&Made, &Use, u64),
     (site, target): (Site<'_>, Target<'_>),
     book: &mut Book<'_>,
 ) -> Result<End, RunError> {
@@ -321,7 +335,15 @@ fn write(
     if let Some(decision) = waits {
         return Ok(End::Waits(decision));
     }
-    book.record.dictionary = Some(form.write(&described, &made.plan, &book.record, target));
+    book.record.dictionary = Some(form.write(&described, made, &book.record, target));
+    let facts = Facts {
+        made,
+        used,
+        described: &described,
+        copies,
+    };
+    let page = facts.report(snapshot, copy);
+    book.record.report = Some(report::place(&book.record, target, &page));
     Ok(end())
 }
 
@@ -431,18 +453,11 @@ impl Form {
     fn write(
         &self,
         described: &[Table],
-        plan: &Plan,
+        made: &Made,
         saved: &Record,
         target: Target<'_>,
     ) -> runs::Dictionary {
-        let changed = |table: TableId, column: ColumnId| -> Option<Changed> {
-            let columns = &plan.table(table)?.columns;
-            let own = columns.iter().find(|own| own.id == column)?;
-            if own.is_calculated {
-                return Some(Changed::Calculated {});
-            }
-            (own.method != Method::Keep {}).then(|| Changed::By(own.method.clone()))
-        };
+        let changed = |table, column| report::changed(made, table, column);
         crate::dictionary::place(saved, target, described, |written| {
             Dictionary::of_copy(&self.recipe, described, written, &changed)
         })

@@ -1,11 +1,12 @@
 //! The dictionary of a destination: what each table and column is and where it comes from, as a page for people and as
 //! JSON for programs. It never has a value of a row.
 
-mod page;
+pub(crate) mod page;
 #[cfg(test)]
 mod tests;
 
 use crate::OutputError;
+use crate::report;
 use crate::table::Table;
 use ds_recipe::check::{ColumnType, made_by};
 use ds_recipe::copies::Method;
@@ -225,17 +226,7 @@ impl Dictionary {
             }
         }
         for (path, text) in paths.iter().zip(&texts) {
-            if fs::read(path).is_ok_and(|now| now == text.as_bytes()) {
-                continue;
-            }
-            fs::write(path, text)?;
-            // It is for the same people as the destination.
-            if let Ok(about) = fs::metadata(place)
-                && about.is_file()
-                && !about.permissions().readonly()
-            {
-                fs::set_permissions(path, about.permissions())?;
-            }
+            put(place, path, text)?;
         }
         let [page, _] = &paths;
         let name = page.file_name().ok_or(OutputError::NoFolder)?;
@@ -243,24 +234,63 @@ impl Dictionary {
     }
 }
 
-/// The paths of the page and of the JSON file: in a folder with files, or beside a database or a workbook.
-fn paths(place: &Path) -> Result<[PathBuf; 2], OutputError> {
-    if place.is_dir() {
-        return Ok(NAMES.map(|name| place.join(name)));
+/// Writes a text that describes a destination, when the file does not have it already.
+fn put(place: &Path, path: &Path, text: &str) -> Result<(), OutputError> {
+    if fs::read(path).is_ok_and(|now| now == text.as_bytes()) {
+        return Ok(());
     }
-    let own = place.file_name().ok_or(OutputError::NoFolder)?;
-    Ok(NAMES.map(|name| {
-        // The complete name, because a database and a workbook can have the same one before the ending.
-        let mut file = own.to_owned();
-        file.push(".");
-        file.push(name);
-        place.with_file_name(file)
-    }))
+    fs::write(path, text)?;
+    // It is for the same people as the destination.
+    if let Ok(about) = fs::metadata(place)
+        && about.is_file()
+        && !about.permissions().readonly()
+    {
+        fs::set_permissions(path, about.permissions())?;
+    }
+    Ok(())
 }
 
-/// True for a file of a folder that is a dictionary of the app.
+/// Writes one file of the app that describes a destination. A file that starts in another way is of somebody else and
+/// stays.
+pub(crate) fn write_own(
+    place: &Path,
+    path: &Path,
+    start: &str,
+    text: &str,
+) -> Result<(), OutputError> {
+    debug_assert!(text.starts_with(start), "the start of a file is known");
+    if matches!(find(path, start)?, There::Other) {
+        return Err(OutputError::Occupied);
+    }
+    put(place, path, text)
+}
+
+/// The paths of the page and of the JSON file: in a folder with files, or beside a database or a workbook.
+fn paths(place: &Path) -> Result<[PathBuf; 2], OutputError> {
+    let [page, json] = NAMES;
+    Ok([beside(place, page)?, beside(place, json)?])
+}
+
+/// The path of a file that describes a destination: in a folder with files, or beside a database or a workbook.
+pub(crate) fn beside(place: &Path, name: &str) -> Result<PathBuf, OutputError> {
+    if place.is_dir() {
+        return Ok(place.join(name));
+    }
+    let own = place.file_name().ok_or(OutputError::NoFolder)?;
+    // The complete name, because a database and a workbook can have the same one before the ending.
+    let mut file = own.to_owned();
+    file.push(".");
+    file.push(name);
+    Ok(place.with_file_name(file))
+}
+
+/// The names that the app gives to the files that describe a folder of files.
+pub(crate) const OWN: [&str; 3] = [NAMES[0], NAMES[1], report::NAME];
+
+/// True for a file of a folder that is a dictionary of the app, or the report of a protected copy.
 pub(crate) fn is_ours(folder: &Path, name: &str) -> bool {
-    let mut starts = NAMES.iter().zip(STARTS);
+    let starts = [STARTS[0], STARTS[1], report::START];
+    let mut starts = OWN.iter().zip(starts);
     starts.any(|(own, start)| {
         *own == name && matches!(find(&folder.join(name), start), Ok(There::Ours))
     })

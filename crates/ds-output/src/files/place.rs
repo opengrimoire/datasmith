@@ -154,7 +154,7 @@ pub fn remove_aside(aside: &Path, files: &[String]) -> Result<(), OutputError> {
     if !is_aside(aside) || !aside.is_dir() {
         return Ok(());
     }
-    let own = dictionary::NAMES.into_iter();
+    let own = dictionary::OWN.into_iter();
     let own = own.filter(|name| dictionary::is_ours(aside, name));
     for name in files.iter().map(String::as_str).chain(own) {
         match fs::remove_file(aside.join(name)) {

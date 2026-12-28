@@ -12,10 +12,11 @@ use crate::tests::save::rows_of;
 
 use ds_postgres::Password;
 use ds_postgres::testing::Database;
-use ds_project::runs::{Cause, Outcome, Record, Runs};
+use ds_project::runs::{Cause, Dictionary, Outcome, Record, Runs};
 use ds_protect::key::Key as Secret;
-use ds_recipe::copies::{self, Method};
+use ds_recipe::copies::{self, CopyKey, Method};
 use ds_recipe::formula::Language;
+use ds_recipe::ids::KeyId;
 use ds_recipe::place::Place;
 use ds_recipe::recipe::{Destination, FilesFormat, Way};
 
@@ -92,7 +93,7 @@ impl Copying {
             language: Language::Spanish,
         };
         let project = (&self.clinic.snapshot(), context());
-        let result = run.work(|run| save(run, &work, project, (&self.clinic.copy, key), target));
+        let result = run.work(|run| save(run, &work, project, (&self.clinic.copy, key, 2), target));
         // Nothing of the copy stays in the working data.
         let mut left = work.tables().unwrap();
         left.retain(|name| name.starts_with("c_"));
@@ -236,6 +237,40 @@ fn a_dictionary_of_a_copy_says_what_happened_and_not_where_it_comes_from() {
 }
 
 #[test]
+fn a_report_of_a_copy_says_what_remains_and_has_no_value() {
+    let copying = Copying::sqlite();
+    copying.saves(&key(1));
+    let page = fs::read_to_string(copying.folder.join("copia.sqlite.report.html")).unwrap();
+    for text in [
+        "Informe de la copia protegida",
+        "La copia tiene 40 personas.",
+        "Estas columnas describen a una persona:",
+        "Hay un código secreto en lugar de cada valor de estas columnas: <code>personas.clave</code>",
+        "La clave de esta copia no se guardó.",
+        "Para qué sirve todavía la copia",
+        "Lo que un archivo solo no puede mostrar",
+    ] {
+        assert!(page.contains(text), "{text}");
+    }
+    for text in PLANTED {
+        assert!(!page.contains(text), "{text}");
+    }
+    let written = copying.last().report;
+    assert!(
+        matches!(written, Some(Dictionary::Written { name, .. }) if name == "copia.sqlite.report.html")
+    );
+
+    // Two copies were written before with a key that this computer keeps.
+    let mut clinic = Clinic::new(quiet);
+    clinic.copy.key = CopyKey::Kept { id: KeyId(7) };
+    let destination = Destination::Sqlite { way: Way::Replace };
+    let copying = Copying::of(clinic, "copia.sqlite", destination);
+    copying.saves(&key(1));
+    let page = fs::read_to_string(copying.folder.join("copia.sqlite.report.html")).unwrap();
+    assert!(page.contains("Copias hechas con la misma clave, con esta: 3."));
+}
+
+#[test]
 fn a_copy_in_text_files_has_nothing_of_the_original() {
     let destination = Destination::Files {
         format: FilesFormat::Csv,
@@ -243,6 +278,10 @@ fn a_copy_in_text_files_has_nothing_of_the_original() {
     let copying = Copying::new("tablas", destination);
     copying.saves(&key(1));
     copying.has_nothing_planted();
+    // The report is in the folder, and the next run knows it as its own file.
+    assert!(copying.place.file().unwrap().join("report.html").is_file());
+    copying.saves(&key(1));
+    assert!(copying.place.file().unwrap().join("report.html").is_file());
     let table = fs::read_to_string(copying.place.file().unwrap().join("personas.csv"));
     assert_eq!(table.unwrap().lines().count(), PEOPLE + 1);
 }
@@ -387,4 +426,19 @@ fn a_copy_that_leaves_people_out_is_written_without_their_rows() {
     );
     let joined = "SELECT CAST(count(*) AS TEXT) FROM visitas JOIN personas ON paciente = clave";
     assert_eq!(copying.rows(joined), ["48"]);
+    let page = fs::read_to_string(copying.folder.join("copia.sqlite.report.html")).unwrap();
+    let gone = "Personas que no están en la copia porque su grupo era demasiado pequeño: 24.";
+    assert!(page.contains(gone));
+}
+
+#[test]
+fn a_copy_in_a_workbook_is_written_again_with_its_report() {
+    let destination = Destination::Files {
+        format: FilesFormat::Excel,
+    };
+    let copying = Copying::new("copia.xlsx", destination);
+    copying.saves(&key(1));
+    copying.saves(&key(1));
+    assert!(copying.folder.join("copia.xlsx.report.html").is_file());
+    assert!(copying.folder.join("copia.xlsx.dictionary.html").is_file());
 }

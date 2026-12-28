@@ -8,8 +8,10 @@ mod events;
 mod groups;
 mod leftovers;
 mod pattern;
+mod still;
 mod told;
 
+pub use still::{Related, Still, Use, still};
 pub use told::{Left, Said, Tie, Told, descriptions, leave_out};
 
 use crate::copied::PERSON;

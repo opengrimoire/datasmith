@@ -6,10 +6,10 @@ use ds_recipe::copies::{Method, Period};
 use ds_recipe::formula::Language;
 use std::fmt::{Display, Formatter, Result, Write};
 
-const STYLE: &str = include_str!("page.css");
+pub(crate) const STYLE: &str = include_str!("page.css");
 
 /// A text that goes into the page as a text.
-struct Escaped<'a>(&'a str);
+pub(crate) struct Escaped<'a>(pub(crate) &'a str);
 
 impl Display for Escaped<'_> {
     fn fmt(&self, out: &mut Formatter<'_>) -> Result {
@@ -286,7 +286,7 @@ fn write_column(
 }
 
 /// What happened to the values of a column of a protected copy.
-fn happened(changed: Option<&Changed>, language: Language) -> String {
+pub(crate) fn happened(changed: Option<&Changed>, language: Language) -> String {
     let method = match changed {
         None => &Method::Keep {},
         Some(Changed::By(method)) => method,

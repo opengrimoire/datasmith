@@ -366,3 +366,55 @@ fn the_people_of_small_groups_leave_with_all_their_rows_and_what_refers_to_them(
     let again = leave_out(shop.work(), &pairs, 5, &ties).unwrap();
     assert_eq!((again.people, again.rows), (0, vec![0, 0, 0]));
 }
+
+#[test]
+fn the_columns_of_a_copy_stand_beside_the_original_ones() {
+    // Eight rows. The copy has a code for the client, the amount of each row is 10% higher, the minutes stayed, and
+    // one row has no amount in both.
+    let shop = Shop::new(
+        "CREATE TABLE t AS SELECT CAST(r AS UBIGINT) AS position, 'client ' || (r // 2) AS c0, \
+         CASE WHEN r = 7 THEN NULL ELSE CAST(100 * (r + 1) AS BIGINT) END AS c1, \
+         CAST(10 * (r + 1) AS BIGINT) AS c2, 'note' AS c3 FROM range(8) AS s(r);
+         CREATE TABLE c AS SELECT position, CAST(position // 2 AS UHUGEINT) AS person, \
+         'k' || (position // 2) AS c0, CAST(c1 * 1.1 AS BIGINT) AS c1, c2 FROM t;",
+    );
+    let columns = [
+        kept(0, Class::Identifies, Text, Change::Secret),
+        kept(1, Class::Describes, Integer, Change::Scaled),
+        kept(2, Class::Other, Integer, Change::Open),
+        gone(3, Class::FreeText),
+    ];
+    let found = still(shop.work(), &[Shop::pair(&columns)]).unwrap();
+    let sites: Vec<Site> = found.columns.iter().map(|column| column.site).collect();
+    assert_eq!(
+        sites,
+        [(0, ColumnId(0)), (0, ColumnId(1)), (0, ColumnId(2))]
+    );
+    let [client, amount, minutes] = &found.columns[..] else {
+        panic!("three columns");
+    };
+    assert_eq!((client.filled, client.different), ((8, 8), (4, 4)));
+    assert_eq!((client.average, client.spread), (None, None));
+    assert_eq!((amount.filled, amount.different), ((7, 7), (7, 7)));
+    let (before, now) = amount.average.unwrap();
+    assert!((before - 400.0).abs() < 1e-9 && (now - 440.0).abs() < 1e-9);
+    assert_eq!(minutes.average, Some((45.0, 45.0)));
+    assert_eq!(
+        minutes.spread.map(|(before, now)| before == now),
+        Some(true)
+    );
+    // The amounts and the minutes go together as before.
+    let [related] = &found.related[..] else {
+        panic!("one pair");
+    };
+    assert_eq!(
+        (related.one, related.other),
+        ((0, ColumnId(1)), (0, ColumnId(2)))
+    );
+    assert!((related.together.0 - 1.0).abs() < 1e-9 && (related.together.1 - 1.0).abs() < 1e-9);
+
+    // A table that stays at home has nothing to compare.
+    let mut home = Shop::pair(&columns);
+    home.is_copied = false;
+    assert_eq!(still(shop.work(), &[home]).unwrap(), Use::default());
+}

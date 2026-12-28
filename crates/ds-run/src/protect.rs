@@ -7,6 +7,7 @@ pub mod improve;
 pub mod make;
 pub mod measure;
 pub mod plan;
+pub mod report;
 pub mod save;
 
 use crate::RunError;
@@ -14,6 +15,7 @@ use crate::prepare::Snapshot;
 use crate::tables::{Areas, chain, finish_read};
 use about::{Guessed, class_of};
 use ds_engine::Work;
+use ds_engine::risk::{self, Use};
 use ds_protect::key::Key;
 use ds_recipe::copies::ProtectedCopy;
 use ds_recipe::ids::{ColumnId, TableId};
@@ -84,6 +86,25 @@ impl Made {
     pub fn remove(&self, work: &Work) -> Result<(), RunError> {
         make::remove(work, &self.plan)
     }
+}
+
+/// Compares the columns of a made copy with the original ones: how many rows have a value, how many different values
+/// there are, and for numbers the average, the spread and how two columns go together.
+///
+/// # Errors
+///
+/// When the snapshot is not whole, the engine fails or the work was stopped.
+pub fn still(
+    work: &Work,
+    snapshot: &Snapshot,
+    made: &Made,
+    originals: &Originals<'_>,
+    guesses: &BTreeMap<TableId, Guessed>,
+) -> Result<Use, RunError> {
+    let recipe = snapshot.checked.usable(&snapshot.recipe);
+    let class = |table: TableId, column: ColumnId| class_of(recipe, guesses, table, column);
+    let sides = Sides::new(snapshot, (&made.plan, originals), &made.tables, class)?;
+    Ok(risk::still(work, &sides.pairs())?)
 }
 
 /// Makes a copy in the working data and measures it. After an error nothing of it stays there.

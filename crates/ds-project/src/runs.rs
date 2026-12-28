@@ -288,6 +288,9 @@ pub struct Record {
     /// The dictionary of a run that ended well.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dictionary: Option<Dictionary>,
+    /// The report of a protected copy that was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<Dictionary>,
 }
 
 /// What happened to the page and the file that describe the tables. They come after the tables, so a problem with them
@@ -331,6 +334,7 @@ impl Record {
             other_form: Vec::new(),
             tables: Vec::new(),
             dictionary: None,
+            report: None,
         }
     }
 }
