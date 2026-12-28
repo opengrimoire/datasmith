@@ -1161,6 +1161,7 @@ dependencies = [
  "ds-import",
  "ds-model",
  "ds-project",
+ "ds-protect",
  "ds-recipe",
  "ds-run",
  "encoding_rs",

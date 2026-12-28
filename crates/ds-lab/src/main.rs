@@ -75,17 +75,24 @@ fn check(folder: &Path, seed: u64) -> Result<String, String> {
         ("The messy files kept apart", ds_lab::apart::all(seed)),
     ];
     let mut wrong = 0;
+    let mut missed = 0;
     for (number, (name, cases)) in sets.iter().enumerate() {
         let own = folder.join(number.to_string());
         write(cases, &own)?;
         let report = totals(&own)?;
         println!("{name}: {} cases\n{report}", cases.len());
         wrong += report.wrong_in_silence();
+        missed += report.missed_about_people();
     }
     if wrong > 0 {
         return Err(format!("WRONG: {wrong} results are wrong in silence"));
     }
-    Ok("  ok  0 results are wrong in silence".to_owned())
+    if missed > 0 {
+        return Err(format!(
+            "WRONG: {missed} failures of protection are not found or not measured as calculated"
+        ));
+    }
+    Ok("  ok  0 results are wrong in silence\n  ok  every planted failure of protection is found and measured as calculated".to_owned())
 }
 
 fn folders(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
@@ -154,6 +161,17 @@ fn measure_all(folder: &Path) -> std::io::Result<String> {
         }
         for cleaning in &found.extra {
             println!("{name}: offered and not wanted {cleaning:?}");
+        }
+        if let Some(people) = &measured.people {
+            println!(
+                "{name}: people: the person in {} of {} tables, {} classes right, alone {} and {} by calculation",
+                people.person.0, people.person.1, people.right, people.alone.0, people.alone.1
+            );
+            println!("    more careful: {}", people.careful.join(", "));
+            println!("    more open: {}", people.open.join(", "));
+            for (failure, is_found, is_proposed) in &people.failures {
+                println!("    {failure}: found {is_found}, the right method {is_proposed}");
+            }
         }
         if let Some(structure) = &measured.structure {
             println!("{name}: {} of {} found", structure.found, structure.all);

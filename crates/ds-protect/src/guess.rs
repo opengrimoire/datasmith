@@ -104,6 +104,7 @@ const NAMED: &[(&[&str], Class, Option<Identifier>)] = {
         (&["tel"], Identifies, Some(Phone)),
         (&["ip"], Identifies, Some(Ip)),
         (&["tarjeta"], Identifies, Some(Card)),
+        (&["card"], Identifies, Some(Card)),
         (&["latitud"], Identifies, Some(Coordinates)),
         (&["longitud"], Identifies, Some(Coordinates)),
         (&["latitude"], Identifies, Some(Coordinates)),
@@ -369,7 +370,11 @@ fn by_text(evidence: &Evidence<'_>) -> Option<Guess> {
     if evidence.kind != Kind::Text {
         return None;
     }
-    if evidence.values.iter().any(|value| shape::has_inside(value)) {
+    // A column of numbers is not a text with something inside: one number of ten has the check digit of a card by
+    // chance.
+    let numbers = evidence.values.iter().filter(|value| is_number(value));
+    let is_written = percent(numbers.count(), evidence.values.len()) < MOST;
+    if is_written && evidence.values.iter().any(|value| shape::has_inside(value)) {
         return Some(found(Class::FreeText, None, Reason::Inside));
     }
     let long = evidence
@@ -398,6 +403,13 @@ fn by_text(evidence: &Evidence<'_>) -> Option<Guess> {
             Reason::AllDifferent,
         )
     })
+}
+
+/// True for a value that only has digits, with spaces or hyphens between them.
+fn is_number(value: &str) -> bool {
+    let mut letters = value.trim().chars();
+    let is_part = |letter: char| letter.is_ascii_digit() || matches!(letter, ' ' | '-');
+    value.contains(|letter: char| letter.is_ascii_digit()) && letters.all(is_part)
 }
 
 fn by_use(evidence: &Evidence<'_>) -> Guess {
@@ -498,6 +510,19 @@ mod tests {
         assert_eq!(
             (guess.class, guess.reason),
             (Class::FreeText, Reason::Inside)
+        );
+    }
+
+    #[test]
+    fn a_column_of_long_numbers_is_not_a_free_text() {
+        // The second number has the check digit of a card by chance.
+        let numbers = ["4000123412341235", "4000123412341234", "4000123412341236"];
+        let guess = of("Number", Kind::Text, &numbers);
+        assert_eq!((guess.class, guess.reason), (Class::Other, Reason::Nothing));
+        let guess = of("Loyalty card", Kind::Text, &numbers);
+        assert_eq!(
+            (guess.class, guess.identifier),
+            (Class::Identifies, Some(Identifier::Card))
         );
     }
 }

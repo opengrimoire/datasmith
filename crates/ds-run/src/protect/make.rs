@@ -157,7 +157,7 @@ pub fn make(
 }
 
 /// The name of a copied table in the working data.
-fn name(table: TableId) -> String {
+pub fn name(table: TableId) -> String {
     format!("{COPIED}_{table}")
 }
 

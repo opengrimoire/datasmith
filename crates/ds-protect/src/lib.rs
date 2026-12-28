@@ -9,6 +9,7 @@ pub mod improve;
 pub mod invent;
 pub mod key;
 pub mod links;
+pub mod method;
 pub mod number;
 pub mod shape;
 pub mod space;

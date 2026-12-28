@@ -540,6 +540,8 @@ fn a_value_that_each_person_has_only_one_time_describes_them() {
         (guess(2).class, guess(2).reason),
         (Class::Describes, Reason::OnePerPerson)
     );
+    let fixed: Vec<ColumnId> = found[&table].fixed.iter().copied().collect();
+    assert_eq!(fixed, [columns[0].id, columns[2].id]);
     let names = test.work.tables().unwrap();
     assert!(
         names.iter().all(|name| !name.starts_with("w_")),

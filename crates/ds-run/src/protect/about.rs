@@ -29,6 +29,8 @@ pub struct Guessed {
     pub columns: BTreeMap<ColumnId, Guess>,
     /// Who the rows are about.
     pub who: Option<Who>,
+    /// The columns where nearly every person has only one value, when a column says who the rows are about.
+    pub fixed: BTreeSet<ColumnId>,
     /// The columns that are calculated from others, with the rows of the sample where it is true and all rows with
     /// numbers.
     pub links: Vec<(Linked, (usize, usize))>,
@@ -82,6 +84,7 @@ pub fn guesses(
                 .zip(fixed)
                 .filter(|(_, is_fixed)| *is_fixed)
             {
+                guessed.fixed.insert(own.id);
                 let guess = guessed.columns.get_mut(&own.id);
                 if let Some(guess) = guess.filter(|guess| guess.reason == Reason::Nothing) {
                     guess.class = Class::Describes;

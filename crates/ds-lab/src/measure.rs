@@ -4,7 +4,10 @@
 //! A case about several tables also takes the complete path to a database.
 
 mod next;
+mod people;
 mod several;
+
+pub use people::People;
 
 use crate::THIS_YEAR;
 use crate::score::{Outcome, Produced, Score, Totals, Verdict, answer, score, wanted};
@@ -58,6 +61,8 @@ pub struct Measured {
     pub suggestions: Suggestions,
     /// The files of the next month, by what changed in them.
     pub next: Vec<(Change, Score)>,
+    /// What the app guesses and measures about people. Only for cases about them.
+    pub people: Option<People>,
 }
 
 /// The suggestions of the app next to what a careful person wants.
@@ -153,6 +158,10 @@ pub fn measure(folder: &Path) -> std::io::Result<Measured> {
     let mut found = run.areas.files.values();
     let is_declared = found.any(|found| !found.loaded.links.references.is_empty());
     let structure = (is_several && !is_declared).then(|| structure(&truth, &tables));
+    let people = match refused {
+        Some(_) => None,
+        None => people::measure(&run, folder).map_err(std::io::Error::other)?,
+    };
     let outcome = match refused {
         Some(refusal) => Outcome::Refused(refusal),
         None => Outcome::Finished(Produced {
@@ -171,6 +180,7 @@ pub fn measure(folder: &Path) -> std::io::Result<Measured> {
         wrong,
         suggestions: Suggestions::of(&truth, offered),
         next,
+        people,
     })
 }
 
@@ -187,6 +197,8 @@ pub struct Report {
     suggestions: (usize, usize, usize),
     /// The files of the next month, by what changed in them.
     next: Vec<(Change, Score)>,
+    /// The cases about people.
+    people: Vec<People>,
 }
 
 impl Report {
@@ -201,6 +213,7 @@ impl Report {
         self.columns.2 += measured.columns.2;
         self.structures.extend(measured.structure);
         self.next.extend(measured.next);
+        self.people.extend(measured.people);
         let found = &measured.suggestions;
         self.suggestions.0 += found.right.len();
         self.suggestions.1 += found.missing.len();
@@ -215,6 +228,19 @@ impl Report {
         scores
             .filter(|score| score.verdict == Verdict::WrongInSilence)
             .count()
+    }
+
+    /// What the measurement of people misses: an older failure that is not found or gets another method, and a case
+    /// where the people alone are not the calculated number.
+    #[must_use]
+    pub fn missed_about_people(&self) -> usize {
+        let missed = |case: &People| {
+            let failures = case.failures.iter();
+            let failures =
+                failures.filter(|(_, is_found, is_proposed)| !(*is_found && *is_proposed));
+            failures.count() + usize::from(case.alone.0 != case.alone.1)
+        };
+        self.people.iter().map(missed).sum()
     }
 }
 
@@ -257,6 +283,22 @@ impl std::fmt::Display for Report {
             "suggestions: {right} offered and wanted, {missing} wanted and not offered, {extra} offered and not wanted"
         )?;
         let sum = |part: fn(&Structure) -> usize| self.structures.iter().map(part).sum::<usize>();
+        let people = |part: fn(&People) -> usize| self.people.iter().map(part).sum::<usize>();
+        writeln!(
+            formatter,
+            "people: {} cases, the person found in {} of {} tables, classes: {} right, {} more careful, {} more open, \
+             people alone as calculated in {} cases, older failures: {} of {} found, {} with the right method",
+            self.people.len(),
+            people(|case| case.person.0),
+            people(|case| case.person.1),
+            people(|case| case.right),
+            people(|case| case.careful.len()),
+            people(|case| case.open.len()),
+            people(|case| usize::from(case.alone.0 == case.alone.1)),
+            people(|case| case.failures.iter().filter(|failure| failure.1).count()),
+            people(|case| case.failures.len()),
+            people(|case| case.failures.iter().filter(|failure| failure.2).count()),
+        )?;
         write!(
             formatter,
             "structure: {} cases, {} of {} tables, keys and relations found, {} false proposals, {} in one case at most",
