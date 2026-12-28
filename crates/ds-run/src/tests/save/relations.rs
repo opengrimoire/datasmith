@@ -339,6 +339,7 @@ fn a_database_made_again_has_no_partners_of_the_old_one() {
         if *table == shop.orders);
     assert!(is_right, "{question:?}");
     shop.saving.accepts(&question);
+    assert_eq!(shop.saving.last().tables.len(), 2);
     assert_eq!(shop.count(shop.orders), [4, 2, 2, 2, 0]);
     assert_eq!(shop.of_orders(), ["A-7|C-4", "A-9|C-1"]);
     assert_eq!(shop.of_clients(), ["C-1|Ana", "C-4|Leo"]);

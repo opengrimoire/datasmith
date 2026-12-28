@@ -48,6 +48,14 @@
   const connecting = new Attempt();
   const protections = $derived(PROTECTIONS.map((value) => ({ value, ...texts.protections[value] })));
   const number = $derived(portOf(port));
+  /** The kept password is of one user of one database, so another one needs its own. */
+  const hasPassword = $derived(
+    first?.hasPassword === true &&
+      first.host.toLowerCase() === host.trim().toLowerCase() &&
+      first.port === number &&
+      first.database === database.trim() &&
+      first.user === user.trim(),
+  );
   const isComplete = $derived(
     number !== null && [host, database, schema, user].every((text) => text.trim() !== ""),
   );
@@ -83,33 +91,33 @@
   }}
 >
   <div class="grid grid-cols-[1fr_7rem] gap-3">
-    <Field label={texts.host} bind:value={host} data disabled={connecting.busy} />
+    <Field label={texts.host} bind:value={host} data readonly={connecting.busy} />
     <Field
       label={texts.port}
       bind:value={port}
       data
       inputmode="numeric"
       problem={number === null ? texts.badPort : undefined}
-      disabled={connecting.busy}
+      readonly={connecting.busy}
     />
   </div>
   <div class="grid grid-cols-2 gap-3">
-    <Field label={texts.database} bind:value={database} data disabled={connecting.busy} />
+    <Field label={texts.database} bind:value={database} data readonly={connecting.busy} />
     <Field
       label={texts.schema}
       bind:value={schema}
       data
       note={isDestination ? texts.schemaNote : undefined}
-      disabled={connecting.busy}
+      readonly={connecting.busy}
     />
-    <Field label={texts.user} bind:value={user} data disabled={connecting.busy} />
+    <Field label={texts.user} bind:value={user} data readonly={connecting.busy} />
     <Field
       label={texts.password}
       bind:value={password}
       type="password"
       autocomplete="new-password"
-      note={first?.hasPassword === true ? texts.passwordKept : texts.passwordNote}
-      disabled={connecting.busy}
+      note={hasPassword ? texts.passwordKept : texts.passwordNote}
+      readonly={connecting.busy}
     />
   </div>
   <div class="flex flex-wrap items-center gap-x-2">
@@ -124,13 +132,13 @@
     />
   </div>
   {#if needsAuthority}
-    <Field label={texts.authority} bind:value={authority} data disabled={connecting.busy} />
+    <Field label={texts.authority} bind:value={authority} data readonly={connecting.busy} />
   {/if}
   {#if connecting.problem !== null}
     <p role="alert" class="text-danger">{problemText(t, connecting.problem)}</p>
   {/if}
   <div class="flex items-center gap-2">
-    <Button type="submit" disabled={!isComplete || connecting.busy}>
+    <Button type="submit" disabled={!isComplete} aria-busy={connecting.busy}>
       {connecting.busy ? texts.connecting : texts.connect}
     </Button>
     {#if oncancel !== undefined}

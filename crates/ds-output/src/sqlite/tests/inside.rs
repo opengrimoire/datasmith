@@ -290,6 +290,13 @@ fn a_new_reference_to_nothing_takes_everything_back() {
     assert_eq!(add("2", "1"), Ok(()));
     assert_eq!(add("3", "nobody"), Err(OutputError::Write));
     assert_eq!(texts(&place, "SELECT person FROM orders"), ["X", "1"]);
+    // Another one is not fine because the old one is right now.
+    with(&place, async |connection| {
+        run(connection, "INSERT INTO people VALUES ('X', 'Eva', NULL)").await;
+        run(connection, "PRAGMA foreign_keys = OFF").await;
+        run(connection, "INSERT INTO orders VALUES (4, 'Y')").await;
+    });
+    assert_eq!(add("5", "nobody"), Err(OutputError::Write));
 }
 
 #[test]

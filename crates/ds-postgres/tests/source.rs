@@ -225,6 +225,22 @@ fn a_divided_table_is_one_and_its_heirs_are_their_own() {
 }
 
 #[test]
+fn a_part_of_a_table_in_another_schema_is_a_table() {
+    let Some(database) = Database::new() else {
+        return;
+    };
+    make(
+        &database,
+        "CREATE SCHEMA whole; CREATE TABLE whole.sales (year int, folio int) PARTITION BY LIST (year); \
+         CREATE TABLE sales_26 PARTITION OF whole.sales FOR VALUES IN (2026); \
+         INSERT INTO sales_26 VALUES (2026, 1)",
+    );
+    let given = all(&database);
+    assert_eq!(given.names(), ["sales_26"]);
+    assert_eq!(given.lines("sales_26"), ["2026|1"]);
+}
+
+#[test]
 fn a_user_without_all_rights_learns_what_is_missing() {
     let Some(database) = Database::new() else {
         return;

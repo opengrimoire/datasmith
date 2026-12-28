@@ -234,3 +234,20 @@ fn an_error_never_says_a_value() {
     // The connection still works after an error of the server.
     session.run("SELECT 1").unwrap();
 }
+
+#[test]
+fn an_answer_without_an_end_does_not_fill_the_memory() {
+    let Some(database) = Database::new() else {
+        return;
+    };
+    let mut session = to_save(&database, &database.server).unwrap();
+    let endless = "SELECT repeat('x', 1000000) FROM generate_series(1, 1000000)";
+
+    let answer = session.rows(endless, &[]);
+
+    assert!(matches!(answer, Err(PostgresError::TooLarge)));
+    assert!(matches!(
+        session.rows("SELECT 1", &[]),
+        Err(PostgresError::Lost)
+    ));
+}

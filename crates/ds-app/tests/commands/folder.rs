@@ -288,6 +288,106 @@ fn files_that_are_gone_are_a_question() {
     assert_eq!(project["sources"][0]["files"].as_array().unwrap().len(), 2);
 }
 
+/// Five clients, whose codes start at a number.
+fn some_clients(from: usize) -> String {
+    let rows = (from..from + 5).map(|place| format!("K-{place},Client {place}\n"));
+    format!("Code,Name\n{}", rows.collect::<String>())
+}
+
+/// Twenty orders of clients, half of them with codes from 10 and half with codes from 20.
+fn some_orders(first: usize) -> String {
+    let rows = (0..20).map(|place| {
+        let client = if place % 2 == 0 { 10 } else { 20 } + place % 5;
+        format!("A-{},K-{client}\n", first + place)
+    });
+    format!("Order,Client\n{}", rows.collect::<String>())
+}
+
+/// A folder of files and one file, whose orders refer to their clients. Saved one time.
+fn related(home: &Path, files: &[(&str, &str)], (name, text): (&str, &str)) -> App {
+    let app = app(home);
+    add(&app, &read(&app, &folder(home, files)));
+    let file = write(home, name, text);
+    call(&app, "read_files", json!({ "paths": [file] }));
+    crate::add_all(&app);
+    let project = settled(&app);
+    let find = |header: &str| {
+        let tables = project["tables"].as_array().unwrap().iter();
+        let mut columns = tables.flat_map(|table| {
+            let columns = table["columns"].as_array().unwrap().iter();
+            columns.map(|column| (table["id"].clone(), column))
+        });
+        let (table, column) = columns
+            .find(|(_, column)| column["name"] == header)
+            .unwrap();
+        (table, column["id"].clone())
+    };
+    let ((clients, code), (orders, client)) = (find("Code"), find("Client"));
+    let key = json!({ "type": "columns", "columns": [code] });
+    crate::change(
+        &app,
+        &json!({ "type": "setKey", "table": clients, "key": key }),
+    );
+    let relate = json!({
+        "type": "relate", "table": orders, "columns": [client], "to": clients, "key": [code],
+    });
+    crate::change(&app, &relate);
+    let project = settled(&app);
+    let mut tables = project["tables"].as_array().unwrap().iter();
+    let relation = &tables.find(|table| table["id"] == orders).unwrap()["relations"][0]["id"];
+    let choose = json!({ "type": "setWithoutPartner", "relation": relation, "choice": "setAside" });
+    crate::change(&app, &choose);
+    settled(&app);
+    let after = save(&app);
+    assert!(is_saved(&after), "{after}");
+    app
+}
+
+#[test]
+fn rows_that_lose_their_partner_with_a_file_are_a_question() {
+    let home = tempfile::tempdir().unwrap();
+    let (north, south) = (some_clients(10), some_clients(20));
+    let files = [("1.csv", north.as_str()), ("2.csv", south.as_str())];
+    let app = related(home.path(), &files, ("orders.csv", &some_orders(100)));
+
+    std::fs::remove_file(home.path().join("Sales 1.2/2.csv")).unwrap();
+    let asked = save(&app);
+    assert_eq!(asked["decision"]["type"], "filesGone", "{asked}");
+    // The orders did not change, but half of their clients left with the file.
+    let asked = accept(&app);
+    assert_eq!(asked["decision"]["type"], "fewPartners", "{asked}");
+    assert_eq!(asked["decision"]["now"]["rows"], 10, "{asked}");
+    let after = accept(&app);
+    assert!(is_saved(&after), "{after}");
+}
+
+#[test]
+fn an_answer_about_a_new_file_does_not_speak_for_the_old_rows() {
+    let home = tempfile::tempdir().unwrap();
+    let clients = some_clients(10) + some_clients(20).trim_start_matches("Code,Name\n");
+    let orders = some_orders(100);
+    let app = related(
+        home.path(),
+        &[("1.csv", &orders)],
+        ("clients.csv", &clients),
+    );
+
+    let next = some_orders(200).replace("K-1", "K-7");
+    write(&home.path().join("Sales 1.2"), "2.csv", &next);
+    let asked = save(&app);
+    let decision = &asked["decision"];
+    assert_eq!(decision["type"], "inFolder", "{asked}");
+    assert_eq!(decision["why"]["type"], "fewPartners", "{asked}");
+
+    // Now the old orders miss clients too.
+    write(home.path(), "clients.csv", &clients.replace("K-2", "K-8"));
+    let asked = save(&app);
+    assert_eq!(asked["decision"]["type"], "inFolder", "{asked}");
+    let asked = accept(&app);
+    assert_eq!(asked["decision"]["type"], "fewPartners", "{asked}");
+    assert!(is_saved(&accept(&app)));
+}
+
 #[test]
 fn a_file_with_the_content_of_another_one_is_gone() {
     let home = tempfile::tempdir().unwrap();

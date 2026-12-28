@@ -238,7 +238,7 @@ export const es: Catalog = {
       " ": "espacio",
     },
     oneColumn: "nada",
-    lettersIn: "letras en",
+    lettersIn: "letras de",
     letters: "Letras",
     book: "hoja de cálculo",
     database: "base de datos",
@@ -298,16 +298,16 @@ export const es: Catalog = {
     lostFolder: "Esta computadora no sabe dónde está la carpeta.",
     chooseFolderPlace: "Elegir la carpeta",
     readAgain: "Cambiar cómo se lee",
-    startsIn: (place) => `Los datos empiezan en la fila ${n(place)}`,
+    startsIn: (place) => `La tabla empieza en la fila ${n(place)}`,
   },
   encodings: {
-    utf8: "UTF-8",
-    utf16Le: "UTF-16",
-    utf16Be: "UTF-16 BE",
-    windows1252: "Windows-1252",
-    windows1250: "Windows-1250",
-    dos850: "DOS 850",
-    macintosh: "Macintosh",
+    utf8: "todos los idiomas (UTF-8)",
+    utf16Le: "todos los idiomas (UTF-16)",
+    utf16Be: "todos los idiomas (UTF-16 BE)",
+    windows1252: "Europa occidental y América (Windows-1252)",
+    windows1250: "Europa central (Windows-1250)",
+    dos850: "programas antiguos (DOS 850)",
+    macintosh: "computadoras Mac antiguas (Macintosh)",
   } satisfies Record<Encoding, string>,
   clean: {
     noTables: "Primero agrega una tabla en Archivos.",
@@ -532,7 +532,7 @@ export const es: Catalog = {
     leftOut: "Esta columna tiene demasiados valores distintos. Los menos comunes no se compararon.",
   },
   unpivot: {
-    start: { label: "Columna", value: "Valor" },
+    start: { month: "Mes", label: "Columna", value: "Valor" },
     columns: "Columnas que se vuelven filas",
     label: "Columna nueva para sus nombres",
     value: "Columna nueva para sus valores",
@@ -830,6 +830,9 @@ export const es: Catalog = {
       count === all ? `Aceptar los ${n(count)}` : `Aceptar los ${n(count)} sin dudas`,
     accept: "Aceptar",
     refuse: "Dejar como está",
+    spaces: (table, count) =>
+      `En ${table}, ${some(count, "celda tiene", "celdas tienen")} espacios de más. Un código con un espacio no es igual al código sin él.`,
+    cleanSpaces: "Quitar los espacios",
     same: (table, into) =>
       `${table} y ${into} tienen las mismas columnas. Sus filas pueden estar en una sola tabla, ${into}.`,
     split: (count, columns, table, key, name) =>
@@ -1176,7 +1179,7 @@ export const es: Catalog = {
     filesValue: "En los archivos",
     empty: "vacía",
     otherPlace: "Elegir otro lugar",
-    last: "Guardados anteriores",
+    last: "Últimos intentos",
     nothingNew: "Lo guardado ya está al día con estos archivos y pasos.",
     otherForm: (names) =>
       `Las columnas de ${names} llegaron en otro orden o escritas de otra forma. Cada una quedó en su lugar.`,
@@ -1216,8 +1219,7 @@ export const es: Catalog = {
       updated: (count) => some(count, "actualizada", "actualizadas"),
       there: (count) => `${n(count)} ya ${count === 1 ? "estaba" : "estaban"}`,
     },
-    newNumbers: "Sus columnas cambiaron, así que todas sus filas tienen un número nuevo.",
-    newNumbersOfFiles: "Todas sus filas tienen un número nuevo.",
+    newNumbers: "Todas sus filas tienen un número nuevo.",
     guarded: (count) =>
       `${some(count, "texto empieza", "textos empiezan")} ahora con ' para que una hoja de cálculo no ${count === 1 ? "lo" : "los"} ejecute como fórmula.`,
     asText: (names) =>
@@ -1247,7 +1249,7 @@ export const es: Catalog = {
     isRight: "Es correcto",
     tooLarge: (table) =>
       `El resultado de un paso de ${table} sería demasiado grande. Tiene demasiadas filas, o una suma tiene demasiadas cifras.`,
-    became: (count) => `${rows(count)} en el resultado`,
+    became: (count) => `${rows(count)} después de los pasos`,
   },
   kinds,
   formats,

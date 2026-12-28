@@ -12,7 +12,7 @@
   import { type Anchor, point } from "../ui/floating.ts";
   import { scale } from "../ui/scale.svelte.ts";
   import type { Cells, ReadyCell } from "./cells.svelte.ts";
-  import { type TableColumn, gutterWidth, limitWidth } from "./columns.ts";
+  import { type TableColumn, type TableFile, gutterWidth, limitWidth } from "./columns.ts";
   import { isNumber, show } from "./format.ts";
   import { areaHeight, clamp, columnEdges, ratio, visibleColumns, visibleRows } from "./scroll.ts";
   import { type Place, type Range, contains, moveInTable, rangeOf, reveal } from "./select.ts";
@@ -26,8 +26,8 @@
     /** About how many lines the largest file has. The line numbers get enough space for it. */
     lines: number;
     columns: readonly TableColumn[];
-    /** The names of the files, by their place in the table. */
-    files: readonly string[];
+    /** The files, by their place in the table. */
+    files: readonly TableFile[];
     /** The column whose details are open. The table shows where it is. */
     open: string | null;
     /** The columns that the person works on. */
@@ -120,6 +120,11 @@
     page: Math.max(1, Math.floor(extent.view / ROW) - 1),
   });
   const range = $derived(start !== null && active !== null && inside(active) ? rangeOf(start, active) : null);
+
+  /** The number of a row as a person counts it in its file. */
+  function numberOf(row: { part: number; line: number }): number {
+    return row.line - (files[row.part]?.above ?? 0);
+  }
 
   /** The name of the active cell on the page, when it is not scrolled away. */
   const drawn = $derived.by(() => {
@@ -442,12 +447,12 @@
               role="rowheader"
               title={line === undefined
                 ? undefined
-                : t.table.place(line.file ?? files[line.part] ?? "", line.line)}
+                : t.table.place(line.file ?? files[line.part]?.name ?? "", numberOf(line))}
               class="absolute h-(--row) truncate border-r border-b border-rule bg-surface px-2 text-right text-[0.78125rem] leading-[calc(var(--row)-2px)] text-text-3"
               style:left="{left - GUTTER}px"
               style:width="{GUTTER}px"
             >
-              {line === undefined ? "" : line.line}
+              {line === undefined ? "" : numberOf(line)}
               {#if line !== undefined && line.goes !== null}
                 <span class="sr-only">{t.table.goes[line.goes]}</span>
               {/if}

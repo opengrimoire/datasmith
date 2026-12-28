@@ -25,6 +25,7 @@
   import Files from "./files/Files.svelte";
   import Run from "./run/Run.svelte";
   import Sums from "./run/Sums.svelte";
+  import Progress from "./Progress.svelte";
   import Work from "./Work.svelte";
 
   const { project }: { project: ProjectView } = $props();
@@ -183,7 +184,8 @@
           </button>
         {/each}
       </div>
-      <div class="flex items-center">
+      <div class="ml-auto flex items-center">
+        <Progress />
         <IconButton
           label={t.common.undo}
           keys="Ctrl+Z"

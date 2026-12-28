@@ -14,6 +14,7 @@
   import How from "./How.svelte";
   import Proposals from "./Proposals.svelte";
   import Relations from "./Relations.svelte";
+  import Spaces from "./Spaces.svelte";
   import Structure from "./Structure.svelte";
 
   const { project, place }: { project: ProjectView; place: Place } = $props();
@@ -33,6 +34,7 @@
   /** Shows a column where its name and its type can change. */
   function showColumn(table: string, column: string): void {
     place.open(table);
+    place.view = { type: "all" };
     place.column = column;
   }
 </script>
@@ -43,6 +45,7 @@
       <Trouble problem={saving.problem} onretry={() => void saving.ask()} />
     {/if}
     <Proposals {project} />
+    <Spaces {project} {place} />
     <KeyTroubles {saving} {project} {place} />
     <section>
       <div class="flex flex-wrap items-baseline justify-between gap-x-4 pb-2">

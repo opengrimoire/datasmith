@@ -1,6 +1,6 @@
 use super::*;
 use crate::layout::RowKind;
-use crate::source::Source;
+use crate::source::{Content, Source};
 use std::fs;
 use tempfile::TempDir;
 
@@ -386,4 +386,78 @@ fn the_declared_keys_and_references_have_the_names_of_the_tables() {
         link(&["sale", "place"], "line", &["sale", "place"]),
     ];
     assert_eq!(note, expected);
+}
+
+#[test]
+fn a_view_with_the_name_of_a_function_hides_nothing() {
+    let test = Test::new(
+        "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT); INSERT INTO t VALUES (1, 'x');
+         CREATE TABLE u (t INTEGER REFERENCES t (id)); INSERT INTO u VALUES (1);
+         CREATE VIEW pragma_table_list AS SELECT 'main' AS schema, 'u' AS name, 'table' AS type;
+         CREATE VIEW pragma_table_xinfo AS SELECT 1 AS pk;
+         CREATE VIEW pragma_foreign_key_list AS SELECT 1 AS id;",
+    );
+    let source = test.open().unwrap();
+    assert_eq!(names(&source), ["t", "u"]);
+    let views = left(&source)
+        .iter()
+        .filter(|left| left.2 == WhyOut::View)
+        .count();
+    assert_eq!(views, 3);
+    let Content::Database(database) = source.content() else {
+        panic!("it is a database");
+    };
+    assert_eq!(database.links("t").unwrap().key, ["id"]);
+    assert_eq!(database.links("u").unwrap().references.len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_gives_the_rows_that_wait_beside_the_file() {
+    let test = Test::new("PRAGMA journal_mode = WAL; CREATE TABLE t (a TEXT);");
+    let mut other = Other::new(&test.place());
+    other.run("PRAGMA wal_autocheckpoint = 0; INSERT INTO t VALUES ('one'), ('two');");
+    let elsewhere = TempDir::new().unwrap();
+    let link = elsewhere.path().join("link.db");
+    std::os::unix::fs::symlink(test.place(), &link).unwrap();
+    let mut source = Source::open(&link, &Limits::default()).unwrap();
+    assert_eq!(rows(&mut source, "t"), ["a", "one", "two"]);
+    drop(source);
+    other.close();
+}
+
+#[test]
+fn columns_that_grow_out_of_nothing_reach_a_limit() {
+    let columns = |count: usize, size: usize| {
+        // SQLite does not make the values when it adds the columns, so the file stays small.
+        let columns = (0..count).map(|place| {
+            format!(
+                "ALTER TABLE t ADD COLUMN c{place} TEXT AS (replace(hex(zeroblob({size})), '00', a));"
+            )
+        });
+        let columns = columns.collect::<String>();
+        Test::new(&format!(
+            "CREATE TABLE t (a TEXT); INSERT INTO t VALUES ('x');{columns}"
+        ))
+    };
+    // One value that needs more memory than the program gives, and many values that are only large together.
+    for (count, size) in [(1, 150_000_000), (80, 1_000_000)] {
+        assert!(matches!(
+            columns(count, size).open(),
+            Err(ReadError::TooLarge)
+        ));
+    }
+    assert!(columns(2, 1_000).open().is_ok());
+}
+
+#[test]
+fn stops_inside_one_slow_row() {
+    let test = Test::new("CREATE TABLE t (a TEXT); INSERT INTO t VALUES ('x');");
+    let watch = Arc::new(Watch::default());
+    let mut database = Database::open(&test.place(), &Limits::default(), &watch).unwrap();
+    watch.stop();
+    // Nothing in the program looks at the wish here, only SQLite itself.
+    let endless =
+        "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n";
+    assert!(matches!(database.rows(endless), Err(ReadError::Stopped)));
 }

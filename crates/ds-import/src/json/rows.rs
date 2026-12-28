@@ -358,6 +358,9 @@ impl<'a, R: Read, S: FnMut(Row) -> ControlFlow<()>> Reader<'a, R, S> {
     fn finish(&mut self) -> Result<(), End> {
         let cells = std::mem::take(&mut self.cells);
         self.bytes += cells.len() * size_of::<Cell>();
+        if self.bytes > self.limits.row_bytes {
+            return Err(ReadError::TooLarge.into());
+        }
         if self.link.is_some() && self.name.is_none() {
             self.waiting.push(cells);
             return Ok(());

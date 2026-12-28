@@ -222,6 +222,18 @@ fn a_change_by_hand_changes_the_mark() {
 }
 
 #[test]
+fn a_new_column_of_somebody_changes_the_mark() {
+    let Some(shop) = Shop::new() else { return };
+    let mark = shop.replace(&[(people(), three())]).unwrap();
+    // An index of somebody stays, so it is no news.
+    shop.database.run("CREATE INDEX ON public.people (name)");
+    assert_eq!(shop.before().mark(), Some(mark.as_str()));
+    shop.database
+        .run("ALTER TABLE public.people ADD COLUMN notes text");
+    assert_ne!(shop.before().mark(), Some(mark.as_str()));
+}
+
+#[test]
 fn new_rows_come_to_the_ones_that_are_there() {
     let Some(shop) = Shop::new() else { return };
     shop.replace(&[(people(), three())]).unwrap();

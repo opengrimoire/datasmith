@@ -11,10 +11,9 @@ use crate::sheet::{Sheet, number_text};
 use crate::watch::Watch;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions, SqliteConnection, SqliteRow};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteRow};
 use sqlx::{
-    Arguments, AssertSqlSafe, ConnectOptions, Connection, Decode, Row as _, Sqlite, TypeInfo,
-    ValueRef,
+    AssertSqlSafe, ConnectOptions, Connection, Decode, Row as _, Sqlite, TypeInfo, ValueRef,
 };
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -22,6 +21,7 @@ use std::fs::File;
 use std::io::Read;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::sync_channel;
 use std::thread;
 use std::time::SystemTime;
@@ -33,8 +33,14 @@ pub(crate) const SIGNATURE: &[u8] = b"SQLite format 3\0";
 const LONGEST_CODE: usize = 64;
 /// Rows that go from one thread to the other together.
 const BATCH: usize = 256;
+/// Bytes of the values that go together, when a few rows have more than this.
+const BATCH_BYTES: usize = 4 * 1024 * 1024;
 /// Batches that wait.
 const WAITING: usize = 4;
+/// Memory that SQLite can use in this program. A small file can define columns that become very large values.
+const MEMORY: usize = 256 * 1024 * 1024;
+/// Steps of SQLite between two looks at the wish to stop.
+const STEPS: i32 = 10_000;
 
 /// A part of a database that nobody reads.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,7 +212,8 @@ fn problem(error: &sqlx::Error) -> ReadError {
             // The last two say that another program stopped in the middle, and that only a writer can repair it.
             Some(5 | 6 | 8 | 10) => ReadError::Locked,
             Some(3 | 14 | 23) => ReadError::Unreadable,
-            Some(18) => ReadError::TooLarge,
+            Some(7 | 18) => ReadError::TooLarge,
+            Some(9) => ReadError::Stopped,
             _ => ReadError::Broken,
         },
     }
@@ -246,6 +253,15 @@ fn value(row: &SqliteRow, place: usize) -> Result<Value, sqlx::Error> {
 }
 
 impl Value {
+    /// The bytes that it needs beside its own size.
+    const fn length(&self) -> usize {
+        match self {
+            Self::Nothing | Self::Whole(_) | Self::Real(_) => 0,
+            Self::Text(text) => text.len(),
+            Self::Damaged(bytes) | Self::Bytes(bytes) => bytes.len(),
+        }
+    }
+
     /// Adds the value to the hash of its row. The length keeps two neighbors apart.
     fn add_to(&self, hash: &mut Sha256) {
         let mut add = |mark: u8, bytes: &[u8]| {
@@ -337,20 +353,27 @@ impl Database {
     ///
     /// When it is damaged, over a limit or without a table, when another program does not let us read it, or when a
     /// person stopped it.
-    pub fn open(path: &Path, limits: &Limits, watch: &Watch) -> Result<Self, ReadError> {
-        if beside(path)? > limits.file_bytes {
+    pub fn open(path: &Path, limits: &Limits, watch: &Arc<Watch>) -> Result<Self, ReadError> {
+        // The last rows can wait beside the file itself, and not beside a link to it.
+        let path = std::fs::canonicalize(path).map_err(|error| ReadError::from(&error))?;
+        if beside(&path)? > limits.file_bytes {
             return Err(ReadError::TooLarge);
         }
-        let alone = Alone::of(path)?;
+        let alone = Alone::of(&path)?;
         let options = SqliteConnectOptions::new()
-            .filename(path)
+            .filename(&path)
             .read_only(true)
             .immutable(alone.is_some())
             .disable_statement_logging();
         let runtime = Builder::new_current_thread().enable_time().build();
         let runtime = runtime.map_err(|error| ReadError::from(&error))?;
         let connection = runtime.block_on(options.connect());
-        let connection = connection.map_err(|error| problem(&error))?;
+        let mut connection = connection.map_err(|error| problem(&error))?;
+        let stop = Arc::clone(watch);
+        let handle = runtime.block_on(connection.lock_handle());
+        let mut handle = handle.map_err(|error| problem(&error))?;
+        handle.set_progress_handler(STEPS, move || !stop.is_stopped());
+        drop(handle);
         let mut database = Self {
             connection: Some(connection),
             runtime,
@@ -360,13 +383,15 @@ impl Database {
             alone,
         };
         // The database can say in its own definitions which functions run, and it is not ours.
+        let memory = format!("PRAGMA hard_heap_limit = {MEMORY}");
         for statement in [
             "PRAGMA trusted_schema = OFF",
             "PRAGMA query_only = ON",
             "PRAGMA cell_size_check = ON",
+            &memory,
             "BEGIN",
         ] {
-            database.rows(statement, None)?;
+            database.rows(statement)?;
         }
         database.look(limits, watch)?;
         if database.tables.is_empty() {
@@ -413,34 +438,57 @@ impl Database {
         self.alone.as_ref().map_or(Ok(()), Alone::check)
     }
 
-    fn rows(&mut self, sql: &str, value: Option<&str>) -> Result<Vec<SqliteRow>, ReadError> {
+    fn rows(&mut self, sql: &str) -> Result<Vec<SqliteRow>, ReadError> {
         let connection = self.connection.as_mut().ok_or(ReadError::Broken)?;
-        let mut arguments = SqliteArguments::default();
-        if let Some(value) = value {
-            let added = arguments.add(value);
-            added.map_err(|_| ReadError::Broken)?;
-        }
-        let query = sqlx::query_with(AssertSqlSafe(sql.to_owned()), arguments);
+        let query = sqlx::query(AssertSqlSafe(sql.to_owned()));
         let rows = self.runtime.block_on(query.fetch_all(connection));
         rows.map_err(|error| problem(&error))
     }
 
+    /// Asks what the database says about a table. A file can have a view with the name of the function that says the
+    /// same, but not one that takes the place of a `PRAGMA`.
+    fn about(&mut self, what: &str, table: &str) -> Result<Vec<SqliteRow>, ReadError> {
+        self.rows(&format!("PRAGMA main.{what}({})", quoted(table)))
+    }
+
+    /// The columns of a table with their place in its key, which is zero for the others.
+    fn columns(&mut self, table: &str) -> Result<Vec<(String, i64)>, ReadError> {
+        let mut columns = Vec::new();
+        for row in self.about("table_xinfo", table)? {
+            let read = || {
+                Ok((
+                    row.try_get("name")?,
+                    row.try_get("pk")?,
+                    row.try_get::<i64, _>("hidden")?,
+                ))
+            };
+            let (name, key, hidden) = read().map_err(|_: sqlx::Error| ReadError::Broken)?;
+            // The value 1 is a column that a virtual table hides.
+            if hidden != 1 {
+                columns.push((name, key));
+            }
+        }
+        Ok(columns)
+    }
+
     /// Finds the tables, and reads their rows for the hash.
     fn look(&mut self, limits: &Limits, watch: &Watch) -> Result<(), ReadError> {
-        let found = self.rows(
-            "SELECT name, type FROM pragma_table_list
-             WHERE schema = 'main' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name",
-            None,
-        )?;
+        let mut found: Vec<(String, String)> = Vec::new();
+        for row in self.rows("PRAGMA main.table_list")? {
+            let read = || Ok((row.try_get("name")?, row.try_get("type")?));
+            let (name, kind): (String, _) = read().map_err(|_: sqlx::Error| ReadError::Broken)?;
+            let start = name.as_bytes().first_chunk::<7>();
+            // SQLite keeps this start for its own tables.
+            if !start.is_some_and(|start| start.eq_ignore_ascii_case(b"sqlite_")) {
+                found.push((name, kind));
+            }
+        }
         if found.len() > limits.tables {
             return Err(ReadError::TooLarge);
         }
+        found.sort_unstable();
         let mut all = Sha256::new();
-        for row in found {
-            let read = |place: usize| row.try_get::<String, _>(place);
-            let (Ok(name), Ok(kind)) = (read(0), read(1)) else {
-                return Err(ReadError::Broken);
-            };
+        for (name, kind) in found {
             let why = match kind.as_str() {
                 "table" => self.look_at(&name, limits, watch, &mut all)?,
                 "view" => Some(WhyOut::View),
@@ -462,12 +510,11 @@ impl Database {
 
     /// Finds the declared keys. A key with a column that nobody reads is none.
     fn look_at_keys(&mut self) -> Result<(), ReadError> {
-        let sql = "SELECT name FROM pragma_table_xinfo(?1) WHERE pk > 0 ORDER BY pk";
         for place in 0..self.tables.len() {
-            let found = self.rows(sql, Some(&self.tables[place].name.clone()))?;
-            let names = found.iter().map(|row| row.try_get::<String, _>(0));
-            let names: Result<Vec<String>, _> = names.collect();
-            let names = names.map_err(|_| ReadError::Broken)?;
+            let mut columns = self.columns(&self.tables[place].name.clone())?;
+            columns.retain(|(_, key)| *key > 0);
+            columns.sort_by_key(|(_, key)| *key);
+            let names: Vec<String> = columns.into_iter().map(|(name, _)| name).collect();
             let table = &mut self.tables[place];
             table.links.key = table.all(&names).unwrap_or_default();
         }
@@ -476,17 +523,17 @@ impl Database {
 
     /// Finds the declared references between the tables that somebody reads.
     fn look_at_references(&mut self) -> Result<(), ReadError> {
-        let sql = "SELECT id, \"table\", \"from\", \"to\" FROM pragma_foreign_key_list(?1) ORDER BY id, seq";
         for place in 0..self.tables.len() {
-            let found = self.rows(sql, Some(&self.tables[place].name.clone()))?;
+            // SQLite gives the columns of one reference in their order.
+            let found = self.about("foreign_key_list", &self.tables[place].name.clone())?;
             let mut declared: BTreeMap<i64, Declared> = BTreeMap::new();
             for row in found {
                 let read = || -> Result<_, sqlx::Error> {
                     Ok((
-                        row.try_get::<i64, _>(0)?,
-                        row.try_get::<String, _>(1)?,
-                        row.try_get::<String, _>(2)?,
-                        row.try_get::<Option<String>, _>(3)?,
+                        row.try_get::<i64, _>("id")?,
+                        row.try_get::<String, _>("table")?,
+                        row.try_get::<String, _>("from")?,
+                        row.try_get::<Option<String>, _>("to")?,
                     ))
                 };
                 let (id, table, from, to) = read().map_err(|_| ReadError::Broken)?;
@@ -527,13 +574,8 @@ impl Database {
         watch: &Watch,
         all: &mut Sha256,
     ) -> Result<Option<WhyOut>, ReadError> {
-        // The value 1 is a column that a virtual table hides.
-        let sql = "SELECT name FROM pragma_table_xinfo(?1) WHERE hidden <> 1 ORDER BY cid";
-        let columns = self.rows(sql, Some(name))?;
-        let columns = columns.iter().map(|row| row.try_get::<String, _>(0));
-        let columns: Vec<String> = columns
-            .collect::<Result<_, _>>()
-            .map_err(|_| ReadError::Broken)?;
+        let columns = self.columns(name)?.into_iter();
+        let columns: Vec<String> = columns.map(|(name, _)| name).collect();
         if columns.len() > limits.columns {
             return Err(ReadError::TooLarge);
         }
@@ -650,16 +692,23 @@ impl Database {
         );
         let connection = self.connection.as_mut().ok_or(ReadError::Broken)?;
         let runtime = &self.runtime;
-        let count = columns.len();
+        let (count, most) = (columns.len(), limits.row_bytes);
         let done = thread::scope(|scope| {
             let (sender, receiver) = sync_channel::<Vec<Vec<Value>>>(WAITING);
             let reader = scope.spawn(move || {
-                let mut batch = Vec::with_capacity(BATCH);
+                let (mut batch, mut bytes) = (Vec::with_capacity(BATCH), 0);
                 let gone = |_| sqlx::Error::WorkerCrashed;
                 let query = sqlx::query(AssertSqlSafe(sql)).try_map(|row: SqliteRow| {
                     let values = (0..count).map(|place| value(&row, place));
-                    batch.push(values.collect::<Result<Vec<_>, _>>()?);
-                    if batch.len() == BATCH {
+                    let values = values.collect::<Result<Vec<_>, _>>()?;
+                    let length: usize = values.iter().map(Value::length).sum();
+                    if length > most {
+                        return Err(sqlx::Error::RowNotFound);
+                    }
+                    bytes += length;
+                    batch.push(values);
+                    if batch.len() == BATCH || bytes > BATCH_BYTES {
+                        bytes = 0;
                         sender.send(std::mem::take(&mut batch)).map_err(gone)?;
                     }
                     Ok(())
@@ -685,6 +734,8 @@ impl Database {
             Ok(()) => Ok(Reached::End),
             // A definition that SQLite does not know here, such as a function of another program.
             Err(error) if code(&error) == Some(1) => Ok(Reached::Nothing),
+            // The only one that this pass makes itself, for a row over the limit.
+            Err(sqlx::Error::RowNotFound) => Err(ReadError::TooLarge),
             Err(error) => Err(problem(&error)),
         }
     }

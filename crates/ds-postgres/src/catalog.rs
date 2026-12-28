@@ -36,6 +36,11 @@ impl Structure {
             && references.all(|reference| self.references.contains(&reference))
     }
 
+    /// What each column is, in the order of the table.
+    pub(crate) fn columns(&self) -> impl Iterator<Item = String> {
+        self.columns.iter().map(Described::line)
+    }
+
     /// The name of the first column.
     pub(crate) fn first(&self) -> Option<&String> {
         self.columns.first().map(|column| &column.name)
@@ -71,9 +76,7 @@ pub(crate) fn structure(session: &mut Session, table: u32) -> Result<Structure, 
             required: row.try_get(2)?,
         };
         found.is_plain &= row.try_get::<bool, _>(3)?;
-        let end = if column.required { " not null" } else { "" };
-        let line = format!("column {} {}{end}", quoted(&column.name), column.kind);
-        found.lines.insert(line);
+        found.lines.insert(column.line());
         found.columns.push(column);
     }
     // The kind 'n' is a column that needs a value, which newer servers keep as a constraint too.

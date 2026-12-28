@@ -18,11 +18,12 @@ use ds_output::OutputError;
 use ds_output::sqlite;
 use ds_output::table::Table;
 use ds_project::runs::{Loaded, LoadedFile, Record, SavedTable};
+use ds_recipe::check::{columns_of, made_by};
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, TableId};
 use ds_recipe::recipe::{
     self, Action, FileFormat, Input, InputColumn, Key, Misfits, Recipe, WithoutPartner,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What the runs before put in the tables without a key of their own.
 #[derive(Clone, Debug)]
@@ -63,15 +64,11 @@ pub fn has_rows_of_files(table: &recipe::Table) -> bool {
 /// The columns that say where a row was: the name of its file, or its position in it. They are not a part of what a row
 /// says: the same sale in a corrected file with another name is still the same sale.
 fn places_of_rows(recipe: &Recipe, table: &recipe::Table) -> Vec<ColumnId> {
-    let Input::Areas { areas, columns } = &table.input else {
-        return Vec::new();
-    };
-    let known = recipe.sources.iter().flat_map(|source| &source.areas);
-    let known = known.filter(|area| areas.contains(&area.id));
-    let places: Vec<ColumnId> = known.flat_map(|area| area.places_of_rows()).collect();
-    let columns = columns.iter();
-    let columns = columns.filter(|column| column.from.iter().any(|from| places.contains(from)));
-    columns.map(|column| column.id).collect()
+    let wanted = |_: &recipe::Source, area: &recipe::Area| area.places_of_rows().collect();
+    // A column that also has something of the row itself says more than the place.
+    of_areas(recipe, table, wanted, |from, places| {
+        !from.is_empty() && from.iter().all(|column| places.contains(column))
+    })
 }
 
 /// True when no two rows of the table are equal, because a step keeps only one of them.
@@ -115,32 +112,72 @@ pub(crate) fn needs_key(recipe: &Recipe) -> Option<TableId> {
     table.map(|table| table.id)
 }
 
-/// The columns of a table that only have the position of a row in its file.
+/// The columns of a table that have the position of a row in its file, also as a part of their value.
 pub(crate) fn positions(recipe: &Recipe, table: &recipe::Table) -> Vec<ColumnId> {
-    of_areas(recipe, table, |_, area| area.positions.clone())
+    of_areas(recipe, table, |_, area| area.positions.clone(), has_some)
+}
+
+/// True when a step reads one of the columns.
+fn has_some(from: &[ColumnId], known: &BTreeSet<ColumnId>) -> bool {
+    from.iter().any(|column| known.contains(column))
 }
 
 /// The columns that only say where a row was: in its file, or in the list of its parent.
 pub(crate) fn places(recipe: &Recipe, table: &recipe::Table) -> Vec<ColumnId> {
-    of_areas(recipe, table, |source, area| {
+    let wanted = |source: &recipe::Source, area: &recipe::Area| {
         let mut places = area.positions.clone();
         if matches!(source.format, FileFormat::Json { .. }) {
             let own = area.columns.iter().filter(|column| column.header == PLACE);
             places.extend(own.map(|column| column.id));
         }
         places
-    })
+    };
+    of_areas(recipe, table, wanted, has_some)
 }
 
-/// The columns of a table that come from some columns of its areas.
+/// The columns of a table that come from some columns of its areas. `follows` says if a column that a step makes is
+/// one of them too: it gets the columns that the step reads and the ones that are known.
 fn of_areas(
     recipe: &Recipe,
     table: &recipe::Table,
     wanted: impl Fn(&recipe::Source, &recipe::Area) -> Vec<ColumnId>,
+    follows: impl Fn(&[ColumnId], &BTreeSet<ColumnId>) -> bool,
 ) -> Vec<ColumnId> {
-    let Input::Areas { areas, columns } = &table.input else {
-        return Vec::new();
+    // A table that a step made has columns of the other table, with their ids.
+    let mut line = vec![table];
+    while let Some(Input::Split { table: parent, .. }) = line.last().map(|last| &last.input) {
+        let parent = recipe.tables.iter().find(|known| known.id == *parent);
+        // A recipe that nobody checked can have a circle.
+        let Some(parent) = parent.filter(|_| line.len() <= recipe.tables.len()) else {
+            return Vec::new();
+        };
+        line.push(parent);
+    }
+    let mut all: BTreeSet<ColumnId> = match line.last().map(|last| &last.input) {
+        Some(Input::Areas { areas, columns }) => read_there(recipe, (areas, columns), wanted)
+            .into_iter()
+            .collect(),
+        _ => return Vec::new(),
     };
+    for action in line.into_iter().rev().flat_map(steps) {
+        if let Action::Copy { .. }
+        | Action::Join { .. }
+        | Action::Formula { .. }
+        | Action::Cut { .. } = action
+            && follows(&columns_of(action), &all)
+        {
+            all.extend(made_by(action).into_iter().map(|made| made.id));
+        }
+    }
+    all.into_iter().collect()
+}
+
+/// The columns at the start of a table that come from some columns of its areas.
+fn read_there(
+    recipe: &Recipe,
+    (areas, columns): (&[AreaId], &[InputColumn]),
+    wanted: impl Fn(&recipe::Source, &recipe::Area) -> Vec<ColumnId>,
+) -> Vec<ColumnId> {
     let known = recipe.sources.iter();
     let known = known.flat_map(|source| source.areas.iter().map(move |area| (source, area)));
     let known = known.filter(|(_, area)| areas.contains(&area.id));
@@ -215,7 +252,7 @@ pub(crate) struct Numbering {
     /// The first new number.
     first: i64,
     /// The highest number that a row of this table ever had.
-    highest: i64,
+    pub(crate) highest: i64,
     /// True when the database had numbers for this table, and no row could keep its own.
     pub(crate) is_new: bool,
 }

@@ -134,7 +134,7 @@ fn more(
         examples,
         hash,
     };
-    let mut is_answered = false;
+    let mut answered = Portion::default();
     for (place, area) in files.iter().enumerate() {
         let read = read.iter().find(|read| read.area == *area);
         let read = read.ok_or(RunError::Unknown)?;
@@ -158,7 +158,8 @@ fn more(
             }
             let asked = (Asked::NoPartner(relation.id), changed.hash.clone());
             if accepted.files.contains(&asked) {
-                is_answered = true;
+                answered.rows += now.rows;
+                answered.of += now.of;
                 continue;
             }
             let examples = table.examples(relation, Some((place, rows)))?;
@@ -180,15 +181,23 @@ fn more(
     };
     let own = with_read(table.id);
     let others = with_read(relation.to);
-    let is_changed = |areas: &[&ReadArea]| areas.iter().any(|area| !area.changed.is_empty());
-    if is_answered || !(is_changed(&others) || files.is_empty() && is_changed(&own)) {
+    let is_changed = |areas: &[&ReadArea]| {
+        let mut areas = areas.iter();
+        areas.any(|area| area.has_lost || !area.changed.is_empty())
+    };
+    if !(is_changed(&others) || files.is_empty() && is_changed(&own)) {
         return Ok(None);
     }
     let (Some(before), Some(now)) = (of(private.tables.get(&table.id)), of(Some(&measured.table)))
     else {
         return Ok(None);
     };
-    if !is_worse(now, before) {
+    // An answer about a new file says nothing about the other rows, which can miss what the other table lost.
+    let left = Portion {
+        rows: now.rows.saturating_sub(answered.rows),
+        of: now.of.saturating_sub(answered.of),
+    };
+    if !is_worse(left, before) {
         return Ok(None);
     }
     let hashes = own.iter().chain(&others).map(|area| area.hash.as_bytes());

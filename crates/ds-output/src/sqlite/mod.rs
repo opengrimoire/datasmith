@@ -18,7 +18,7 @@ mod writer;
 pub use inside::{Inside, Staged, Staging, has_tables};
 pub use keys::keys;
 pub use others::{Again, Old, has_others};
-pub(crate) use place::{ENDING, PREFIX, sync, sync_folder};
+pub(crate) use place::{ENDING, PREFIX, create, sync, sync_folder};
 pub use place::{Found, Mark, Sign, look, remove_temporary, resolve, sign, unfinished};
 pub use prints::{Before, Prints};
 pub use rows::TableWriter;

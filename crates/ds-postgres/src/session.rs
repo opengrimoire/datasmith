@@ -12,6 +12,8 @@ use tokio::runtime::Runtime;
 const PART: usize = 4 * 1024 * 1024;
 /// How many bytes of a long answer are in the memory at most, when the longest row is known.
 pub(crate) const MOST_BYTES: usize = 64 * 1024 * 1024;
+/// How many bytes an answer has at most that is not read in parts. A stranger's server could send one without an end.
+const MOST_ANSWER: usize = 256 * 1024 * 1024;
 /// How many rows of a long answer are in the memory at most.
 const MOST_ROWS: usize = 10_000;
 /// How often a statement that takes long looks if it must stop.
@@ -89,7 +91,7 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// When the server refuses it, or the connection ended.
+    /// When the server refuses it, the connection ended, or the answer is not small.
     pub fn rows(&mut self, sql: &str, values: &[&str]) -> Result<Vec<PgRow>, PostgresError> {
         let mut arguments = PgArguments::default();
         for value in values {
@@ -97,10 +99,24 @@ impl Session {
             added.map_err(|_| PostgresError::Value)?;
         }
         let sql = AssertSqlSafe(sql.to_owned());
-        self.ask(async |connection| {
+        let mut bytes = 0;
+        let answer = self.ask(async |connection| {
             let statement = sqlx::query_with(sql, arguments).persistent(false);
-            statement.fetch_all(connection).await
-        })
+            let rows = statement.try_map(|row: PgRow| {
+                bytes += (0..row.len()).map(|cell| length(&row, cell)).sum::<usize>();
+                if bytes > MOST_ANSWER {
+                    return Err(sqlx::Error::WorkerCrashed);
+                }
+                Ok(row)
+            });
+            rows.fetch_all(connection).await
+        });
+        if bytes > MOST_ANSWER {
+            // The rest of the answer is still on its way, so nothing else can be asked here.
+            self.is_broken = true;
+            return Err(PostgresError::TooLarge);
+        }
+        answer
     }
 
     /// Starts a transaction.
@@ -234,6 +250,11 @@ impl Session {
         // The work is done, so an error here changes nothing.
         let _ =
             runtime.block_on(async { tokio::time::timeout(FAREWELL, connection.close()).await });
+    }
+
+    /// Changes who can stop the work.
+    pub(crate) fn listens_to(&mut self, stop: Stop) {
+        self.stop = stop;
     }
 
     /// Asks something and waits for the complete answer.

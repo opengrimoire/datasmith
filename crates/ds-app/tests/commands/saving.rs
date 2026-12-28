@@ -112,6 +112,29 @@ fn a_decision_during_a_run_does_not_stop_it() {
 }
 
 #[test]
+fn another_place_chosen_during_a_run_gets_no_question_about_the_old_one() {
+    let home = tempfile::tempdir().unwrap();
+    let app = app(home.path());
+    let file = write(home.path(), "orders.csv", &orders(4000));
+    project(&app, std::slice::from_ref(&file));
+    saving(&app);
+    start(&app, false);
+    saving(&app);
+
+    // The database at the usual place belongs to the first project now.
+    project(&app, &[file]);
+    saving(&app);
+    start(&app, false);
+    let other = home.path().join("other.sqlite");
+    call(&app, "save_to", json!({ "path": other }));
+    let after = saving(&app);
+    assert_eq!(after["decision"], Value::Null, "{after}");
+    assert_eq!(after["problem"], Value::Null, "{after}");
+    start(&app, false);
+    assert_eq!(saving(&app)["runs"][0]["outcome"], "saved");
+}
+
+#[test]
 fn leaving_stops_a_run_and_nothing_of_it_stays() {
     let home = tempfile::tempdir().unwrap();
     let app = app(home.path());

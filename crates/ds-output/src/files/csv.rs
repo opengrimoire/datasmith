@@ -91,7 +91,13 @@ impl CsvFile {
             if place > 0 || number.is_some() {
                 self.file.write_all(b",")?;
             }
-            let Some(text) = cell else { continue };
+            let Some(text) = cell else {
+                if cells.len() == 1 && number.is_none() {
+                    // Programs skip a line without anything, and the row with it.
+                    self.file.write_all(b"\"\"")?;
+                }
+                continue;
+            };
             match kind {
                 ColumnType::Raw | ColumnType::Text => {
                     let text = guarded(text);

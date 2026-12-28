@@ -22,6 +22,7 @@ use ds_engine::rows::{Rows, order, rows, taken, taken_by};
 use ds_import::Limits;
 use ds_postgres::Password;
 use ds_project::project::ProjectError;
+use ds_project::runs::Cause;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
 use ds_recipe::place::Place;
 use ds_recipe::private::FolderFile;
@@ -943,6 +944,8 @@ fn finish_save(shared: &Shared, request: &SaveRequest, result: Result<End, RunEr
     let mut state = lock(&shared.state);
     state.current = None;
     state.changes += 1;
+    // What the run says about the old place is not about the one that somebody chose in the meantime.
+    let has_moved = state.snapshot.private.destination != request.snapshot.private.destination;
     // Rows can refer to the ones that are in the database now.
     let recipe = &state.snapshot.recipe;
     let has_new = matches!(result, Ok(End::Saved(_)));
@@ -955,12 +958,13 @@ fn finish_save(shared: &Shared, request: &SaveRequest, result: Result<End, RunEr
                 state.save_problem = Some(problem);
             }
         }
+        Ok(End::Waits(decision)) if has_moved && decision.cause() == Cause::Destination => {}
         // What the run needs can be decided already.
         Ok(End::Waits(decision)) if state.revision == request.revision => {
             state.ask(decision);
         }
         Ok(End::Waits(_)) => {}
-        Err(error) if error.is_stopped() => {}
+        Err(error) if has_moved || error.is_stopped() => {}
         Err(error) => state.save_problem = Some(error.into()),
     }
 }

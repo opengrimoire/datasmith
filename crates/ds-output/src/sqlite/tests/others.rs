@@ -232,6 +232,57 @@ fn what_did_not_work_before_is_no_news() {
 }
 
 #[test]
+fn a_broken_part_does_not_hide_another_one() {
+    let (_folder, place) = there(&[
+        "CREATE VIEW names AS SELECT 1 AS n",
+        "CREATE TRIGGER into_names INSTEAD OF INSERT ON names BEGIN INSERT INTO clients (name) VALUES (new.n); END",
+        "CREATE TRIGGER fails AFTER INSERT ON orders BEGIN INSERT INTO nowhere VALUES (1); END",
+        "CREATE TRIGGER counts AFTER DELETE ON orders BEGIN UPDATE clients SET name = 'none'; END",
+    ]);
+    let mut renamed = clients();
+    renamed.columns[1].name = "full_name".to_owned();
+    let found = make(&place, &[(&renamed, CLIENTS), (&orders(), ORDERS)]);
+    let expected = [
+        other(Kind::Trigger, "into_names", false),
+        other(Kind::Trigger, "counts", true),
+    ];
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn a_reference_to_a_table_that_is_gone_is_found_without_rows() {
+    let (_folder, place) = there(&[
+        "CREATE TABLE notes (folio TEXT REFERENCES Orders (folio))",
+        "CREATE TABLE lost (folio TEXT REFERENCES nowhere (folio))",
+    ]);
+    let found = make(&place, &[(&clients(), CLIENTS)]);
+    assert_eq!(found, [other(Kind::Table, "notes", false)]);
+}
+
+#[test]
+fn a_text_that_hides_more_statements_is_refused() {
+    // The things of others are made again from their text, and a connection runs all statements of a text.
+    for thing in [
+        "CREATE TRIGGER hides AFTER INSERT ON orders BEGIN SELECT 1; END",
+        "CREATE INDEX hides ON orders (amount)",
+        "CREATE VIEW hides AS SELECT 1",
+    ] {
+        let (_folder, place) = there(&[
+            thing,
+            "PRAGMA writable_schema = ON",
+            "UPDATE sqlite_schema SET sql = sql || '; CREATE TABLE stolen (a)' WHERE name = 'hides'",
+        ]);
+        let before = std::fs::read(&place).unwrap();
+        assert_eq!(
+            has_others(&place, &[old(&clients()), old(&orders())]),
+            Err(OutputError::Write),
+            "{thing}"
+        );
+        assert_eq!(std::fs::read(&place).unwrap(), before);
+    }
+}
+
+#[test]
 fn an_index_that_refuses_the_new_rows_is_found() {
     let (_folder, place) = there(&["CREATE UNIQUE INDEX one ON clients (name)"]);
     let twice: Rows<'_> = &[&[Some("1"), Some("Ana")], &[Some("2"), Some("Ana")]];

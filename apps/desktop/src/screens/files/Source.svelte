@@ -12,6 +12,7 @@
     SourceView,
   } from "../../lib/api/generated/commands.ts";
   import type { System } from "../../lib/api/system.ts";
+  import { hasOwnNames } from "../../lib/project/format.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
   import { readAgain } from "../../lib/project/read-again.ts";
   import ServerForm from "../../lib/project/ServerForm.svelte";
@@ -124,7 +125,7 @@
               {table.name}
             </button>
           {/each}
-          {#if area.start !== null && source.files === null && source.format.type !== "database" && source.format.type !== "json"}<span
+          {#if area.start !== null && source.files === null && !hasOwnNames(source.format)}<span
               class="text-text-2"
             >
               {t.files.startsIn(area.start)}

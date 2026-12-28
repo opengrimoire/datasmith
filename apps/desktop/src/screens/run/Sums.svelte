@@ -38,6 +38,11 @@
       </button>
       {#if table.count !== null}<span>{preferences.count(table.count.rows)}</span>{/if}
     </li>
+    {#if table.count !== null && table.count.setAside > 0}
+      <li class="-mt-1 pb-1 text-right text-[0.78125rem] leading-4 text-problem">
+        {t.run.counts.setAside(table.count.setAside)}
+      </li>
+    {/if}
   {/each}
   {#if saved !== null}
     <li

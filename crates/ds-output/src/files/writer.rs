@@ -5,10 +5,10 @@ use super::excel::{Book, SheetWriter};
 use super::place::{Found, look, put_back, remove_aside};
 use crate::OutputError;
 use crate::names::file_stem;
-use crate::sqlite::{Mark, remove_temporary, resolve, sync, sync_folder};
+use crate::sqlite::{Mark, create, remove_temporary, resolve, sync, sync_folder};
 use crate::table::Table;
 use ds_recipe::recipe::FilesFormat;
-use std::fs::{self, File};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Files that nobody sees yet. They go away when they do not get their place.
@@ -51,12 +51,13 @@ impl Writer {
         let before = look(&place, format, known)?;
         let book = if format.is_folder() {
             fs::create_dir(temporary)?;
+            if place.exists() {
+                // Nobody else sees the files before they have the readers of the old ones.
+                only_for_owner(temporary)?;
+            }
             None
         } else {
-            File::options()
-                .write(true)
-                .create_new(true)
-                .open(temporary)?;
+            create(temporary, &place)?;
             Some(Book::new(cache)?)
         };
         Ok(Self {
@@ -128,7 +129,9 @@ impl Writer {
             sync(&temporary.0)?;
         }
         for name in &names {
-            sync(&temporary.0.join(name))?;
+            let path = temporary.0.join(name);
+            sync(&path)?;
+            keep_readers(&path, &place.join(name))?;
         }
         let Found::Files(mark) = look(&temporary.0, format, &names)? else {
             return Err(OutputError::Write);
@@ -146,6 +149,37 @@ impl Writer {
             mark,
         })
     }
+}
+
+#[cfg(unix)]
+fn only_for_owner(path: &Path) -> Result<(), OutputError> {
+    use std::os::unix::fs::PermissionsExt;
+    Ok(fs::set_permissions(
+        path,
+        fs::Permissions::from_mode(0o700),
+    )?)
+}
+
+/// Windows gives new files the rights of the folder that they are in.
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps, reason = "the other systems can fail")]
+const fn only_for_owner(_: &Path) -> Result<(), OutputError> {
+    Ok(())
+}
+
+/// Gives a new file the readers of the old one with the same name, if there is one.
+#[cfg(unix)]
+fn keep_readers(new: &Path, old: &Path) -> Result<(), OutputError> {
+    if let Ok(old) = fs::metadata(old) {
+        fs::set_permissions(new, old.permissions())?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps, reason = "the other systems can fail")]
+const fn keep_readers(_: &Path, _: &Path) -> Result<(), OutputError> {
+    Ok(())
 }
 
 /// New files that are complete, and wait to get their place.

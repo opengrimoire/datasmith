@@ -3,6 +3,7 @@
   A file that is not in the project yet: how the app reads it, in words that can change, and what enters the project.
 -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { call } from "../../lib/api/client.ts";
   import type {
@@ -17,6 +18,7 @@
     RowChoice,
     TableStart,
   } from "../../lib/api/generated/commands.ts";
+  import { hasOwnNames } from "../../lib/project/format.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
@@ -87,7 +89,7 @@
     return [...tables, ...others];
   });
   /** True when the file says itself what a table is, so nobody guesses about rows. */
-  const isStructured = $derived(draft?.format?.type === "database" || draft?.format?.type === "json");
+  const isStructured = $derived(draft !== null && draft.format !== null && hasOwnNames(draft.format));
   /** What nobody reads from the file, by its reason. */
   const unread = $derived.by(() => {
     const reasons = new SvelteMap<WhyOut, string[]>();
@@ -158,6 +160,18 @@
     const proposal = draft?.proposed.find((one) => one.table === index);
     chosen.set(index, isIncluded ? (proposal ?? { table: index, name, into: null }) : null);
   }
+
+  /** Which tables the file had, or an empty text before it was read. */
+  let known = "";
+  // A file that changed on the disk can have other tables at the same places.
+  $effect(() => {
+    if (draft === null || draft.tables.length === 0) return;
+    const now = JSON.stringify(
+      draft.tables.map(({ sheet, header, columns }) => [sheet, header, columns.map(({ name }) => name)]),
+    );
+    if (known !== "" && known !== now) untrack(() => chosen.clear());
+    known = now;
+  });
 
   /** Another way to read the file can find other tables, so the choices about them start again. */
   function reread(change: DraftChange): void {

@@ -4,6 +4,7 @@ import { aboutColumn, conditionOf, finishedCondition, hasOrder } from "./conditi
 import { columnText, usedIn } from "./formula.ts";
 import { groupOf, isClearGroup, withKeys } from "./group.ts";
 import { type Other, isFinishedLookup, lookupOf, withOwnPicked } from "./lookup.ts";
+import { areMonths } from "./months.ts";
 import { unused } from "./names.ts";
 import { isClearPivot, pivotOf, withPivotPicked } from "./pivot.ts";
 import { checkedColumns, finishedRule, ruleOf, withCheckPicked } from "./rule.ts";
@@ -81,8 +82,12 @@ export function startInput(
     case "lookup":
       return lookupOf(columns, heads, others);
     case "unpivot": {
-      const { label, value } = t.unpivot.start;
-      const names = { label: unused(label, heads), value: unused(value, heads) };
+      const { month, label, value } = t.unpivot.start;
+      const chosen = heads.filter((head) => columns.includes(head.id)).map((head) => head.name);
+      const names = {
+        label: unused(areMonths(chosen) ? month : label, heads),
+        value: unused(value, heads),
+      };
       return { type: kind, columns: all, ...names, leaveOut: false };
     }
     case "pivot":

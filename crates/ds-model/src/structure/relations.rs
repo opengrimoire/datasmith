@@ -316,6 +316,7 @@ fn groups<E: Evidence>(
     evidence: &mut E,
 ) -> Result<Vec<Candidate>, E::Error> {
     let mut found = Vec::new();
+    let mut compared = 0;
     for (to_table, (key, target)) in keys.iter().zip(tables).enumerate() {
         let Some(key) = key.as_ref().filter(|key| key.columns.len() > 1) else {
             continue;
@@ -331,7 +332,7 @@ fn groups<E: Evidence>(
             let mut groups: Vec<(Vec<usize>, Vec<Link>)> = vec![(Vec::new(), Vec::new())];
             for &part in &key.columns {
                 let part = (to_table, part);
-                let links = links(tables, from_table, part, known, evidence)?;
+                let links = links(tables, from_table, part, known, &mut compared, evidence)?;
                 groups = groups
                     .iter()
                     .flat_map(|(columns, before)| {
@@ -357,8 +358,12 @@ fn groups<E: Evidence>(
                     table: from_table,
                     columns,
                 };
-                let overlap = evidence.overlap(&from, &to)?;
                 let named = links.iter().all(|link| *link == Link::Name);
+                if compared >= MOST_OVERLAPS && !named {
+                    continue;
+                }
+                compared += 1;
+                let overlap = evidence.overlap(&from, &to)?;
                 let is_found = if named {
                     is_relation(table, &from.columns, overlap, true)
                 } else if links.iter().any(is_number) {
@@ -382,12 +387,14 @@ fn groups<E: Evidence>(
     Ok(found)
 }
 
-/// The columns of a table that can be this part of a key. When one has its name, the others cannot.
+/// The columns of a table that can be this part of a key. When one has its name, the others cannot. `compared` counts
+/// the looks at the values.
 fn links<E: Evidence>(
     tables: &[TableFacts],
     from_table: usize,
     (to_table, part): (usize, usize),
     known: &[Relation],
+    compared: &mut usize,
     evidence: &mut E,
 ) -> Result<Vec<(usize, Link)>, E::Error> {
     let table = tables.get(from_table).map(|table| table.columns.as_slice());
@@ -420,6 +427,10 @@ fn links<E: Evidence>(
             links.push((place, Link::Values));
             continue;
         }
+        if *compared >= MOST_OVERLAPS {
+            continue;
+        }
+        *compared += 1;
         let overlap = evidence.overlap(&here, &there)?;
         if column.has_letters && are_most(overlap) {
             links.push((place, Link::Values));

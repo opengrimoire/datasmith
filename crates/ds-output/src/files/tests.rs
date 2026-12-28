@@ -113,6 +113,38 @@ fn a_folder_gets_the_new_files_and_loses_the_old_ones() {
 }
 
 #[test]
+fn a_row_with_only_an_empty_cell_is_still_a_line() {
+    let mut test = Test::new(FilesFormat::Csv);
+    let table = table("Towns", &[("City", ColumnType::Text)]);
+    let ready = test.ready(&table, &[&[None], &[Some("Puebla")]]).unwrap();
+    ready.replace(&aside(&test.place).unwrap()).unwrap();
+    let expected = "\u{feff}City\r\n\"\"\r\nPuebla\r\n";
+    assert_eq!(read(&test.place.join("towns.csv")), expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_new_files_have_the_readers_of_the_old_ones() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let limit = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let mut test = Test::new(FilesFormat::Csv);
+    test.save("Towns", "Oaxaca").unwrap();
+    let file = test.place.join("towns.csv");
+    limit(&file, 0o600);
+    limit(&test.place, 0o750);
+    test.save("Towns", "Puebla").unwrap();
+    assert_eq!((mode(&file), mode(&test.place)), (0o600, 0o750));
+    let mut test = Test::new(FilesFormat::Excel);
+    test.save("Towns", "Oaxaca").unwrap();
+    limit(&test.place, 0o600);
+    test.save("Towns", "Puebla").unwrap();
+    assert_eq!(mode(&test.place), 0o600);
+}
+
+#[test]
 fn a_text_file_keeps_each_kind_of_value() {
     let mut test = Test::new(FilesFormat::Csv);
     let columns = [

@@ -16,6 +16,7 @@ use ds_recipe::check::ColumnType;
 use ds_recipe::recipe::Blanks;
 use sqlx::Row;
 use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions};
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io;
 use std::path::Path;
@@ -174,7 +175,7 @@ pub struct Inside {
     pub(super) tables: Vec<Table>,
     number: u32,
     /// The references to nothing that each table had before.
-    alone: Vec<u64>,
+    alone: Vec<BTreeSet<(i64, i64)>>,
     /// True when the tables are new, so no row can be there already.
     is_empty: bool,
 }
@@ -189,7 +190,7 @@ impl Inside {
     /// Says that the tables are new. All their references have to be right then.
     pub(super) fn starts_empty(&mut self) {
         self.is_empty = true;
-        self.alone = vec![0; self.tables.len()];
+        self.alone = vec![BTreeSet::new(); self.tables.len()];
     }
 
     /// Compares the rows of a table with the ones of the database. `table` is its place in the order of [`Staging`].
@@ -425,11 +426,8 @@ impl Inside {
             }
         }
         let lost = self.lost()?;
-        if lost
-            .iter()
-            .zip(&self.alone)
-            .any(|(now, before)| now > before)
-        {
+        let mut tables = lost.iter().zip(&self.alone);
+        if tables.any(|(now, before)| !now.is_subset(before)) {
             return Err(OutputError::Write);
         }
         self.open
@@ -451,13 +449,16 @@ impl Inside {
         Ok(rows)
     }
 
-    /// The references to nothing of each table.
-    fn lost(&mut self) -> Result<Vec<u64>, OutputError> {
+    /// The references to nothing of each table: the row, and which reference of the table it is.
+    fn lost(&mut self) -> Result<Vec<BTreeSet<(i64, i64)>>, OutputError> {
         let mut found = Vec::with_capacity(self.tables.len());
         for table in &self.tables {
-            let sql = "SELECT count(*) FROM pragma_foreign_key_check(?, 'main')";
-            let [rows] = self.open.numbers(sql.to_owned(), named(table)?)?;
-            found.push(rows);
+            let sql = "SELECT rowid, fkid FROM pragma_foreign_key_check(?, 'main')";
+            let rows = self.open.rows(sql.to_owned(), named(table)?)?;
+            let rows = rows
+                .iter()
+                .map(|row| Ok((row.try_get(0)?, row.try_get(1)?)));
+            found.push(rows.collect::<Result<_, sqlx::Error>>()?);
         }
         Ok(found)
     }

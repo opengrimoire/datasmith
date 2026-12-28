@@ -18,7 +18,11 @@ h1 {
 }
 h2 {
   margin: 3rem 0 0;
-  font-size: 1.125rem;
+  font-size: 1.25rem;
+}
+h2 code {
+  font-weight: 600;
+  font-size: 1em;
 }
 p {
   max-width: 68ch;

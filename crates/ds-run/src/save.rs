@@ -186,6 +186,8 @@ pub struct ReadArea {
     pub(crate) files: Vec<ReadFile>,
     /// What is not the same as the last time.
     pub(crate) changed: Vec<Changed>,
+    /// A file of the last time is not a part of the folder anymore.
+    pub(crate) has_lost: bool,
 }
 
 /// The rows of one file in a table of files.
@@ -992,6 +994,7 @@ fn job(
                     }));
                 }
                 kept = None;
+                is_made_again = true;
             }
         }
     }
@@ -1072,15 +1075,18 @@ fn job(
             }),
         });
     }
-    let mut numbering = if there.is_some() {
-        let (last, known) = last_inside(target.runs, site)?;
-        loads.number(site, tables, (last.as_ref(), known.as_ref()))?
-    } else {
-        loads.number(site, tables, (None, None))?
+    let inside = match &there {
+        Some(_) => last_inside(target.runs, site)?,
+        None => (None, None),
     };
+    // Nobody knows the numbers of a database that no run made.
+    let is_unknown = there.is_some() && inside.1.is_none();
+    let mut numbering = loads.number(site, tables, (inside.0.as_ref(), inside.1.as_ref()))?;
     for table in &mut book.record.tables {
         let numbering = numbering.get(&table.table);
-        table.new_numbers = numbering.is_some_and(|numbering| numbering.is_new);
+        let is_new =
+            |numbering: &Numbering| numbering.is_new || is_unknown && numbering.highest > 0;
+        table.new_numbers = numbering.is_some_and(is_new);
     }
     book.record.loaded = loads.all(&numbering);
     let place = match site {
@@ -1409,6 +1415,7 @@ fn read(
                 found,
                 hash: hash.clone(),
                 changed: changed.into_iter().collect(),
+                has_lost: false,
             });
         }
         let found: Vec<&FoundArea> = files[first_new..].iter().map(|file| &file.found).collect();
@@ -1487,6 +1494,8 @@ fn prepare(
         tables.find(|table| table.id == id).ok_or(RunError::Unknown)
     };
     let mut counted = Vec::with_capacity(checked.order.len());
+    // A run prepares its rows again when it learns that the old database cannot stay.
+    book.record.tables.clear();
     for id in &checked.order {
         finish_read(work, decisions, areas, *id)?;
         let (stages, count) = match chain(work, decisions, areas, *id)?.whole() {

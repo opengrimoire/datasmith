@@ -31,6 +31,9 @@ const LONGEST_WAIT: u64 = 16 * 1024 * 1024;
 /// The longest value that can name a row.
 const LONGEST_NAME: usize = 200;
 
+/// Bytes of the keys that lead to a place.
+const LONGEST_PATH: usize = 4_000;
+
 /// Words of a key that names its object.
 const NAMES: &[&str] = &[
     "id", "uuid", "guid", "key", "code", "codigo", "cod", "clave", "cve", "folio",
@@ -434,7 +437,7 @@ impl Finder<'_> {
             }
         }
         for child in self.nodes[node].children.clone() {
-            let path = joined(path, &self.nodes[child].label);
+            let path = joined(path, &self.nodes[child].label)?;
             self.visit(child, &path, parent, false)?;
         }
         Ok(())
@@ -455,17 +458,19 @@ impl Finder<'_> {
         }
         let mut open: Vec<(usize, String)> = Vec::new();
         let add = |open: &mut Vec<(usize, String)>, node: usize, header: &str| {
-            let children = self.nodes[node].children.iter().rev();
-            open.extend(children.map(|&child| (child, joined(header, &self.nodes[child].label))));
+            for &child in self.nodes[node].children.iter().rev() {
+                open.push((child, joined(header, &self.nodes[child].label)?));
+            }
+            Ok::<_, ReadError>(())
         };
-        add(&mut open, node, "");
+        add(&mut open, node, "")?;
         while let Some((place, header)) = open.pop() {
             let one = &self.nodes[place];
-            let full = joined(path, &header);
+            let full = joined(path, &header)?;
             if one.is_list || self.known.iter().any(|table| table.path == full) {
                 continue;
             }
-            add(&mut open, place, &header);
+            add(&mut open, place, &header)?;
             if one.has_plain || one.has_nulls && !one.has_objects {
                 headers.push(header);
                 origins.push(Origin::Node(place));
@@ -582,12 +587,16 @@ fn name_column(name: &RowName) -> Option<String> {
     }
 }
 
-fn joined(path: &str, label: &str) -> String {
-    if path.is_empty() {
+/// The way to a key. Each place has its own, so a file with long keys could otherwise need all the memory.
+fn joined(path: &str, label: &str) -> Result<String, ReadError> {
+    if path.len() + label.len() > LONGEST_PATH {
+        return Err(ReadError::TooLarge);
+    }
+    Ok(if path.is_empty() {
         label.to_owned()
     } else {
         format!("{path}.{label}")
-    }
+    })
 }
 
 /// True for the name of a list and the name of one of its items: `orders` and `order`, `categories` and `category`.

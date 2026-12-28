@@ -62,7 +62,7 @@
 {/if}
 <div class="px-3 pb-3">
   <DropField small onfiles={add} />
-  <div class="flex pt-1">
+  <div class="flex justify-center pt-1">
     <Button
       kind="quiet"
       onclick={() => {

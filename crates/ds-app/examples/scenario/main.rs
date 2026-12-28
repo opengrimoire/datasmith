@@ -2,6 +2,7 @@
 //!
 //! It starts with an empty home, prints each check, and stops at the first one that is wrong. With the server of
 //! `scripts/postgres.ts` it goes the path a second time, to Postgres.
+//! `scenario <empty folder>` keeps the files and the databases there.
 
 mod company;
 mod person;
@@ -272,11 +273,13 @@ fn looks_for_a_network() {
     }
 }
 
-fn run() -> Outcome<()> {
+/// Goes both paths. The files and the databases stay in `kept`, when the caller names a folder.
+fn run(kept: Option<PathBuf>) -> Outcome<()> {
     looks_for_a_network();
     let company = Company::new();
-    let home = tempfile::tempdir()?;
-    let mut places = vec![("SQLite", Place::File(home.path().join("company.sqlite")))];
+    let temporary = tempfile::tempdir()?;
+    let home = kept.unwrap_or_else(|| temporary.path().to_owned());
+    let mut places = vec![("SQLite", Place::File(home.join("company.sqlite")))];
     if let Some(database) = Database::by_socket() {
         places.push(("Postgres", Place::Server(Box::new(database))));
     } else {
@@ -284,7 +287,7 @@ fn run() -> Outcome<()> {
     }
     for (name, place) in places {
         println!("The path to {name}");
-        let own = home.path().join(name);
+        let own = home.join(name);
         let journey = Journey {
             company: &company,
             files: own.join("files"),
@@ -298,7 +301,7 @@ fn run() -> Outcome<()> {
 }
 
 fn main() -> std::process::ExitCode {
-    match run() {
+    match run(std::env::args_os().nth(1).map(PathBuf::from)) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");

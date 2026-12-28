@@ -9,7 +9,8 @@ use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use sqlx::{ConnectOptions, Row};
 use std::fmt::{self, Debug, Formatter};
 use std::fs;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// How long a server can take to answer.
 const PATIENCE: Duration = Duration::from_secs(15);
@@ -73,6 +74,16 @@ pub fn connect(
     purpose: Purpose,
     stop: Stop,
 ) -> Result<Session, PostgresError> {
+    connect_within(server, password, purpose, stop, PATIENCE)
+}
+
+fn connect_within(
+    server: &Server,
+    password: &Password,
+    purpose: Purpose,
+    stop: Stop,
+    patience: Duration,
+) -> Result<Session, PostgresError> {
     let options = options(server, password, |name| std::env::var_os(name).is_some())?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -89,7 +100,7 @@ pub fn connect(
         options.connect().await.map_err(|error| refusal(&error))
     };
     let start = async {
-        let started = tokio::time::timeout(PATIENCE, start).await;
+        let started = tokio::time::timeout(patience, start).await;
         started.unwrap_or(Err(Refusal::NoAnswer))
     };
     let connection = match wait(&runtime, &stop, start) {
@@ -100,12 +111,23 @@ pub fn connect(
             return Err(error);
         }
     };
-    let mut session = Session::new(runtime, connection, stop)?;
+    // A server can also become silent after the greeting.
+    let end = Instant::now() + patience;
+    let is_stopped = Arc::clone(&stop);
+    let either: Stop = Arc::new(move || is_stopped() || Instant::now() >= end);
+    let late = |error| match error {
+        PostgresError::Stopped if !stop() => Refusal::NoAnswer.into(),
+        error => error,
+    };
+    let mut session = Session::new(runtime, connection, either).map_err(late)?;
     match examine(&mut session, server, purpose) {
-        Ok(()) => Ok(session),
+        Ok(()) => {
+            session.listens_to(stop);
+            Ok(session)
+        }
         Err(error) => {
             session.close();
-            Err(error)
+            Err(late(error))
         }
     }
 }
@@ -211,6 +233,10 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::never;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc::channel;
 
     fn server(protection: Protection) -> Server {
         Server {
@@ -221,6 +247,37 @@ mod tests {
             user: "reports".to_owned(),
             protection,
         }
+    }
+
+    #[test]
+    fn a_server_that_becomes_silent_after_the_greeting_is_not_waited_for() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let place = Server {
+            host: "127.0.0.1".to_owned(),
+            port: listener.local_addr().unwrap().port(),
+            ..server(Protection::Off {})
+        };
+        let (done, end) = channel::<()>();
+        let silent = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert!(stream.read(&mut [0; 512]).unwrap() > 0);
+            // The password is right, and the server is ready.
+            stream
+                .write_all(b"R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I")
+                .unwrap();
+            // The connection stays open until the test ends.
+            let _ = end.recv();
+        });
+        let patience = Duration::from_millis(400);
+        let purpose = Purpose::Source;
+        let answer = connect_within(&place, &Password::default(), purpose, never(), patience);
+        let why = answer.err();
+        assert!(
+            matches!(why, Some(PostgresError::Refused(Refusal::NoAnswer))),
+            "{why:?}"
+        );
+        drop(done);
+        silent.join().unwrap();
     }
 
     #[test]

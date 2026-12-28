@@ -219,6 +219,28 @@ fn a_crash_does_not_change_which_files_are_loaded() {
 }
 
 #[test]
+fn a_copy_of_the_position_of_a_row_is_no_key() {
+    let mut saving = Saving::numbered(Way::Add);
+    let recipe = &mut saving.test.recipe;
+    let table = recipe.tables[0].id;
+    let area = &mut recipe.sources[0].areas[0];
+    area.positions = vec![area.columns[0].id];
+    let first = saving.columns()[0];
+    let recipe = &mut saving.test.recipe;
+    let id = ColumnId(recipe.take_id());
+    let to = NewColumn {
+        id,
+        name: "Copia".to_owned(),
+    };
+    recipe
+        .add_step(table, Action::Copy { column: first, to })
+        .unwrap();
+    let key = Some(Key::Columns { columns: vec![id] });
+    recipe.set_key(table, key).unwrap();
+    assert_eq!(saving.waits(), Decision::NeedsKey { table });
+}
+
+#[test]
 fn a_table_that_joins_rows_of_files_needs_a_key() {
     let mut saving = Saving::numbered(Way::Add);
     let client = saving.columns()[1];
@@ -250,6 +272,7 @@ fn a_database_that_no_run_knows_is_only_made_again() {
     assert!(changed);
     saving.accepted.database = Some(mark);
     saving.saves();
+    assert!(saving.last().tables[0].new_numbers);
     assert_eq!(saving.numbers(), ["1 A-5", "2 A-6"]);
     saving.write("ventas.csv", PLAIN);
     saving.saves();

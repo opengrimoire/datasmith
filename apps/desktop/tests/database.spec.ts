@@ -139,21 +139,13 @@ test("a person builds the same tables by hand", async ({ page }) => {
   await page.getByRole("button", { name: t.run.save, exact: true }).click();
   await expect(page.getByText(t.run.causes.tables)).toHaveCount(1);
   await look(page, "database-asks-conflicts");
+  // An answer goes on with the save that asked, without another click.
   await page.getByRole("button", { name: t.run.keepCommon }).click();
   const add = page.getByRole("button", { name: t.run.addThere("stores") });
-  await expect(async () => {
-    if ((await add.count()) === 0)
-      await page.getByRole("button", { name: t.run.save, exact: true }).click({ timeout: 1000 });
-    await expect(add).toBeVisible({ timeout: 2000 });
-  }).toPass();
+  await expect(add).toBeVisible();
   await look(page, "database-asks-partner");
   await add.click();
-  const saved = page.getByText(t.run.outcomes.saved, { exact: true });
-  await expect(async () => {
-    if ((await saved.count()) === 0)
-      await page.getByRole("button", { name: t.run.save, exact: true }).click({ timeout: 1000 });
-    await expect(saved).toHaveCount(1, { timeout: 2000 });
-  }).toPass();
+  await expect(page.getByText(t.run.outcomes.saved, { exact: true })).toHaveCount(1);
   await look(page, "database-saved");
   expect(problems).toEqual([]);
 });

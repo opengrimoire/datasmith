@@ -236,7 +236,7 @@ pub fn unfinished(place: &Path) -> Result<PathBuf, OutputError> {
 }
 
 /// Creates the empty unfinished file.
-pub(super) fn create(path: &Path, place: &Path) -> Result<(), OutputError> {
+pub(crate) fn create(path: &Path, place: &Path) -> Result<(), OutputError> {
     File::options().write(true).create_new(true).open(path)?;
     // The new database is for the same people as the old one.
     if let Ok(old) = fs::metadata(place) {

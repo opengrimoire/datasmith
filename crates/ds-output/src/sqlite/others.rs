@@ -10,6 +10,7 @@ use super::place::{resolve, shared};
 use super::prints::Before;
 use super::rows::{Open, add};
 use super::schema::{create, index_on, indexes, quoted};
+
 use crate::OutputError;
 use crate::compared::{Kind, Other};
 use crate::table::Table;
@@ -43,20 +44,33 @@ struct Object {
 
 /// How well a thing works.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Health {
-    /// It works, with this many references to nothing.
-    Works(u64),
-    Fails,
+struct Health {
+    /// Whether rows can be added, changed and removed. Each one can start its own triggers. A thing that is not about
+    /// rows has the same answer three times.
+    takes: [bool; 3],
+    /// The references to nothing.
+    alone: u64,
 }
 
 impl Health {
-    /// True when the change of the tables did this.
-    const fn is_worse(self, before: Self) -> bool {
-        match (before, self) {
-            (Self::Works(before), Self::Works(now)) => now > before,
-            (Self::Works(_), Self::Fails) => true,
-            (Self::Fails, _) => false,
+    const FAILS: Self = Self::of(false);
+
+    const fn of(works: bool) -> Self {
+        Self {
+            takes: [works; 3],
+            alone: 0,
         }
+    }
+
+    /// True when the change of the tables did this.
+    fn is_worse(self, before: Self) -> bool {
+        let mut takes = before.takes.iter().zip(self.takes);
+        takes.any(|(before, now)| *before && !now) || (self.works() && self.alone > before.alone)
+    }
+
+    /// True when a part of it works.
+    fn works(self) -> bool {
+        self.takes.contains(&true)
     }
 }
 
@@ -168,34 +182,48 @@ fn compiles(open: &mut Open, sql: &str) -> Result<bool, OutputError> {
     open.accepts(&format!("EXPLAIN {sql}"))
 }
 
-/// True when rows can be added, changed and removed, with the triggers that this starts.
-fn takes_rows(open: &mut Open, name: &str) -> Result<bool, OutputError> {
+/// Whether rows can be added, changed and removed, with the triggers that this starts.
+fn takes_rows(open: &mut Open, name: &str) -> Result<Health, OutputError> {
     let mut table = SqliteArguments::default();
     add(&mut table, name.to_owned())?;
     let sql = "SELECT name FROM pragma_table_xinfo(?, 'main') WHERE hidden = 0 ORDER BY cid";
     let columns = open.texts(sql.to_owned(), table)?;
     let columns = columns.iter().map(|column| quoted(column));
     let columns: Vec<String> = columns.map(|name| format!("{name} = {name}")).collect();
+    if columns.is_empty() {
+        return Ok(Health::FAILS);
+    }
     let name = quoted(name);
-    Ok(!columns.is_empty()
-        && compiles(open, &format!("INSERT INTO main.{name} DEFAULT VALUES"))?
-        && compiles(
-            open,
-            &format!("UPDATE main.{name} SET {}", columns.join(", ")),
-        )?
-        && compiles(open, &format!("DELETE FROM main.{name}"))?)
+    let change = format!("UPDATE main.{name} SET {}", columns.join(", "));
+    Ok(Health {
+        takes: [
+            compiles(open, &format!("INSERT INTO main.{name} DEFAULT VALUES"))?,
+            compiles(open, &change)?,
+            compiles(open, &format!("DELETE FROM main.{name}"))?,
+        ],
+        alone: 0,
+    })
 }
 
-/// The references to nothing of a table. SQLite has an error for one whose other table lost its key.
+/// The references to nothing of a table. SQLite has an error for one whose other table lost its key. A reference to a
+/// table that is not there counts too, because it refuses each new row.
 fn alone(open: &mut Open, name: &str) -> Result<Health, OutputError> {
     // As a text and not as an argument, because only `accepts` tells the errors apart.
     let name = name.replace('\'', "''");
     let sql = format!("SELECT count(*) FROM pragma_foreign_key_check('{name}', 'main')");
     if !open.accepts(&sql)? {
-        return Ok(Health::Fails);
+        return Ok(Health::FAILS);
     }
-    let [lost] = open.numbers(sql, SqliteArguments::default())?;
-    Ok(Health::Works(lost))
+    let [rows] = open.numbers(sql, SqliteArguments::default())?;
+    let sql = format!(
+        "SELECT count(*) FROM pragma_foreign_key_list('{name}', 'main') AS f WHERE NOT EXISTS (SELECT 1 FROM \
+         main.sqlite_schema AS s WHERE s.type = 'table' AND s.name = f.\"table\" COLLATE NOCASE)"
+    );
+    let [tables] = open.numbers(sql, SqliteArguments::default())?;
+    Ok(Health {
+        alone: rows.saturating_add(tables),
+        ..Health::of(true)
+    })
 }
 
 /// Tries each thing. The order of the answers is the one of the things.
@@ -203,12 +231,12 @@ fn health(open: &mut Open, objects: &[Object]) -> Result<Vec<Health>, OutputErro
     let mut hosts = BTreeMap::new();
     let mut all = Vec::with_capacity(objects.len());
     for object in objects {
-        let works = match object.kind {
-            Kind::Index | Kind::Policy | Kind::Other => true,
-            Kind::View => compiles(
-                open,
-                &format!("SELECT * FROM main.{}", quoted(&object.name)),
-            )?,
+        all.push(match object.kind {
+            Kind::Index | Kind::Policy | Kind::Other => Health::of(true),
+            Kind::View => {
+                let sql = format!("SELECT * FROM main.{}", quoted(&object.name));
+                Health::of(compiles(open, &sql)?)
+            }
             Kind::Trigger => {
                 let host = object.host.to_ascii_lowercase();
                 match hosts.get(&host) {
@@ -220,15 +248,7 @@ fn health(open: &mut Open, objects: &[Object]) -> Result<Vec<Health>, OutputErro
                     }
                 }
             }
-            Kind::Table => {
-                all.push(alone(open, &object.name)?);
-                continue;
-            }
-        };
-        all.push(if works {
-            Health::Works(0)
-        } else {
-            Health::Fails
+            Kind::Table => alone(open, &object.name)?,
         });
     }
     Ok(all)
@@ -327,8 +347,8 @@ impl Again {
                     continue;
                 }
                 go_on()?;
-                let works = self.before.get(place) != Some(&Health::Fails);
-                let is_back = put_back(&mut self.inside.open, object, works, &gone)?;
+                let before = self.before.get(place).copied().unwrap_or(Health::of(true));
+                let is_back = put_back(&mut self.inside.open, object, before, &gone)?;
                 if let Some(lost) = lost.get_mut(place) {
                     *lost = !is_back;
                 }
@@ -341,7 +361,7 @@ impl Again {
         let found = found.filter_map(|((object, is_lost), (before, now))| {
             // A name of a table is often also a name in another one, and its references say enough.
             let is_other = object.kind != Kind::Table
-                && *before != Health::Fails
+                && before.works()
                 && gone.iter().any(|gone| mentions(&object.sql, gone.name));
             (*is_lost || is_other || now.is_worse(*before)).then(|| Other {
                 kind: object.kind,
@@ -367,7 +387,7 @@ impl Again {
 fn put_back(
     open: &mut Open,
     object: &Object,
-    worked: bool,
+    before: Health,
     gone: &[Gone<'_>],
 ) -> Result<bool, OutputError> {
     if object.kind == Kind::Index {
@@ -378,8 +398,8 @@ fn put_back(
     if !open.accepts(&object.sql)? {
         return Ok(false);
     }
-    if worked && !takes_rows(open, &object.host)? {
-        // It would refuse every change of the table from now on.
+    if takes_rows(open, &object.host)?.is_worse(before) {
+        // It would refuse changes of the table from now on.
         open.say(&format!("DROP TRIGGER main.{}", quoted(&object.name)))?;
         return Ok(false);
     }

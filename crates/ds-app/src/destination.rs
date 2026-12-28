@@ -107,8 +107,10 @@ fn with(place: PathBuf, ending: Option<&str>) -> PathBuf {
 fn fitted(place: &Path, kind: DestinationKind) -> PathBuf {
     let ending = ending(place);
     let fits = match kind {
-        // A database can have any ending.
-        DestinationKind::Sqlite => ending.is_some_and(|ending| ending != "xlsx"),
+        // A database can have any ending, but the end of a folder such as `sales 1.2` is none.
+        DestinationKind::Sqlite => ending.is_some_and(|ending| {
+            ending != "xlsx" && ending.contains(|letter: char| letter.is_alphabetic())
+        }),
         DestinationKind::Excel => ending.as_deref() == Some("xlsx"),
         DestinationKind::Csv | DestinationKind::Parquet | DestinationKind::Postgres => {
             bare(place) == place
@@ -226,7 +228,12 @@ mod tests {
         };
         assert_eq!(place("sales", DestinationKind::Sqlite), "sales.sqlite");
         assert_eq!(place("a.db", DestinationKind::Sqlite), "a.db");
+        assert_eq!(place("a.3db", DestinationKind::Sqlite), "a.3db");
         assert_eq!(place("a.xlsx", DestinationKind::Sqlite), "a.sqlite");
+        assert_eq!(
+            place("sales 1.2", DestinationKind::Sqlite),
+            "sales 1.2.sqlite"
+        );
         assert_eq!(place("a.db", DestinationKind::Excel), "a.xlsx");
         assert_eq!(place("A.XLSX", DestinationKind::Excel), "A.XLSX");
         assert_eq!(place("sales 1.2", DestinationKind::Excel), "sales 1.2.xlsx");

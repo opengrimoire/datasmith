@@ -491,6 +491,10 @@ pub(crate) fn read(
         });
     }
 
+    let has_lost = earlier.iter().any(|before| {
+        let mut files = files.iter();
+        !before.out && !files.any(|file| file.hash == before.hash)
+    });
     let (hash, tables) = together(work, source, &files)?;
     let mut areas = Vec::new();
     for (place, (area, found)) in source.areas.iter().zip(tables).enumerate() {
@@ -511,6 +515,7 @@ pub(crate) fn read(
             hash: hash.clone(),
             files: read.collect(),
             changed: changed.remove(&area.id).unwrap_or_default(),
+            has_lost,
         });
     }
     Ok(Ok(Folder {

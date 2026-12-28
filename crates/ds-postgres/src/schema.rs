@@ -65,6 +65,14 @@ pub(crate) struct Described {
     pub required: bool,
 }
 
+impl Described {
+    /// The column as a line of the structure.
+    pub(crate) fn line(&self) -> String {
+        let end = if self.required { " not null" } else { "" };
+        format!("column {} {}{end}", quoted(&self.name), self.kind)
+    }
+}
+
 /// The columns of a table, with the generated one.
 pub(crate) fn columns(table: &Table) -> Vec<Described> {
     let generated = table.generated.iter().map(|name| Described {

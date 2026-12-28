@@ -117,7 +117,7 @@ The smallest window is 900 by 600. The layout depends on the space of its contai
 
 - **Selected state** is a line or a check mark in `accent`, never only a background.
 - **Focus:** text fields have no outline. Everything else has a 2 px `accent` outline for the keyboard only.
-- **Loading:** show nothing for 200 ms, then thin bars in the shape of the table. A long read shows real progress, and what was read can already be seen. Everything long can be cancelled.
+- **Loading:** show nothing for 200 ms, then thin bars in the shape of the table. A long read shows real progress, and what was read can already be seen. The progress of long work and its "Stop" stand in the row of the tabs, so the page does not move. Everything long can be cancelled.
 - **Errors:** one plain sentence and an action in the place where it happened. Say what happened and what is still safe: "The database did not answer. Nothing was changed there." No codes on the first level.
 - **Dialogs** are rare. Changes have undo. A question before an action exists only for deleting a key and for replacing a database that has other content.
 - No checkbox to accept a warning, and no disclaimer that must be confirmed.

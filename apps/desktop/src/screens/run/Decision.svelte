@@ -5,6 +5,7 @@
 <script lang="ts">
   import type {
     AreaDoubt,
+    Change,
     ConflictChoice,
     DecisionView,
     DestinationKind,
@@ -38,6 +39,8 @@
     canAnswer: boolean;
     /** Starts another run, with an answer or as before. */
     onsave: (say: Say | null) => void;
+    /** Keeps an answer in the recipe and goes on with the run. */
+    ondecide: (change: Change) => void;
     /** What the run makes. */
     kind: DestinationKind;
     /** Chooses another place for the result. */
@@ -46,7 +49,8 @@
     onnumber: (table: string) => void;
   }
 
-  const { decision, canAnswer, project, place, database, kind, onsave, onplace, onnumber }: Props = $props();
+  const { decision, canAnswer, project, place, database, kind, onsave, ondecide, onplace, onnumber }: Props =
+    $props();
 
   const t = $derived(preferences.t);
   const source = $derived(sourceOf(decision));
@@ -349,7 +353,7 @@
 
   /** Says what happens from now on with the rows that say something else. */
   function decide(table: string, step: string, choice: ConflictChoice): void {
-    void workbench.change({ type: "setConflicts", table, step, choice });
+    ondecide({ type: "setConflicts", table, step, choice });
   }
 
   /** The names of a relation of the table that the decision is about. */
@@ -513,7 +517,7 @@
     {:else if decision.type === "noPartner"}
       {const { table, relation } = $derived(decision)}
       {#each choicesOf(relation) as { choice, label } (choice)}
-        <Button onclick={() => void workbench.change({ type: "setWithoutPartner", relation, choice })}>
+        <Button onclick={() => ondecide({ type: "setWithoutPartner", relation, choice })}>
           {label}
         </Button>
       {/each}
@@ -523,18 +527,18 @@
       <Button onclick={() => onnumber(id)}>{t.run.useNumber}</Button>
     {:else if decision.type === "otherValues"}
       {const id = $derived(decision.table)}
-      <Button onclick={() => void workbench.change({ type: "setOthers", table: id, choice: "update" })}>
+      <Button onclick={() => ondecide({ type: "setOthers", table: id, choice: "update" })}>
         {t.run.useFiles}
       </Button>
-      <Button onclick={() => void workbench.change({ type: "setOthers", table: id, choice: "keep" })}>
+      <Button onclick={() => ondecide({ type: "setOthers", table: id, choice: "keep" })}>
         {t.run.keepDatabase}
       </Button>
     {:else if decision.type === "blankValues"}
       {const id = $derived(decision.table)}
-      <Button onclick={() => void workbench.change({ type: "setBlanks", table: id, choice: "keep" })}>
+      <Button onclick={() => ondecide({ type: "setBlanks", table: id, choice: "keep" })}>
         {t.run.keepDatabase}
       </Button>
-      <Button onclick={() => void workbench.change({ type: "setBlanks", table: id, choice: "empty" })}>
+      <Button onclick={() => ondecide({ type: "setBlanks", table: id, choice: "empty" })}>
         {t.run.emptyDatabase}
       </Button>
     {:else if decision.type === "rowsThere"}

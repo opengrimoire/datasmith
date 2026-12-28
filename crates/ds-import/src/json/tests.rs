@@ -380,6 +380,23 @@ fn a_hostile_file_reaches_a_limit() {
     );
     let long = format!("[{{\"a\":\"{}\"}}]", "x".repeat(1024 * 1024 + 1));
     assert_eq!(problem(&long), ReadError::TooLarge);
+    let path = format!("[{{\"{}\":{{\"a\":1,\"b\":2}}}}]", "k".repeat(5_000));
+    assert_eq!(problem(&path), ReadError::TooLarge);
+}
+
+#[test]
+fn many_small_rows_that_wait_for_their_name_reach_a_limit() {
+    let limits = Limits {
+        row_bytes: 100_000,
+        ..Limits::default()
+    };
+    let rows = "{},".repeat(5_000);
+    let text = format!("[{{\"items\":[{{\"a\":1}},{rows}{{\"a\":2}}],\"id\":7}},{{\"id\":8}}]");
+    let mut file = open_with(text.as_bytes(), None, &limits).unwrap();
+    let read = file
+        .source
+        .read_rows("items", &limits, |_| ControlFlow::Continue(()));
+    assert_eq!(read.unwrap_err(), ReadError::TooLarge);
 }
 
 #[test]

@@ -250,7 +250,7 @@ export const en = {
       " ": "space",
     },
     oneColumn: "nothing",
-    lettersIn: "letters in",
+    lettersIn: "letters of",
     letters: "Letters",
     book: "spreadsheet",
     database: "database",
@@ -310,16 +310,16 @@ export const en = {
     lostFolder: "This computer does not know where the folder is.",
     chooseFolderPlace: "Choose the folder",
     readAgain: "Change how it is read",
-    startsIn: (place: number) => `The data starts in row ${n(place)}`,
+    startsIn: (place: number) => `The table starts in row ${n(place)}`,
   },
   encodings: {
-    utf8: "UTF-8",
-    utf16Le: "UTF-16",
-    utf16Be: "UTF-16 BE",
-    windows1252: "Windows-1252",
-    windows1250: "Windows-1250",
-    dos850: "DOS 850",
-    macintosh: "Macintosh",
+    utf8: "all languages (UTF-8)",
+    utf16Le: "all languages (UTF-16)",
+    utf16Be: "all languages (UTF-16 BE)",
+    windows1252: "Western Europe and America (Windows-1252)",
+    windows1250: "Central Europe (Windows-1250)",
+    dos850: "old programs (DOS 850)",
+    macintosh: "old Mac computers (Macintosh)",
   } satisfies Record<Encoding, string>,
   clean: {
     noTables: "Add a table in Files first.",
@@ -551,7 +551,7 @@ export const en = {
   },
   unpivot: {
     /** The first names of the new columns. */
-    start: { label: "Column", value: "Value" },
+    start: { month: "Month", label: "Column", value: "Value" },
     columns: "Columns that become rows",
     label: "New column for their names",
     value: "New column for their values",
@@ -850,6 +850,9 @@ export const en = {
       count === all ? `Accept all ${n(count)}` : `Accept the ${n(count)} without a doubt`,
     accept: "Accept",
     refuse: "Keep as it is",
+    spaces: (table: string, count: number) =>
+      `In ${table}, ${some(count, "cell has", "cells have")} extra spaces. A code with a space is not the same as the code without it.`,
+    cleanSpaces: "Remove the spaces",
     same: (table: string, into: string) =>
       `${table} and ${into} have the same columns. Their rows can be in one table, ${into}.`,
     split: (count: number, columns: string, table: string, key: string, name: string) =>
@@ -1191,7 +1194,7 @@ export const en = {
     filesValue: "In the files",
     empty: "empty",
     otherPlace: "Choose another place",
-    last: "Saved before",
+    last: "Last runs",
     nothingNew: "What was saved is already up to date with these files and steps.",
     otherForm: (names: string) =>
       `The columns of ${names} came in another order or with another writing. Each one went to its place.`,
@@ -1231,8 +1234,7 @@ export const en = {
       updated: (count: number) => `${n(count)} updated`,
       there: (count: number) => `${n(count)} already there`,
     },
-    newNumbers: "Its columns changed, so all its rows have a new number.",
-    newNumbersOfFiles: "All its rows have a new number.",
+    newNumbers: "All its rows have a new number.",
     guarded: (count: number) =>
       `${some(count, "text starts", "texts start")} with ' now, so that a spreadsheet does not run ${count === 1 ? "it as a formula" : "them as formulas"}.`,
     asText: (names: string) =>
@@ -1261,7 +1263,7 @@ export const en = {
     isRight: "That is right",
     tooLarge: (table: string) =>
       `The result of a step of ${table} would be too large. It has too many rows, or a sum has too many digits.`,
-    became: (count: number) => `${rows(count)} in the result`,
+    became: (count: number) => `${rows(count)} after the steps`,
   },
   kinds,
   formats,

@@ -19,6 +19,7 @@
   } from "../../lib/api/generated/commands.ts";
   import { conditionOf } from "../../lib/project/condition.ts";
   import type { StepForm } from "../../lib/project/form.svelte.ts";
+  import { hasOwnNames } from "../../lib/project/format.ts";
   import { type Addition, additionsOf, columnsOf, startInput, withPicked } from "../../lib/project/input.ts";
   import { type LookupInput, onlyOne, readable } from "../../lib/project/lookup.ts";
   import type { Place as Where } from "../../lib/project/place.svelte.ts";
@@ -97,9 +98,10 @@
   });
   const columns = $derived(heads?.map(column) ?? []);
   const files = $derived(
-    table.areas.map(
-      (area) => project.sources.find((source) => source.areas.some((one) => one.id === area))?.name ?? "",
-    ),
+    table.areas.map((area) => {
+      const source = project.sources.find((source) => source.areas.some((one) => one.id === area));
+      return { name: source?.name ?? "", above: source !== undefined && hasOwnNames(source.format) ? 1 : 0 };
+    }),
   );
 
   function column(head: ColumnHead): TableColumn {

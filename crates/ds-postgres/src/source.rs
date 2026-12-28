@@ -174,7 +174,8 @@ fn place(schema: &str, name: &str, is_divided: bool) -> String {
     format!("{only}{}", at(schema, name))
 }
 
-/// The tables that can be read: number, name, and if it is divided in parts.
+/// The tables that can be read: number, name, and if it is divided in parts. A part whose complete table is in another
+/// schema is a table of its own here.
 fn tables(
     session: &mut Session,
     (schema, project): (&str, &str),
@@ -187,7 +188,9 @@ fn tables(
            EXISTS (SELECT 1 FROM pg_depend AS d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid \
              AND d.deptype = 'e') \
          FROM pg_class AS c JOIN pg_namespace AS n ON n.oid = c.relnamespace \
-         WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition \
+         WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT (c.relispartition \
+           AND EXISTS (SELECT 1 FROM pg_inherits AS i JOIN pg_class AS w ON w.oid = i.inhparent \
+             WHERE i.inhrelid = c.oid AND w.relnamespace = c.relnamespace)) \
          ORDER BY c.relname::text COLLATE \"C\"",
         &[schema],
     )?;

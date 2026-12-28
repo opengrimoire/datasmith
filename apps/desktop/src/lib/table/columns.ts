@@ -53,3 +53,10 @@ export function gutterWidth(lines: number): number {
 export function limitWidth(width: number): number {
   return Math.round(Math.min(Math.max(width, NARROWEST), WIDEST));
 }
+
+/** A file whose rows a table has. */
+export interface TableFile {
+  name: string;
+  /** Rows before the first one that only the app counts. A database and a JSON file have no row with the names. */
+  above: number;
+}

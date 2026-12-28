@@ -125,9 +125,10 @@ impl State {
         self.known.first().map(|known| known.run)
     }
 
-    /// A text that changes when somebody changes a row of the tables. Without a table it is not there.
+    /// A text that changes when somebody changes a row or the structure of the tables. Without a table it is not there.
     ///
-    /// Each row of Postgres knows the transaction that wrote it, so this needs no values. The structure is not in it.
+    /// Each row of Postgres knows the transaction that wrote it, so this needs no values. A new empty column writes no
+    /// row, so the columns are in it too. Other things on a table have their own question when they are in the way.
     pub(crate) fn mark(
         &self,
         session: &mut Session,
@@ -137,15 +138,21 @@ impl State {
             return Ok(None);
         }
         let mut hash = Sha256::new();
+        let mut add = |part: &str| {
+            hash.update((part.len() as u64).to_le_bytes());
+            hash.update(part);
+        };
         for known in &self.known {
-            let (rows, sum) = match known.table {
-                Some(_) => written(session, &at(schema, &known.name))?,
+            let ((rows, sum), structure) = match known.table {
+                Some(table) => (
+                    written(session, &at(schema, &known.name))?,
+                    structure(session, table)?,
+                ),
                 None => Default::default(),
             };
             let table = known.table.unwrap_or_default();
-            let part = format!("{} {table} {rows} {sum}", known.name);
-            hash.update((part.len() as u64).to_le_bytes());
-            hash.update(part);
+            add(&format!("{} {table} {rows} {sum}", known.name));
+            structure.columns().for_each(|line| add(&line));
         }
         let hash = hash.finalize();
         Ok(Some(

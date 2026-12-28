@@ -3,8 +3,9 @@
   What a run does, in a sentence whose words can change, and what happened in the last ones.
 -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import { call } from "../../lib/api/client.ts";
-  import type { ProjectView, RunView, Say } from "../../lib/api/generated/commands.ts";
+  import type { Change, ProjectView, RunView, Say } from "../../lib/api/generated/commands.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
   import { Saving, useNumber } from "../../lib/project/saving.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
@@ -15,7 +16,7 @@
   import NewColumns from "../files/NewColumns.svelte";
   import Decision from "./Decision.svelte";
   import KeyTroubles from "./KeyTroubles.svelte";
-  import { isDatabase, pageOf, placeName } from "./words.ts";
+  import { pageOf, placeName } from "./words.ts";
 
   const { project, place }: { project: ProjectView; place: Place } = $props();
 
@@ -64,6 +65,23 @@
     );
   }
 
+  /** The revision after an answer that the recipe keeps. The run goes on when its tables are ready. */
+  let answered = $state<number | null>(null);
+
+  /** Keeps an answer in the recipe and starts the run again, because the person already wanted to save. */
+  async function decide(change: Change): Promise<void> {
+    if (await workbench.change(change)) answered = workbench.revision;
+  }
+
+  $effect(() => {
+    if (answered === null) return;
+    if (project.status.revision > answered || project.questions > 0 || repeats) answered = null;
+    else if (project.status.revision === answered && decision === null && canSave) {
+      answered = null;
+      untrack(() => save(null));
+    }
+  });
+
   function pressed(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
     event.preventDefault();
@@ -74,10 +92,11 @@
   function countText({ count, changed }: RunView["tables"][number]): string {
     // When steps joined all rows into others, no row was saved as it is.
     const parts = PARTS.filter((part) => count[part] > 0 || (part === "saved" && count.joined === 0));
-    const texts = [t.common.list(parts.map((part) => t.run.counts[part](count[part]))), t.run.of(count.read)];
+    const ends = t.common.list(parts.map((part) => t.run.counts[part](count[part])));
+    const texts = [`${ends} ${t.run.of(count.read)}`];
     // Steps can make more or fewer rows of the ones in the file.
     if (count.added > 0) texts.push(t.run.counts.added(count.added));
-    if (changed === null && count.rows !== count.saved) texts.push(t.run.became(count.rows));
+    if (changed === null && count.rows !== count.saved + count.added) texts.push(t.run.became(count.rows));
     return texts.join(", ");
   }
 
@@ -128,6 +147,7 @@
         kind={saving.kind}
         canAnswer={saving.asked !== null}
         onsave={save}
+        ondecide={(change: Change) => void decide(change)}
         onplace={choosePlace}
         onnumber={useNumber}
       />
@@ -183,7 +203,7 @@
                     {/if}
                     {#if table.newNumbers}
                       <p class="text-text-2">
-                        {isDatabase(run.kind) ? t.run.newNumbers : t.run.newNumbersOfFiles}
+                        {t.run.newNumbers}
                       </p>
                     {/if}
                     {#if table.guarded > 0}
