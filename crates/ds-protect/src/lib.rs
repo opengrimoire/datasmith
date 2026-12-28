@@ -5,6 +5,7 @@
 
 pub mod change;
 pub mod guess;
+pub mod improve;
 pub mod invent;
 pub mod key;
 pub mod links;

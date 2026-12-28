@@ -365,3 +365,26 @@ fn a_decision_of_the_project_comes_before_its_copy() {
     assert!(!copying.place.file().unwrap().exists());
     copying.clinic.copy.accepted = None;
 }
+
+#[test]
+fn a_copy_that_leaves_people_out_is_written_without_their_rows() {
+    let mut clinic = Clinic::new(quiet);
+    clinic.copy.group = 4;
+    clinic.copy.leaves_out = true;
+    let destination = Destination::Sqlite { way: Way::Replace };
+    let copying = Copying::of(clinic, "copia.sqlite", destination);
+    copying.saves(&key(1));
+    copying.has_nothing_planted();
+    let count = |table: &str| copying.rows(&format!("SELECT CAST(count(*) AS TEXT) FROM {table}"));
+    // Sixteen of the forty people are in a group of four.
+    assert_eq!(
+        (count("personas"), count("visitas")),
+        (vec!["16".to_owned()], vec!["48".to_owned()])
+    );
+    assert_eq!(
+        copying.rows("PRAGMA foreign_key_check"),
+        Vec::<String>::new()
+    );
+    let joined = "SELECT CAST(count(*) AS TEXT) FROM visitas JOIN personas ON paciente = clave";
+    assert_eq!(copying.rows(joined), ["48"]);
+}

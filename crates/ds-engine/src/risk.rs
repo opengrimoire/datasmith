@@ -8,6 +8,9 @@ mod events;
 mod groups;
 mod leftovers;
 mod pattern;
+mod told;
+
+pub use told::{Left, Said, Tie, Told, descriptions, leave_out};
 
 use crate::copied::PERSON;
 use crate::pages::column;

@@ -267,3 +267,102 @@ fn nothing_of_the_measurement_stays() {
         .unwrap();
     assert_eq!(count, 0);
 }
+
+#[test]
+fn the_descriptions_have_the_value_of_the_copy_and_the_one_of_the_original() {
+    // Four people with two rows each. The copy has the year of birth in place of the day.
+    let shop = Shop::new(
+        "CREATE TABLE t AS SELECT CAST(r AS UBIGINT) AS position, \
+         CASE WHEN r < 6 THEN 'Toluca' ELSE 'Colima' END AS c0, \
+         DATE '1990-06-01' + CAST((r // 4) * 200 AS INTEGER) AS c1, 'k' || (r // 2) AS c2 \
+         FROM range(8) AS s(r);
+         CREATE TABLE c AS SELECT position, CAST(position // 2 AS UHUGEINT) AS person, c0, \
+         CAST(date_trunc('year', c1) AS DATE) AS c1, c2 FROM t;",
+    );
+    let birth = kept(1, Class::Describes, Date, Change::Open);
+    let columns = [CITY, birth];
+    let pairs = [Shop::pair(&columns)];
+    let told = descriptions(shop.work(), &pairs, 10).unwrap().unwrap();
+    assert_eq!(told.columns, [(0, ColumnId(0)), (0, ColumnId(1))]);
+    let said = |now: &str, old: &str| (Some(now.to_owned()), Some(old.to_owned()));
+    let row = |city: &str, day: &str, people| {
+        let values = vec![said(city, city), said("1990-01-01", day)];
+        (values, people)
+    };
+    let mut rows = told.rows;
+    rows.sort();
+    let mut right = [
+        row("Toluca", "1990-06-01", 2),
+        row("Toluca", "1990-12-18", 1),
+        row("Colima", "1990-12-18", 1),
+    ];
+    right.sort();
+    assert_eq!(rows, right);
+    // More different descriptions than the search can hold.
+    assert_eq!(descriptions(shop.work(), &pairs, 2).unwrap(), None);
+
+    // A value that the copy keeps secret comes without its original.
+    let columns = [kept(2, Class::Describes, Text, Change::Secret)];
+    let told = descriptions(shop.work(), &[Shop::pair(&columns)], 10)
+        .unwrap()
+        .unwrap();
+    let mut rows = told.rows;
+    rows.sort();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0], (vec![(Some("k0".to_owned()), None)], 1));
+}
+
+#[test]
+fn the_people_of_small_groups_leave_with_all_their_rows_and_what_refers_to_them() {
+    // Six people in one city and person 6 alone in another. Each person has two visits, and each visit has a note in a
+    // table that is not about people.
+    let shop = Shop::new(
+        "CREATE TABLE t AS SELECT CAST(r AS UBIGINT) AS position, \
+         CASE WHEN r < 6 THEN 'Toluca' ELSE 'Colima' END AS c0, r AS c1 FROM range(7) AS s(r);
+         CREATE TABLE c AS SELECT position, CAST(position AS UHUGEINT) AS person, c0, c1 FROM t;
+         CREATE TABLE tv AS SELECT CAST(r AS UBIGINT) AS position, r // 2 AS c0, r AS c1 FROM range(14) AS s(r);
+         CREATE TABLE cv AS SELECT position, CAST(c0 AS UHUGEINT) AS person, c0, c1 FROM tv;
+         CREATE TABLE tn AS SELECT CAST(r AS UBIGINT) AS position, r AS c0 FROM range(15) AS s(r);
+         CREATE TABLE cn AS SELECT position, CAST(position AS UHUGEINT) AS person, \
+         CASE WHEN c0 < 14 THEN c0 END AS c0 FROM tn;",
+    );
+    let people = [CITY, kept(1, Class::Other, Integer, Change::Open)];
+    let numbers = [
+        kept(0, Class::Other, Integer, Change::Open),
+        kept(1, Class::Other, Integer, Change::Open),
+    ];
+    let pair = |before, after, has_people, columns| Pair {
+        before,
+        after,
+        has_people,
+        is_copied: true,
+        columns,
+    };
+    let pairs = [
+        pair("t", "c", true, &people[..]),
+        pair("tv", "cv", true, &numbers[..]),
+        pair("tn", "cn", false, &numbers[..1]),
+    ];
+    let tie = |from, to, key| Tie {
+        from,
+        columns: vec![0],
+        to,
+        key: vec![key],
+    };
+    let ties = [tie(2, 1, 1), tie(1, 0, 1)];
+    let left = leave_out(shop.work(), &pairs, 5, &ties).unwrap();
+    // The last note refers to nothing, and it stays.
+    assert_eq!((left.people, left.rows), (1, vec![1, 2, 2]));
+    let count = |sql: &str| -> u64 {
+        let connection = shop.work().connection();
+        connection.query_row(sql, [], |row| row.get(0)).unwrap()
+    };
+    assert_eq!(count("SELECT count(*) FROM c WHERE c0 = 'Colima'"), 0);
+    assert_eq!(count("SELECT count(*) FROM cv WHERE c0 = 6"), 0);
+    assert_eq!(count("SELECT count(*) FROM cn"), 13);
+    let risk = measure(shop.work(), &pairs, 5).unwrap();
+    assert_eq!((risk.people, risk.few), (6, 0));
+    // Nobody is in a small group now, so nothing more goes.
+    let again = leave_out(shop.work(), &pairs, 5, &ties).unwrap();
+    assert_eq!((again.people, again.rows), (0, vec![0, 0, 0]));
+}

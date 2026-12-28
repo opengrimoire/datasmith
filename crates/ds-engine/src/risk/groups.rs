@@ -13,10 +13,7 @@ impl Look<'_> {
         descriptions: &[Described],
         risk: &mut Risk,
     ) -> Result<(), EngineError> {
-        let all = self
-            .about_people()
-            .map(|(_, pair)| format!("SELECT DISTINCT {PERSON} FROM {}", quote::name(pair.after)));
-        let mut from = format!("({})", all.collect::<Vec<_>>().join(" UNION "));
+        let mut from = self.everybody();
         for (pair, own) in self.about_people() {
             let cells: Vec<String> = descriptions
                 .iter()

@@ -3,6 +3,7 @@
 //! The preview, the measurement and the saving make the copy in the same way, so what a person saw is what is written.
 
 pub mod about;
+pub mod improve;
 pub mod make;
 pub mod measure;
 pub mod plan;
@@ -17,7 +18,7 @@ use ds_protect::key::Key;
 use ds_recipe::copies::ProtectedCopy;
 use ds_recipe::ids::{ColumnId, TableId};
 use make::{Copied, Original, Originals, make};
-use measure::{Remains, measure};
+use measure::{Remains, Sides, leave_out, measure};
 use plan::Plan;
 use std::collections::BTreeMap;
 
@@ -100,8 +101,17 @@ pub fn try_copy(
     let plan = Plan::new(snapshot, copy)?;
     let recipe = snapshot.checked.usable(&snapshot.recipe);
     let class = |table: TableId, column: ColumnId| class_of(recipe, guesses, table, column);
-    let result = make(work, snapshot, (copy, key), &plan, originals).and_then(|tables| {
-        let remains = measure(work, snapshot, copy, (&plan, originals), &tables, class)?;
+    let result = make(work, snapshot, (copy, key), &plan, originals).and_then(|mut tables| {
+        let sides = Sides::new(snapshot, (&plan, originals), &tables, class)?;
+        let (left_out, rows) = leave_out(work, snapshot, copy, &sides)?;
+        let mut remains = measure(work, snapshot, copy, &plan, &tables, &sides)?;
+        remains.left_out = left_out;
+        drop(sides);
+        for (table, gone) in rows {
+            if let Some(copied) = tables.get_mut(&table) {
+                copied.rows = copied.rows.saturating_sub(gone);
+            }
+        }
         Ok((tables, remains))
     });
     match result {

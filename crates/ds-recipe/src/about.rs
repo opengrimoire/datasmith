@@ -314,6 +314,7 @@ mod tests {
             key: CopyKey::Once {},
             columns: vec![copied(key), copied(moved)],
             destination: Destination::Sqlite { way: Way::Replace },
+            leaves_out: false,
             accepted: None,
         });
         let link = Linked {

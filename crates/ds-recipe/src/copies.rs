@@ -25,6 +25,9 @@ pub struct ProtectedCopy {
     pub columns: Vec<CopiedColumn>,
     /// The kind of destination. Its place is private.
     pub destination: Destination,
+    /// True when the people that share their description with fewer people than the group are not in the copy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub leaves_out: bool,
     /// What a person accepted, or `None` before the first copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accepted: Option<Accepted>,

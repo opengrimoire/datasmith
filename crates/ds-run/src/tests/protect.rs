@@ -5,7 +5,8 @@ mod save;
 use super::Test;
 use crate::prepare::Snapshot;
 use crate::protect::about::{Guessed, guesses};
-use crate::protect::measure::{Block, is_worse, limit};
+use crate::protect::improve::{Choice, Improved, improve};
+use crate::protect::measure::{Block, LeftOut, is_worse, limit};
 use crate::protect::{Finished, Made, make, try_copy};
 use crate::tables::Areas;
 use ds_engine::export::texts;
@@ -109,6 +110,7 @@ impl Clinic {
             key: CopyKey::Once {},
             columns: Vec::new(),
             destination: Destination::Sqlite { way: Way::Replace },
+            leaves_out: false,
             accepted: None,
         };
         let mut clinic = Self {
@@ -239,6 +241,17 @@ impl Clinic {
         let guesses = guesses(work, &snapshot, &finished.originals()).unwrap();
         let copy = (&self.copy, key);
         try_copy(work, &snapshot, copy, &finished.originals(), &guesses).unwrap()
+    }
+
+    /// A copy, and the search for a better one.
+    fn improved(&self, key: &Secret) -> (Made, Improved) {
+        let (work, snapshot) = (&self.test.work, self.snapshot());
+        let finished = self.finished(&snapshot);
+        let originals = finished.originals();
+        let guesses = guesses(work, &snapshot, &originals).unwrap();
+        let made = try_copy(work, &snapshot, (&self.copy, key), &originals, &guesses).unwrap();
+        let found = improve(work, &snapshot, &self.copy, (&made, &originals), &guesses);
+        (made, found.unwrap().unwrap())
     }
 
     /// The rows of a copied table, in the order of the original.
@@ -556,4 +569,101 @@ fn nothing_of_a_copy_stays_in_the_working_data() {
         .filter(|name| name.starts_with("c_") || name.starts_with("w_"))
         .collect();
     assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn the_search_finds_the_smallest_change_that_makes_every_group_large_enough() {
+    let mut clinic = Clinic::new(quiet);
+    clinic.copy.group = 3;
+    clinic.change(clinic.patients, 3, Method::Keep {});
+    let (made, found) = clinic.improved(&key(1));
+    // Every person has another year of birth.
+    let all = PEOPLE as u64;
+    assert_eq!((found.people, found.small), (all, all));
+    assert_eq!(made.remains.risk.few, found.small);
+    let (birth, city) = (
+        clinic.column(clinic.patients, 3),
+        clinic.column(clinic.patients, 4),
+    );
+    let sites: Vec<_> = found
+        .columns
+        .iter()
+        .map(|one| (one.table, one.column))
+        .collect();
+    assert_eq!(sites, [(clinic.patients, birth), (clinic.patients, city)]);
+    let methods = |choice: &Choice| -> Vec<Method> {
+        choice
+            .steps
+            .iter()
+            .map(|step| step.method.clone())
+            .collect()
+    };
+    let small = |choice: &Choice| -> Vec<Option<u64>> {
+        choice.steps.iter().map(|step| step.small).collect()
+    };
+    let period = |to| Method::Period { to };
+    // The month and the year of the day put nobody together, so they are no steps.
+    assert_eq!(
+        methods(&found.columns[0]),
+        [
+            Method::Keep {},
+            period(Period::FiveYears),
+            period(Period::TenYears),
+            Method::Remove {}
+        ]
+    );
+    // Enough people live in each city, so only the common cities is no step.
+    assert_eq!(
+        methods(&found.columns[1]),
+        [Method::Keep {}, Method::Remove {}]
+    );
+    // Ten people of each ten years live in three cities: four, three and three.
+    assert_eq!(
+        small(&found.columns[0]),
+        [Some(all), Some(all), Some(0), Some(0)]
+    );
+    assert_eq!(small(&found.columns[1]), [Some(all), Some(all)]);
+    let whole = found.whole.clone().unwrap();
+    assert_eq!(
+        (whole.steps.as_slice(), whole.small, whole.is_heavy),
+        (&[2, 0][..], 0, false)
+    );
+    // The ten years lose log2(10) of the log2(40) that the day says, and the city loses nothing: 62% and 0%.
+    assert_eq!((found.columns[0].steps[2].lost, whole.lost), (62, 31));
+    assert_eq!(found.nearly, None);
+    assert!(found.is_complete);
+    // The copy with this method has what the search said.
+    clinic.change(clinic.patients, 3, found.columns[0].steps[2].method.clone());
+    assert_eq!(clinic.make(&key(1)).remains.risk.few, 0);
+}
+
+#[test]
+fn a_copy_can_leave_out_the_people_of_small_groups_with_all_their_rows() {
+    let mut clinic = Clinic::new(quiet);
+    clinic.copy.group = 4;
+    let seen = clinic.make(&key(1));
+    // Ten people of each ten years live in three cities: four, three and three.
+    assert_eq!(seen.remains.risk.few, 24);
+    assert_eq!(seen.remains.left_out, LeftOut::default());
+    clinic.copy.leaves_out = true;
+    let made = clinic.make(&key(1));
+    let left_out = LeftOut {
+        people: 24,
+        rows: 24 + 24 * VISITS as u64,
+    };
+    assert_eq!(made.remains.left_out, left_out);
+    assert_eq!((made.remains.risk.people, made.remains.risk.few), (16, 0));
+    assert_eq!(made.remains.blocks, []);
+    let (patients, visits) = (
+        clinic.rows(&made, clinic.patients),
+        clinic.rows(&made, clinic.visits),
+    );
+    assert_eq!((patients.len(), visits.len()), (16, 16 * VISITS));
+    let rows = |table: TableId| made.tables[&table].rows;
+    assert_eq!(
+        (rows(clinic.patients), rows(clinic.visits)),
+        (16, 16 * VISITS as u64)
+    );
+    let known: BTreeSet<&String> = patients.iter().map(|row| &row[0]).collect();
+    assert!(visits.iter().all(|row| known.contains(&row[1])));
 }

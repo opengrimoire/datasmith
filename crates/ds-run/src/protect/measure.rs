@@ -3,9 +3,9 @@
 use crate::RunError;
 use crate::prepare::Snapshot;
 use crate::protect::make::{Copied, Originals};
-use crate::protect::plan::Plan;
+use crate::protect::plan::{CopiedKey, Plan, Planned};
 use ds_engine::Work;
-use ds_engine::risk::{Change, Compared, Pair, Risk, say_an_identifier};
+use ds_engine::risk::{Change, Compared, Pair, Risk, Tie, say_an_identifier};
 use ds_recipe::about::Class;
 use ds_recipe::check::ColumnType;
 use ds_recipe::copies::{Accepted, Method, ProtectedCopy};
@@ -91,12 +91,148 @@ pub struct Remains {
     pub tables: Vec<TableId>,
     /// What stops the copy.
     pub blocks: Vec<Block>,
+    /// The people that the copy leaves out, because their group is too small.
+    pub left_out: LeftOut,
+}
+
+/// The people that are not in a copy, with their rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LeftOut {
+    /// The people.
+    pub people: u64,
+    /// The rows of all tables, also rows of other people that referred to one of these.
+    pub rows: u64,
+}
+
+/// The tables of a copy beside their originals, as the engine compares them: the copied tables first, then the ones
+/// that stay at home.
+pub struct Sides<'a> {
+    tables: Vec<(&'a Planned, bool)>,
+    names: Vec<(&'a str, &'a str)>,
+    columns: Vec<Vec<Compared>>,
+}
+
+impl<'a> Sides<'a> {
+    /// `class_of` says what a column is, also when nobody confirmed it: a phone in a column that stays at home can be
+    /// inside a note of the copy.
+    ///
+    /// # Errors
+    ///
+    /// When the snapshot is not whole.
+    pub fn new(
+        snapshot: &Snapshot,
+        (plan, originals): (&'a Plan, &Originals<'a>),
+        made: &'a BTreeMap<TableId, Copied>,
+        class_of: impl Fn(TableId, ColumnId) -> Class,
+    ) -> Result<Self, RunError> {
+        let copied = plan.tables.iter().map(|table| (table, true));
+        let tables: Vec<_> = copied
+            .chain(plan.at_home.iter().map(|table| (table, false)))
+            .collect();
+        let mut columns = Vec::new();
+        let mut names = Vec::new();
+        for (table, _) in &tables {
+            let states = snapshot.checked.tables.get(&table.id);
+            let states = states.ok_or(RunError::Unknown)?;
+            let own = states.last.iter().enumerate().map(|(place, column)| {
+                let mut copied = table.columns.iter().enumerate();
+                let after = copied.find(|(_, copied)| copied.id == column.id);
+                Compared {
+                    id: column.id,
+                    class: class_of(table.id, column.id),
+                    before: (place, column.kind),
+                    after: after.map(|(place, copied)| {
+                        (place, copied.kind, change(&copied.method, copied.from))
+                    }),
+                }
+            });
+            columns.push(own.collect::<Vec<_>>());
+            names.push((
+                originals.get(&table.id).ok_or(RunError::Unknown)?.name,
+                made.get(&table.id).ok_or(RunError::Unknown)?.name.as_str(),
+            ));
+        }
+        Ok(Self {
+            tables,
+            names,
+            columns,
+        })
+    }
+
+    /// The tables for the engine.
+    #[must_use]
+    pub fn pairs(&self) -> Vec<Pair<'_>> {
+        let all = self.tables.iter().zip(&self.names).zip(&self.columns);
+        all.map(|(((table, is_copied), (before, after)), columns)| Pair {
+            before,
+            after,
+            has_people: table.person.is_some(),
+            is_copied: *is_copied,
+            columns,
+        })
+        .collect()
+    }
+
+    /// The tables, by their place.
+    #[must_use]
+    pub fn tables(&self) -> Vec<TableId> {
+        self.tables.iter().map(|(table, _)| table.id).collect()
+    }
+
+    /// The relations that the copy keeps, for the engine.
+    fn ties(&self, snapshot: &Snapshot) -> Vec<Tie> {
+        let recipe = snapshot.checked.usable(&snapshot.recipe);
+        let place_of = |id: TableId| self.tables.iter().position(|(table, _)| table.id == id);
+        let mut ties = Vec::new();
+        for (from, (table, _)) in self.tables.iter().enumerate() {
+            for id in &table.relations {
+                let relation = recipe.relations.iter().find(|known| known.id == *id);
+                let tie = relation.and_then(|relation| {
+                    let to = place_of(relation.to)?;
+                    let CopiedKey::Columns(key) = &self.tables.get(to)?.0.key else {
+                        return None;
+                    };
+                    let place = |id: &ColumnId| table.columns.iter().position(|own| own.id == *id);
+                    let columns: Option<Vec<usize>> = relation.columns.iter().map(place).collect();
+                    Some(Tie {
+                        from,
+                        columns: columns?,
+                        to,
+                        key: key.clone(),
+                    })
+                });
+                ties.extend(tie);
+            }
+        }
+        ties
+    }
+}
+
+/// Takes the people of small groups out of a copy in the working data, when the copy asks for it.
+///
+/// # Errors
+///
+/// When the engine fails or the work was stopped.
+pub fn leave_out(
+    work: &Work,
+    snapshot: &Snapshot,
+    copy: &ProtectedCopy,
+    sides: &Sides<'_>,
+) -> Result<(LeftOut, Vec<(TableId, u64)>), RunError> {
+    if !copy.leaves_out {
+        return Ok((LeftOut::default(), Vec::new()));
+    }
+    let ties = sides.ties(snapshot);
+    let left = ds_engine::risk::leave_out(work, &sides.pairs(), copy.group, &ties)?;
+    let rows = sides.tables().into_iter().zip(left.rows.iter().copied());
+    let all = LeftOut {
+        people: left.people,
+        rows: left.rows.iter().sum(),
+    };
+    Ok((all, rows.collect()))
 }
 
 /// Compares the finished tables with their copies.
-///
-/// `class_of` says what a column is, also when nobody confirmed it: a phone in a column that stays at home can be inside
-/// a note of the copy.
 ///
 /// # Errors
 ///
@@ -105,47 +241,17 @@ pub fn measure(
     work: &Work,
     snapshot: &Snapshot,
     copy: &ProtectedCopy,
-    (plan, originals): (&Plan, &Originals<'_>),
+    plan: &Plan,
     made: &BTreeMap<TableId, Copied>,
-    class_of: impl Fn(TableId, ColumnId) -> Class,
+    sides: &Sides<'_>,
 ) -> Result<Remains, RunError> {
     let recipe = snapshot.checked.usable(&snapshot.recipe);
-    let all = || {
-        let copied = plan.tables.iter().map(|table| (table, true));
-        copied.chain(plan.at_home.iter().map(|table| (table, false)))
-    };
-    let mut columns = Vec::new();
-    for (table, _) in all() {
-        let states = snapshot.checked.tables.get(&table.id);
-        let states = states.ok_or(RunError::Unknown)?;
-        let own = states.last.iter().enumerate().map(|(place, column)| {
-            let mut copied = table.columns.iter().enumerate();
-            let after = copied.find(|(_, copied)| copied.id == column.id);
-            Compared {
-                id: column.id,
-                class: class_of(table.id, column.id),
-                before: (place, column.kind),
-                after: after.map(|(place, copied)| {
-                    (place, copied.kind, change(&copied.method, copied.from))
-                }),
-            }
-        });
-        columns.push(own.collect::<Vec<_>>());
-    }
-    let mut pairs = Vec::new();
-    for ((table, is_copied), columns) in all().zip(&columns) {
-        pairs.push(Pair {
-            before: originals.get(&table.id).ok_or(RunError::Unknown)?.name,
-            after: &made.get(&table.id).ok_or(RunError::Unknown)?.name,
-            has_people: table.person.is_some(),
-            is_copied,
-            columns,
-        });
-    }
+    let pairs = sides.pairs();
     let mut remains = Remains {
         risk: ds_engine::risk::measure(work, &pairs, copy.group)?,
-        tables: all().map(|(table, _)| table.id).collect(),
+        tables: sides.tables(),
         blocks: Vec::new(),
+        left_out: LeftOut::default(),
     };
     let tables = plan.without_answer.iter();
     let mut blocks: Vec<Block> = tables.map(|&table| Block::NoPerson { table }).collect();

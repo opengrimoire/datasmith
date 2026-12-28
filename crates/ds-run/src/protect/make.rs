@@ -462,7 +462,7 @@ pub const fn other(language: Language) -> &'static str {
 }
 
 /// The decimals of a number column.
-fn scale(kind: ColumnType) -> Option<u32> {
+pub(super) fn scale(kind: ColumnType) -> Option<u32> {
     match kind {
         ColumnType::Integer => Some(0),
         ColumnType::Decimal { scale } => Some(u32::from(scale)),
