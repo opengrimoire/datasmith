@@ -1,27 +1,30 @@
 <!--
   @component
-  The Postgres server that gets the tables. The form tries the connection before the project uses it.
+  The address of a Postgres server, for tables that come from it or go to it. The app tries the connection before it
+  uses the server.
 -->
 <script lang="ts">
-  import { call } from "../../lib/api/client.ts";
-  import type { ProtectionChoice, ServerView } from "../../lib/api/generated/commands.ts";
-  import { workbench } from "../../lib/project/workbench.svelte.ts";
-  import { preferences } from "../../lib/settings/preferences.svelte.ts";
-  import { problemText } from "../../lib/text/problem.ts";
-  import { Attempt } from "../../lib/ui/attempt.svelte.ts";
-  import Button from "../../lib/ui/Button.svelte";
-  import Field from "../../lib/ui/Field.svelte";
-  import Select from "../../lib/ui/Select.svelte";
-
+  import type { ProtectionChoice, ServerInput, ServerView } from "../api/generated/commands.ts";
+  import { preferences } from "../settings/preferences.svelte.ts";
+  import { problemText } from "../text/problem.ts";
+  import { Attempt } from "../ui/attempt.svelte.ts";
+  import Button from "../ui/Button.svelte";
+  import Field from "../ui/Field.svelte";
+  import Select from "../ui/Select.svelte";
   import { portOf } from "./server.ts";
 
   interface Props {
-    /** The server of the project, or `null` before somebody chose one. */
+    /** The server that is used now, or `null` before somebody chose one. */
     server: ServerView | null;
-    onclose: () => void;
+    /** True when the tables go to the server. Then its schema can be missing. */
+    isDestination?: boolean;
+    /** Uses the server. It fails when that is not possible. */
+    onconnect: (input: ServerInput) => Promise<void>;
+    /** Closes the form, when it can be closed without a server. */
+    oncancel?: (() => void) | undefined;
   }
 
-  const { server, onclose }: Props = $props();
+  const { server, isDestination = false, onconnect, oncancel }: Props = $props();
 
   const PROTECTIONS: readonly ProtectionChoice[] = ["checked", "unchecked", "off"];
   const PORT = 5432;
@@ -68,11 +71,7 @@
       // Without a new password the app uses the one that it has.
       password: password === "" ? null : password,
     };
-    const works = await connecting.run(async () => {
-      await call("use_server", input);
-      await workbench.refresh();
-    });
-    if (works) onclose();
+    await connecting.run(() => onconnect(input));
   }
 </script>
 
@@ -96,7 +95,13 @@
   </div>
   <div class="grid grid-cols-2 gap-3">
     <Field label={texts.database} bind:value={database} data disabled={connecting.busy} />
-    <Field label={texts.schema} bind:value={schema} data note={texts.schemaNote} disabled={connecting.busy} />
+    <Field
+      label={texts.schema}
+      bind:value={schema}
+      data
+      note={isDestination ? texts.schemaNote : undefined}
+      disabled={connecting.busy}
+    />
     <Field label={texts.user} bind:value={user} data disabled={connecting.busy} />
     <Field
       label={texts.password}
@@ -128,8 +133,8 @@
     <Button type="submit" disabled={!isComplete || connecting.busy}>
       {connecting.busy ? texts.connecting : texts.connect}
     </Button>
-    {#if server !== null}
-      <Button kind="quiet" disabled={connecting.busy} onclick={onclose}>{t.common.cancel}</Button>
+    {#if oncancel !== undefined}
+      <Button kind="quiet" disabled={connecting.busy} onclick={oncancel}>{t.common.cancel}</Button>
     {/if}
   </div>
 </form>

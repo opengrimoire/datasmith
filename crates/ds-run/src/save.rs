@@ -233,6 +233,13 @@ pub enum Decision {
         /// Why.
         error: ReadError,
     },
+    /// The server of a source does not give its tables.
+    Server {
+        /// The source.
+        source: SourceId,
+        /// Why.
+        error: PostgresError,
+    },
     /// The letters of a file show another encoding than the one that the project reads.
     Letters {
         /// The file.
@@ -682,6 +689,7 @@ impl Decision {
             Self::InFolder { why, .. } => why.asked(),
             Self::Questions(_)
             | Self::File { .. }
+            | Self::Server { .. }
             | Self::NoTable(_)
             | Self::Unclear(_)
             | Self::NoColumns { .. }
@@ -715,6 +723,7 @@ impl Decision {
         match self {
             Self::Questions(_) => Cause::Questions,
             Self::File { .. } => Cause::File,
+            Self::Server { .. } => Cause::Server,
             Self::Letters { .. }
             | Self::NoTable(_)
             | Self::Unclear(_)
@@ -824,6 +833,8 @@ pub fn save(
     context: Context,
     target: Target<'_>,
 ) -> Result<End, RunError> {
+    // The copy of a server is from the last look, and new rows can be there now.
+    run.read_servers_again();
     // This run is the only one, so an open record is of a run that a crash ended.
     let (path, reach);
     let (site, place) = match target.place {
@@ -1144,7 +1155,7 @@ fn is_source(snapshot: &Snapshot, place: &Path) -> bool {
         let folder = folder.canonicalize().ok();
         is_read && folder.is_some() && folder.as_deref() == place.parent()
     };
-    let mut places = snapshot.private.places.values();
+    let mut places = snapshot.private.places.values().filter_map(Place::file);
     places.any(|source| same(source) || around(source))
         || (snapshot.recipe.files().is_some() && written::has_source(snapshot, place))
 }
@@ -1328,6 +1339,10 @@ fn read(
         }
         let failed = |error: RunError| match error {
             RunError::Read(problem) if !error.is_stopped() => Ok(Err(Decision::File {
+                source: source.id,
+                error: problem,
+            })),
+            RunError::Server(problem) if !error.is_stopped() => Ok(Err(Decision::Server {
                 source: source.id,
                 error: problem,
             })),

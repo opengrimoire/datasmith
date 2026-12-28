@@ -19,6 +19,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteRow};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Row};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 mod dictionary;
 mod inside;
@@ -30,11 +31,15 @@ mod relations;
 mod renamed;
 mod server;
 mod shape;
+mod source;
 mod split;
 mod written;
 
 const PLAIN: &str =
     "Folio;Cliente;Importe\nA-1;Ana;1,50\nA-2;Luis;2,00\nA-3;Eva;3,25\nA-4;Ana;4,00\n";
+
+/// The recipe of each test has this identifier.
+const PROJECT: &str = "d0000000000000001";
 
 struct Saving {
     test: Test,
@@ -51,6 +56,11 @@ impl Saving {
     fn new(name: &str, text: impl AsRef<[u8]>) -> Self {
         let mut test = Test::new();
         test.add_file(name, text);
+        Self::of(test)
+    }
+
+    /// The project of a test, with no open question.
+    fn of(mut test: Test) -> Self {
         for area in test
             .recipe
             .sources
@@ -74,7 +84,9 @@ impl Saving {
 
     fn save(&self) -> (State, Result<End, RunError>) {
         let work = self.test.work.another().unwrap();
-        let run = Run::new(&work);
+        let password = self.password.clone();
+        let passwords = Arc::new(move |_: &Server| password.clone());
+        let run = Run::new(&work).with_servers(PROJECT.to_owned(), passwords);
         let result = self.save_with(&work, &run);
         (run.state(), result)
     }

@@ -6,7 +6,11 @@ import type { FormKind } from "./input.ts";
 /** The parts of a project that the window can show. */
 export type Tab = "files" | "clean" | "database" | "run";
 /** A file: one that is not in the project yet, or one that is. */
-export type Chosen = { type: "draft"; id: number } | { type: "source"; id: string };
+export type Chosen =
+  | { type: "draft"; id: number }
+  | { type: "source"; id: string }
+  /** No file yet: the form for the address of a server. */
+  | { type: "server" };
 
 const ALL: View = { type: "all" };
 
@@ -51,6 +55,7 @@ export class Place {
   get file(): Chosen | null {
     const { drafts, sources } = this.#project();
     const chosen = this.#file;
+    if (chosen?.type === "server") return chosen;
     const exists =
       chosen?.type === "draft"
         ? drafts.some((draft) => draft.id === chosen.id)

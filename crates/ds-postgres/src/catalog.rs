@@ -125,7 +125,7 @@ fn constraint(name: &str, rule: &str) -> String {
 }
 
 /// A list of numbers of the catalogs, as one value.
-fn numbers(tables: &[u32]) -> String {
+pub(crate) fn numbers(tables: &[u32]) -> String {
     let all: Vec<String> = tables.iter().map(u32::to_string).collect();
     format!("{{{}}}", all.join(","))
 }

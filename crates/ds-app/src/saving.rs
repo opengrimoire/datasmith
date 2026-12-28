@@ -4,7 +4,7 @@ use crate::changes::set_key;
 use crate::destination::{DestinationKind, chosen, decided, place, written};
 use crate::projects::{FilePath, Nothing};
 use crate::server::{ServerInput, ServerView};
-use crate::session::{KeyLook, SaveRequest, Session, State, Subject};
+use crate::session::{KeyLook, SaveRequest, State, Subject};
 use crate::view::{
     AreaDoubt, BlanksChoice, ColumnKind, Feature, KeyChoice, Language, OthersChoice, RunCause,
     RunOutcome, ThingKind, WayChoice,
@@ -12,9 +12,8 @@ use crate::view::{
 use crate::{App, Folders, Problem, view};
 use ds_output::compared::Other;
 use ds_output::files::Misfit;
-use ds_postgres::{Purpose, connect, never};
+use ds_postgres::Purpose;
 use ds_project::runs::{Cause, Dictionary};
-use ds_project::secrets::Secrets;
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId};
 use ds_recipe::place::Place;
@@ -176,6 +175,14 @@ pub enum DecisionView {
     /// A file is not there or cannot be read.
     File {
         /// The file.
+        #[cfg_attr(test, ts(as = "String"))]
+        source: SourceId,
+        /// Why.
+        problem: Problem,
+    },
+    /// The server of a source does not give its tables.
+    Server {
+        /// The source.
         #[cfg_attr(test, ts(as = "String"))]
         source: SourceId,
         /// Why.
@@ -934,6 +941,10 @@ fn decision_view(recipe: &Recipe, private: &Private, decision: &Decision) -> Dec
             source: *source,
             problem: (*error).into(),
         },
+        Decision::Server { source, error } => DecisionView::Server {
+            source: *source,
+            problem: (*error).into(),
+        },
         Decision::Letters {
             source, damaged, ..
         } => DecisionView::Letters {
@@ -1358,7 +1369,7 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
             _ => place(state, folders).to_string_lossy().into_owned(),
         },
         chosen: decided.is_some(),
-        server: server.map(|server| ServerView::new(server, folders)),
+        server: server.map(|server| ServerView::new(server, &state.secrets)),
         way: recipe.way().into(),
         ready: is_ready(state),
         tables: usable(state)
@@ -1599,23 +1610,10 @@ impl App {
 
     /// Looks if a server can be used, and then keeps it with its password. The next run writes there.
     pub(crate) fn use_server(&self, input: ServerInput) -> Result<SavingView, Problem> {
-        let key = |session: &Session| session.state().snapshot.recipe.id;
-        let project = self.with(|session| Ok(key(session)))?;
-        let secrets = Secrets::new(&self.folders.data);
-        let (server, password) = input.read(&secrets)?;
-        // A server can take long to answer, so nothing waits for it here.
-        connect(&server, &password, Purpose::Destination, never())?.close();
-        self.with(|session| {
-            if key(session) != project {
-                return Err(Problem::Stale);
-            }
+        self.connected(input, Purpose::Destination, |session, server| {
             let mut state = session.state();
             if DestinationKind::of(&state.snapshot.recipe) != DestinationKind::Postgres {
                 return Err(Problem::Stale);
-            }
-            match password.reveal() {
-                "" => secrets.forget(&server)?,
-                text => secrets.save(&server, text)?,
             }
             goes_to(&mut state, server.into())?;
             saving(&state, &self.folders)

@@ -1,6 +1,8 @@
 //! The list of commands. Types for the interface come from the same list.
 
-use crate::changes::{CellInput, ChangeInput, OpenedCell, PlaceInput, RepairInput, TryTextInput};
+use crate::changes::{
+    CellInput, ChangeInput, OpenedCell, PlaceInput, PlaceServerInput, RepairInput, TryTextInput,
+};
 use crate::column::{ColumnDetail, ColumnInput};
 use crate::drafts::{
     AddDraftInput, DraftChangeInput, DraftId, DraftView, FilePaths, RawRowView, RawRowsInput,
@@ -73,6 +75,10 @@ commands! {
     status(Nothing) -> Status;
     /// Starts to read files. Each one is a draft until a person adds it.
     read_files(FilePaths) -> Vec<u32>;
+    /// Looks if the tables of a server can be read, before there is a project for them. It keeps nothing.
+    try_server(ServerInput) -> Done;
+    /// Starts to read the tables of a server, when it can be used. They are a draft until a person adds them.
+    read_server(ServerInput) -> u32;
     /// Shows a draft.
     draft(DraftId) -> DraftView;
     /// Shows rows of the file of a draft as they are, or nothing when the app has to read them first.
@@ -87,6 +93,8 @@ commands! {
     drop_draft(DraftId) -> ProjectView;
     /// Says where a file of the project is now.
     place_source(PlaceInput) -> ProjectView;
+    /// Says which server has the tables of a source now, when it can be used.
+    place_server(PlaceServerInput) -> ProjectView;
     /// Makes a decision.
     change(ChangeInput) -> ProjectView;
     /// Reads a cell to change it.

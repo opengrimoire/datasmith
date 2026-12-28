@@ -258,7 +258,7 @@ export const en = {
     /** The names of the columns that the app makes for the lists of a file. */
     made: { id: "id", place: "place", value: "value" },
     rowsOfData: (count: number) => `${some(count, "row", "rows")} of data`,
-    unread: "Not read from this file:",
+    unread: "Not read:",
     columnOf: (column: string, table: string) => `${column} in ${table}`,
     unreadWhy: {
       view: (names: string) => `${names}: only a view of other tables`,
@@ -267,6 +267,8 @@ export const en = {
       content: (names: string) => `${names}: pictures, files, damaged letters or very long values`,
       unreadable: (names: string) => `${names}: damaged`,
       lists: (names: string) => `${names}: lists inside other lists`,
+      denied: (names: string) => `${names}: this user has no right to read it`,
+      hidden: (names: string) => `${names}: the server hides some rows from this user`,
     } satisfies Record<WhyOut, (names: string) => string>,
     target: "Goes to",
     newTable: "a new table",
@@ -302,6 +304,9 @@ export const en = {
     moreColumns: (count: number) => some(count, "more column", "more columns"),
     lost: "This computer does not know where the file is.",
     choosePlace: "Choose the file",
+    server: "Tables of a Postgres server",
+    useServer: "Use a Postgres server",
+    changeServer: "Change the server",
     lostFolder: "This computer does not know where the folder is.",
     chooseFolderPlace: "Choose the folder",
     readAgain: "Change how it is read",
@@ -1135,6 +1140,7 @@ export const en = {
       `This project needs the name ${thing} in ${name}, and other people already use it there for something else.`,
     seeFile: "See the file",
     seeFolder: "See the folder",
+    seeServer: "See the server",
     rows: (name: string, kinds: string) =>
       `${name} has rows of a kind that it did not have the last time: ${kinds}.`,
     rowKinds: {

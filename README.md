@@ -6,7 +6,7 @@ It is free and open source, and it works on your own computer. It needs no accou
 
 ## What works today
 
-- **Read** text files (CSV, TSV and others), Excel (`.xlsx` and `.xls`), OpenDocument spreadsheets, JSON (also one record in each line) and SQLite databases. Lists inside a JSON file become related tables. The app finds the tables, the header, the letters and the separator, also when a file has titles, notes, total rows or several tables in one sheet.
+- **Read** text files (CSV, TSV and others), Excel (`.xlsx` and `.xls`), OpenDocument spreadsheets, JSON (also one record in each line), SQLite databases and the tables of a Postgres server. Lists inside a JSON file become related tables. The app finds the tables, the header, the letters and the separator, also when a file has titles, notes, total rows or several tables in one sheet.
 - **Understand** each column. The app proposes a type with its reason and shows the values that do not fit. When the file does not have the answer, for example if the day or the month comes first, it asks.
 - **Correct** a cell, a type, a name, or the words that mean "missing". Each change has undo.
 - **Change** the table with steps: filters, formulas, similar spellings, months that become rows, groups, values of another table, and rules. The app shows the result before you accept a step.
@@ -16,9 +16,9 @@ It is free and open source, and it works on your own computer. It needs no accou
 - **Save** into a SQLite or Postgres database with exact types and keys, or as an Excel workbook, CSV files or Parquet files. What was there before stays as it was until the new result is complete.
 - **Explain** the saved tables with a page beside them, and the same as JSON: what each table and column means, its type, its relations and the file it comes from. It has no values of the data.
 
-The interface is in English and Spanish. Protected copies and runs without the app are not ready, and Postgres is not a source yet.
+The interface is in English and Spanish. Protected copies and runs without the app are not ready.
 
-The connection to a Postgres server is encrypted and its certificate is checked, unless you choose otherwise. The password is not in the project or its recipe. It is in a file in the data folder of the app that only your user can open, and it is not encrypted.
+The app only reads from a server that is a source. The connection to a Postgres server is encrypted and its certificate is checked, unless you choose otherwise. The password is not in the project or its recipe. It is in a file in the data folder of the app that only your user can open, and it is not encrypted.
 
 ## Build
 

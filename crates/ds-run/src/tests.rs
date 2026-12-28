@@ -15,6 +15,7 @@ use ds_import::layout::Start;
 use ds_import::{Limits, ReadError, Watch};
 use ds_recipe::check::check;
 use ds_recipe::ids::{ColumnId, ProjectId, SourceId, TableId, ValueId};
+use ds_recipe::place::Place;
 use ds_recipe::private::Private;
 use ds_recipe::reading::number::Unit;
 use ds_recipe::recipe::{
@@ -119,15 +120,22 @@ impl Test {
     /// Adds a file that stays in the folder, as the app does.
     fn add_file(&mut self, name: &str, text: impl AsRef<[u8]>) -> Vec<TableId> {
         let file = self.read(name, text);
+        let path = self.folder.path().join(name);
+        self.add_read(name, path.into(), &file)
+    }
+
+    /// Adds what was read from a file or a server, as the app does.
+    fn add_read(&mut self, name: &str, place: Place, file: &FileTables) -> Vec<TableId> {
         let draft = Draft::new(&self.work, file.clone(), 2026).unwrap();
         let added = self.add_draft(name, &draft).unwrap();
-        let path = self.folder.path().join(name);
-        self.private.places.insert(added.source, path);
+        self.private.places.insert(added.source, place);
         for (_, area, found) in &added.tables {
             let shape = found.remembered(&file.hash);
             self.private.shapes.insert(*area, shape);
         }
-        self.private.contents.insert(added.source, file.hash);
+        self.private
+            .contents
+            .insert(added.source, file.hash.clone());
         added.tables.into_iter().map(|(table, ..)| table).collect()
     }
 

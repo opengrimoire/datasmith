@@ -3,11 +3,18 @@
   A file of the project: where it is, how it is read, and what happens with its doubtful rows.
 -->
 <script lang="ts">
-  import type { AreaDoubt, ProjectView, RowChoice, SourceView } from "../../lib/api/generated/commands.ts";
-
+  import { call } from "../../lib/api/client.ts";
+  import type {
+    AreaDoubt,
+    ProjectView,
+    RowChoice,
+    ServerInput,
+    SourceView,
+  } from "../../lib/api/generated/commands.ts";
   import type { System } from "../../lib/api/system.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
   import { readAgain } from "../../lib/project/read-again.ts";
+  import ServerForm from "../../lib/project/ServerForm.svelte";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import Button from "../../lib/ui/Button.svelte";
@@ -18,10 +25,14 @@
   const { source, project, place }: { source: SourceView; project: ProjectView; place: Place } = $props();
 
   const t = $derived(preferences.t);
+  let isConnecting = $state(false);
+  /** The app does not know where the source is, so it cannot be read. */
+  const isNowhere = $derived(source.place === null && source.server === null);
   const isLost = $derived(
-    source.place === null ||
-      source.areas.some((area) => area.problem?.code === "file" && area.problem.why === "gone"),
+    isNowhere || source.areas.some((area) => area.problem?.code === "file" && area.problem.why === "gone"),
   );
+  /** A database can be a file or be on a server, and it can move from one to the other. */
+  const isDatabase = $derived(source.format.type === "database");
 
   /** The tables that take the rows of an area. */
   function tablesOf(area: string): { id: string; name: string }[] {
@@ -57,12 +68,35 @@
       <p class="text-text-2 first-letter:uppercase">{reading}</p>
       {#if source.place !== null}
         <p class="text-[0.78125rem] leading-4 break-all text-text-3">{source.place}</p>
+      {:else if source.server !== null}
+        {const { host, database, schema, user } = $derived(source.server)}
+        <p class="text-[0.78125rem] leading-4 break-all text-text-3">
+          {database} ({host}). {t.database.server.about(schema, user)}
+        </p>
       {/if}
     </div>
-    <Button disabled={source.place === null} onclick={() => void readAgain(place, source.id)}>
-      {t.files.readAgain}
-    </Button>
+    <div class="flex flex-wrap gap-1">
+      {#if source.server !== null}
+        <Button kind="quiet" aria-expanded={isConnecting} onclick={() => (isConnecting = !isConnecting)}>
+          {t.files.changeServer}
+        </Button>
+      {/if}
+      <Button disabled={isNowhere} onclick={() => void readAgain(place, source.id)}>
+        {t.files.readAgain}
+      </Button>
+    </div>
   </header>
+  {#if isConnecting}
+    <ServerForm
+      server={source.server}
+      onconnect={async (server: ServerInput) => {
+        await call("place_server", { source: source.id, server });
+        await workbench.refresh();
+        isConnecting = false;
+      }}
+      oncancel={() => (isConnecting = false)}
+    />
+  {/if}
 
   {#if isLost}
     <div class="flex flex-wrap items-center gap-3">
@@ -70,6 +104,9 @@
       <Button onclick={choose}>
         {source.files === null ? t.files.choosePlace : t.files.chooseFolderPlace}
       </Button>
+      {#if isDatabase && source.server === null && !isConnecting}
+        <Button onclick={() => (isConnecting = true)}>{t.files.useServer}</Button>
+      {/if}
     </div>
   {/if}
 
@@ -113,7 +150,7 @@
                 <span class="min-w-0 break-words">{header}</span>
                 <Button
                   kind="quiet"
-                  disabled={source.place === null}
+                  disabled={isNowhere}
                   title={t.files.readColumn(header)}
                   onclick={() => void readAgain(place, source.id, { area: area.id, headers: [header] })}
                 >

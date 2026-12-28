@@ -7,13 +7,15 @@
   import type { Chosen, Place } from "../../lib/project/place.svelte.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
+  import Button from "../../lib/ui/Button.svelte";
   import DropField from "../../lib/ui/DropField.svelte";
 
   const { project, place }: { project: ProjectView; place: Place } = $props();
   const t = $derived(preferences.t);
 
-  function isShown(file: Chosen): boolean {
-    return place.file?.type === file.type && place.file.id === file.id;
+  function isShown(file: Exclude<Chosen, { type: "server" }>): boolean {
+    const now = place.file;
+    return now !== null && now.type === file.type && "id" in now && now.id === file.id;
   }
 
   async function add(paths: string[]): Promise<void> {
@@ -23,7 +25,7 @@
   }
 </script>
 
-{#snippet item(file: Chosen, name: string, isProblem: boolean)}
+{#snippet item(file: Exclude<Chosen, { type: "server" }>, name: string, isProblem: boolean)}
   <li>
     <button
       type="button"
@@ -58,4 +60,17 @@
     {/each}
   </ul>
 {/if}
-<div class="px-3 pb-3"><DropField small onfiles={add} /></div>
+<div class="px-3 pb-3">
+  <DropField small onfiles={add} />
+  <div class="flex pt-1">
+    <Button
+      kind="quiet"
+      onclick={() => {
+        place.file = { type: "server" };
+        place.tab = "files";
+      }}
+    >
+      {t.files.useServer}
+    </Button>
+  </div>
+</div>

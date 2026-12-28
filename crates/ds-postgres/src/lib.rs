@@ -14,6 +14,7 @@ mod error;
 mod inside;
 mod schema;
 mod session;
+mod source;
 mod staging;
 mod state;
 #[cfg(feature = "testing")]
@@ -29,4 +30,5 @@ pub use error::{Code, PostgresError, Refusal};
 pub use inside::{Blocked, Finished, Inside};
 pub use schema::stored;
 pub use session::{Access, Session, Stop, never};
+pub use source::{Part, SourceColumn, SourceReference, SourceTable, Unread, read};
 pub use staging::{Aim, Staging, TableWriter};

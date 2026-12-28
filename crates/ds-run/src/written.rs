@@ -17,6 +17,7 @@ use ds_output::sqlite::{Mark, resolve, unfinished};
 use ds_output::table::{Table, tables};
 use ds_project::runs::{Aside, Outcome, Record};
 use ds_recipe::ids::TableId;
+use ds_recipe::place::Place;
 use ds_recipe::recipe::FilesFormat;
 use std::collections::BTreeMap;
 use std::fs;
@@ -27,7 +28,7 @@ pub(crate) const FILES: u8 = 1;
 
 /// True when a source is at the place, or one of both is inside the other.
 pub(crate) fn has_source(snapshot: &Snapshot, place: &Path) -> bool {
-    let mut places = snapshot.private.places.values();
+    let mut places = snapshot.private.places.values().filter_map(Place::file);
     places.any(|source| {
         let source = resolve(source);
         source.is_ok_and(|source| source.starts_with(place) || place.starts_with(source))

@@ -28,7 +28,7 @@
     <p class="break-words">{t.files.columnsWaiting(name, t.common.list(area.newColumns), count)}</p>
     <div class="flex flex-wrap gap-2">
       <Button
-        disabled={source.place === null}
+        disabled={source.place === null && source.server === null}
         onclick={() => void readAgain(place, source.id, { area: area.id, headers: area.newColumns })}
       >
         {t.files.addColumns(count)}

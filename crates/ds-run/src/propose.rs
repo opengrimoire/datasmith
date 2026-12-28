@@ -412,7 +412,9 @@ impl Draft {
                 into: None,
             })
             .collect();
-        if let [only] = &mut chosen[..] {
+        // The only sheet of a workbook often has a name that says nothing. A table of a database has a real one.
+        let is_database = matches!(self.format, FileFormat::Database {});
+        if let ([only], false) = (&mut chosen[..], is_database) {
             file_name.clone_into(&mut only.name);
         }
         chosen

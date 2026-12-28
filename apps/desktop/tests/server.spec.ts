@@ -80,6 +80,46 @@ for (const [language, theme] of [
     await expect(page.getByText("postgres (localhost)").first()).toBeVisible();
     await expect(page.getByText(/\/.+\.dictionary\.html/)).toBeVisible();
     await look(page, `server-saved-${language}-${theme}`);
+    await page.setViewportSize({ width: 1440, height: 860 });
+
+    // Another project reads the same tables. A wrong password leaves no empty project behind.
+    await page.getByRole("button", { name: t.projects.title }).click();
+    await page.getByRole("button", { name: t.files.useServer }).click();
+    const named = page.getByRole("button", { name: "postgres", exact: true });
+    const before = await named.count();
+    await write(words.host, "localhost");
+    await write(words.port, port ?? "");
+    await write(words.database, "postgres");
+    await write(words.schema, `shop_${language}`);
+    await write(words.user, "postgres");
+    await write(words.password, "wrong");
+    await connect.click();
+    await expect(page.getByText(t.connectionProblems.authority)).toBeVisible();
+    await write(words.authority, authority ?? "");
+    await connect.click();
+    await expect(page.getByText(t.connectionProblems.login)).toBeVisible();
+    await expect(named).toHaveCount(before);
+    await look(page, `server-source-form-${language}-${theme}`);
+    await page.setViewportSize({ width: 1440, height: 860 });
+    await write(words.password, password ?? "");
+    await connect.click();
+    await expect(page.getByRole("button", { name: t.files.add(1) })).toBeVisible();
+    await look(page, `server-draft-${language}-${theme}`);
+    await page.setViewportSize({ width: 1440, height: 860 });
+    await page.getByRole("button", { name: t.files.add(1) }).click();
+    await expect(page.getByRole("grid")).toHaveAttribute("aria-rowcount", "3");
+    await page.getByRole("tab", { name: t.project.files }).click();
+    await expect(page.getByText(words.about(`shop_${language}`, "postgres"))).toBeVisible();
+    await page.getByRole("button", { name: t.files.changeServer }).click();
+    await expect(page.getByText(words.passwordKept)).toBeVisible();
+    await look(page, `server-source-${language}-${theme}`);
+    await page.setViewportSize({ width: 1440, height: 860 });
+    await connect.click();
+    await expect(connect).toBeHidden();
+    // The place for more files leads to the same form.
+    await page.getByRole("button", { name: t.files.useServer }).click();
+    await expect(page.getByRole("heading", { name: t.files.server })).toBeVisible();
+    await look(page, `server-another-${language}-${theme}`);
 
     // The refusals of the server are part of the test.
     expect(problems.filter((one) => !one.includes('"connection"'))).toEqual([]);

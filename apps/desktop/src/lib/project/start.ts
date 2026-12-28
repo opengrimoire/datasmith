@@ -1,4 +1,5 @@
-import type { Language } from "../api/generated/commands.ts";
+import { call } from "../api/client.ts";
+import type { Language, ServerInput } from "../api/generated/commands.ts";
 import { workbench } from "./workbench.svelte.ts";
 
 /** The endings of the files that the app reads. */
@@ -21,6 +22,20 @@ export async function startWith(paths: string[], otherwise: string): Promise<voi
   if (first === undefined) return;
   await workbench.ask("create_project", { name: nameOfFile(first) || otherwise });
   await workbench.read(paths);
+}
+
+/** Makes a project with the tables of a server. A server that does not work leaves no empty project. */
+export async function startWithServer(input: ServerInput): Promise<void> {
+  await call("try_server", input);
+  await workbench.ask("create_project", { name: input.database.trim() });
+  await readServer(input);
+}
+
+/** Reads the tables of a server for the open project. The number of the draft comes back. */
+export async function readServer(input: ServerInput): Promise<number> {
+  const draft = await call("read_server", input);
+  await workbench.refresh();
+  return draft;
 }
 
 /** Makes a project with generated messy files. */

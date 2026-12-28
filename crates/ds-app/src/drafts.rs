@@ -1,6 +1,7 @@
 //! Commands for files that are not in the project yet.
 
 use crate::projects::Nothing;
+use crate::server::ServerInput;
 use crate::session::{DraftJob, DraftSlot, SheetChoice, State, Subject, lock};
 use crate::view::{
     AreaDoubt, ColumnAsk, ColumnNotice, Encoding, Format, ProjectView, Reading, RowChoice,
@@ -8,6 +9,7 @@ use crate::view::{
 };
 
 use crate::{App, FileProblem, Problem, overview};
+use ds_postgres::Purpose;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, TableId};
 use ds_recipe::reading::date::month_number;
 use ds_recipe::reading::text::TextFormat;
@@ -674,10 +676,20 @@ impl App {
         self.with(|session| {
             let mut state = session.state();
             let paths = paths.into_iter();
-            let ids = paths.map(|(path, is_folder)| state.add_draft(path, is_folder));
+            let ids = paths.map(|(path, is_folder)| state.add_draft(path.into(), is_folder));
             let ids = ids.collect::<Result<_, _>>();
             session.shared.wake(&state);
             ids
+        })
+    }
+
+    /// Looks if a server can be used, keeps its password and starts a draft for its tables.
+    pub(crate) fn read_server(&self, input: ServerInput) -> Result<u32, Problem> {
+        self.connected(input, Purpose::Source, |session, server| {
+            let mut state = session.state();
+            let id = state.add_draft(server.into(), false)?;
+            session.shared.wake(&state);
+            Ok(id)
         })
     }
 
@@ -792,7 +804,7 @@ impl App {
             }
             let slot = state.drafts.get(&input.draft).ok_or(Problem::NotThere)?;
             let mut draft: Arc<Draft> = slot.draft.clone().ok_or(Problem::NotThere)?;
-            let (name, path, source) = (slot.name.clone(), slot.path.clone(), slot.source);
+            let (name, place, source) = (slot.name.clone(), slot.place.clone(), slot.source);
             let chosen: Vec<Chosen> = input
                 .tables
                 .into_iter()
@@ -831,7 +843,7 @@ impl App {
                 .collect();
             let folder = added.folder;
             state.project.change_private(|private| {
-                private.places.insert(added.source, path);
+                private.places.insert(added.source, place);
                 private.contents.insert(added.source, draft.hash.clone());
                 read_instead(private, added.source, shapes, folder);
             })?;

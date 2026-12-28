@@ -143,16 +143,16 @@ pub(crate) fn place(state: &State, folders: &Folders) -> PathBuf {
         return fitted(place, kind);
     }
     let mut files = recipe.sources.iter();
-    let first = files.find_map(|source| private.places.get(&source.id));
+    let first = files.find_map(|source| private.places.get(&source.id)?.file());
     let folder = first
-        .and_then(|file| file.parent())
+        .and_then(Path::parent)
         // Nobody finds a database in the folder of the app.
         .filter(|folder| folder.is_absolute() && !folder.starts_with(&folders.data))
         .unwrap_or(&folders.documents);
     // A project of a file often has the name of that file. The result goes beside it, never into it.
     let lower = |place: &Path| PathBuf::from(place.to_string_lossy().to_lowercase());
     let is_source = |place: &Path| {
-        let mut files = private.places.values();
+        let mut files = private.places.values().filter_map(Place::file);
         files.any(|file| lower(file).starts_with(lower(place)))
     };
     let name = file_name(&recipe.name);

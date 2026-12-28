@@ -1,6 +1,7 @@
 //! A file that a person gives to the app. Its content decides what it is, and not its name.
 
 use crate::cell::Row;
+use crate::copy::Copy;
 use crate::database::{self, Database, LeftOut, Links};
 use crate::error::ReadError;
 use crate::json::{self, Json};
@@ -42,6 +43,8 @@ pub enum Content {
     Database(Box<Database>),
     /// Lists and objects in a text.
     Json(Box<Json>),
+    /// The copy of the tables of a server.
+    Server(Box<Copy>),
 }
 
 /// The size and the time of a file. When one is different, another program wrote the file.
@@ -103,6 +106,24 @@ impl Source {
             stamp,
             watch,
             letters,
+        })
+    }
+
+    /// Opens the copy of the tables of a server. The content of a file never decides that it is one, because only our
+    /// own program makes them.
+    ///
+    /// # Errors
+    ///
+    /// [`ReadError::Gone`] without a copy, [`ReadError::Broken`] when it is damaged or of another version, and
+    /// [`ReadError::NoTable`] when no table of the server can be read.
+    pub fn open_copy(path: &Path, watch: Arc<Watch>) -> Result<Self, ReadError> {
+        let stamp = Stamp::of(path)?;
+        Ok(Self {
+            path: path.to_owned(),
+            content: Content::Server(Box::new(Copy::open(path)?)),
+            stamp,
+            watch,
+            letters: None,
         })
     }
 
@@ -171,6 +192,7 @@ impl Source {
             Content::Book(book) => book.sheets(),
             Content::Database(database) => database.sheets(),
             Content::Json(json) => json.sheets(),
+            Content::Server(copy) => copy.sheets(),
         }
     }
 
@@ -181,6 +203,7 @@ impl Source {
             Content::Text(_) | Content::Book(_) => &[],
             Content::Database(database) => database.left_out(),
             Content::Json(json) => json.left_out(),
+            Content::Server(copy) => copy.left_out(),
         }
     }
 
@@ -191,6 +214,7 @@ impl Source {
             Content::Text(_) | Content::Book(_) => None,
             Content::Database(database) => database.declared(sheet),
             Content::Json(json) => json.declared(sheet),
+            Content::Server(copy) => copy.declared(sheet),
         }
     }
 
@@ -201,6 +225,7 @@ impl Source {
             Content::Text(_) | Content::Book(_) => Links::default(),
             Content::Database(database) => database.links(sheet).cloned().unwrap_or_default(),
             Content::Json(json) => json.links(sheet).cloned().unwrap_or_default(),
+            Content::Server(copy) => copy.links(sheet).cloned().unwrap_or_default(),
         }
     }
 
@@ -211,7 +236,9 @@ impl Source {
     /// When the file is damaged.
     pub fn merges(&mut self, sheet: &str) -> Result<Vec<Merge>, ReadError> {
         match &mut self.content {
-            Content::Text(_) | Content::Database(_) | Content::Json(_) => Ok(Vec::new()),
+            Content::Text(_) | Content::Database(_) | Content::Json(_) | Content::Server(_) => {
+                Ok(Vec::new())
+            }
             Content::Book(book) => book.merges(sheet),
         }
     }
@@ -256,6 +283,10 @@ impl Source {
                 let input = Watched::new(file, Arc::clone(&watch));
                 json.read_rows(input, sheet, limits, sink)
             }
+            Content::Server(copy) => {
+                watch.begin(0);
+                copy.read_rows(sheet, limits, sink)
+            }
         };
         if self.watch.is_stopped() {
             return Err(ReadError::Stopped);
@@ -278,6 +309,9 @@ impl Source {
             self.check_unchanged()?;
             return Ok(json.hash().to_owned());
         }
+        if let Content::Server(copy) = &self.content {
+            return Ok(copy.hash().to_owned());
+        }
         let hash = hash_file(&self.path, self.stamp.bytes, &self.watch)?;
         self.check_unchanged()?;
         Ok(hash)
@@ -288,6 +322,10 @@ impl Source {
         // Its transaction gives the same rows also when another program writes.
         if let Content::Database(database) = &self.content {
             return database.check();
+        }
+        // It stays open, so a newer copy in its place changes nothing here.
+        if matches!(self.content, Content::Server(_)) {
+            return Ok(());
         }
         if Stamp::of(&self.path)? == self.stamp {
             Ok(())

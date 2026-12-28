@@ -24,10 +24,11 @@ use ds_engine::{Work, cache};
 use ds_import::source::hash_of;
 use ds_import::{Limits, ReadError};
 use ds_recipe::ids::{AreaId, ColumnId, SourceId};
+use ds_recipe::place::Place;
 use ds_recipe::private::{self, FolderFile, Looks, Twin};
 use ds_recipe::recipe::{Area, AreaColumn, AreaDoubt, Recipe, Source};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Most files that a folder can have. A list is never cut, because rows would then be missing without a word.
 const MOST_FILES: usize = 1_000;
@@ -260,8 +261,9 @@ fn open(
 }
 
 fn place_of<'a>(snapshot: &'a Snapshot, source: &Source) -> Result<&'a Path, RunError> {
-    let path = snapshot.private.places.get(&source.id);
-    path.map(PathBuf::as_path)
+    let place = snapshot.private.places.get(&source.id);
+    place
+        .and_then(Place::file)
         .ok_or(RunError::Read(ReadError::Gone))
 }
 

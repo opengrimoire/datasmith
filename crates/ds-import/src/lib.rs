@@ -5,6 +5,7 @@
 
 pub mod area;
 pub mod cell;
+pub mod copy;
 pub mod database;
 pub mod error;
 pub mod json;

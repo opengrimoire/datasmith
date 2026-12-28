@@ -4,21 +4,23 @@
   about its rows.
 -->
 <script lang="ts">
+  import { call } from "../../lib/api/client.ts";
   import type {
     BlanksChoice,
     DestinationKind,
     OthersChoice,
     SavingView,
+    ServerInput,
     TableKeyView,
     TableView,
     WayChoice,
   } from "../../lib/api/generated/commands.ts";
+  import ServerForm from "../../lib/project/ServerForm.svelte";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import Button from "../../lib/ui/Button.svelte";
   import Select from "../../lib/ui/Select.svelte";
   import { isDatabase, placeName } from "../run/words.ts";
-  import Server from "./Server.svelte";
 
   interface Props {
     view: SavingView;
@@ -85,7 +87,16 @@
     if (kind !== view.kind) void workbench.change({ type: "setDestination", kind });
   })}
   {#if view.kind === "postgres" && (view.server === null || isConnecting)}
-    <Server server={view.server} onclose={() => (isConnecting = false)} />
+    <ServerForm
+      server={view.server}
+      isDestination
+      onconnect={async (input: ServerInput) => {
+        await call("use_server", input);
+        await workbench.refresh();
+        isConnecting = false;
+      }}
+      oncancel={view.server === null ? undefined : () => (isConnecting = false)}
+    />
   {/if}
   {#if isDatabase(view.kind)}
     {@render answer(t.database.how, view.way, ways, (way: WayChoice) => {

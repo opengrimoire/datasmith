@@ -8,7 +8,8 @@
   import { call, problemOf } from "../lib/api/client.ts";
   import type { Problem, ProjectCard } from "../lib/api/generated/commands.ts";
   import { system } from "../lib/api/system.ts";
-  import { startExample, startWith } from "../lib/project/start.ts";
+  import ServerForm from "../lib/project/ServerForm.svelte";
+  import { startExample, startWith, startWithServer } from "../lib/project/start.ts";
   import { workbench } from "../lib/project/workbench.svelte.ts";
   import Settings from "../lib/settings/Settings.svelte";
   import { preferences } from "../lib/settings/preferences.svelte.ts";
@@ -25,6 +26,7 @@
   let cards = $state.raw<ProjectCard[] | null>(null);
   let listProblem = $state.raw<Problem | null>(null);
   let settings = $state(false);
+  let isConnecting = $state(false);
   let menu = $state.raw<{ card: ProjectCard; anchor: Element } | null>(null);
 
   const present = $derived(cards?.filter((card) => !card.deleted) ?? []);
@@ -83,10 +85,21 @@
         >
           {t.projects.example}
         </Button>
+        <Button
+          kind="quiet"
+          disabled={attempt.busy}
+          aria-expanded={isConnecting}
+          onclick={() => (isConnecting = !isConnecting)}
+        >
+          {t.files.useServer}
+        </Button>
         <Button kind="quiet" disabled={attempt.busy} onclick={() => void attempt.run(openRecipe)}>
           {t.projects.openRecipe}
         </Button>
       </div>
+      {#if isConnecting}
+        <ServerForm server={null} onconnect={startWithServer} oncancel={() => (isConnecting = false)} />
+      {/if}
       {#if attempt.problem !== null}
         <Trouble problem={attempt.problem} onclose={() => (attempt.problem = null)} />
       {/if}

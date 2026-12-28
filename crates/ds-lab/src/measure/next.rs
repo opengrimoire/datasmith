@@ -202,7 +202,7 @@ impl Run<'_> {
     pub(super) fn find_files(&mut self, places: &Places) {
         for (source, file) in self.recipe.sources.iter().zip(&self.truth.files) {
             let place = places.files.join(file);
-            self.private.places.insert(source.id, place);
+            self.private.places.insert(source.id, place.into());
         }
     }
 

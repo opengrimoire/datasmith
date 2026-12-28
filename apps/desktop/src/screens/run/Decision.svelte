@@ -55,7 +55,10 @@
   const table = $derived(
     "table" in cause ? project.tables.find((table) => table.id === cause.table) : undefined,
   );
-  const seeSource = $derived((source?.files ?? null) === null ? t.run.seeFile : t.run.seeFolder);
+  const seeSource = $derived.by(() => {
+    if ((source?.server ?? null) !== null) return t.run.seeServer;
+    return (source?.files ?? null) === null ? t.run.seeFile : t.run.seeFolder;
+  });
 
   /** The question that the person said "no, stop here" to. */
   let refused = $state.raw<DecisionView | null>(null);
@@ -213,6 +216,8 @@
       case "questions":
         return t.run.questions(cause.count);
       case "file":
+        return `${t.run.file(file)} ${problemText(t, cause.problem)}`;
+      case "server":
         return `${t.run.file(file)} ${problemText(t, cause.problem)}`;
       case "letters":
         return t.run.letters(file, cause.damaged);
@@ -458,6 +463,9 @@
       <Button onclick={chooseFile}>
         {(source?.files ?? null) === null ? t.files.choosePlace : t.files.chooseFolderPlace}
       </Button>
+    {:else if decision.type === "server"}
+      <Button onclick={() => onsave(null)}>{t.common.retry}</Button>
+      <Button onclick={seeFile}>{seeSource}</Button>
     {:else if decision.type === "noTable" || (decision.type === "noColumns" && accept === null) || decision.type === "unclear"}
       <Button onclick={seeFile}>{seeSource}</Button>
     {:else if decision.type === "otherWay"}

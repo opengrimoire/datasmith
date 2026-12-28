@@ -4,7 +4,9 @@
 //! what a person must see about them.
 
 use crate::RunError;
+use crate::copies;
 use crate::propose::Draft;
+use crate::run::Run;
 use ds_engine::source::{Shape, SourceRow, SourceWriter};
 use ds_engine::{EngineError, Work, cache};
 use ds_import::area::{self, Found, Search, Sketch};
@@ -13,6 +15,7 @@ use ds_import::layout::{Doubt, Start, Table};
 use ds_import::source::Content;
 use ds_import::text::Evidence;
 use ds_import::{LeftOut, Limits, Links, ReadError, Source, Watch};
+use ds_recipe::place::Server;
 use ds_recipe::private::{self, Twin};
 use ds_recipe::reading::text::{Encoding, TextFormat};
 use ds_recipe::recipe::{Area, AreaDoubt, FileFormat};
@@ -315,7 +318,7 @@ fn format_of(source: &Source) -> FileFormat {
     match source.content() {
         Content::Text(read) => FileFormat::Text { read: *read },
         Content::Book(_) => FileFormat::Book {},
-        Content::Database(_) => FileFormat::Database {},
+        Content::Database(_) | Content::Server(_) => FileFormat::Database {},
         Content::Json(json) => FileFormat::Json {
             read: json.format(),
         },
@@ -358,6 +361,15 @@ impl Opened {
         let source = Source::open_watched(path, format, &limits, watch)?;
         let is_doubtful = is_guess && source.letters().is_some_and(|letters| !letters.is_sure);
         Self::of(source, is_doubtful, limits)
+    }
+
+    /// Opens the tables of a server. The rows are the ones of the last copy, unless the run needs new ones.
+    ///
+    /// # Errors
+    ///
+    /// When there is no copy and the server does not give one, or a person stopped it.
+    pub fn of_server(run: &Run, server: &Server, limits: Limits) -> Result<Self, RunError> {
+        Self::of(copies::open(run, server, limits)?, false, limits)
     }
 
     fn of(source: Source, is_doubtful: bool, limits: Limits) -> Result<Self, RunError> {

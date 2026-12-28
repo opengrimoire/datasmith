@@ -26,6 +26,7 @@ use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId};
 use ds_recipe::place::Place;
 use ds_recipe::private::FolderFile;
 use ds_recipe::recipe::{Action, AreaDoubt, FileFormat, Step, Way};
+use ds_run::copies::Passwords;
 use ds_run::evidence::{Keys, keys, same_key};
 use ds_run::files::{FoundArea, Opened, RawRow};
 use ds_run::kept::kept_tables;
@@ -39,7 +40,7 @@ use ds_run::tables::{
 use ds_run::{RunError, folder, made};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+
 use std::sync::{Arc, PoisonError};
 
 /// Parts of a file as it is that a draft remembers.
@@ -48,9 +49,9 @@ const MOST_RAW: usize = 20;
 /// The decisions about how the sheets of a file are read.
 type Sheets = BTreeMap<Option<String>, SheetChoice>;
 
-/// The file or the folder of a draft, and how it is read.
+/// The file, the folder or the server of a draft, and how it is read.
 struct DraftFile {
-    path: PathBuf,
+    place: Place,
     format: Option<FileFormat>,
     sheets: Sheets,
     folder: Option<KnownFiles>,
@@ -72,7 +73,7 @@ enum Task {
     Draft {
         id: u32,
         job: DraftJob,
-        file: DraftFile,
+        file: Box<DraftFile>,
         draft: Option<Arc<Draft>>,
     },
     Prepare {
@@ -132,7 +133,14 @@ fn password(shared: &Shared, place: Option<&Place>) -> Result<Password, ProjectE
 
 /// Works until the project closes.
 pub(crate) fn run(shared: &Shared, base: &Work) {
-    while let Some((task, work, run)) = next(shared, base) {
+    let project = lock(&shared.state).snapshot.recipe.id.to_string();
+    let secrets = shared.secrets.clone();
+    // Without a password, the server says what is missing.
+    let passwords: Passwords = Arc::new(move |server| {
+        let password = secrets.read(server).ok().flatten();
+        password.map(Password::new).unwrap_or_default()
+    });
+    while let Some((task, work, run)) = next(shared, base, (&project, &passwords)) {
         match task {
             Task::Draft {
                 id,
@@ -232,7 +240,11 @@ pub(crate) fn context() -> Context {
 }
 
 /// Waits for the next work. `None` when the project closes.
-fn next(shared: &Shared, base: &Work) -> Option<(Task, Work, Arc<Run>)> {
+fn next(
+    shared: &Shared,
+    base: &Work,
+    (project, passwords): (&str, &Passwords),
+) -> Option<(Task, Work, Arc<Run>)> {
     let mut state = lock(&shared.state);
     loop {
         if state.closing {
@@ -249,7 +261,8 @@ fn next(shared: &Shared, base: &Work) -> Option<(Task, Work, Arc<Run>)> {
         }
         match base.another() {
             Ok(work) => {
-                let run = Arc::new(Run::new(&work));
+                let run = Run::new(&work);
+                let run = Arc::new(run.with_servers(project.to_owned(), Arc::clone(passwords)));
                 state.current = Some(Current {
                     run: Arc::clone(&run),
                     about: match &task {
@@ -318,13 +331,13 @@ fn pick(state: &mut State) -> Option<Task> {
             return Some(Task::Draft {
                 id,
                 job,
-                file: DraftFile {
-                    path: slot.path.clone(),
+                file: Box::new(DraftFile {
+                    place: slot.place.clone(),
                     format: slot.format.clone(),
                     sheets: slot.sheets.clone(),
                     folder,
                     known,
-                },
+                }),
                 draft: slot.draft.clone(),
             });
         }
@@ -443,11 +456,15 @@ fn study(
         Some(folder.files.get(folder.model)?.name.as_str())
     });
     let open = || {
+        let path = match &file.place {
+            Place::File(path) => path,
+            Place::Server(server) => return Opened::of_server(run, server, context.limits),
+        };
         // The rows of a folder as they are, are the ones of the file that gives the columns.
         let path = match (&file.folder, model) {
-            (Some(_), Some(name)) => Cow::Owned(file.path.join(name)),
+            (Some(_), Some(name)) => Cow::Owned(path.join(name)),
             (Some(_), None) => return Err(RunError::Unknown),
-            (None, _) => Cow::Borrowed(file.path.as_path()),
+            (None, _) => Cow::Borrowed(path.as_path()),
         };
         Opened::new(&path, file.format.as_ref(), context.limits, run.watch())
     };
@@ -465,7 +482,7 @@ fn study(
         // Another start of a table is another table in each file of a folder.
         (DraftJob::Read | DraftJob::Start(..), Some(folder)) => {
             let wanted = folder::Wanted {
-                folder: &file.path,
+                folder: file.place.file().ok_or(RunError::Unknown)?,
                 format: match file.format {
                     Some(FileFormat::Text { read }) => Some(read),
                     _ => None,
@@ -484,6 +501,8 @@ fn study(
             Studied::Draft(Box::new(now))
         }
         (DraftJob::Read, None) => {
+            // Somebody asked to read it now.
+            run.read_servers_again();
             let mut opened = open()?;
             let mut draft = Draft::new(work, opened.tables(work)?, year)?;
             draft.known = file.known.clone();

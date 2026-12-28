@@ -10,7 +10,6 @@ use crate::words::plain;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Formatter};
-use std::path::PathBuf;
 
 /// The private part of a recipe.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,8 +17,8 @@ use std::path::PathBuf;
 pub struct Private {
     /// The values that steps compare and write.
     pub values: BTreeMap<ValueId, Value>,
-    /// Where the files are.
-    pub places: BTreeMap<SourceId, PathBuf>,
+    /// Where the files and the databases are.
+    pub places: BTreeMap<SourceId, Place>,
     /// The SHA-256 of the content of each file that the present tables come from.
     pub contents: BTreeMap<SourceId, String>,
     /// What each table of a file looked like when a person accepted it or a run saved it.
@@ -413,7 +412,9 @@ mod tests {
                 to: Some("planted".to_owned()),
             }]),
         );
-        private.places.insert(SourceId(2), "/planted".into());
+        private
+            .places
+            .insert(SourceId(2), PathBuf::from("/planted").into());
         private.destination = Some(PathBuf::from("/planted").into());
         let values: Vec<&Value> = private.values.values().collect();
         let text = format!("{private:?} {values:?} {:?}", Value::Text("planted".into()));

@@ -1,7 +1,9 @@
 //! The server that a person chose, as the form shows it. Its password only goes in.
 
-use crate::{Folders, Problem};
-use ds_postgres::Password;
+use crate::projects::Done;
+use crate::session::Session;
+use crate::{App, Problem};
+use ds_postgres::{Password, Purpose, connect, never};
 use ds_project::secrets::Secrets;
 use ds_recipe::place::{Protection, Server};
 use serde::{Deserialize, Serialize};
@@ -44,13 +46,13 @@ pub struct ServerView {
 }
 
 impl ServerView {
-    pub(crate) fn new(server: &Server, folders: &Folders) -> Self {
+    pub(crate) fn new(server: &Server, secrets: &Secrets) -> Self {
         let (protection, authority) = match &server.protection {
             Protection::Checked { authority } => (ProtectionChoice::Checked, authority.as_ref()),
             Protection::Unchecked {} => (ProtectionChoice::Unchecked, None),
             Protection::Off {} => (ProtectionChoice::Off, None),
         };
-        let password = Secrets::new(&folders.data).read(server);
+        let password = secrets.read(server);
         Self {
             host: server.host.clone(),
             port: server.port,
@@ -85,6 +87,41 @@ pub struct ServerInput {
     pub authority: Option<PathBuf>,
     /// The password, or nothing to use the one that this computer keeps.
     pub password: Option<String>,
+}
+
+impl App {
+    /// Looks if the tables of a server can be read. It keeps nothing and needs no open project.
+    pub(crate) fn try_server(&self, input: ServerInput) -> Result<Done, Problem> {
+        let (server, password) = input.read(&Secrets::new(&self.folders.data))?;
+        connect(&server, &password, Purpose::Source, never())?.close();
+        Ok(Done {})
+    }
+
+    /// Looks if a server can be used, and then keeps its password and does `then` with the project.
+    pub(crate) fn connected<T>(
+        &self,
+        input: ServerInput,
+        purpose: Purpose,
+        then: impl FnOnce(&Session, Server) -> Result<T, Problem>,
+    ) -> Result<T, Problem> {
+        let key = |session: &Session| session.state().snapshot.recipe.id;
+        let project = self.with(|session| Ok(key(session)))?;
+        let secrets = Secrets::new(&self.folders.data);
+        let (server, password) = input.read(&secrets)?;
+        // A server can take long to answer, so nothing waits for it here.
+        connect(&server, &password, purpose, never())?.close();
+        self.with(|session| {
+            // Somebody opened another project in this time.
+            if key(session) != project {
+                return Err(Problem::Stale);
+            }
+            match password.reveal() {
+                "" => secrets.forget(&server)?,
+                text => secrets.save(&server, text)?,
+            }
+            then(session, server)
+        })
+    }
 }
 
 impl ServerInput {

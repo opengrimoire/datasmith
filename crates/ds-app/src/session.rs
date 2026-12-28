@@ -19,6 +19,7 @@ use ds_project::secrets::Secrets;
 use ds_recipe::check::Place;
 use ds_recipe::formula::Language;
 use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId, ValueId};
+use ds_recipe::place;
 use ds_recipe::private::Value;
 
 use ds_recipe::recipe::{
@@ -26,6 +27,7 @@ use ds_recipe::recipe::{
 };
 use ds_run::RunError;
 use ds_run::compare::Accepted;
+use ds_run::copies::tidy_copies;
 use ds_run::evidence::Keys;
 use ds_run::files::RawRow;
 use ds_run::prepare::Snapshot;
@@ -64,8 +66,10 @@ impl Session {
         let desk = Mutex::new(base.another()?);
         // The project opens also when its records cannot be put in order. The next time tries it again.
         let _ = ds_run::save::tidy(&project.runs());
+        let servers = project.private().places.values();
+        tidy_copies(base.folder(), servers.filter_map(place::Place::server));
         let shared = Arc::new(Shared {
-            state: Mutex::new(State::new(project)),
+            state: Mutex::new(State::new(project, secrets.clone())),
             wake: Condvar::new(),
             secrets,
         });
@@ -156,6 +160,8 @@ impl Shared {
 /// The state of an open project.
 pub(crate) struct State {
     pub(crate) project: Project,
+    /// The passwords of the servers.
+    pub(crate) secrets: Secrets,
     /// The present decisions, ready to share with long work.
     pub(crate) snapshot: Snapshot,
     pub(crate) revision: u64,
@@ -300,7 +306,7 @@ pub(crate) struct Prepared {
 
 /// A file that is not in the project yet.
 pub(crate) struct DraftSlot {
-    pub(crate) path: PathBuf,
+    pub(crate) place: place::Place,
     pub(crate) name: String,
     /// For a folder, the contents that a person uses or leaves out.
     pub(crate) folder: Option<BTreeMap<String, bool>>,
@@ -348,10 +354,11 @@ impl State {
         broken.any(|fault| fault.place == place)
     }
 
-    fn new(project: Project) -> Self {
+    fn new(project: Project, secrets: Secrets) -> Self {
         Self {
             snapshot: snapshot(&project),
             project,
+            secrets,
             revision: 1,
             changes: 1,
             areas: Arc::default(),
@@ -558,27 +565,40 @@ impl State {
         self.snapshot.private = Arc::new(self.project.private().clone());
     }
 
-    /// Starts a draft for a file or a folder. A folder that the project has already is read again.
-    pub(crate) fn add_draft(&mut self, path: PathBuf, is_folder: bool) -> Result<u32, Problem> {
-        if is_folder {
+    /// Starts a draft for a file, a folder or a server. A folder or a server that the project has already is read
+    /// again.
+    pub(crate) fn add_draft(
+        &mut self,
+        place: place::Place,
+        is_folder: bool,
+    ) -> Result<u32, Problem> {
+        if is_folder || place.server().is_some() {
             let places = &self.snapshot.private.places;
             let mut sources = self.snapshot.recipe.sources.iter();
-            let is_same = |source: &&Source| source.folder && places.get(&source.id) == Some(&path);
+            let is_same = |source: &&Source| {
+                let known = places.get(&source.id);
+                source.folder == is_folder && known.is_some_and(|known| known.is_same(&place))
+            };
             if let Some(source) = sources.find(is_same) {
                 return self.read_again(source.id, Vec::new());
             }
         }
-        // A point in the name of a folder does not start an ending.
-        let name = if is_folder {
-            path.file_name()
-        } else {
-            path.file_stem()
+        let name = match &place {
+            // A point in the name of a folder does not start an ending.
+            place::Place::File(path) => {
+                let name = if is_folder {
+                    path.file_name()
+                } else {
+                    path.file_stem()
+                };
+                let name = name.unwrap_or(path.as_os_str());
+                name.to_string_lossy().into_owned()
+            }
+            place::Place::Server(server) => server.database.clone(),
         };
-        let name = name.unwrap_or(path.as_os_str());
-        let name = name.to_string_lossy().into_owned();
         Ok(self.start_draft(DraftSlot {
             name,
-            path,
+            place,
             folder: is_folder.then(BTreeMap::new),
             source: None,
             format: None,
@@ -629,7 +649,7 @@ impl State {
             }
             open => open.map(|(draft, _)| *draft),
         };
-        let path = self.snapshot.private.places.get(&id);
+        let place = self.snapshot.private.places.get(&id);
         let sheets = source.areas.iter().filter_map(|area| {
             // The place of one table does not say where the others of the same sheet start.
             let same = source
@@ -655,7 +675,7 @@ impl State {
             files.map(|file| (file.hash.clone(), !file.out)).collect()
         });
         let slot = DraftSlot {
-            path: path.ok_or(Problem::NotThere)?.clone(),
+            place: place.ok_or(Problem::NotThere)?.clone(),
             name: source.name.clone(),
             folder,
             source: Some(id),

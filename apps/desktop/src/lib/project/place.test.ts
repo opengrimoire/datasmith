@@ -60,6 +60,7 @@ const SOURCE = {
   id: "d1",
   name: "old.csv",
   place: "/old.csv",
+  server: null,
   areas: [],
   files: null,
   format: { type: "book" },

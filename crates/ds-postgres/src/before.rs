@@ -211,7 +211,7 @@ impl Before {
     }
 }
 
-fn texts(row: &PgRow, from: usize) -> Result<Vec<Option<&str>>, PostgresError> {
+pub(crate) fn texts(row: &PgRow, from: usize) -> Result<Vec<Option<&str>>, PostgresError> {
     let cells = (from..row.len()).map(|place| row.try_get(place));
     Ok(cells.collect::<Result<_, _>>()?)
 }

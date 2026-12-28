@@ -787,6 +787,14 @@ source: string,
 /**
  * Why.
  */
+problem: Problem, } | { "type": "server", 
+/**
+ * The source.
+ */
+source: string, 
+/**
+ * Why.
+ */
 problem: Problem, } | { "type": "letters", 
 /**
  * The file.
@@ -2205,6 +2213,19 @@ source: string,
 path: string, };
 
 /**
+ * Where the tables of a source are now, when they are on a server.
+ */
+export type PlaceServerInput = { 
+/**
+ * The source.
+ */
+source: string, 
+/**
+ * The server.
+ */
+server: ServerInput, };
+
+/**
  * A part of some rows.
  */
 export type PortionView = { 
@@ -3135,6 +3156,10 @@ name: string,
  * Where it is on this computer.
  */
 place: string | null, 
+/**
+ * Its server, when its tables are on one.
+ */
+server: ServerView | null, 
 /**
  * How it is read.
  */
@@ -4148,7 +4173,7 @@ export type WayChoice = "replace" | "add" | "update";
 /**
  * Why a part of a database is not read.
  */
-export type WhyOut = "view" | "virtual" | "empty" | "content" | "unreadable" | "lists";
+export type WhyOut = "view" | "virtual" | "empty" | "content" | "unreadable" | "lists" | "denied" | "hidden";
 
 /**
  * Where long work is.
@@ -4238,6 +4263,10 @@ export interface Commands {
   status: { input: Nothing; output: Status };
   /** Starts to read files. Each one is a draft until a person adds it. */
   read_files: { input: FilePaths; output: Array<number> };
+  /** Looks if the tables of a server can be read, before there is a project for them. It keeps nothing. */
+  try_server: { input: ServerInput; output: Done };
+  /** Starts to read the tables of a server, when it can be used. They are a draft until a person adds them. */
+  read_server: { input: ServerInput; output: number };
   /** Shows a draft. */
   draft: { input: DraftId; output: DraftView };
   /** Shows rows of the file of a draft as they are, or nothing when the app has to read them first. */
@@ -4252,6 +4281,8 @@ export interface Commands {
   drop_draft: { input: DraftId; output: ProjectView };
   /** Says where a file of the project is now. */
   place_source: { input: PlaceInput; output: ProjectView };
+  /** Says which server has the tables of a source now, when it can be used. */
+  place_server: { input: PlaceServerInput; output: ProjectView };
   /** Makes a decision. */
   change: { input: ChangeInput; output: ProjectView };
   /** Reads a cell to change it. */

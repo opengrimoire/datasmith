@@ -2,6 +2,7 @@
 
 use crate::destination::DestinationKind;
 use crate::projects::Nothing;
+use crate::server::ServerInput;
 use crate::session::{Session, State, lock};
 use crate::steps::{kinds_at, works};
 use crate::suggestions::refusals;
@@ -12,13 +13,16 @@ use crate::view::{
 };
 use crate::{App, Problem, overview};
 use ds_engine::{Work, preview};
+use ds_postgres::Purpose;
 use ds_recipe::check::{Column, Found as Types, Place, check};
 use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId, ValueId};
 use ds_recipe::names::Names;
+use ds_recipe::place;
 use ds_recipe::private::{Pair, Value};
 use ds_recipe::program::Program;
 use ds_recipe::reading::Stored;
-use ds_recipe::recipe::{Action, Key, NewColumn, Recipe, Step};
+use ds_recipe::recipe::{Action, FileFormat, Key, NewColumn, Recipe, Step};
+use ds_run::copies::forget_copy;
 use ds_run::propose::Keep;
 use ds_run::tables::plan_after;
 use serde::{Deserialize, Serialize};
@@ -349,6 +353,43 @@ pub struct PlaceInput {
     pub source: SourceId,
     /// Its place.
     pub path: PathBuf,
+}
+
+/// Where the tables of a source are now, when they are on a server.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct PlaceServerInput {
+    /// The source.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub source: SourceId,
+    /// The server.
+    pub server: ServerInput,
+}
+
+/// Remembers where a source is, and reads it again.
+fn put(session: &Session, id: SourceId, place: place::Place) -> Result<ProjectView, Problem> {
+    let mut state = session.state();
+    let sources = &state.snapshot.recipe.sources;
+    let source = sources.iter().find(|source| source.id == id);
+    let source = source.ok_or(Problem::NotThere)?;
+    if place.server().is_some() && source.format != (FileFormat::Database {}) {
+        return Err(Problem::Request);
+    }
+    let areas: Vec<AreaId> = source.areas.iter().map(|area| area.id).collect();
+    state.project.change_private(|private| {
+        private.places.insert(id, place);
+        private.contents.remove(&id);
+    })?;
+    let known = Arc::make_mut(&mut state.areas);
+    known.files.retain(|id, _| !areas.contains(id));
+    known.finished.clear();
+    known.borders.clear();
+    state.studies.retain(|id, _| !areas.contains(id));
+    state.suggestions.clear();
+    state.decided();
+    session.shared.wake(&state);
+    Ok(overview::project(&state))
 }
 
 /// The steps of a table with an open question.
@@ -707,25 +748,15 @@ impl App {
 
     /// Says where a file is now. It is read again.
     pub(crate) fn place_source(&self, input: PlaceInput) -> Result<ProjectView, Problem> {
-        self.with(|session| {
-            let mut state = session.state();
-            let sources = &state.snapshot.recipe.sources;
-            let source = sources.iter().find(|source| source.id == input.source);
-            let source = source.ok_or(Problem::NotThere)?;
-            let areas: Vec<AreaId> = source.areas.iter().map(|area| area.id).collect();
-            state.project.change_private(|private| {
-                private.places.insert(input.source, input.path);
-                private.contents.remove(&input.source);
-            })?;
-            let known = Arc::make_mut(&mut state.areas);
-            known.files.retain(|id, _| !areas.contains(id));
-            known.finished.clear();
-            known.borders.clear();
-            state.studies.retain(|id, _| !areas.contains(id));
-            state.suggestions.clear();
-            state.decided();
-            session.shared.wake(&state);
-            Ok(overview::project(&state))
+        self.with(|session| put(session, input.source, input.path.into()))
+    }
+
+    /// Says which server has the tables of a source now. They are read again.
+    pub(crate) fn place_server(&self, input: PlaceServerInput) -> Result<ProjectView, Problem> {
+        self.connected(input.server, Purpose::Source, |session, server| {
+            let folder = session.state().project.working();
+            forget_copy(&folder, &server).map_err(|_| Problem::Storage)?;
+            put(session, input.source, server.into())
         })
     }
 }

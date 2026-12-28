@@ -16,6 +16,7 @@ use ds_engine::rows::{Order, Rows, order, rows, staying};
 use ds_import::{Limits, ReadError};
 use ds_recipe::check::Checked;
 use ds_recipe::ids::{AreaId, ColumnId, RelationId, StepId, TableId};
+use ds_recipe::place::Place;
 use ds_recipe::private::{Private, Twin};
 use ds_recipe::recipe::{Action, Area, FileFormat, Input, Recipe, Source};
 use std::collections::BTreeSet;
@@ -350,9 +351,15 @@ pub(crate) fn open(
     source: &Source,
     limits: Limits,
 ) -> Result<Opened, RunError> {
-    let path = snapshot.private.places.get(&source.id);
-    let path = path.ok_or(RunError::Read(ReadError::Gone))?;
-    opened_as(run, path, source.format.clone(), limits)
+    match snapshot.private.places.get(&source.id) {
+        Some(Place::File(path)) => opened_as(run, path, source.format.clone(), limits),
+        // Only the private part says that the tables are not in a file.
+        Some(Place::Server(server)) if source.format == (FileFormat::Database {}) => {
+            Opened::of_server(run, server, limits)
+        }
+        Some(Place::Server(_)) => Err(ReadError::Unsupported.into()),
+        None => Err(ReadError::Gone.into()),
+    }
 }
 
 /// Opens a file that has to be of this format.
@@ -365,15 +372,15 @@ pub(crate) fn opened_as(
     Opened::of_recipe(path, format, limits, run.watch())
 }
 
-/// Reports tables whose file has a problem. Everything else that fails ends the work.
+/// Reports tables whose file or server has a problem. Everything else that fails ends the work.
 fn not_there(
     error: RunError,
     areas: impl Iterator<Item = AreaId>,
     see: &mut dyn FnMut(Ready),
 ) -> Result<(), RunError> {
     match error {
-        RunError::Read(problem) if !error.is_stopped() => {
-            areas.for_each(|area| see(Ready::NoArea(area, problem.into())));
+        RunError::Read(_) | RunError::Server(_) if !error.is_stopped() => {
+            areas.for_each(|area| see(Ready::NoArea(area, error)));
             Ok(())
         }
         _ => Err(error),

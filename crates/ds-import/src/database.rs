@@ -63,11 +63,16 @@ pub enum WhyOut {
     Content,
     /// SQLite cannot read it.
     Unreadable,
+    /// The user does not have the right to read it.
+    Denied,
+    /// The server does not show all its rows to the user.
+    Hidden,
 }
 
 /// What a database says about the key of a table and about other tables. It is not always true for the rows: SQLite
 /// does not check references unless a program asks for it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Links {
     /// The columns that name a row, or nothing.
     pub key: Vec<String>,
@@ -78,7 +83,8 @@ pub struct Links {
 }
 
 /// Columns whose values are in another table.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Link {
     /// The columns.
     pub columns: Vec<String>,
@@ -309,17 +315,15 @@ impl Kinds {
 
 /// A hash of many rows that does not depend on their order. Equal rows count each time.
 #[derive(Default)]
-struct Sum {
-    rows: u64,
-    parts: [u128; 2],
+pub(crate) struct Sum {
+    pub(crate) rows: u64,
+    pub(crate) parts: [u128; 2],
 }
 
 impl Sum {
-    fn add(&mut self, values: &[Value]) {
-        let mut hash = Sha256::new();
-        values.iter().for_each(|value| value.add_to(&mut hash));
-        let bytes = hash.finalize();
-        for (part, bytes) in self.parts.iter_mut().zip(bytes.as_chunks::<16>().0) {
+    /// Adds the SHA-256 of a row.
+    pub(crate) fn add(&mut self, row: &[u8]) {
+        for (part, bytes) in self.parts.iter_mut().zip(row.as_chunks::<16>().0) {
             *part = part.wrapping_add(u128::from_le_bytes(*bytes));
         }
         self.rows += 1;
@@ -538,7 +542,9 @@ impl Database {
         watch.begin(0);
         let read = self.scan(name, &columns, limits, |values| {
             watch.row();
-            sum.add(&values);
+            let mut row = Sha256::new();
+            values.iter().for_each(|value| value.add_to(&mut row));
+            sum.add(&row.finalize());
             for (kinds, value) in kinds.iter_mut().zip(&values) {
                 kinds.see(value);
             }

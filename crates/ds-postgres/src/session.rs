@@ -10,6 +10,8 @@ use tokio::runtime::Runtime;
 
 /// About how many bytes of a long answer are in the memory at a time.
 const PART: usize = 4 * 1024 * 1024;
+/// How many bytes of a long answer are in the memory at most, when the longest row is known.
+pub(crate) const MOST_BYTES: usize = 64 * 1024 * 1024;
 /// How many rows of a long answer are in the memory at most.
 const MOST_ROWS: usize = 10_000;
 /// How often a statement that takes long looks if it must stop.
@@ -142,10 +144,31 @@ impl Session {
     pub(crate) fn each<E: From<PostgresError>>(
         &mut self,
         sql: &str,
+        see: impl FnMut(&PgRow) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.parts(sql, (100, MOST_ROWS), see)
+    }
+
+    /// As [`Session::each`], for rows that others wrote. No row has more bytes than `widest`, so a part never takes
+    /// more memory than expected.
+    pub(crate) fn each_of<E: From<PostgresError>>(
+        &mut self,
+        sql: &str,
+        widest: usize,
+        see: impl FnMut(&PgRow) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let fits = |bytes: usize| (bytes / widest.max(1)).clamp(1, MOST_ROWS);
+        self.parts(sql, (fits(PART), fits(MOST_BYTES)), see)
+    }
+
+    fn parts<E: From<PostgresError>>(
+        &mut self,
+        sql: &str,
+        (first, highest): (usize, usize),
         mut see: impl FnMut(&PgRow) -> Result<(), E>,
     ) -> Result<(), E> {
         self.run(&format!("DECLARE long_answer NO SCROLL CURSOR FOR {sql}"))?;
-        let mut most: usize = 100;
+        let mut most = first;
         loop {
             let rows = self.rows(&format!("FETCH {most} FROM long_answer"), &[])?;
             let mut bytes: usize = 0;
@@ -157,7 +180,7 @@ impl Session {
                 break;
             }
             let fits = most.saturating_mul(PART) / bytes.max(1);
-            most = fits.clamp(1, most * 4).min(MOST_ROWS);
+            most = fits.clamp(1, most * 4).min(highest);
         }
         Ok(self.run("CLOSE long_answer")?)
     }

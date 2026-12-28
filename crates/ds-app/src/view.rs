@@ -1,6 +1,7 @@
 //! What the interface sees. These types are its contract, so a change inside of a recipe does not change a screen.
 
 use crate::rules::{RuleInput, RuleKind};
+use crate::server::ServerView;
 use crate::steps::{AloneRows, ConditionInput, Kept, conditions_of};
 use ds_engine::rows::Reason;
 use ds_import::layout::Start;
@@ -60,6 +61,10 @@ mirror! {
         Unreadable,
         /// It has lists inside its lists.
         Lists,
+        /// The user of the server cannot read it.
+        Denied,
+        /// The server hides some of its rows from this user.
+        Hidden,
     }
     /// Why a server cannot be used.
     ConnectionProblem = ds_postgres::Refusal {
@@ -1522,6 +1527,8 @@ pub struct SourceView {
     pub name: String,
     /// Where it is on this computer.
     pub place: Option<String>,
+    /// Its server, when its tables are on one.
+    pub server: Option<ServerView>,
     /// How it is read.
     pub format: Format,
     /// Its files, when it is a folder.

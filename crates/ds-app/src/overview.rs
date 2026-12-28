@@ -1,6 +1,7 @@
 //! Makes the view of the open project from its state.
 
 use crate::proposals;
+use crate::server::ServerView;
 use crate::session::{Listed, Prepared, State, Subject};
 use crate::steps;
 use crate::suggestions;
@@ -12,6 +13,7 @@ use ds_engine::fit::Fit;
 use ds_recipe::cells::State as Cell;
 use ds_recipe::check::{Column, Place, can_choose, made_by, readable};
 use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId};
+use ds_recipe::place;
 use ds_recipe::private::FolderFile;
 use ds_recipe::recipe::{Action, Area, Input, Relation, Table, WithoutPartner};
 use ds_run::new_headers;
@@ -58,6 +60,10 @@ fn files(state: &State, folder: SourceId) -> Vec<FileView> {
     files.into_iter().flatten().map(view).collect()
 }
 
+fn place_of(state: &State, id: SourceId) -> Option<&place::Place> {
+    state.snapshot.private.places.get(&id)
+}
+
 pub(crate) fn project(state: &State) -> ProjectView {
     let recipe = &state.snapshot.recipe;
     let history = state.project.history();
@@ -73,12 +79,12 @@ pub(crate) fn project(state: &State) -> ProjectView {
             .map(|source| SourceView {
                 id: source.id,
                 name: source.name.clone(),
-                place: state
-                    .snapshot
-                    .private
-                    .places
-                    .get(&source.id)
+                place: place_of(state, source.id)
+                    .and_then(place::Place::file)
                     .map(|path| path.to_string_lossy().into_owned()),
+                server: place_of(state, source.id)
+                    .and_then(place::Place::server)
+                    .map(|server| ServerView::new(server, &state.secrets)),
                 format: source.format.clone().into(),
                 files: source.folder.then(|| files(state, source.id)),
                 areas: source

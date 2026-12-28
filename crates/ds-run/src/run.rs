@@ -1,6 +1,7 @@
 //! One piece of long work: its state, how far it is, and a way to stop it.
 
 use crate::RunError;
+use crate::copies::{Copies, Passwords};
 use ds_engine::{Stopper, Work};
 use ds_import::Watch;
 use ds_import::watch::Progress;
@@ -44,6 +45,7 @@ pub struct Run {
     state: Mutex<State>,
     watch: Arc<Watch>,
     stopper: Stopper,
+    copies: Copies,
 }
 
 impl Run {
@@ -54,7 +56,25 @@ impl Run {
             state: Mutex::new(State::Reading),
             watch: Arc::default(),
             stopper: work.stopper(),
+            copies: Copies::new(work.folder().to_owned()),
         }
+    }
+
+    /// Lets the run connect to the servers of its sources. `project` names the project in the tables that it made
+    /// there, so that its results do not become a source.
+    #[must_use]
+    pub fn with_servers(mut self, project: String, passwords: Passwords) -> Self {
+        self.copies.connect(project, passwords);
+        self
+    }
+
+    /// From now on the run reads the servers of its sources again, and not the copy of an earlier job.
+    pub fn read_servers_again(&self) {
+        self.copies.renew();
+    }
+
+    pub(crate) const fn copies(&self) -> &Copies {
+        &self.copies
     }
 
     /// Where the work is.
