@@ -381,8 +381,9 @@ fn crashed(mode: &str) -> (tempfile::TempDir, std::path::PathBuf) {
             let sql = sqlx::AssertSqlSafe(sql.to_owned());
             sqlx::query(sql).execute(&mut *connection).await.unwrap();
         }
-        for name in files(&live) {
-            fs::copy(live.join(&name), left.join(&name)).unwrap();
+        // Windows does not let anybody read the shared memory (`-shm`) while a program writes. SQLite makes it again.
+        for name in files(&live).iter().filter(|name| !name.ends_with("-shm")) {
+            fs::copy(live.join(name), left.join(name)).unwrap();
         }
     });
     assert!(!place.exists());
