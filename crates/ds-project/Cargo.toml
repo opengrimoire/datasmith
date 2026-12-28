@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+ds-protect.workspace = true
 ds-recipe.workspace = true
 getrandom.workspace = true
 jiff.workspace = true

@@ -65,6 +65,8 @@ ids! {
     StepId 'p';
     /// A relation between two tables.
     RelationId 'r';
+    /// A protected copy.
+    CopyId 'y';
 }
 
 macro_rules! random_ids {
@@ -104,6 +106,8 @@ macro_rules! random_ids {
 random_ids! {
     /// A project. A copy that the app makes gets a new one.
     ProjectId 'd';
+    /// The secret of a protected copy. Only its name is in a recipe.
+    KeyId 'k';
     /// A value of the private part. The number is random, and a changed value gets a new one. So a recipe that was
     /// changed on two computers never finds the value of another step.
     ValueId 'v';

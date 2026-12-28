@@ -11,7 +11,7 @@ use ds_postgres::{Home, Password, PostgresError, Purpose, Session, Stop, connect
 use ds_project::runs::Runs;
 use ds_recipe::check::ColumnType;
 use ds_recipe::place::{Place, Server};
-use ds_recipe::recipe::{Recipe, Way};
+use ds_recipe::recipe::Way;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -25,11 +25,12 @@ pub(crate) struct Reach {
 }
 
 impl Reach {
-    /// The tables of a project on a server. When the work stops, a statement there stops too.
+    /// The tables of one owner on a server: a project or a protected copy. When the work stops, a statement there stops
+    /// too.
     pub(crate) fn new(
         server: &Server,
         password: &Password,
-        recipe: &Recipe,
+        owner: String,
         work: Option<&Work>,
     ) -> Self {
         let stop: Stop = match work.map(Work::stopper) {
@@ -41,10 +42,19 @@ impl Reach {
             password: password.clone(),
             home: Home {
                 schema: server.schema.clone(),
-                project: recipe.id.to_string(),
+                project: owner,
             },
             stop,
         }
+    }
+
+    /// True when these are the tables of a schema of another connection.
+    pub(crate) fn is_at(&self, other: &Server) -> bool {
+        let own = &self.server;
+        own.host.eq_ignore_ascii_case(&other.host)
+            && own.port == other.port
+            && own.database == other.database
+            && own.schema == other.schema
     }
 
     fn session(&self, stop: Stop) -> Result<Session, PostgresError> {

@@ -1220,6 +1220,7 @@ export const en = {
       server: "The server did not let the run finish.",
       unsure: "The connection was lost at the end, so it is not known whether the tables were saved.",
       step: "A step could not finish.",
+      protection: "The copy would show too much about people.",
       program: "The app closed before the end, or something failed in it.",
     } satisfies Record<RunCause, string>,
     counts: {

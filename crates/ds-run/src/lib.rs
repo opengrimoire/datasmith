@@ -22,6 +22,7 @@ mod partners;
 pub mod prepare;
 pub mod proposals;
 pub mod propose;
+pub mod protect;
 pub mod relations;
 mod renamed;
 pub mod run;

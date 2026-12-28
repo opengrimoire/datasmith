@@ -1,7 +1,7 @@
 //! The part of a project that never leaves this computer with the recipe: the values of its steps, the paths of its
 //! files and what the files looked like the last time.
 
-use crate::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId, ValueId};
+use crate::ids::{AreaId, ColumnId, CopyId, RelationId, SourceId, StepId, TableId, ValueId};
 use crate::place::Place;
 use crate::reading::Stored;
 use crate::reading::text::Encoding;
@@ -35,6 +35,9 @@ pub struct Private {
     pub looks: BTreeMap<AreaId, Looks>,
     /// Where the tables go.
     pub destination: Option<Place>,
+    /// Where each protected copy goes.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub copies: BTreeMap<CopyId, Place>,
 }
 
 /// It says how much there is, and never what.
@@ -49,6 +52,7 @@ impl Debug for Private {
             .field("tables", &self.tables.len())
             .field("looks", &self.looks.len())
             .field("destination", &self.destination.is_some())
+            .field("copies", &self.copies.len())
             .finish()
     }
 }

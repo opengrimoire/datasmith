@@ -2753,7 +2753,7 @@ export type RuleKind = "notEmpty" | "unique" | "range" | "list" | "like" | "emai
 /**
  * What a run needed, or what was wrong.
  */
-export type RunCause = "questions" | "file" | "shape" | "misfits" | "rule" | "key" | "tables" | "destination" | "workbook" | "write" | "server" | "unsure" | "step" | "program";
+export type RunCause = "questions" | "file" | "shape" | "misfits" | "rule" | "key" | "tables" | "destination" | "workbook" | "write" | "server" | "unsure" | "step" | "protection" | "program";
 
 /**
  * How a run ended.

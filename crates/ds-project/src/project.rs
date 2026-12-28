@@ -6,6 +6,7 @@ use crate::runs::Runs;
 use crate::store::{self, Card, Key, Store};
 use ds_recipe::check::{Checked, Fault, check_with, used_values};
 use ds_recipe::file::{self, OpenError};
+use ds_recipe::ids::CopyId;
 use ds_recipe::ids::ValueId;
 use ds_recipe::private::{Private, Value};
 use ds_recipe::recipe::Recipe;
@@ -112,6 +113,13 @@ impl Project {
     #[must_use]
     pub fn runs(&self) -> Runs {
         Runs::new(self.store.folder(&self.key).join("runs"))
+    }
+
+    /// What happened in the runs of a protected copy.
+    #[must_use]
+    pub fn runs_of(&self, copy: CopyId) -> Runs {
+        let own = self.store.folder(&self.key).join("copies");
+        Runs::new(own.join(copy.to_string()).join("runs"))
     }
 
     /// Where its recipe is.
@@ -295,6 +303,7 @@ impl Project {
 mod tests {
     use super::{Project, ProjectError};
     use crate::store::{ENDING, Store};
+    use ds_recipe::about::About;
     use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
     use ds_recipe::private::Value;
     use ds_recipe::recipe::{
@@ -372,6 +381,7 @@ mod tests {
                     notes: Vec::new(),
                     refused: Vec::new(),
                     existing: Existing::default(),
+                    about: About::default(),
                 });
             })
             .unwrap();

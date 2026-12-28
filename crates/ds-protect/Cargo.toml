@@ -1,0 +1,21 @@
+[package]
+name = "ds-protect"
+description = "Protects the values about people in a copy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ds-model.workspace = true
+ds-recipe.workspace = true
+getrandom.workspace = true
+hmac.workspace = true
+jiff.workspace = true
+sha2.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

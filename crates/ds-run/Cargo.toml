@@ -18,6 +18,7 @@ ds-model.workspace = true
 ds-output.workspace = true
 ds-postgres.workspace = true
 ds-project.workspace = true
+ds-protect.workspace = true
 ds-recipe.workspace = true
 jiff.workspace = true
 serde.workspace = true

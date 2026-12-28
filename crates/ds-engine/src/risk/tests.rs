@@ -1,0 +1,269 @@
+use super::*;
+use crate::work::tests::Temporary;
+use ds_recipe::check::ColumnType::{Date, Integer, Text};
+
+/// Tables of a test. The person of a copy is a small number.
+struct Shop(Temporary);
+
+impl Shop {
+    /// Runs statements that make tables. A table `t` is original, and a table `c` is its copy.
+    fn new(sql: &str) -> Self {
+        let shop = Self(Temporary::new());
+        shop.work().connection().execute_batch(sql).unwrap();
+        shop
+    }
+
+    fn work(&self) -> &Work {
+        self.0.get()
+    }
+
+    fn pair<'a>(columns: &'a [Compared]) -> Pair<'a> {
+        Pair {
+            before: "t",
+            after: "c",
+            has_people: true,
+            is_copied: true,
+            columns,
+        }
+    }
+
+    fn measure(&self, columns: &[Compared]) -> Risk {
+        measure(self.work(), &[Self::pair(columns)], 5).unwrap()
+    }
+}
+
+/// A column with the same place in both tables.
+fn kept(place: usize, class: Class, kind: ColumnType, change: Change) -> Compared {
+    Compared {
+        id: ColumnId(u32::try_from(place).unwrap()),
+        class,
+        before: (place, kind),
+        after: Some((place, kind, change)),
+    }
+}
+
+/// A column that the copy does not have.
+fn gone(place: usize, class: Class) -> Compared {
+    Compared {
+        id: ColumnId(u32::try_from(place).unwrap()),
+        class,
+        before: (place, Text),
+        after: None,
+    }
+}
+
+/// Makes both tables from the same rows. The first column of the rows is the person.
+fn same(rows: &str) -> String {
+    format!(
+        "CREATE TABLE c AS SELECT CAST(row_number() OVER () - 1 AS UBIGINT) AS position, \
+         CAST(p AS UHUGEINT) AS person, * EXCLUDE (p) FROM ({rows});
+         CREATE TABLE t AS SELECT * EXCLUDE (person) FROM c;"
+    )
+}
+
+const CITY: Compared = Compared {
+    id: ColumnId(0),
+    class: Class::Describes,
+    before: (0, Text),
+    after: Some((0, Text, Change::Open)),
+};
+
+#[test]
+fn a_person_with_many_rows_is_alone_all_the_same() {
+    // Person 1 has ten rows, so a count by row finds a group of ten. Six others share one city.
+    let shop = Shop::new(&same(
+        "SELECT 1 AS p, 'Colima' AS c0 FROM range(10) UNION ALL \
+         SELECT r + 2, 'Toluca' FROM range(6) AS s(r)",
+    ));
+    let risk = shop.measure(&[CITY]);
+    assert_eq!((risk.people, risk.alone, risk.few), (7, 1, 1));
+    assert_eq!(risk.descriptions, [(0, ColumnId(0))]);
+    assert!(risk.events.is_empty());
+}
+
+#[test]
+fn a_missing_description_is_a_description_too() {
+    let shop = Shop::new(&same(
+        "SELECT r AS p, CASE WHEN r = 0 THEN NULL ELSE 'Toluca' END AS c0 FROM range(4) AS s(r)",
+    ));
+    let risk = shop.measure(&[CITY]);
+    assert_eq!((risk.alone, risk.few), (1, 4));
+}
+
+#[test]
+fn a_group_with_one_secret_says_it_about_everybody() {
+    // All six people of Toluca have diabetes, and one of them has something more. The group has two different values,
+    // so a count of different values by row says that it is safe.
+    let shop = Shop::new(&same(
+        "SELECT r AS p, 'Toluca' AS c0, 'diabetes' AS c1 FROM range(6) AS s(r) UNION ALL \
+         SELECT 0, 'Toluca', 'asthma' UNION ALL \
+         SELECT r + 10, 'Colima', CASE WHEN r < 3 THEN 'diabetes' ELSE 'asthma' END FROM range(6) AS s(r)",
+    ));
+    let illness = kept(1, Class::Sensitive, Text, Change::Open);
+    let risk = shop.measure(&[CITY, illness]);
+    assert_eq!((risk.few, risk.same_secret), (0, 6));
+    let changed = kept(1, Class::Sensitive, Text, Change::Exchanged);
+    assert_eq!(shop.measure(&[CITY, changed]).same_secret, 0);
+}
+
+/// Eight people with three visits. Nobody has one of their own days for themselves, but each pair of days is of one
+/// person only.
+fn visits() -> String {
+    "SELECT r AS p, DATE '2026-01-01' + CAST((r * step) % 8 + 10 * step AS INTEGER) AS c0 \
+     FROM range(8) AS s(r), (VALUES (0), (1), (2)) AS v(step)"
+        .to_owned()
+}
+
+#[test]
+fn a_few_known_events_find_a_person() {
+    let shop = Shop::new(&same(
+        "SELECT r AS p, unnest([r // 4, 10 + r % 4, 20]) AS c0 FROM range(8) AS s(r)",
+    ));
+    let place = kept(0, Class::Describes, Integer, Change::Open);
+    let risk = shop.measure(&[place]);
+    assert_eq!(risk.events, [(0, ColumnId(0))]);
+    assert_eq!(risk.tried, 8);
+    // No value alone belongs to one person. All three together do.
+    assert_eq!((risk.found[0], risk.found[2]), (0, 8));
+}
+
+#[test]
+fn moved_days_still_say_the_days_between_them() {
+    // Each person has another offset, but also another number of days between two visits.
+    let shop = Shop::new(
+        "CREATE TABLE t AS SELECT CAST(row_number() OVER () - 1 AS UBIGINT) AS position, p, c0 FROM \
+         (SELECT r AS p, DATE '2026-01-01' + CAST(v * (r + 1) AS INTEGER) AS c0 \
+         FROM range(8) AS s(r), (VALUES (0), (1)) AS w(v) ORDER BY r, v);
+         CREATE TABLE c AS SELECT position, CAST(p AS UHUGEINT) AS person, \
+         c0 + CAST(37 * p + 40 AS INTEGER) AS c0 FROM t;",
+    );
+    let risk = shop.measure(&[kept(0, Class::Describes, Date, Change::Moved)]);
+    // One event can be of anybody, because nobody knows the offset.
+    assert_eq!(risk.found, [0, 8, 8]);
+    assert_eq!(risk.matched, 8);
+    assert!(risk.patterns.is_empty());
+}
+
+#[test]
+fn an_attack_with_the_original_counts_people() {
+    let shop = Shop::new(&same(&visits()));
+    let risk = shop.measure(&[kept(0, Class::Describes, Date, Change::Open)]);
+    assert_eq!(risk.matched, 8);
+    let risk = shop.measure(&[kept(0, Class::Describes, Date, Change::Secret)]);
+    assert_eq!(risk.matched, 0, "a value that needs the key says nothing");
+}
+
+#[test]
+fn a_part_of_an_identifier_is_a_leftover() {
+    let shop = Shop::new(
+        "CREATE TABLE t AS SELECT CAST(r AS UBIGINT) AS position, \
+         'GOMA' || (850101 + r * 137) || 'HDFRRL0' || r AS c0, '55 1234 ' || (1000 + r) AS c1 FROM range(8) AS s(r);
+         CREATE TABLE c AS SELECT position, CAST(position AS UHUGEINT) AS person, \
+         'x-' || lower(substr(c0, 1, 10)) || '...' AS c0, \
+         CASE WHEN position < 3 THEN 'call (55) 1234-' || right(c1, 4) ELSE 'nothing' END AS c1 FROM t;",
+    );
+    let columns = [
+        gone(0, Class::Identifies),
+        gone(1, Class::Identifies),
+        Compared {
+            id: ColumnId(7),
+            class: Class::Other,
+            before: (0, Text),
+            after: Some((0, Text, Change::Open)),
+        },
+        Compared {
+            id: ColumnId(8),
+            class: Class::Other,
+            before: (1, Text),
+            after: Some((1, Text, Change::Open)),
+        },
+    ];
+    let risk = shop.measure(&columns);
+    assert_eq!(
+        risk.leftovers,
+        [((0, ColumnId(7)), 8), ((0, ColumnId(8)), 3)]
+    );
+}
+
+#[test]
+fn a_short_number_by_chance_is_no_leftover() {
+    // Employees have numbers of four digits. One of 100 has an amount with the same digits.
+    let shop = Shop::new(
+        "CREATE TABLE t AS SELECT CAST(r AS UBIGINT) AS position, CAST(1000 + r AS VARCHAR) AS c0 FROM range(100) AS s(r);
+         CREATE TABLE c AS SELECT position, CAST(position AS UHUGEINT) AS person, \
+         CASE WHEN position = 5 THEN '1005' ELSE CAST(7000 + position AS VARCHAR) END AS c0 FROM t;",
+    );
+    let amount = Compared {
+        id: ColumnId(9),
+        class: Class::Other,
+        before: (0, Text),
+        after: Some((0, Text, Change::Open)),
+    };
+    let columns = [gone(0, Class::Identifies), amount];
+    assert!(shop.measure(&columns).leftovers.is_empty());
+    let sql = "UPDATE c SET c0 = (SELECT t.c0 FROM t WHERE t.position = c.position)";
+    shop.work().connection().execute_batch(sql).unwrap();
+    assert_eq!(shop.measure(&columns).leftovers, [((0, ColumnId(9)), 100)]);
+}
+
+#[test]
+fn an_identifier_in_a_table_about_nobody_is_a_leftover() {
+    let shop = Shop::new(
+        "CREATE TABLE t AS SELECT CAST(r AS UBIGINT) AS position, 'Beatriz Olmedo ' || r AS c0 FROM range(3) AS s(r);
+         CREATE TABLE c AS SELECT position, CAST(position AS UHUGEINT) AS person FROM t;
+         CREATE TABLE branches AS SELECT CAST(0 AS UBIGINT) AS position, 'Beatríz Olmedo 1' AS c0;
+         CREATE TABLE copied AS SELECT position, CAST(0 AS UHUGEINT) AS person, c0 FROM branches;",
+    );
+    let people = [gone(0, Class::Identifies)];
+    let manager = [kept(0, Class::Other, Text, Change::Open)];
+    let branches = Pair {
+        before: "branches",
+        after: "copied",
+        has_people: false,
+        is_copied: true,
+        columns: &manager,
+    };
+    let risk = measure(shop.work(), &[Shop::pair(&people), branches], 5).unwrap();
+    assert_eq!(risk.leftovers, [((1, ColumnId(0)), 1)]);
+    let names = ["Branch", "Sales of beatriz olmedo 2", "2026"];
+    let said = say_an_identifier(shop.work(), &[Shop::pair(&people)], &names).unwrap();
+    assert_eq!(said, [false, true, false]);
+}
+
+#[test]
+fn one_offset_or_factor_for_everybody_is_a_pattern() {
+    let sql = |days: &str, factor: &str| {
+        format!(
+            "CREATE TABLE t AS SELECT CAST(r AS UBIGINT) AS position, r // 3 AS p, \
+             DATE '2026-01-01' + CAST(r * r % 50 AS INTEGER) AS c0, CAST(100 + r AS INTEGER) AS c1 FROM range(30) AS s(r);
+             CREATE TABLE c AS SELECT position, CAST(p AS UHUGEINT) AS person, \
+             c0 + CAST({days} AS INTEGER) AS c0, CAST(c1 * {factor} AS INTEGER) AS c1 FROM t;"
+        )
+    };
+    let columns = [
+        kept(0, Class::Describes, Date, Change::Moved),
+        kept(1, Class::Other, Integer, Change::Scaled),
+    ];
+    let both = [(0, ColumnId(0)), (0, ColumnId(1))];
+    // One person has another offset, which hides nothing for the others.
+    let bad = Shop::new(&sql("CASE WHEN p = 0 THEN 90 ELSE -11 END", "3"));
+    assert_eq!(bad.measure(&columns).patterns, both);
+    let good = Shop::new(&sql("31 + p * 7", "(3 + p)"));
+    assert!(good.measure(&columns).patterns.is_empty());
+}
+
+#[test]
+fn nothing_of_the_measurement_stays() {
+    let shop = Shop::new(&same(&visits()));
+    shop.measure(&[kept(0, Class::Identifies, Date, Change::Secret)]);
+    let count: u64 = shop
+        .work()
+        .connection()
+        .query_row(
+            "SELECT count(*) FROM duckdb_tables() WHERE table_name LIKE 'r!_%' ESCAPE '!'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+}

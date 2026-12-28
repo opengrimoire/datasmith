@@ -1,7 +1,8 @@
 //! The page of a dictionary. All names come from files or from people, so each one is escaped.
 
-use super::{ColumnEntry, Dictionary, Maker, Origin, ReferenceEntry, STARTS, TableEntry};
+use super::{Changed, ColumnEntry, Dictionary, Maker, Origin, ReferenceEntry, STARTS, TableEntry};
 use ds_recipe::check::ColumnType;
+use ds_recipe::copies::{Method, Period};
 use ds_recipe::formula::Language;
 use std::fmt::{Display, Formatter, Result, Write};
 
@@ -47,6 +48,8 @@ struct Words {
     /// Between the columns and the table that they refer to.
     refers: [&'static str; 2],
     guarded: &'static str,
+    /// For a protected copy: what it is, and the head of the column that says what happened to the values.
+    protected: [&'static str; 2],
 }
 
 const ENGLISH: Words = Words {
@@ -71,6 +74,11 @@ const ENGLISH: Words = Words {
     no_key: "No column says which row is which.",
     refers: ["is a row of", "are a row of"],
     guarded: "Texts that start with ' so that a spreadsheet does not run them as formulas:",
+    protected: [
+        "This is a protected copy. Values that were changed are not the ones of the original, also when they look real. \
+         A changed value can still say something about a person together with other data.",
+        "What happened to its values",
+    ],
 };
 
 const SPANISH: Words = Words {
@@ -95,6 +103,11 @@ const SPANISH: Words = Words {
     no_key: "Ninguna columna dice cuál fila es cuál.",
     refers: ["es una fila de", "son una fila de"],
     guarded: "Textos que empiezan con ' para que una hoja de cálculo no los ejecute como fórmulas:",
+    protected: [
+        "Esta es una copia protegida. Los valores que cambiaron no son los del original, aunque parezcan reales. \
+         Un valor cambiado todavía puede decir algo de una persona junto con otros datos.",
+        "Qué pasó con sus valores",
+    ],
 };
 
 pub(super) fn page(dictionary: &Dictionary, language: Language) -> String {
@@ -128,6 +141,9 @@ fn write(out: &mut String, dictionary: &Dictionary, language: Language) -> Resul
         "<h1>{} {name}</h1>\n<p>{}</p>",
         words.title, words.made
     )?;
+    if dictionary.protected {
+        writeln!(out, "<p>{}</p>", words.protected[0])?;
+    }
     if dictionary.tables.len() > 1 {
         out.write_str("<nav>\n<ul>\n")?;
         for table in &dictionary.tables {
@@ -136,7 +152,7 @@ fn write(out: &mut String, dictionary: &Dictionary, language: Language) -> Resul
         out.write_str("</ul>\n</nav>\n")?;
     }
     for table in &dictionary.tables {
-        write_table(out, table, words, language)?;
+        write_table(out, table, dictionary.protected, (words, language))?;
     }
     out.write_str("</main>\n</body>\n</html>\n")
 }
@@ -164,7 +180,12 @@ impl Display for Names<'_> {
     }
 }
 
-fn write_table(out: &mut String, table: &TableEntry, words: &Words, language: Language) -> Result {
+fn write_table(
+    out: &mut String,
+    table: &TableEntry,
+    is_protected: bool,
+    (words, language): (&Words, Language),
+) -> Result {
     let name = Escaped(&table.name);
     writeln!(out, "<section>\n<h2 id=\"{name}\"><code>{name}</code></h2>")?;
     if table.title != table.name {
@@ -207,14 +228,19 @@ fn write_table(out: &mut String, table: &TableEntry, words: &Words, language: La
         Some(kind),
         has_stored.then_some(words.stored),
         Some(always),
-        Some(from),
+        Some(if is_protected {
+            words.protected[1]
+        } else {
+            from
+        }),
     ];
     for head in heads.into_iter().flatten() {
         write!(out, "<th scope=\"col\">{head}</th>")?;
     }
     out.write_str("</tr></thead>\n<tbody>\n")?;
     for column in &table.columns {
-        write_column(out, column, (has_meaning, has_stored), (words, language))?;
+        let shown = (has_meaning, has_stored, is_protected);
+        write_column(out, column, shown, (words, language))?;
     }
     out.write_str("</tbody>\n</table>\n</div>\n</section>\n")
 }
@@ -222,7 +248,7 @@ fn write_table(out: &mut String, table: &TableEntry, words: &Words, language: La
 fn write_column(
     out: &mut String,
     column: &ColumnEntry,
-    (has_meaning, has_stored): (bool, bool),
+    (has_meaning, has_stored, is_protected): (bool, bool, bool),
     (words, language): (&Words, Language),
 ) -> Result {
     write!(
@@ -251,8 +277,97 @@ fn write_column(
     }
     let always = if column.required { words.yes } else { words.no };
     write!(out, "<td>{always}</td><td>")?;
-    write_origins(out, &column.from, language)?;
+    if is_protected {
+        out.write_str(&happened(column.changed.as_ref(), language))?;
+    } else {
+        write_origins(out, &column.from, language)?;
+    }
     out.write_str("</td></tr>\n")
+}
+
+/// What happened to the values of a column of a protected copy.
+fn happened(changed: Option<&Changed>, language: Language) -> String {
+    let method = match changed {
+        None => &Method::Keep {},
+        Some(Changed::By(method)) => method,
+        Some(Changed::Calculated {}) => {
+            return pick(
+                language,
+                (
+                    "Calculated again from other columns of this copy",
+                    "Se calculó de nuevo con otras columnas de esta copia",
+                ),
+            );
+        }
+    };
+    let texts = match method {
+        Method::Keep {} => ("They stayed as they were", "Se quedaron como estaban"),
+        Method::Remove {} => ("Removed", "Se quitaron"),
+        Method::Token {} => (
+            "A secret code is in place of each one",
+            "Hay un código secreto en lugar de cada uno",
+        ),
+        Method::Invented {} => (
+            "Invented. Two of them can be the same by chance",
+            "Son inventados. Dos pueden ser iguales por casualidad",
+        ),
+        Method::Period { to } => match to {
+            Period::Month => (
+                "Only the month and the year are true",
+                "Solo el mes y el año son ciertos",
+            ),
+            Period::Quarter => (
+                "The first day of each quarter",
+                "El primer día de cada trimestre",
+            ),
+            Period::Year => ("Only the year is true", "Solo el año es cierto"),
+            Period::FiveYears => (
+                "The first day of each five years",
+                "El primer día de cada cinco años",
+            ),
+            Period::TenYears => (
+                "The first day of each ten years",
+                "El primer día de cada diez años",
+            ),
+        },
+        Method::Range { size, .. } => {
+            let size = Escaped(size);
+            return match language {
+                Language::English => format!("The start of a group of {size}"),
+                Language::Spanish => format!("El inicio de un grupo de {size}"),
+            };
+        }
+        Method::Start { letters } => {
+            return match language {
+                Language::English => format!("Only the first {letters} characters"),
+                Language::Spanish => format!("Solo los primeros {letters} caracteres"),
+            };
+        }
+        Method::Common {} => (
+            "Values of few people became one word",
+            "Los valores de pocas personas se volvieron una sola palabra",
+        ),
+        Method::MoveDates {} => (
+            "The dates of each person moved by a secret number of days",
+            "Las fechas de cada persona se movieron un número secreto de días",
+        ),
+        Method::ChangeAmounts {} => (
+            "The amounts of each person changed by a secret factor",
+            "Las cantidades de cada persona cambiaron por un factor secreto",
+        ),
+        Method::Exchange {} => (
+            "Similar people exchanged them",
+            "Personas parecidas los intercambiaron",
+        ),
+    };
+    pick(language, texts)
+}
+
+fn pick(language: Language, (english, spanish): (&str, &str)) -> String {
+    match language {
+        Language::English => english.to_owned(),
+        Language::Spanish => spanish.to_owned(),
+    }
 }
 
 fn kind(kind: ColumnType, language: Language) -> String {

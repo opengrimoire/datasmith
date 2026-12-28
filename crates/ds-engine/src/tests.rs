@@ -19,6 +19,7 @@ use crate::rows::{Problem, Reason, Rows, alike, finish, order, reasons, rows, ta
 use crate::source::{Shape, SourceRow, SourceWriter};
 use crate::table::{Part, Plan};
 use crate::work::tests::Temporary;
+use ds_recipe::about::About;
 use ds_recipe::cells::State;
 use ds_recipe::check::{Checked, ColumnType, check};
 use ds_recipe::ids::{AreaId, ColumnId, ProjectId, SourceId, StepId, TableId, ValueId};
@@ -110,6 +111,7 @@ impl Test {
             notes: Vec::new(),
             refused: Vec::new(),
             existing: Existing::default(),
+            about: About::default(),
         });
         let private = Private {
             values: (1..).map(ValueId).zip(values).collect(),

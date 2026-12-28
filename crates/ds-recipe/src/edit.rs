@@ -212,6 +212,9 @@ impl Recipe {
         let mut gone: HashSet<ColumnId> =
             steps.iter().flat_map(|step| ids_of(&step.action)).collect();
         let mut removed = Vec::new();
+        for copy in &mut self.copies {
+            copy.columns.retain(|copied| copied.table != table);
+        }
         for other in &mut self.tables {
             other.steps.retain(|step| {
                 let reads = table_there(&step.action) == Some(table);
@@ -256,6 +259,7 @@ impl Recipe {
             table
                 .notes
                 .retain(|note| note.column.is_none_or(|column| !gone.contains(&column)));
+            table.about.keep(|column| !gone.contains(&column));
             let stays = |refused: &Refused| {
                 let column = refused.column();
                 column.is_none_or(|column| !gone.contains(&column))
@@ -267,6 +271,9 @@ impl Recipe {
             }
         }
         let lost = |column: &ColumnId| gone.contains(column);
+        for copy in &mut self.copies {
+            copy.columns.retain(|copied| !lost(&copied.column));
+        }
         self.relations
             .retain(|relation| !relation.columns.iter().any(lost));
         removed.extend(self.unite_empty(&lost));
@@ -564,6 +571,7 @@ fn preparation(steps: &[Step], column: ColumnId) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::about::About;
     use crate::ids::ProjectId;
     use crate::reading::number::Mark;
     use crate::recipe::{Condition, Existing, Input, NewColumn, NoValue, Rule, Separator, Side};
@@ -598,6 +606,7 @@ mod tests {
             notes: Vec::new(),
             refused: Vec::new(),
             existing: Existing::default(),
+            about: About::default(),
         });
         recipe
     }

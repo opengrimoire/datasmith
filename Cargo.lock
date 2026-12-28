@@ -1216,6 +1216,7 @@ dependencies = [
 name = "ds-project"
 version = "0.1.0"
 dependencies = [
+ "ds-protect",
  "ds-recipe",
  "getrandom 0.4.4",
  "jiff",
@@ -1224,6 +1225,19 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror 2.0.24",
+]
+
+[[package]]
+name = "ds-protect"
+version = "0.1.0"
+dependencies = [
+ "ds-model",
+ "ds-recipe",
+ "getrandom 0.4.4",
+ "hmac",
+ "jiff",
+ "sha2",
+ "zeroize",
 ]
 
 [[package]]
@@ -1245,6 +1259,7 @@ dependencies = [
  "ds-output",
  "ds-postgres",
  "ds-project",
+ "ds-protect",
  "ds-recipe",
  "jiff",
  "serde",

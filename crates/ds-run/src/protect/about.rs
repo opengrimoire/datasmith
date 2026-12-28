@@ -1,0 +1,254 @@
+//! Guesses about people: what each column says, who the rows are about, and which columns are calculated from others.
+
+use crate::RunError;
+use crate::prepare::Snapshot;
+use crate::protect::make::{Original, Originals};
+use ds_engine::Work;
+use ds_engine::export::sample;
+use ds_engine::facts::spread;
+use ds_engine::risk::FIXED;
+use ds_engine::who::{people, with_one_value};
+use ds_protect::guess::{Evidence, Guess, Kind, Reason, guess};
+use ds_protect::links;
+use ds_protect::number::Exact;
+use ds_recipe::about::{Class, Identifier, Linked, Who};
+use ds_recipe::check::{Column, ColumnType};
+use ds_recipe::ids::{ColumnId, RelationId, TableId};
+use ds_recipe::recipe::{Key, Recipe, Table};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The rows that a guess looks at.
+const ROWS: u64 = 2_000;
+/// The different values of a column that a guess looks at.
+const VALUES: usize = 300;
+
+/// The guesses about one table.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Guessed {
+    /// What each column is.
+    pub columns: BTreeMap<ColumnId, Guess>,
+    /// Who the rows are about.
+    pub who: Option<Who>,
+    /// The columns that are calculated from others, with the rows of the sample where it is true and all rows with
+    /// numbers.
+    pub links: Vec<(Linked, (usize, usize))>,
+}
+
+/// Looks at all tables. The tables that others refer to come first, so that a row can be about a person of another
+/// table.
+///
+/// # Errors
+///
+/// When the snapshot is not whole, the engine fails or the work was stopped.
+pub fn guesses(
+    work: &Work,
+    snapshot: &Snapshot,
+    originals: &Originals<'_>,
+) -> Result<BTreeMap<TableId, Guessed>, RunError> {
+    let recipe = snapshot.checked.usable(&snapshot.recipe);
+    let mut found: BTreeMap<TableId, Guessed> = BTreeMap::new();
+    for id in &snapshot.checked.by_relation {
+        let Some(table) = recipe.tables.iter().find(|table| table.id == *id) else {
+            continue;
+        };
+        let original = originals.get(id).ok_or(RunError::Unknown)?;
+        let states = snapshot.checked.tables.get(id).ok_or(RunError::Unknown)?;
+        let kinds: Vec<ColumnType> = states.last.iter().map(|column| column.kind).collect();
+        let rows = sample(work, original.name, &kinds, ROWS)?;
+        let mut guessed = Guessed::default();
+        for (place, column) in states.last.iter().enumerate() {
+            let count = spread(work, original.name, &[place])?;
+            let values: Vec<String> = different(&rows, place);
+            let is_key = is_key(recipe, table, column.id);
+            let evidence = Evidence {
+                name: &column.name,
+                kind: kind(column.kind),
+                filled: count.filled,
+                different: count.different,
+                values: &values,
+                is_key,
+            };
+            let guess = guess(&evidence);
+            guessed.columns.insert(column.id, guess);
+        }
+        guessed.who = who(recipe, table, &guessed.columns, &found);
+        if let Some(Who::Column { column }) = guessed.who
+            && let Some(person) = states.last.iter().position(|own| own.id == column)
+        {
+            let fixed = fixed(work, original, &kinds, person)?;
+            for (own, _) in states
+                .last
+                .iter()
+                .zip(fixed)
+                .filter(|(_, is_fixed)| *is_fixed)
+            {
+                let guess = guessed.columns.get_mut(&own.id);
+                if let Some(guess) = guess.filter(|guess| guess.reason == Reason::Nothing) {
+                    guess.class = Class::Describes;
+                    guess.reason = Reason::OnePerPerson;
+                }
+            }
+        }
+        guessed.links = linked(&states.last, &rows);
+        found.insert(*id, guessed);
+    }
+    Ok(found)
+}
+
+/// For each column, whether nearly every person has only one value there.
+fn fixed(
+    work: &Work,
+    original: &Original<'_>,
+    kinds: &[ColumnType],
+    person: usize,
+) -> Result<Vec<bool>, RunError> {
+    let kind = kinds.get(person).ok_or(RunError::Unknown)?;
+    let rows = (original.name, original.rows);
+    let names = people(work, rows, &[], (person, *kind))?;
+    let places: Vec<usize> = (0..kinds.len()).collect();
+    let counted = with_one_value(work, original.name, &names, &places);
+    work.remove(&names)?;
+    let (all, with_one) = counted?;
+    let is_fixed = |with_one: u64| all > 0 && with_one * 100 >= all * FIXED;
+    Ok(with_one.into_iter().map(is_fixed).collect())
+}
+
+/// What a column is: the answer of a person, or else the guess.
+#[must_use]
+pub fn class_of(
+    recipe: &Recipe,
+    guesses: &BTreeMap<TableId, Guessed>,
+    table: TableId,
+    column: ColumnId,
+) -> Class {
+    let known = recipe.tables.iter().find(|known| known.id == table);
+    let confirmed = known.and_then(|table| table.about.of(column));
+    let guess = || guesses.get(&table)?.columns.get(&column);
+    confirmed
+        .map(|about| about.class)
+        .or_else(|| guess().map(|guess| guess.class))
+        .unwrap_or(Class::Other)
+}
+
+/// Some different values of a column.
+fn different(rows: &[Vec<Option<String>>], place: usize) -> Vec<String> {
+    let cells = rows.iter().filter_map(|row| row.get(place)?.as_ref());
+    let mut known = BTreeSet::new();
+    let new = cells.filter(|cell| known.insert(cell.as_str()));
+    new.take(VALUES).cloned().collect()
+}
+
+const fn kind(kind: ColumnType) -> Kind {
+    match kind {
+        ColumnType::Raw | ColumnType::Text => Kind::Text,
+        ColumnType::Integer => Kind::Integer,
+        ColumnType::Decimal { .. } => Kind::Decimal,
+        ColumnType::Date | ColumnType::DateTime => Kind::Date,
+        ColumnType::Time | ColumnType::Boolean => Kind::Small,
+    }
+}
+
+/// True for a column of the key, or one that refers to another table.
+fn is_key(recipe: &Recipe, table: &Table, column: ColumnId) -> bool {
+    let is_own = matches!(&table.key, Some(Key::Columns { columns }) if columns.contains(&column));
+    let mut relations = recipe.relations.iter();
+    is_own
+        || relations.any(|relation| relation.from == table.id && relation.columns.contains(&column))
+}
+
+/// Which identifier says best who somebody is. A name is the last one, because two people can have the same.
+const fn rank(identifier: Option<Identifier>) -> u8 {
+    match identifier {
+        Some(Identifier::Curp) => 0,
+        Some(Identifier::Rfc) => 1,
+        Some(Identifier::Nss) => 2,
+        Some(Identifier::Code) => 3,
+        Some(Identifier::Card) => 4,
+        Some(Identifier::Email) => 5,
+        Some(Identifier::Phone) => 6,
+        Some(Identifier::Clabe | Identifier::Iban) => 7,
+        Some(Identifier::Name) => 8,
+        Some(
+            Identifier::Ip
+            | Identifier::Coordinates
+            | Identifier::FirstName
+            | Identifier::Surname
+            | Identifier::Company
+            | Identifier::Address,
+        )
+        | None => 9,
+    }
+}
+
+/// The most probable person of the rows: the key when it identifies, then the person of a table that the rows refer to,
+/// and then the best identifier of the row. A code as key can also be the number of a sale, so it only counts when the
+/// rows have something else of a person, or refer to nobody.
+fn who(
+    recipe: &Recipe,
+    table: &Table,
+    columns: &BTreeMap<ColumnId, Guess>,
+    before: &BTreeMap<TableId, Guessed>,
+) -> Option<Who> {
+    let identifies = |column: &ColumnId| {
+        let guess = columns.get(column)?;
+        (guess.class == Class::Identifies && rank(guess.identifier) < 9)
+            .then_some((rank(guess.identifier), *column))
+    };
+    let key = match &table.key {
+        Some(Key::Columns { columns: key }) => match key[..] {
+            [key] => identifies(&key),
+            _ => None,
+        },
+        _ => None,
+    };
+    let is_code = |rank: u8| rank == self::rank(Some(Identifier::Code));
+    let others = columns.keys().filter_map(identifies);
+    let has_person = others.into_iter().any(|(rank, _)| !is_code(rank));
+    if let Some((rank, column)) = key
+        && (has_person || !is_code(rank))
+    {
+        return Some(Who::Column { column });
+    }
+    let relations = recipe.relations.iter();
+    let mut to_people = relations.filter(|relation| {
+        let about = |table: &TableId| before.get(table).and_then(|guessed| guessed.who);
+        let is_about = about(&relation.to).is_some_and(|who| who != Who::Nobody {});
+        relation.from == table.id && is_about
+    });
+    let relation: Option<RelationId> = to_people.next().map(|relation| relation.id);
+    if let Some(relation) = relation {
+        return Some(Who::Through { relation });
+    }
+    let best = columns.keys().filter_map(identifies).min();
+    best.map(|(_, column)| Who::Column { column })
+}
+
+/// The relations between the number columns of a table.
+fn linked(columns: &[Column], rows: &[Vec<Option<String>>]) -> Vec<(Linked, (usize, usize))> {
+    let numbers = columns.iter().enumerate();
+    let numbers: Vec<(usize, ColumnId, u32)> = numbers
+        .filter_map(|(place, column)| match column.kind {
+            ColumnType::Integer => Some((place, column.id, 0)),
+            ColumnType::Decimal { scale } => Some((place, column.id, u32::from(scale))),
+            _ => None,
+        })
+        .collect();
+    let scales: Vec<u32> = numbers.iter().map(|(_, _, scale)| *scale).collect();
+    let read = |row: &Vec<Option<String>>| -> Vec<Option<Exact>> {
+        let cell = |place: usize| row.get(place)?.as_deref().and_then(Exact::read);
+        numbers.iter().map(|(place, ..)| cell(*place)).collect()
+    };
+    let rows: Vec<Vec<Option<Exact>>> = rows.iter().map(read).collect();
+    let id = |place: &usize| numbers.get(*place).map(|(_, id, _)| *id);
+    let found = links::find(&scales, &rows).into_iter();
+    found
+        .filter_map(|found| {
+            let linked = Linked {
+                result: id(&found.result)?,
+                parts: found.parts.iter().filter_map(id).collect(),
+                how: found.how,
+            };
+            Some((linked, found.rows))
+        })
+        .collect()
+}

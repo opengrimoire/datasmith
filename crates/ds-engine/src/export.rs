@@ -4,6 +4,7 @@
 //! `2026-01-31T13:05:00`.
 
 use crate::column::array;
+use crate::copied::PERSON;
 use crate::kept::exact;
 use crate::pages::{POSITION, column, count};
 use crate::rows::UNSAID;
@@ -37,7 +38,7 @@ pub fn texts<E: From<EngineError>>(
     columns: &[ColumnType],
     mut see: impl FnMut(&[Option<&str>]) -> Result<(), E>,
 ) -> Result<(), E> {
-    read(work, table, columns, false, |cells, _| see(cells))
+    read(work, table, columns, Extra::Nothing, |cells, _| see(cells))
 }
 
 /// The same as [`texts`], with a text for each row that says which of its cells are empty although the file does not say
@@ -52,14 +53,68 @@ pub fn marked<E: From<EngineError>>(
     columns: &[ColumnType],
     see: impl FnMut(&[Option<&str>], Option<&str>) -> Result<(), E>,
 ) -> Result<(), E> {
-    read(work, table, columns, true, see)
+    read(work, table, columns, Extra::Marks, see)
+}
+
+/// The same as [`texts`], with the person of each row from a table of [`crate::who::people`].
+///
+/// # Errors
+///
+/// When the engine fails, the work was stopped, or `see` returns an error.
+pub fn with_people<E: From<EngineError>>(
+    work: &Work,
+    (table, people): (&str, &str),
+    columns: &[ColumnType],
+    see: impl FnMut(&[Option<&str>], Option<&str>) -> Result<(), E>,
+) -> Result<(), E> {
+    read(work, table, columns, Extra::People(people), see)
+}
+
+/// Some rows of a final table as exact texts, from its beginning to its end with the same distance between them.
+///
+/// # Errors
+///
+/// When the engine fails or the work was stopped.
+pub fn sample(
+    work: &Work,
+    table: &str,
+    columns: &[ColumnType],
+    rows: u64,
+) -> Result<Vec<Vec<Option<String>>>, EngineError> {
+    let cells = columns.iter().enumerate();
+    let cells = cells.map(|(index, kind)| exact(&quote::name(&column(index)), *kind));
+    let cells: Vec<String> = cells.collect();
+    if cells.is_empty() || rows == 0 {
+        return Ok(Vec::new());
+    }
+    let step = count(work.connection(), table)?.div_ceil(rows).max(1);
+    let sql = format!(
+        "SELECT {} FROM {} WHERE {POSITION} % $1 = 0 ORDER BY {POSITION}",
+        cells.join(", "),
+        quote::name(table)
+    );
+    let mut read = work.connection().prepare(&sql)?;
+    let rows = read.query_map(params![step], |row| {
+        (0..cells.len()).map(|place| row.get(place)).collect()
+    })?;
+    let rows = rows.collect::<Result<_, _>>()?;
+    work.check()?;
+    Ok(rows)
+}
+
+/// What a row has beside its cells.
+#[derive(Clone, Copy)]
+enum Extra<'a> {
+    Nothing,
+    Marks,
+    People(&'a str),
 }
 
 fn read<E: From<EngineError>>(
     work: &Work,
     table: &str,
     columns: &[ColumnType],
-    with_marks: bool,
+    extra: Extra<'_>,
     mut see: impl FnMut(&[Option<&str>], Option<&str>) -> Result<(), E>,
 ) -> Result<(), E> {
     let rows = count(work.connection(), table)?;
@@ -68,15 +123,25 @@ fn read<E: From<EngineError>>(
         .enumerate()
         .map(|(index, kind)| exact(&quote::name(&column(index)), *kind))
         .collect();
-    if with_marks {
-        cells.push(format!(
+    let range_of = format!("{POSITION} >= $1 AND {POSITION} < $2");
+    let mut from = quote::name(table);
+    match extra {
+        Extra::Nothing => {}
+        Extra::Marks => cells.push(format!(
             "',' || array_to_string({UNSAID}, ',') || ',' AS {UNSAID}"
-        ));
+        )),
+        Extra::People(people) => {
+            let who = quote::name(&column(0));
+            from.push_str(&format!(
+                " JOIN (SELECT {POSITION}, {who} AS {PERSON} FROM {} WHERE {range_of}) USING ({POSITION})",
+                quote::name(people)
+            ));
+            cells.push(PERSON.to_owned());
+        }
     }
     let sql = format!(
-        "SELECT {} FROM {} WHERE {POSITION} >= ? AND {POSITION} < ? ORDER BY {POSITION}",
-        cells.join(", "),
-        quote::name(table)
+        "SELECT {} FROM {from} WHERE {range_of} ORDER BY {POSITION}",
+        cells.join(", ")
     );
     let mut read = work.connection().prepare(&sql).map_err(EngineError::from)?;
     let mut seen = 0_u64;
@@ -95,12 +160,11 @@ fn read<E: From<EngineError>>(
                     .iter()
                     .map(|texts| texts.is_valid(row).then(|| texts.value(row)))
                     .collect();
-                let marks = if with_marks {
-                    cells.pop().flatten()
-                } else {
-                    None
+                let beside = match extra {
+                    Extra::Nothing => None,
+                    Extra::Marks | Extra::People(_) => cells.pop().flatten(),
                 };
-                see(&cells, marks)?;
+                see(&cells, beside)?;
                 seen += 1;
             }
             work.advance(batch.num_rows() as u64);

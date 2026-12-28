@@ -2,7 +2,9 @@
 //!
 //! A value that a step compares or writes is a [`ValueId`]. Its content is in [`crate::private::Private`].
 
+use crate::about::About;
 use crate::check::limits;
+use crate::copies::ProtectedCopy;
 use crate::formula::Formula;
 use crate::ids::{AreaId, ColumnId, ProjectId, RelationId, SourceId, StepId, TableId, ValueId};
 use crate::reading::JsonFormat;
@@ -39,6 +41,9 @@ pub struct Recipe {
     /// Where the tables go, or `None` when nobody saved them yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub destination: Option<Destination>,
+    /// Protected copies of the result.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copies: Vec<ProtectedCopy>,
 }
 
 /// A place that gets the tables. Its path is in the private part.
@@ -455,6 +460,9 @@ pub struct Table {
     /// What happens with rows that the database has already.
     #[serde(default, skip_serializing_if = "Existing::is_open")]
     pub existing: Existing,
+    /// What the table says about people, which all protected copies share.
+    #[serde(default, skip_serializing_if = "About::is_empty")]
+    pub about: About,
 }
 
 impl Table {
@@ -1348,6 +1356,7 @@ impl Recipe {
             tables: Vec::new(),
             relations: Vec::new(),
             destination: None,
+            copies: Vec::new(),
         }
     }
 

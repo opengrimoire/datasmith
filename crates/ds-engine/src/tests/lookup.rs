@@ -5,6 +5,7 @@ use crate::filter::sql_type;
 use crate::lookup::alone;
 use crate::pages::column;
 use crate::preview::cell;
+use ds_recipe::about::About;
 use ds_recipe::cells::holds;
 use ds_recipe::reading::date::DateFormat;
 use ds_recipe::recipe::{Clean, Existing, Match, NewColumn, Taken};
@@ -117,6 +118,7 @@ pub(super) fn with_other(
         notes: Vec::new(),
         refused: Vec::new(),
         existing: Existing::default(),
+        about: About::default(),
     });
     let steps = (LOOKUP.0..).zip(steps).map(|(id, action)| Step {
         id: StepId(id),

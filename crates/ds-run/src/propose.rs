@@ -13,6 +13,7 @@ use ds_engine::column::{SourceColumn, different};
 use ds_engine::{Work, cache};
 use ds_import::LeftOut;
 use ds_model::{ColumnGuess, ColumnProfile, ColumnQuestion, ColumnSummary, guess_columns};
+use ds_recipe::about::About;
 use ds_recipe::check::limits;
 use ds_recipe::ids::{AreaId, ColumnId, SourceId, StepId, TableId, ValueId};
 use ds_recipe::names::Names;
@@ -672,6 +673,7 @@ fn add_table<'g>(
         notes: Vec::new(),
         refused: Vec::new(),
         existing: Existing::default(),
+        about: About::default(),
     });
     Ok(id)
 }

@@ -37,7 +37,7 @@ use ds_output::files::Misfit;
 use ds_output::sqlite::{
     Found, TableWriter, Writer, look, remove_temporary, resolve, sign, unfinished,
 };
-use ds_output::table::Table;
+use ds_output::table::{Table, tables};
 use ds_postgres::{Password, PostgresError};
 use ds_project::runs::{Cause, Outcome, Record, RunId, Runs, TableCount};
 use ds_recipe::check::ColumnType;
@@ -766,7 +766,7 @@ impl Decision {
     }
 }
 
-const fn cause(error: RunError) -> Cause {
+pub(crate) const fn cause(error: RunError) -> Cause {
     match error {
         RunError::Read(_) => Cause::File,
         RunError::NeedsValues(_)
@@ -798,13 +798,19 @@ pub(crate) struct Book<'a> {
     pub(crate) record: Record,
 }
 
-impl Book<'_> {
+impl<'a> Book<'a> {
+    /// Writes the record of a run that starts. Nothing else happens before that.
+    pub(crate) fn start(runs: &'a Runs, record: Record) -> Result<Self, RunError> {
+        let id = runs.start(&record).map_err(|_| RunError::Record)?;
+        Ok(Self { runs, id, record })
+    }
+
     pub(crate) fn write(&self) -> Result<(), RunError> {
         let written = self.runs.write(&self.id, &self.record);
         written.map_err(|_| RunError::Record)
     }
 
-    fn close(mut self, result: &Result<End, RunError>) {
+    fn close(self, result: &Result<End, RunError>) {
         let (outcome, cause) = match result {
             Ok(End::Saved(_)) => (Outcome::Saved, None),
             Ok(End::NothingNew(_)) => (Outcome::NothingNew, None),
@@ -812,6 +818,11 @@ impl Book<'_> {
             Err(error) if error.is_stopped() => (Outcome::Cancelled, None),
             Err(error) => (Outcome::Failed, Some(cause(*error))),
         };
+        self.end(outcome, cause);
+    }
+
+    /// Completes the record.
+    pub(crate) fn end(mut self, outcome: Outcome, cause: Option<Cause>) {
         self.record.outcome = outcome;
         self.record.cause = cause;
         self.record.ended = Some(Timestamp::now());
@@ -846,18 +857,18 @@ pub fn save(
             (real.map(|_| Site::File(&path)), path.clone().into())
         }
         Place::Server(server) => {
-            reach = Reach::new(server, target.password, &snapshot.recipe, Some(work));
+            reach = Reach::new(
+                server,
+                target.password,
+                snapshot.recipe.id.to_string(),
+                Some(work),
+            );
             (Ok(Site::Server(&reach)), target.place.clone())
         }
     };
     tidy_with(target.runs, site.ok())?;
     let record = Record::new(Timestamp::now(), place);
-    let id = target.runs.start(&record).map_err(|_| RunError::Record)?;
-    let mut book = Book {
-        runs: target.runs,
-        id,
-        record,
-    };
+    let mut book = Book::start(target.runs, record)?;
     let result = site
         .map_err(RunError::from)
         .and_then(|site| job(run, work, snapshot, context, (site, target), &mut book));
@@ -901,7 +912,9 @@ fn job(
     }
     let way = snapshot.recipe.way();
     let there = if let Some((format, place)) = files {
-        match written::before(snapshot, (place, format), target)? {
+        let recipe = snapshot.checked.usable(&snapshot.recipe);
+        let tables = tables(recipe, |id| snapshot.checked.tables.get(&id), |_, _| 0);
+        match written::before(&tables, (place, format), target)? {
             Ok(mark) => mark.map(|mark| There {
                 mark: Some(mark.as_str().to_owned()),
                 is_ours: true,
@@ -972,14 +985,7 @@ fn job(
         return Ok(End::NothingNew(learned));
     }
     book.record.content = Some(content.clone());
-    let areas = read
-        .files
-        .iter()
-        .map(|file| (file.area, file.found.clone()));
-    let mut areas = Areas {
-        files: areas.collect(),
-        ..Areas::default()
-    };
+    let mut areas = read.areas();
     // Someone can change a row of the database after this moment. The database proves all references at the end.
     if let Some(database) = kept {
         match kept::read(work, snapshot, database)? {
@@ -1152,7 +1158,7 @@ fn counts(finished: &BTreeMap<TableId, Finished>) -> Vec<(TableId, Count)> {
 }
 
 /// Whether the project reads what is at the place, or would read it in its next run.
-fn is_source(snapshot: &Snapshot, place: &Path) -> bool {
+pub(crate) fn is_source(snapshot: &Snapshot, place: &Path) -> bool {
     let same = |source: &Path| resolve(source).is_ok_and(|source| source == place);
     // The next run would read a database or a table that is in a folder of the project as one more file.
     let name = place.file_name().and_then(|name| name.to_str());
@@ -1176,6 +1182,20 @@ pub(crate) struct Files {
 }
 
 impl Files {
+    /// What the run read from each file.
+    pub(crate) fn files(&self) -> &[ReadArea] {
+        &self.files
+    }
+
+    /// Its rows, for the tables.
+    pub(crate) fn areas(&self) -> Areas {
+        let files = self.files.iter();
+        Areas {
+            files: files.map(|file| (file.area, file.found.clone())).collect(),
+            ..Areas::default()
+        }
+    }
+
     /// The files of a table of files, in the order of their rows.
     pub(crate) fn of_area(
         &self,
@@ -1306,7 +1326,7 @@ impl Files {
 
 /// Opens every file that a table needs, and compares it with the last time. `keeps` says that the database keeps the
 /// rows of files that are not there anymore.
-fn read(
+pub(crate) fn read(
     run: &Run,
     work: &Work,
     snapshot: &Snapshot,
@@ -1428,7 +1448,7 @@ fn read(
 }
 
 /// The finished tables, and how the values of the files are written.
-type Prepared = (BTreeMap<TableId, Finished>, BTreeMap<AreaId, Looks>);
+pub(crate) type Prepared = (BTreeMap<TableId, Finished>, BTreeMap<AreaId, Looks>);
 
 /// A table with its final types in the working data.
 pub(crate) struct Finished {
@@ -1440,7 +1460,7 @@ pub(crate) struct Finished {
     pub(crate) count: Count,
     /// The rows of each stage that made it.
     pub(crate) stages: Vec<Rows>,
-    measured: Measured,
+    pub(crate) measured: Measured,
 }
 
 /// Asks when rows do not repeat what the table of a split says, and nobody said yet what happens then.
@@ -1475,7 +1495,7 @@ fn conflicts(
     )
 }
 
-fn prepare(
+pub(crate) fn prepare(
     run: &Run,
     work: &Work,
     (snapshot, context): (&Snapshot, Context),
@@ -1626,7 +1646,7 @@ fn prepare(
     Ok(Ok((finished, looks)))
 }
 
-fn write(
+pub(crate) fn write(
     work: &Work,
     (described, finished): (&[Table], &BTreeMap<TableId, Finished>),
     numbering: &mut BTreeMap<TableId, Numbering>,
@@ -1715,7 +1735,7 @@ pub fn tidy(runs: &Runs) -> Result<(), RunError> {
     tidy_with(runs, None)
 }
 
-fn tidy_with(runs: &Runs, site: Option<Site<'_>>) -> Result<(), RunError> {
+pub(crate) fn tidy_with(runs: &Runs, site: Option<Site<'_>>) -> Result<(), RunError> {
     for (id, mut record) in runs.last(usize::MAX).map_err(|_| RunError::Record)? {
         let is_open = record.outcome == Outcome::Started;
         let is_finished = matches!(record.outcome, Outcome::Saved | Outcome::NothingNew);

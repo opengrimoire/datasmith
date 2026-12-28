@@ -72,6 +72,8 @@ pub enum Cause {
     Unsure,
     /// A step has no values on this computer, or a value that does not fit.
     Step,
+    /// A protected copy would show too much, or nobody accepted yet what it shows.
+    Protection,
     /// The program, its working data or the computer.
     Program,
 }

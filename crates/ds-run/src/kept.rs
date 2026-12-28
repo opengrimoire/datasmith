@@ -83,7 +83,7 @@ pub fn kept_tables(
                 Site::File(&path)
             }
             Some(Place::Server(server)) if recipe.is_on_server() => {
-                reach = Reach::new(server, password, recipe, Some(work));
+                reach = Reach::new(server, password, recipe.id.to_string(), Some(work));
                 Site::Server(&reach)
             }
             _ => return Ok(KeptTables::new()),

@@ -316,6 +316,14 @@ impl<'a> Loads<'a> {
         Ok(Self { work, tables })
     }
 
+    /// The rows of tables that get new numbers in each run.
+    pub(crate) const fn without_files(work: &'a Work) -> Self {
+        Self {
+            work,
+            tables: BTreeMap::new(),
+        }
+    }
+
     /// True when every table has a key of its own.
     pub(crate) fn is_empty(&self) -> bool {
         self.tables.is_empty()

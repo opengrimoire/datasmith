@@ -5,6 +5,7 @@ pub mod borders;
 pub mod cache;
 pub mod column;
 mod connection;
+pub mod copied;
 mod duplicates;
 mod error;
 pub mod export;
@@ -21,6 +22,7 @@ pub mod preview;
 pub mod prints;
 pub mod quote;
 pub mod relations;
+pub mod risk;
 pub mod rows;
 pub mod share;
 pub mod source;
@@ -29,6 +31,7 @@ pub mod table;
 #[cfg(test)]
 mod tests;
 pub mod values;
+pub mod who;
 mod work;
 
 pub use connection::{Resources, open};

@@ -27,6 +27,7 @@ use std::sync::Arc;
 use tempfile::TempDir;
 
 mod made;
+mod protect;
 mod save;
 
 const SALES: &str = "\

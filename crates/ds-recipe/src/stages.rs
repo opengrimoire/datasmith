@@ -3,6 +3,7 @@
 //! Most steps look at one row after another, and a row stays the same row. A step that changes the shape of a table ends
 //! a stage: the next steps work on a new table, which has the same form as one that comes from a file.
 
+use crate::about::About;
 use crate::check::{Column, States, apply};
 use crate::ids::AreaId;
 use crate::recipe::{Area, AreaColumn, Existing, Input, InputColumn, RowChoices, Step, Table};
@@ -77,6 +78,7 @@ pub(crate) fn stages(table: &Table, states: &States) -> Vec<Stage> {
                 notes: Vec::new(),
                 refused: Vec::new(),
                 existing: Existing::default(),
+                about: About::default(),
             },
             states: States {
                 start,

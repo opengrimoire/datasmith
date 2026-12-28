@@ -371,6 +371,8 @@ mirror! {
         Unsure,
         /// A step has no values on this computer.
         Step,
+        /// A protected copy would show too much.
+        Protection,
         /// The program or the computer.
         Program,
     }

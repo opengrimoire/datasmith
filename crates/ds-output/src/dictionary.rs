@@ -8,6 +8,7 @@ mod tests;
 use crate::OutputError;
 use crate::table::Table;
 use ds_recipe::check::{ColumnType, made_by};
+use ds_recipe::copies::Method;
 use ds_recipe::formula::Language;
 use ds_recipe::ids::{AreaId, ColumnId, TableId};
 use ds_recipe::recipe::{self, Action, Area, Input, Recipe, Source};
@@ -31,7 +32,21 @@ pub struct Dictionary {
     maker: &'static str,
     format: u32,
     name: String,
+    /// True for a protected copy, whose values are not all the original ones.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    protected: bool,
     tables: Vec<TableEntry>,
+}
+
+/// What happened to the values of a column in a protected copy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Changed {
+    /// They were calculated again from other columns of the copy.
+    Calculated {},
+    /// Each value was changed.
+    #[serde(untagged)]
+    By(Method),
 }
 
 /// One table.
@@ -70,6 +85,8 @@ struct ColumnEntry {
     /// True when every row has a value.
     required: bool,
     from: Vec<Origin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changed: Option<Changed>,
 }
 
 /// Columns whose values are the key of another table.
@@ -148,8 +165,31 @@ impl Dictionary {
             maker: "DataSmith dictionary",
             format: 1,
             name: recipe.name.clone(),
+            protected: false,
             tables: entries.collect(),
         }
+    }
+
+    /// Describes a protected copy. It says nothing about where a table comes from, and `changed` says what happened to
+    /// the values of a column.
+    #[must_use]
+    pub fn of_copy(
+        recipe: &Recipe,
+        tables: &[Table],
+        written: &Written<'_>,
+        changed: &dyn Fn(TableId, ColumnId) -> Option<Changed>,
+    ) -> Self {
+        let mut dictionary = Self::new(recipe, tables, written);
+        dictionary.protected = true;
+        for (entry, table) in dictionary.tables.iter_mut().zip(tables) {
+            entry.from.clear();
+            for column in &mut entry.columns {
+                column.from.clear();
+                let own = table.columns.iter().find(|own| own.name == column.name);
+                column.changed = own.and_then(|own| changed(table.id, own.id));
+            }
+        }
+        dictionary
     }
 
     /// The dictionary as JSON. It is the same in every language.
@@ -263,6 +303,7 @@ fn entry(recipe: &Recipe, own: &recipe::Table, table: &Table, written: &Written<
         stored: None,
         required: true,
         from: vec![Origin::Numbered {}],
+        changed: None,
     });
     let columns = table
         .columns
@@ -281,6 +322,7 @@ fn entry(recipe: &Recipe, own: &recipe::Table, table: &Table, written: &Written<
             stored: (written.stored)(table.id, column.id),
             required: column.required || table.key.contains(&place),
             from: origins(recipe, own, column.id),
+            changed: None,
         });
     let columns = numbered.chain(columns).collect();
     let key = table.key.iter().filter_map(name_of);

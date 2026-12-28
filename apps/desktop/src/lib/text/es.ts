@@ -1205,6 +1205,7 @@ export const es: Catalog = {
       server: "El servidor no dejó terminar.",
       unsure: "La conexión se perdió al final, así que no se sabe si las tablas se guardaron.",
       step: "Un paso no pudo terminar.",
+      protection: "La copia mostraría demasiado sobre las personas.",
       program: "La aplicación se cerró antes del final, o algo falló en ella.",
     },
     counts: {

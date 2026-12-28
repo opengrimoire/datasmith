@@ -318,6 +318,7 @@ impl Store {
             private.folders.retain(|id, _| sources.contains(id));
             // Two projects that write to the same place would remove the tables of each other.
             private.destination = None;
+            private.copies.clear();
         }
         self.add(recipe, private, Some(path), now)
     }
@@ -336,6 +337,7 @@ impl Store {
         name.trim().clone_into(&mut recipe.name);
         let mut private = self.private(key)?;
         private.destination = None;
+        private.copies.clear();
         self.add(recipe, private, None, now)
     }
 

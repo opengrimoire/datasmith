@@ -15,14 +15,16 @@ Every direct dependency that ships in the app has a line here. Licenses are perm
 | `chardetng`             | Guesses the encoding of a text file. Browsers use it.                                                                                       | Apache 2.0 or MIT                    |
 | `encoding_rs`           | Decodes text files. Browsers use it.                                                                                                        | (Apache 2.0 or MIT) and BSD 3-Clause |
 | `getrandom`             | Random numbers of the system, for ids and keys                                                                                              | MIT or Apache 2.0                    |
+| `hmac`                  | Tokens of protected copies: a hash that nobody can repeat without the key                                                                   | MIT or Apache 2.0                    |
 | `jiff`                  | Dates and times, with time zones                                                                                                            | MIT or Unlicense                     |
 | `rust_xlsxwriter`       | Writes Excel workbooks. It keeps only a few rows in memory.                                                                                 | MIT or Apache 2.0                    |
 | `serde`, `serde_json`   | Typed reading and writing of the recipe and of the messages between Rust and the interface                                                  | MIT or Apache 2.0                    |
 | `rustls`                | Encrypts the connection with a database server, inside `sqlx`. The app names it only to read why a certificate was refused.                 | Apache 2.0, ISC or MIT               |
-| `sha2`                  | Hashes: the content of a file, and the names of saved partial results                                                                       | MIT or Apache 2.0                    |
+| `sha2`                  | Hashes: the content of a file, the names of saved partial results, and the tokens of `hmac`                                                 | MIT or Apache 2.0                    |
 | `sqlx`                  | Reads and writes databases of SQLite and Postgres. Its own SQLite is inside the app, so the computer needs none.                            | MIT or Apache 2.0                    |
 | `tempfile`              | Writes a file completely before it gets its name                                                                                            | MIT or Apache 2.0                    |
 | `unicode-normalization` | Compares texts with and without accents                                                                                                     | MIT or Apache 2.0                    |
+| `zeroize`               | Removes a key from the memory after its use                                                                                                 | Apache 2.0 or MIT                    |
 | `zip`                   | Reads the parts of XLSX and ODS files that `calamine` does not show, such as hidden rows and the text of a cell                             | MIT                                  |
 
 ## Accepted notices

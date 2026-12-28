@@ -3,9 +3,9 @@
 //! A rule looks at the canonical text of a value, after its type. A cell without a value is not its subject.
 
 use crate::check::{ColumnType, Found};
-use crate::ids::ValueId;
+use crate::ids::{ColumnId, ValueId};
 use crate::private::{Private, Value, ValueKind};
-use crate::recipe::Rule;
+use crate::recipe::{Action, Rule, Table};
 use serde::Serialize;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -84,6 +84,45 @@ impl Test {
             Self::List(values) => values.contains(text),
             Self::Like(shapes) => shapes.contains(&shape(text)),
             Self::Email => is_email(text),
+        }
+    }
+}
+
+/// What a table promises about the single values of one of its columns.
+#[derive(Clone)]
+pub struct Promise {
+    /// The column.
+    pub column: ColumnId,
+    test: Test,
+}
+
+impl Promise {
+    /// The promises of a table, from the rules that are on. `found` has the types of [`crate::check::States`].
+    #[must_use]
+    pub fn of_table(table: &Table, found: &Found, private: &Private) -> Vec<Self> {
+        let steps = table.steps.iter().filter(|step| !step.off);
+        let promises = steps.filter_map(|step| match &step.action {
+            Action::Rule { rule, .. } => Some(Self {
+                column: rule.value_column()?,
+                test: Test::of(rule, found, private)?,
+            }),
+            _ => None,
+        });
+        promises.collect()
+    }
+
+    /// True when the value keeps the promise.
+    #[must_use]
+    pub fn holds(&self, text: &str) -> bool {
+        self.test.holds(text)
+    }
+
+    /// The smallest value that the promise allows, when it has one.
+    #[must_use]
+    pub fn least(&self) -> Option<&str> {
+        match &self.test {
+            Test::Range { least, .. } => least.as_deref(),
+            Test::List(_) | Test::Like(_) | Test::Email => None,
         }
     }
 }
@@ -177,8 +216,60 @@ pub fn is_email(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Test, is_email, numbers_in_order, shape};
+    use super::{Promise, Test, is_email, numbers_in_order, shape};
+    use crate::check::tests::orders;
+    use crate::check::{ColumnType, Found};
+    use crate::ids::{ColumnId, ValueId};
+    use crate::private::{Private, Value};
+    use crate::recipe::{Action, Misfits, Rule};
     use std::cmp::Ordering;
+
+    #[test]
+    fn a_table_promises_what_its_rules_that_are_on_ask() {
+        let mut recipe = orders();
+        let (table, amount, city) = (recipe.tables[0].id, ColumnId(6), ColumnId(5));
+        let mut private = Private::default();
+        private.values.insert(ValueId(90), Value::Text("10".into()));
+        let cities = ["Leeds".to_owned(), "York".to_owned()];
+        let known = Value::Texts(cities.into_iter().collect());
+        private.values.insert(ValueId(91), known);
+        let rules = [
+            Rule::Range {
+                column: amount,
+                least: Some(ValueId(90)),
+                most: None,
+            },
+            Rule::List {
+                column: city,
+                values: ValueId(91),
+            },
+            // It is about the row, and not about one value.
+            Rule::NotEmpty { column: city },
+        ];
+        let mut steps = Vec::new();
+        for rule in rules {
+            let otherwise = Misfits::SetAside;
+            let action = Action::Rule { rule, otherwise };
+            steps.push(recipe.add_step(table, action).unwrap());
+        }
+        let found = Found::from([(amount, ColumnType::Integer), (city, ColumnType::Text)]);
+        let promises = Promise::of_table(&recipe.tables[0], &found, &private);
+        let [range, list] = &promises[..] else {
+            panic!("{} promises", promises.len());
+        };
+        assert_eq!((range.column, list.column), (amount, city));
+        assert!(range.holds("10") && range.holds("250") && !range.holds("9.99"));
+        assert_eq!((range.least(), list.least()), (Some("10"), None));
+        assert!(list.holds("York") && !list.holds("Hull"));
+        // A rule whose values are not on this computer promises nothing, and so does one that is off.
+        let without = Promise::of_table(&recipe.tables[0], &found, &Private::default());
+        assert_eq!(without.len(), 0);
+        for step in &mut recipe.tables[0].steps {
+            step.off = steps.contains(&step.id);
+        }
+        let off = Promise::of_table(&recipe.tables[0], &found, &private);
+        assert_eq!(off.len(), 0);
+    }
 
     #[test]
     fn a_shape_keeps_only_how_a_text_is_written() {

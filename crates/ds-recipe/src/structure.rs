@@ -3,6 +3,7 @@
 //! A change can make another part impossible, so check the recipe again before you keep it.
 
 use crate::check::{Checked, ColumnType, columns_of};
+use crate::copies::CopiedColumn;
 use crate::edit::NotThere;
 use crate::ids::{ColumnId, RelationId, StepId, TableId};
 use crate::recipe::{
@@ -43,6 +44,11 @@ impl Recipe {
             .into_iter()
             .partition(|note| note.column.is_some_and(|column| columns.contains(&column)));
         own.notes = stay;
+        let is_moved = |column: ColumnId| columns.contains(&column);
+        let about = own
+            .about
+            .of_columns(|column| is_moved(column) || key.contains(&column));
+        own.about.keep(|column| !is_moved(column));
         own.steps.push(Step {
             id: step,
             off: false,
@@ -73,7 +79,24 @@ impl Recipe {
             notes,
             refused: Vec::new(),
             existing: Existing::default(),
+            about,
         });
+        for copy in &mut self.copies {
+            let there = copy.columns.iter().filter(|copied| copied.table == table);
+            let mut keys: Vec<CopiedColumn> = there
+                .filter(|copied| key.contains(&copied.column))
+                .cloned()
+                .collect();
+            for copied in &mut keys {
+                copied.table = into;
+            }
+            for copied in &mut copy.columns {
+                if copied.table == table && columns.contains(&copied.column) {
+                    copied.table = into;
+                }
+            }
+            copy.columns.extend(keys);
+        }
         self.relations.push(Relation {
             id,
             from: table,
@@ -120,6 +143,16 @@ impl Recipe {
         let notes = other.notes.into_iter();
         own.notes
             .extend(notes.filter(|note| note.column.as_ref().is_some_and(back)));
+        let about = other.about.of_columns(|column| back(&column));
+        own.about.columns.extend(about.columns);
+        own.about.links.extend(about.links);
+        for copy in &mut self.copies {
+            for copied in &mut copy.columns {
+                if copied.table == into && back(&copied.column) {
+                    copied.table = table;
+                }
+            }
+        }
         self.relations.retain_mut(|relation| {
             if relation.from == into && moves(relation, &key, &columns) {
                 relation.from = table;

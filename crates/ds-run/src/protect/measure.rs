@@ -1,0 +1,275 @@
+//! What somebody can still learn from a copy, and what stops it.
+
+use crate::RunError;
+use crate::prepare::Snapshot;
+use crate::protect::make::{Copied, Originals};
+use crate::protect::plan::Plan;
+use ds_engine::Work;
+use ds_engine::risk::{Change, Compared, Pair, Risk, say_an_identifier};
+use ds_recipe::about::Class;
+use ds_recipe::check::ColumnType;
+use ds_recipe::copies::{Accepted, Method, ProtectedCopy};
+use ds_recipe::ids::{ColumnId, TableId};
+use ds_recipe::place::Place;
+use std::collections::BTreeMap;
+
+/// What a copy must not have. Nobody can accept it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Block {
+    /// Nobody said who the rows of a table are about.
+    NoPerson {
+        /// The table.
+        table: TableId,
+    },
+    /// No confirmed column is in the copy.
+    NoColumns,
+    /// Values of a column still have an identifier, or a part of one, inside.
+    Leftover {
+        /// The table.
+        table: TableId,
+        /// The column.
+        column: ColumnId,
+        /// The people that it belongs to.
+        people: u64,
+    },
+    /// The name of a table, a column, the copy or its file has an identifier inside.
+    Name {
+        /// The table, when it is the name of a table or of its column.
+        table: Option<TableId>,
+        /// The column.
+        column: Option<ColumnId>,
+    },
+    /// All values changed in the same way, so one known value gives all others.
+    Pattern {
+        /// The table.
+        table: TableId,
+        /// The column.
+        column: ColumnId,
+    },
+    /// Two rows got the same key.
+    Key {
+        /// The table.
+        table: TableId,
+        /// The rows after the first one.
+        rows: u64,
+    },
+    /// A value that must be unique is there two times.
+    Repeated {
+        /// The table.
+        table: TableId,
+        /// The column.
+        column: ColumnId,
+        /// The rows after the first one.
+        rows: u64,
+    },
+    /// Changed values do not keep a rule of the project.
+    Rule {
+        /// The table.
+        table: TableId,
+        /// The column.
+        column: ColumnId,
+        /// The rows.
+        rows: u64,
+    },
+    /// The method has no result for some values.
+    NoValue {
+        /// The table.
+        table: TableId,
+        /// The column.
+        column: ColumnId,
+        /// The rows.
+        rows: u64,
+    },
+}
+
+/// What a copy leaves, after everything that can be measured.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Remains {
+    /// The counts.
+    pub risk: Risk,
+    /// The tables of the counts, by their place.
+    pub tables: Vec<TableId>,
+    /// What stops the copy.
+    pub blocks: Vec<Block>,
+}
+
+/// Compares the finished tables with their copies.
+///
+/// `class_of` says what a column is, also when nobody confirmed it: a phone in a column that stays at home can be inside
+/// a note of the copy.
+///
+/// # Errors
+///
+/// When the snapshot is not whole, the engine fails or the work was stopped.
+pub fn measure(
+    work: &Work,
+    snapshot: &Snapshot,
+    copy: &ProtectedCopy,
+    (plan, originals): (&Plan, &Originals<'_>),
+    made: &BTreeMap<TableId, Copied>,
+    class_of: impl Fn(TableId, ColumnId) -> Class,
+) -> Result<Remains, RunError> {
+    let recipe = snapshot.checked.usable(&snapshot.recipe);
+    let all = || {
+        let copied = plan.tables.iter().map(|table| (table, true));
+        copied.chain(plan.at_home.iter().map(|table| (table, false)))
+    };
+    let mut columns = Vec::new();
+    for (table, _) in all() {
+        let states = snapshot.checked.tables.get(&table.id);
+        let states = states.ok_or(RunError::Unknown)?;
+        let own = states.last.iter().enumerate().map(|(place, column)| {
+            let mut copied = table.columns.iter().enumerate();
+            let after = copied.find(|(_, copied)| copied.id == column.id);
+            Compared {
+                id: column.id,
+                class: class_of(table.id, column.id),
+                before: (place, column.kind),
+                after: after.map(|(place, copied)| {
+                    (place, copied.kind, change(&copied.method, copied.from))
+                }),
+            }
+        });
+        columns.push(own.collect::<Vec<_>>());
+    }
+    let mut pairs = Vec::new();
+    for ((table, is_copied), columns) in all().zip(&columns) {
+        pairs.push(Pair {
+            before: originals.get(&table.id).ok_or(RunError::Unknown)?.name,
+            after: &made.get(&table.id).ok_or(RunError::Unknown)?.name,
+            has_people: table.person.is_some(),
+            is_copied,
+            columns,
+        });
+    }
+    let mut remains = Remains {
+        risk: ds_engine::risk::measure(work, &pairs, copy.group)?,
+        tables: all().map(|(table, _)| table.id).collect(),
+        blocks: Vec::new(),
+    };
+    let tables = plan.without_answer.iter();
+    let mut blocks: Vec<Block> = tables.map(|&table| Block::NoPerson { table }).collect();
+    if plan.tables.is_empty() {
+        blocks.push(Block::NoColumns);
+    }
+    for ((pair, column), people) in &remains.risk.leftovers {
+        blocks.push(Block::Leftover {
+            table: *remains.tables.get(*pair).ok_or(RunError::Unknown)?,
+            column: *column,
+            people: *people,
+        });
+    }
+    for (pair, column) in &remains.risk.patterns {
+        blocks.push(Block::Pattern {
+            table: *remains.tables.get(*pair).ok_or(RunError::Unknown)?,
+            column: *column,
+        });
+    }
+    for planned in &plan.tables {
+        let table = planned.id;
+        let faults = &made.get(&table).ok_or(RunError::Unknown)?.faults;
+        if faults.key > 0 {
+            let rows = faults.key;
+            blocks.push(Block::Key { table, rows });
+        }
+        let repeated = faults.repeated.iter();
+        blocks.extend(repeated.map(|&(column, rows)| Block::Repeated {
+            table,
+            column,
+            rows,
+        }));
+        blocks.extend(faults.rules.iter().map(|&(column, rows)| Block::Rule {
+            table,
+            column,
+            rows,
+        }));
+        let without = faults.without_value.iter();
+        blocks.extend(without.map(|&(column, rows)| Block::NoValue {
+            table,
+            column,
+            rows,
+        }));
+    }
+    // Every name that the copy has, with the place where a person can change it.
+    let mut names = vec![(None, None, copy.name.as_str())];
+    let place = snapshot.private.copies.get(&copy.id);
+    let places = match place {
+        Some(Place::File(place)) => vec![place.file_name().and_then(|name| name.to_str())],
+        Some(Place::Server(server)) => vec![Some(&*server.database), Some(&*server.schema)],
+        None => Vec::new(),
+    };
+    names.extend(places.into_iter().flatten().map(|name| (None, None, name)));
+    for planned in &plan.tables {
+        let table = recipe.tables.iter().find(|table| table.id == planned.id);
+        let table = table.ok_or(RunError::Unknown)?;
+        names.push((Some(table.id), None, table.name.as_str()));
+        let states = snapshot.checked.tables.get(&table.id);
+        let last = states.map(|states| &states.last).ok_or(RunError::Unknown)?;
+        for column in &planned.columns {
+            let own = last.iter().find(|known| known.id == column.id);
+            let own = own.ok_or(RunError::Unknown)?;
+            names.push((Some(table.id), Some(column.id), own.name.as_str()));
+        }
+    }
+    let texts: Vec<&str> = names.iter().map(|(_, _, name)| *name).collect();
+    let found = say_an_identifier(work, &pairs, &texts)?;
+    let bad = names.iter().zip(found).filter(|(_, is_bad)| *is_bad);
+    blocks.extend(bad.map(|((table, column, _), _)| Block::Name {
+        table: *table,
+        column: *column,
+    }));
+    remains.blocks = blocks;
+    Ok(remains)
+}
+
+/// What the measurement needs to know about a method.
+const fn change(method: &Method, from: ColumnType) -> Change {
+    let is_date = matches!(from, ColumnType::Date | ColumnType::DateTime);
+    let is_number = matches!(from, ColumnType::Integer | ColumnType::Decimal { .. });
+    match method {
+        // Such a column has no values in the copy, and that blocks it.
+        Method::MoveDates {} if !is_date => Change::Open,
+        Method::ChangeAmounts {} if !is_number => Change::Open,
+        Method::Keep {}
+        | Method::Remove {}
+        | Method::Period { .. }
+        | Method::Range { .. }
+        | Method::Start { .. }
+        | Method::Common {} => Change::Open,
+        Method::Token {} | Method::Invented {} => Change::Secret,
+        Method::MoveDates {} => Change::Moved,
+        Method::ChangeAmounts {} => Change::Scaled,
+        Method::Exchange {} => Change::Exchanged,
+    }
+}
+
+/// The result as a limit for later copies: shares of the people, a little above what the person saw, so that one more
+/// row does not stop the next run.
+#[must_use]
+pub fn limit(risk: &Risk) -> Accepted {
+    let share = |count: u64, of: u64| {
+        // A whole percent, and zero stays zero.
+        let percent = (count.saturating_mul(100)).div_ceil(of.max(1)).min(100);
+        u32::try_from(percent * 100).unwrap_or(Accepted::ALL)
+    };
+    Accepted {
+        alone: share(risk.few, risk.people),
+        events: risk.found.map(|found| share(found, risk.tried)),
+        same_secret: share(risk.same_secret, risk.people),
+        attack: share(risk.matched, risk.people),
+    }
+}
+
+/// True when a copy shows more than what the person accepted.
+#[must_use]
+pub fn is_worse(risk: &Risk, accepted: &Accepted) -> bool {
+    let is_over = |count: u64, of: u64, limit: u32| {
+        let share = u128::from(count) * u128::from(Accepted::ALL);
+        share > u128::from(limit) * u128::from(of.max(1))
+    };
+    let mut events = risk.found.iter().zip(&accepted.events);
+    is_over(risk.few, risk.people, accepted.alone)
+        || events.any(|(&found, &limit)| is_over(found, risk.tried, limit))
+        || is_over(risk.same_secret, risk.people, accepted.same_secret)
+        || is_over(risk.matched, risk.people, accepted.attack)
+}

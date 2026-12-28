@@ -844,6 +844,7 @@ fn forget(recipe: &mut Recipe, area: AreaId, gone: &[ColumnId]) {
         table.steps.retain(|step| !is_gone(step));
         let is_left = |column: ColumnId| !empty.contains(&column);
         table.notes.retain(|note| note.column.is_none_or(is_left));
+        table.about.keep(is_left);
     }
 }
 

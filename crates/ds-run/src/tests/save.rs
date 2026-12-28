@@ -18,7 +18,7 @@ use jiff::Timestamp;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteRow};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Row};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod dictionary;
@@ -49,6 +49,30 @@ struct Saving {
     server: Option<Server>,
     password: Password,
     accepted: Accepted,
+}
+
+fn with<T>(place: &Path, act: impl AsyncFnOnce(&mut SqliteConnection) -> T) -> T {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let options = SqliteConnectOptions::new().filename(place);
+        let mut connection = options.connect().await.unwrap();
+        let result = act(&mut connection).await;
+        connection.close().await.unwrap();
+        result
+    })
+}
+
+/// The rows of a database, with every value as a text.
+pub(super) fn rows_of(place: &Path, sql: &str) -> Vec<Vec<Option<String>>> {
+    let query = sqlx::query(AssertSqlSafe(sql.to_owned()));
+    let rows: Vec<SqliteRow> = with(place, async |connection| {
+        query.fetch_all(connection).await.unwrap()
+    });
+    rows.iter()
+        .map(|row| (0..row.len()).map(|place| row.get(place)).collect())
+        .collect()
 }
 
 impl Saving {
@@ -156,26 +180,12 @@ impl Saving {
     }
 
     fn with<T>(&self, act: impl AsyncFnOnce(&mut SqliteConnection) -> T) -> T {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        runtime.block_on(async {
-            let options = SqliteConnectOptions::new().filename(&self.place);
-            let mut connection = options.connect().await.unwrap();
-            let result = act(&mut connection).await;
-            connection.close().await.unwrap();
-            result
-        })
+        with(&self.place, act)
     }
 
     /// The rows of the database, with every value as a text.
     fn rows(&self, sql: &str) -> Vec<Vec<Option<String>>> {
-        let query = sqlx::query(AssertSqlSafe(sql.to_owned()));
-        let rows: Vec<SqliteRow> =
-            self.with(async |connection| query.fetch_all(connection).await.unwrap());
-        rows.iter()
-            .map(|row| (0..row.len()).map(|place| row.get(place)).collect())
-            .collect()
+        rows_of(&self.place, sql)
     }
 
     fn change_by_hand(&self, sql: &str) {

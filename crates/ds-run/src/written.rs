@@ -14,7 +14,7 @@ use ds_output::files::{
     Extent, Found, Writer, aside, is_exact, look, misfit, put_back, remove_aside, unfit,
 };
 use ds_output::sqlite::{Mark, resolve, unfinished};
-use ds_output::table::{Table, tables};
+use ds_output::table::Table;
 use ds_project::runs::{Aside, Outcome, Record};
 use ds_recipe::ids::TableId;
 use ds_recipe::place::Place;
@@ -37,16 +37,14 @@ pub(crate) fn has_source(snapshot: &Snapshot, place: &Path) -> bool {
 
 /// Looks at the place before the files are read. Gives the mark of what the new files replace, or a question.
 pub(crate) fn before(
-    snapshot: &Snapshot,
+    described: &[Table],
     (place, format): (&Path, FilesFormat),
     target: Target<'_>,
 ) -> Result<Result<Option<Mark>, Decision>, RunError> {
-    if format == FilesFormat::Excel {
-        let recipe = snapshot.checked.usable(&snapshot.recipe);
-        let described = tables(recipe, |id| snapshot.checked.tables.get(&id), |_, _| 0);
-        if let Some((table, why)) = unfit(&described) {
-            return Ok(Err(Decision::NotInExcel { table, why }));
-        }
+    if format == FilesFormat::Excel
+        && let Some((table, why)) = unfit(described)
+    {
+        return Ok(Err(Decision::NotInExcel { table, why }));
     }
     let last = last_saved(target.runs, Site::File(place))?;
     let known = last.as_ref().map_or(&[][..], |last| &*last.names);

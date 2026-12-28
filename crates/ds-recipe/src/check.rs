@@ -3,13 +3,15 @@
 //! The engine, the interface and the dictionary of a database all use this answer, so they never disagree.
 
 use crate::cells::value_of;
+use crate::copies::{Accepted, Method, ProtectedCopy};
 use crate::formula::number::DECIMALS;
 use crate::formula::{Formula, kinds};
-use crate::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId, ValueId};
+use crate::ids::{AreaId, ColumnId, CopyId, RelationId, SourceId, StepId, TableId, ValueId};
 use crate::names::is_good;
 use crate::private::{Private, Value, ValueKind};
 use crate::reading::RowName;
 use crate::reading::date::ShortYears;
+use crate::reading::number;
 use crate::recipe::{
     Action, Area, Condition, FORMAT, Figure, FileFormat, Input, Key, Misfits, NewColumn, Question,
     Recipe, Relation, Rule, Separator, Step, Summary, Table, Taken, TypeChoice, WithoutPartner,
@@ -20,9 +22,12 @@ use crate::words::plain;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::RangeInclusive;
 
 /// Limits of a recipe. A recipe can come from another person, so everything has one.
 pub mod limits {
+    use super::RangeInclusive;
+
     /// Bytes of the file.
     pub const FILE: usize = 16 * 1024 * 1024;
     /// Sources, tables and relations, each.
@@ -53,6 +58,14 @@ pub mod limits {
     pub const DIGITS: u8 = 18;
     /// Rows of a header.
     pub const HEADER: u8 = 2;
+    /// Columns of a protected copy, in all tables together.
+    pub const COPIED: usize = 100_000;
+    /// The sizes that a group of people in a protected copy can have. One person is not a group.
+    pub const GROUP: RangeInclusive<u32> = 2..=1_000_000;
+    /// The characters of a code that a protected copy can keep.
+    pub const LETTERS: RangeInclusive<u32> = 1..=20;
+    /// The digits of a limit in a protected copy.
+    pub const LIMIT: usize = 38;
 }
 
 /// The type of a column at some step.
@@ -645,6 +658,8 @@ pub enum Place {
     Step(StepId),
     /// A relation.
     Relation(RelationId),
+    /// A protected copy.
+    Copy(CopyId),
 }
 
 /// What is wrong.
@@ -722,6 +737,7 @@ fn too_large(recipe: &Recipe) -> Option<Place> {
         recipe.sources.len(),
         recipe.tables.len(),
         recipe.relations.len(),
+        recipe.copies.len(),
     ];
     if parts.iter().any(|&count| count > limits::PARTS) {
         return Some(Place::Recipe);
@@ -748,6 +764,11 @@ fn too_large(recipe: &Recipe) -> Option<Place> {
             }
         }
     }
+    for copy in &recipe.copies {
+        if copy.columns.len() > limits::COPIED {
+            return Some(Place::Copy(copy.id));
+        }
+    }
     let mut work = 0_usize;
     for table in &recipe.tables {
         let start = match &table.input {
@@ -756,6 +777,11 @@ fn too_large(recipe: &Recipe) -> Option<Place> {
             Input::Split { .. } => limits::COLUMNS,
         };
         if table.steps.len() > limits::STEPS {
+            return Some(Place::Table(table.id));
+        }
+        // An answer about a column that is gone does nothing, so only their number counts.
+        let about = [table.about.columns.len(), table.about.links.len()];
+        if about.iter().any(|&count| count > limits::COLUMNS) {
             return Some(Place::Table(table.id));
         }
         let shapes = table
@@ -799,6 +825,24 @@ pub fn maker<'a>(recipe: &'a Recipe, input: &Input) -> Option<&'a Step> {
     };
     let parent = recipe.tables.iter().find(|known| known.id == *table)?;
     parent.steps.iter().find(|known| known.id == *step)
+}
+
+/// True when the numbers of a method are ones that the app writes.
+fn is_method(method: &Method) -> bool {
+    let is_number = |text: &String| {
+        let known = || number::stored(text).as_deref() == Some(text);
+        text.len() <= limits::LIMIT && known()
+    };
+    match method {
+        Method::Range { size, least, most } => {
+            is_number(size)
+                && !size.starts_with('-')
+                && size != "0"
+                && least.iter().chain(most).all(is_number)
+        }
+        Method::Start { letters } => limits::LETTERS.contains(letters),
+        _ => true,
+    }
 }
 
 /// The recipe without the broken parts.
@@ -950,6 +994,32 @@ impl<'a> Checker<'a> {
             self.relation(relation);
         }
         self.done.by_relation = self.by_relation();
+        let mut names = HashSet::new();
+        for copy in &recipe.copies {
+            let new = names.insert(copy.name.to_lowercase());
+            self.need(new, Place::Copy(copy.id), Reason::SameName);
+            self.copy(copy);
+        }
+    }
+
+    /// Checks a protected copy. A column that is gone does nothing.
+    fn copy(&mut self, copy: &ProtectedCopy) {
+        let place = Place::Copy(copy.id);
+        self.id(copy.id.0, place);
+        self.need(is_good(&copy.name), place, Reason::Name);
+        self.need(limits::GROUP.contains(&copy.group), place, Reason::Value);
+        let mut known = HashSet::new();
+        let mut columns = copy
+            .columns
+            .iter()
+            .map(|copied| (copied.table, copied.column));
+        let once = columns.all(|column| known.insert(column));
+        self.need(once, place, Reason::List);
+        let good = copy.columns.iter().all(|copied| is_method(&copied.method));
+        self.need(good, place, Reason::Value);
+        let shares = copy.accepted.iter().flat_map(Accepted::shares);
+        let good = shares.into_iter().all(|share| share <= Accepted::ALL);
+        self.need(good, place, Reason::Value);
     }
 
     /// The tables in an order where each one comes after the tables that it refers to.
@@ -1820,6 +1890,7 @@ pub(crate) mod tests {
         ColumnType, Fault, Place, Reason, bad_value, check, check_with, limits, readable,
         used_values,
     };
+    use crate::about::About;
     use crate::formula::{Formula, Function, Literal};
     use crate::ids::{AreaId, ColumnId, ProjectId, RelationId, SourceId, StepId, TableId, ValueId};
     use crate::private::{Private, Value};
@@ -1926,6 +1997,7 @@ pub(crate) mod tests {
             name: "Orders".to_owned(),
             next_id: 100,
             destination: None,
+            copies: Vec::new(),
             sources: vec![Source {
                 id: SourceId(1),
                 name: "orders".to_owned(),
@@ -1971,6 +2043,7 @@ pub(crate) mod tests {
                     notes: Vec::new(),
                     refused: Vec::new(),
                     existing: Existing::default(),
+                    about: About::default(),
                 },
                 Table {
                     id: TableId(10),
@@ -2015,6 +2088,7 @@ pub(crate) mod tests {
                     notes: Vec::new(),
                     refused: Vec::new(),
                     existing: Existing::default(),
+                    about: About::default(),
                 },
             ],
             relations: vec![Relation {
@@ -2796,6 +2870,7 @@ pub(crate) mod tests {
             notes: Vec::new(),
             refused: Vec::new(),
             existing: Existing::default(),
+            about: About::default(),
         });
         add(&mut recipe, lookup(13, 51, 52));
         recipe
