@@ -14,7 +14,7 @@ use ds_protect::number::Exact;
 use ds_recipe::about::{Class, Identifier, Linked, Who};
 use ds_recipe::check::{Column, ColumnType};
 use ds_recipe::ids::{ColumnId, RelationId, TableId};
-use ds_recipe::recipe::{Key, Recipe, Table};
+use ds_recipe::recipe::{Input, Key, Recipe, Table};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The rows that a guess looks at.
@@ -72,7 +72,25 @@ pub fn guesses(
                 values: &values,
                 is_key,
             };
-            let guess = guess(&evidence);
+            let guess = if is_file_name(recipe, column.id) {
+                Guess {
+                    class: Class::FreeText,
+                    identifier: None,
+                    reason: Reason::File,
+                }
+            } else {
+                match guess(&evidence) {
+                    // One row of a list of products is not one person.
+                    guess if is_about_nobody(table) && guess.reason == Reason::AllDifferent => {
+                        Guess {
+                            class: Class::Other,
+                            identifier: None,
+                            reason: Reason::Nothing,
+                        }
+                    }
+                    guess => guess,
+                }
+            };
             guessed.columns.insert(column.id, guess);
             if let Some(before) = values.into_iter().next() {
                 let example = Example {
@@ -161,12 +179,38 @@ const fn kind(kind: ColumnType) -> Kind {
     }
 }
 
-/// True for a column of the key, or one that refers to another table.
+/// True for a table where a person said that its rows are about nobody.
+fn is_about_nobody(table: &Table) -> bool {
+    table.about.who == Some(Who::Nobody {})
+}
+
+/// True for the column that has the name of the file of each row.
+fn is_file_name(recipe: &Recipe, column: ColumnId) -> bool {
+    let areas = recipe.sources.iter().flat_map(|source| &source.areas);
+    let mut names = areas.filter_map(|area| area.file);
+    let mut inputs = recipe.tables.iter().flat_map(|table| match &table.input {
+        Input::Areas { columns, .. } => columns.as_slice(),
+        Input::Split { .. } => &[],
+    });
+    let from = inputs.find(|input| input.id == column);
+    from.is_some_and(|input| names.any(|name| input.from.contains(&name)))
+}
+
+/// True for a column of the key, or one that refers to another table. The key of a table about nobody says nothing of a
+/// person.
 fn is_key(recipe: &Recipe, table: &Table, column: ColumnId) -> bool {
     let is_own = matches!(&table.key, Some(Key::Columns { columns }) if columns.contains(&column));
+    let about_nobody = |id: TableId| {
+        let mut tables = recipe.tables.iter();
+        tables.any(|table| table.id == id && is_about_nobody(table))
+    };
     let mut relations = recipe.relations.iter();
-    is_own
-        || relations.any(|relation| relation.from == table.id && relation.columns.contains(&column))
+    (is_own && !is_about_nobody(table))
+        || relations.any(|relation| {
+            relation.from == table.id
+                && relation.columns.contains(&column)
+                && !about_nobody(relation.to)
+        })
 }
 
 /// Which identifier says best who somebody is. A name is the last one, because two people can have the same.
@@ -194,8 +238,8 @@ const fn rank(identifier: Option<Identifier>) -> u8 {
 }
 
 /// The most probable person of the rows: the key when it identifies, then the person of a table that the rows refer to,
-/// and then the best identifier of the row. A code as key can also be the number of a sale, so it only counts when the
-/// rows have something else of a person, or refer to nobody.
+/// and then the best identifier of the row. A code can also be the number of a sale or of a product, so it only counts
+/// when its name says a person or the rows have something else of one. Without any sign, the app asks.
 fn who(
     recipe: &Recipe,
     table: &Table,
@@ -215,11 +259,14 @@ fn who(
         _ => None,
     };
     let is_code = |rank: u8| rank == self::rank(Some(Identifier::Code));
-    let others = columns.keys().filter_map(identifies);
-    let has_person = others.into_iter().any(|(rank, _)| !is_code(rank));
-    if let Some((rank, column)) = key
-        && (has_person || !is_code(rank))
-    {
+    let mut others = columns.keys().filter_map(identifies);
+    let has_person = others.any(|(rank, _)| !is_code(rank));
+    let is_person = |(rank, column): &(u8, ColumnId)| {
+        let guess = columns.get(column);
+        let is_named = guess.is_some_and(|guess| guess.reason == Reason::Name);
+        has_person || !is_code(*rank) || is_named
+    };
+    if let Some((_, column)) = key.filter(is_person) {
         return Some(Who::Column { column });
     }
     let relations = recipe.relations.iter();
@@ -232,7 +279,8 @@ fn who(
     if let Some(relation) = relation {
         return Some(Who::Through { relation });
     }
-    let best = columns.keys().filter_map(identifies).min();
+    let all = columns.keys().filter_map(identifies);
+    let best = all.filter(is_person).min();
     best.map(|(_, column)| Who::Column { column })
 }
 

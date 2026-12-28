@@ -21,6 +21,7 @@ use ds_recipe::place::Place;
 use ds_recipe::recipe::{Destination, FilesFormat, Way};
 
 use std::fs;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -139,13 +140,33 @@ impl Copying {
         let files = files(&self.folder);
         assert!(files.len() >= 4, "{files:?}");
         for file in files {
-            let content = fs::read(&file).unwrap();
+            let content = content(&file);
             let content = String::from_utf8_lossy(&content);
             for text in PLANTED {
                 assert!(!content.contains(text), "{text} in {file:?}");
             }
         }
     }
+}
+
+/// What a file says. The parts of a workbook are compressed, so they are opened first.
+fn content(file: &Path) -> Vec<u8> {
+    let content = fs::read(file).unwrap();
+    if !content.starts_with(b"PK") {
+        return content;
+    }
+    let mut parts = zip::ZipArchive::new(Cursor::new(content)).unwrap();
+    let mut all = Vec::new();
+    for place in 0..parts.len() {
+        let mut part = parts.by_index(place).unwrap();
+        part.read_to_end(&mut all).unwrap();
+    }
+    all
+}
+
+/// True when some bytes stand in others.
+fn has(content: &[u8], wanted: &[u8]) -> bool {
+    content.windows(wanted.len()).any(|part| part == wanted)
 }
 
 fn files(folder: &Path) -> Vec<PathBuf> {
@@ -441,4 +462,42 @@ fn a_copy_in_a_workbook_is_written_again_with_its_report() {
     copying.saves(&key(1));
     assert!(copying.folder.join("copia.xlsx.report.html").is_file());
     assert!(copying.folder.join("copia.xlsx.dictionary.html").is_file());
+    // The city stays as it is, which shows that the parts of the workbook are read.
+    let book = content(&copying.folder.join("copia.xlsx"));
+    assert!(has(&book, b"Tepic"));
+    copying.has_nothing_planted();
+}
+
+#[test]
+fn a_copy_in_parquet_has_nothing_of_the_original() {
+    let destination = Destination::Files {
+        format: FilesFormat::Parquet,
+    };
+    let copying = Copying::new("tablas", destination);
+    copying.saves(&key(1));
+    // The format can compress a text, but the first one of its kind stays readable.
+    let folder = copying.place.file().unwrap();
+    assert!(has(&content(&folder.join("personas.parquet")), b"Tepic"));
+    copying.has_nothing_planted();
+}
+
+#[test]
+fn a_key_is_never_in_the_working_data_or_in_a_file_of_the_copy() {
+    let bytes: Vec<u8> = (0..32_u8).map(|place| place * 7 + 13).collect();
+    let copying = Copying::sqlite();
+    copying.saves(&Secret::new(&bytes).unwrap());
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    let all = files(copying.clinic.test.folder.path());
+    assert!(
+        all.iter().any(|file| file.ends_with("work.duckdb")),
+        "{all:?}"
+    );
+    for file in all {
+        let content = content(&file);
+        assert!(!has(&content, &bytes), "{file:?}");
+        assert!(
+            !has(&content.to_ascii_lowercase(), hex.as_bytes()),
+            "{file:?}"
+        );
+    }
 }

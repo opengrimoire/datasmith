@@ -46,6 +46,15 @@ pub enum Block {
         /// The column.
         column: ColumnId,
     },
+    /// A column that stayed as it was still says when a moved date was.
+    Telling {
+        /// The table.
+        table: TableId,
+        /// The column.
+        column: ColumnId,
+        /// The moved date.
+        date: ColumnId,
+    },
     /// Two rows got the same key.
     Key {
         /// The table.
@@ -269,6 +278,13 @@ pub fn measure(
         blocks.push(Block::Pattern {
             table: *remains.tables.get(*pair).ok_or(RunError::Unknown)?,
             column: *column,
+        });
+    }
+    for ((pair, column), date) in &remains.risk.telling {
+        blocks.push(Block::Telling {
+            table: *remains.tables.get(*pair).ok_or(RunError::Unknown)?,
+            column: *column,
+            date: *date,
         });
     }
     for planned in &plan.tables {

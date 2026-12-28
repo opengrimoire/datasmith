@@ -245,7 +245,15 @@ column: string | null, } | { "type": "pattern",
 /**
  * The column.
  */
-column: ColumnName, } | { "type": "key", 
+column: ColumnName, } | { "type": "telling", 
+/**
+ * The column.
+ */
+column: ColumnName, 
+/**
+ * The moved date.
+ */
+date: ColumnName, } | { "type": "key", 
 /**
  * The name of the table.
  */
@@ -3315,7 +3323,7 @@ export type ReasonName = { "type": "shape",
 /**
  * The share.
  */
-percent: number, } | { "type": "name", } | { "type": "key", } | { "type": "allDifferent", } | { "type": "inside", } | { "type": "long", } | { "type": "when", } | { "type": "onePerPerson", } | { "type": "nothing", };
+percent: number, } | { "type": "name", } | { "type": "key", } | { "type": "file", } | { "type": "allDifferent", } | { "type": "inside", } | { "type": "long", } | { "type": "when", } | { "type": "onePerPerson", } | { "type": "nothing", };
 
 /**
  * Who receives a copy.

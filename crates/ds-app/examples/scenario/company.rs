@@ -244,6 +244,20 @@ impl Company {
         sales.iter().map(line).collect()
     }
 
+    /// How many orders there are until a month.
+    pub fn until(&self, last: usize) -> usize {
+        let orders = self.orders.iter();
+        orders.filter(|order| order.month <= last).count()
+    }
+
+    /// Texts about people that a protected copy must not have.
+    pub fn planted(&self) -> Vec<String> {
+        let clients = self.clients.iter().flat_map(|client| {
+            [&client.code, &client.name, &client.mail, &client.phone].map(Clone::clone)
+        });
+        clients.chain(self.sellers.iter().cloned()).collect()
+    }
+
     /// What was paid until a month: the number of payments and their sum in cents.
     pub fn received(&self, last: usize) -> String {
         let (count, sum) = self.paid(last).fold((0, 0), |(count, sum), order| {

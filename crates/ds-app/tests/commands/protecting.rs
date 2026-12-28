@@ -2,6 +2,7 @@
 
 use crate::{add_all, app, call, files_with, named, number, saving, settled, start, write};
 use ds_app::{App, Problem};
+use ds_postgres::testing::Database;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
@@ -63,15 +64,27 @@ fn change(app: &App, change: &Value) -> Result<Value, Problem> {
     app.call("change_copy", input)
 }
 
-/// Accepts all that the rows seem to say.
+/// Accepts all that the rows seem to say. A table without a sign of a person is about nobody.
 fn confirm(app: &App) -> Value {
     let view = looked(app);
-    let tables = view["tables"].as_array().unwrap();
-    let people: Vec<Value> = tables
-        .iter()
-        .map(|table| json!({ "table": table["id"], "who": table["guess"] }))
-        .collect();
-    let columns: Vec<Value> = tables
+    let tables = view["tables"].as_array().unwrap().iter();
+    let people = tables.map(|table| {
+        let who = match &table["guess"] {
+            Value::Null => json!({ "type": "nobody" }),
+            who => who.clone(),
+        };
+        json!({ "table": table["id"], "who": who })
+    });
+    let input = json!({
+        "revision": view["revision"], "copy": view["copy"]["id"],
+        "people": people.collect::<Vec<_>>(), "columns": [], "links": [],
+    });
+    call(app, "confirm", input);
+    // The answers change what the columns say.
+    let view = looked(app);
+    let columns: Vec<Value> = view["tables"]
+        .as_array()
+        .unwrap()
         .iter()
         .flat_map(|table| {
             let columns = table["columns"].as_array().unwrap();
@@ -85,7 +98,7 @@ fn confirm(app: &App) -> Value {
         .collect();
     let input = json!({
         "revision": view["revision"], "copy": view["copy"]["id"],
-        "people": people, "columns": columns, "links": [],
+        "people": [], "columns": columns, "links": [],
     });
     call(app, "confirm", input);
     looked(app)
@@ -345,4 +358,220 @@ fn a_copy_never_goes_to_the_original_or_to_another_copy() {
     let other = home.path().join("other.sqlite");
     assert_eq!(to(&other)["end"], json!({ "type": "saved" }));
     assert!(other.exists());
+}
+
+/// Every text of a view with the path of its fields, so that a test can say where a value may stand.
+fn walk(value: &Value, path: &str, found: &mut Vec<(String, String)>) {
+    match value {
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                walk(value, &format!("{path}/{name}"), found);
+            }
+        }
+        Value::Array(values) => values.iter().for_each(|value| walk(value, path, found)),
+        other => found.push((path.to_owned(), other.to_string())),
+    }
+}
+
+#[test]
+fn an_original_value_only_stands_beside_its_copy_on_the_screen() {
+    let home = tempfile::tempdir().unwrap();
+    let app = app(home.path());
+    clinic(&app, home.path());
+    add(&app, "For the university", "organization");
+    confirm(&app);
+    // A name that stays is a problem, and the problem does not repeat it.
+    method(&app, "Name", &json!({ "type": "keep" })).unwrap();
+    let blocked = looked(&app);
+    assert_eq!(blocked["remains"]["blocks"][0]["type"], "leftover");
+    method(&app, "Name", &json!({ "type": "token" })).unwrap();
+    looked(&app);
+    let saved = save(&app);
+    assert_eq!(saved["end"], json!({ "type": "saved" }), "{saved}");
+
+    let project = call(&app, "project", json!({}));
+    for (view, can_show) in [
+        (
+            &blocked,
+            &["/tables/columns/before", "/tables/columns/after"][..],
+        ),
+        (&saved, &["/tables/columns/before"][..]),
+        (&project["status"], &[][..]),
+    ] {
+        let mut texts = Vec::new();
+        walk(view, "", &mut texts);
+        for (path, text) in texts {
+            let is_original = text.to_lowercase().contains("planted");
+            assert!(!is_original || can_show.contains(&path.as_str()), "{path}");
+        }
+    }
+}
+
+#[test]
+fn leaving_stops_the_save_of_a_copy_and_nothing_of_it_stays() {
+    let home = tempfile::tempdir().unwrap();
+    let app = app(home.path());
+    clinic(&app, home.path());
+    add(&app, "For the university", "organization");
+    let view = confirm(&app);
+    let place = place(&view);
+    let input = json!({
+        "revision": view["revision"], "copy": view["copy"]["id"], "language": "en",
+    });
+    call(&app, "save_copy", input);
+    call(&app, "stop", json!({}));
+    settled(&app);
+    let view = looked(&app);
+    // The stop can come before the first step or after the last one, but never leaves a part.
+    let outcomes: Vec<&Value> = view["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| &run["outcome"])
+        .collect();
+    if outcomes.contains(&&json!("saved")) {
+        assert_eq!(
+            number(&place, "SELECT count(*) FROM patients"),
+            i64::from(PEOPLE)
+        );
+    } else {
+        assert!(!place.exists(), "{view}");
+        assert!(
+            outcomes
+                .iter()
+                .all(|outcome| **outcome == json!("cancelled")),
+            "{view}"
+        );
+    }
+    let saved = save(&app);
+    assert_eq!(saved["end"], json!({ "type": "saved" }), "{saved}");
+}
+
+#[test]
+fn a_copy_goes_to_a_server_that_the_person_chooses() {
+    let Some(database) = Database::new() else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let app = app(home.path());
+    clinic(&app, home.path());
+    add(&app, "For the university", "organization");
+    confirm(&app);
+    change(&app, &json!({ "type": "kind", "kind": "postgres" })).unwrap();
+    let view = looked(&app);
+    assert_eq!(
+        [&view["copy"]["place"], &view["copy"]["server"]],
+        [&Value::Null; 2]
+    );
+    let input = json!({
+        "revision": view["revision"], "copy": view["copy"]["id"], "language": "en",
+    });
+    assert_eq!(app.call("save_copy", input), Err(Problem::Request));
+
+    let server = json!({
+        "host": database.server.host, "port": database.server.port,
+        "database": database.server.database, "schema": database.server.schema,
+        "user": database.server.user, "protection": "off", "authority": null,
+        "password": database.password.reveal(),
+    });
+    call(
+        &app,
+        "copy_to_server",
+        json!({ "copy": view["copy"]["id"], "server": server }),
+    );
+    let view = save(&app);
+    assert_eq!(view["end"], json!({ "type": "saved" }), "{view}");
+    let rows = "SELECT concat_ws('|', patient, name, email, city) FROM public.patients";
+    let rows = database.texts(rows);
+    assert_eq!(rows.len(), PEOPLE as usize);
+    assert!(
+        rows.iter()
+            .all(|row| !row.to_lowercase().contains("planted") && !row.contains("PT-"))
+    );
+    // The page and the report stand beside the project, and have nothing of the originals.
+    assert_eq!(view["runs"][0]["report"]["type"], "written");
+    let mut found = files_with(home.path(), "Planted7");
+    found.retain(|file| !file.starts_with("work.duckdb"));
+    assert_eq!(found, ["patients.csv"]);
+}
+
+/// Reads a file or a folder, and adds its table. In a folder, the column "File" has the name of the file of each row.
+fn read(app: &App, path: &Path) {
+    call(app, "read_files", json!({ "paths": [path] }));
+    let draft = &settled(app)["drafts"][0]["id"];
+    let tables = &call(app, "draft", json!({ "draft": draft }))["proposed"];
+    let column = path.is_dir().then_some("File");
+    let input = json!({ "draft": draft, "tables": tables, "column": column });
+    call(app, "add_draft", input);
+    settled(app);
+}
+
+#[test]
+fn a_column_that_says_when_a_moved_date_was_is_not_in_a_copy() {
+    let home = tempfile::tempdir().unwrap();
+    let app = app(home.path());
+    let folder = home.path().join("sales");
+    fs::create_dir(&folder).unwrap();
+    for month in 1..=6 {
+        let row = |person: u32| {
+            let day = 1 + (person * 7 + month) % 28;
+            format!(
+                "m{person}@example.org,2026-{month:02}-{day:02},{}\n",
+                1 + person % 5
+            )
+        };
+        let rows: String = (0..20).map(row).collect();
+        let text = format!("Mail,Bought on,Units\n{rows}");
+        write(&folder, &format!("sales-2026-{month:02}.csv"), &text);
+    }
+    call(&app, "create_project", json!({ "name": "Shop" }));
+    read(&app, &folder);
+    add(&app, "For the university", "organization");
+    let view = confirm(&app);
+    let columns = &view["tables"][0]["columns"];
+    assert_eq!(
+        named(columns, "Bought on")["method"]["type"],
+        "moveDates",
+        "{view}"
+    );
+    let file = named(columns, "File");
+    assert_eq!(file["guess"]["reason"]["type"], "file");
+    assert_eq!(file["method"]["type"], "remove");
+    assert_eq!(view["remains"]["blocks"], json!([]), "{view}");
+
+    // The name of a file has the month, so with it a moved date hides nothing.
+    let view = method(&app, "File", &json!({ "type": "keep" })).unwrap();
+    assert_eq!(view["problem"], Value::Null);
+    let view = looked(&app);
+    let block = &view["remains"]["blocks"][0];
+    assert_eq!(block["type"], "telling", "{view}");
+    assert_eq!(block["column"]["name"], "File");
+    assert_eq!(block["date"]["name"], "Bought on");
+}
+
+#[test]
+fn a_list_of_products_is_not_taken_for_people() {
+    let home = tempfile::tempdir().unwrap();
+    let app = app(home.path());
+    let rows: String = (1..=30)
+        .map(|product| format!("P-{product:03},Screw of {product} mm,{product}.50\n"))
+        .collect();
+    let text = format!("Product code,Description,List price\n{rows}");
+    let file = write(home.path(), "products.csv", &text);
+    call(&app, "create_project", json!({ "name": "Shop" }));
+    read(&app, &file);
+    add(&app, "For the university", "organization");
+    let view = looked(&app);
+    let table = &view["tables"][0];
+    assert_eq!(table["guess"], Value::Null, "{table}");
+    let class = |view: &Value, column: &str| {
+        named(&view["tables"][0]["columns"], column)["guess"]["class"].clone()
+    };
+    // Until a person says that the rows are about nobody, the careful guess stays.
+    assert_eq!(class(&view, "Product code"), "identifies");
+    let view = confirm(&app);
+    assert_eq!(view["tables"][0]["who"]["type"], "nobody");
+    for column in ["Product code", "Description", "List price"] {
+        assert_eq!(class(&view, column), "other", "{column}");
+    }
 }

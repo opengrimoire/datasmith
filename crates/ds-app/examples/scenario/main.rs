@@ -7,11 +7,13 @@
 mod company;
 mod person;
 mod place;
+mod protected;
 
 use company::{Company, MONTHS};
 use ds_postgres::testing::Database;
 use person::{Person, balances, items};
 use place::Place;
+use protected::protects;
 use serde_json::{Value, json};
 use std::error::Error;
 use std::path::PathBuf;
@@ -65,6 +67,10 @@ struct Journey<'a> {
     files: PathBuf,
     person: Person,
     place: Place,
+    /// The home of the person, with everything that the app writes for itself.
+    home: PathBuf,
+    /// Where the protected copy goes.
+    copy: Place,
 }
 
 impl Journey<'_> {
@@ -180,15 +186,11 @@ impl Journey<'_> {
             Place::File(path) => {
                 self.person.call("save_to", json!({ "path": path }))?;
             }
-            Place::Server(database) => {
+            Place::Server(_) => {
                 self.person
                     .changes(&json!({ "type": "setDestination", "kind": "postgres" }))?;
-                let server = &database.server;
-                let input = json!({
-                    "host": server.host, "port": server.port, "database": server.database, "schema": server.schema,
-                    "user": server.user, "protection": "off", "authority": null, "password": database.password.reveal(),
-                });
-                self.person.call("use_server", input)?;
+                let form = self.place.form().ok_or("no server")?;
+                self.person.call("use_server", form)?;
             }
         }
         Ok(())
@@ -253,7 +255,16 @@ impl Journey<'_> {
             &"another content",
         )?;
         is_saved(&person.saves(Some("yes"))?)?;
-        self.is_right(3, 3)
+        self.is_right(3, 3)?;
+        let planted = self.company.planted();
+        let orders = self.company.until(3);
+        protects(
+            person,
+            (&self.home, &self.files),
+            (&self.place, &self.copy),
+            &planted,
+            orders,
+        )
     }
 }
 
@@ -279,13 +290,23 @@ fn run(kept: Option<PathBuf>) -> Outcome<()> {
     let company = Company::new();
     let temporary = tempfile::tempdir()?;
     let home = kept.unwrap_or_else(|| temporary.path().to_owned());
-    let mut places = vec![("SQLite", Place::File(home.join("company.sqlite")))];
-    if let Some(database) = Database::by_socket() {
-        places.push(("Postgres", Place::Server(Box::new(database))));
+    let copy = home.join("shared").join("university.sqlite");
+    let mut places = vec![(
+        "SQLite",
+        Place::File(home.join("company.sqlite")),
+        Place::File(copy),
+    )];
+    if let (Some(database), Some(copy)) = (Database::by_socket(), Database::by_socket()) {
+        places.push((
+            "Postgres",
+            Place::Server(Box::new(database)),
+            Place::Server(Box::new(copy)),
+        ));
     } else {
         println!("  --  Postgres: skipped, no server");
     }
-    for (name, place) in places {
+    std::fs::create_dir_all(home.join("shared"))?;
+    for (name, place, copy) in places {
         println!("The path to {name}");
         let own = home.join(name);
         let journey = Journey {
@@ -293,6 +314,8 @@ fn run(kept: Option<PathBuf>) -> Outcome<()> {
             files: own.join("files"),
             person: Person::new(&own),
             place,
+            home: own,
+            copy,
         };
         std::fs::create_dir_all(&journey.files)?;
         journey.goes()?;

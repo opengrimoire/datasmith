@@ -253,6 +253,32 @@ fn one_offset_or_factor_for_everybody_is_a_pattern() {
 }
 
 #[test]
+fn a_column_that_says_when_a_moved_date_was_is_found() {
+    // 12 people with one visit each month. The file has the month, the folio grows, and the city says nothing.
+    let shop = Shop::new(
+        "CREATE TABLE t AS SELECT CAST(p * 12 + m AS UBIGINT) AS position, p, \
+         DATE '2026-01-01' + CAST(m * 30 + p AS INTEGER) AS c0, 'ventas-' || (m + 1) || '.csv' AS c1, \
+         m * 100 + p AS c2, CASE WHEN p % 2 = 0 THEN 'Tepic' ELSE 'Colima' END AS c3 \
+         FROM range(12) AS s(p), range(12) AS w(m);
+         CREATE TABLE c AS SELECT position, CAST(p AS UHUGEINT) AS person, \
+         c0 + CAST(37 * p + 40 AS INTEGER) AS c0, c1, c2, c3 FROM t;",
+    );
+    let columns = |file: Change| {
+        [
+            kept(0, Class::Describes, Date, Change::Moved),
+            kept(1, Class::Other, Text, file),
+            kept(2, Class::Other, Integer, Change::Open),
+            kept(3, Class::Describes, Text, Change::Open),
+        ]
+    };
+    let date = ColumnId(0);
+    let both = [((0, ColumnId(1)), date), ((0, ColumnId(2)), date)];
+    assert_eq!(shop.measure(&columns(Change::Open)).telling, both);
+    // Nobody can read the month in a token.
+    assert_eq!(shop.measure(&columns(Change::Secret)).telling, both[1..]);
+}
+
+#[test]
 fn nothing_of_the_measurement_stays() {
     let shop = Shop::new(&same(&visits()));
     shop.measure(&[kept(0, Class::Identifies, Date, Change::Secret)]);

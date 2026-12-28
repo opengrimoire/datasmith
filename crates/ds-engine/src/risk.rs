@@ -99,6 +99,8 @@ pub struct Risk {
     pub leftovers: Vec<(Site, u64)>,
     /// Columns where one offset or factor explains most rows of several people.
     pub patterns: Vec<Site>,
+    /// Columns that stayed as they were and say when a moved date was, with that date.
+    pub telling: Vec<(Site, ColumnId)>,
 }
 
 /// Counts everything. A group of fewer people than `group` is small.
@@ -173,6 +175,7 @@ impl Look<'_> {
         self.identifiers()?;
         risk.leftovers = self.leftovers()?;
         risk.patterns = self.patterns()?;
+        risk.telling = self.telling()?;
         let site = |own: &Described| (own.pair, own.column.id);
         risk.descriptions = descriptions.iter().map(site).collect();
         risk.events = events.iter().map(site).collect();

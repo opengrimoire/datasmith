@@ -2,6 +2,7 @@
 
 use crate::Outcome;
 use ds_postgres::testing::Database;
+use serde_json::{Value, json};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection};
 use std::path::PathBuf;
@@ -34,6 +35,33 @@ impl Place {
             Self::File(path) => file(path, &sql.replace('@', "")),
             Self::Server(database) => Ok(database.texts(&sql.replace('@', "public."))),
         }
+    }
+
+    /// The rows of a table, each as one text.
+    pub fn rows(&self, table: &str) -> Outcome<Vec<String>> {
+        let sql = match self {
+            Self::File(_) => {
+                let cells = format!(
+                    "SELECT group_concat('coalesce(CAST(\"' || name || '\" AS TEXT), '''')', ' || ''|'' || ') \
+                     FROM pragma_table_info('{table}')"
+                );
+                format!("SELECT {} FROM @{table}", self.texts(&cells)?.concat())
+            }
+            Self::Server(_) => format!("SELECT to_jsonb(one)::text FROM @{table} one"),
+        };
+        self.texts(&sql)
+    }
+
+    /// What the form of a server says about it.
+    pub fn form(&self) -> Option<Value> {
+        let Self::Server(database) = self else {
+            return None;
+        };
+        let server = &database.server;
+        Some(json!({
+            "host": server.host, "port": server.port, "database": server.database, "schema": server.schema,
+            "user": server.user, "protection": "off", "authority": null, "password": database.password.reveal(),
+        }))
     }
 
     /// What breaks a rule of the database.

@@ -309,6 +309,8 @@ pub enum ReasonName {
     Name {},
     /// It is a key, or refers to one.
     Key {},
+    /// It has the names of the files.
+    File {},
     /// Nearly each value is another one.
     AllDifferent {},
     /// Some texts have an identifier inside.
@@ -329,6 +331,7 @@ impl From<Reason> for ReasonName {
             Reason::Shape { percent } => Self::Shape { percent },
             Reason::Name => Self::Name {},
             Reason::Key => Self::Key {},
+            Reason::File => Self::File {},
             Reason::AllDifferent => Self::AllDifferent {},
             Reason::Inside => Self::Inside {},
             Reason::Long => Self::Long {},
@@ -508,6 +511,13 @@ pub enum BlockView {
     Pattern {
         /// The column.
         column: ColumnName,
+    },
+    /// The column still says when a moved date was.
+    Telling {
+        /// The column.
+        column: ColumnName,
+        /// The moved date.
+        date: ColumnName,
     },
     /// Rows would have the same key.
     Key {
@@ -702,6 +712,14 @@ impl<'a> Names<'a> {
             },
             Block::Pattern { table, column } => BlockView::Pattern {
                 column: self.column(table, column),
+            },
+            Block::Telling {
+                table,
+                column,
+                date,
+            } => BlockView::Telling {
+                column: self.column(table, column),
+                date: self.column(table, date),
             },
             Block::Key { table, rows } => BlockView::Key {
                 table: self.table(table),

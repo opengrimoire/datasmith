@@ -59,6 +59,8 @@ pub enum Reason {
     Name,
     /// It is a key, or refers to one.
     Key,
+    /// It has the names of the files that the rows come from. They can say the month or the place that a copy hides.
+    File,
     /// Nearly each value is another one.
     AllDifferent,
     /// Some texts have an email, a phone or a code inside.

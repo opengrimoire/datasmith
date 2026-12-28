@@ -31,3 +31,4 @@ ds-postgres = { workspace = true, features = ["testing"] }
 sqlx = { workspace = true, features = ["sqlite-bundled"] }
 tempfile.workspace = true
 tokio.workspace = true
+zip.workspace = true
