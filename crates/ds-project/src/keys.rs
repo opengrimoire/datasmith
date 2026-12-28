@@ -6,7 +6,7 @@
 
 use crate::files::{Readers, private_folder, read, replace};
 use crate::project::ProjectError;
-use crate::store::storage;
+use crate::store::{random, storage};
 use ds_protect::key::{BYTES, Key};
 use ds_recipe::ids::KeyId;
 use std::io::ErrorKind;
@@ -58,6 +58,18 @@ impl Keys {
         result.map_err(storage)
     }
 
+    /// Makes a random key and keeps it. No copy has it yet.
+    ///
+    /// # Errors
+    ///
+    /// When the system has no random numbers or does not allow the file.
+    pub fn add(&self) -> Result<KeyId, ProjectError> {
+        let id = KeyId(random()?);
+        let key = Key::random().ok_or(ProjectError::Storage)?;
+        self.save(id, &KeptKey { key, copies: 0 })?;
+        Ok(id)
+    }
+
     /// A key, when this computer has it.
     ///
     /// # Errors
@@ -102,6 +114,17 @@ mod tests {
             key: Key::new(&[byte; BYTES]).unwrap(),
             copies,
         }
+    }
+
+    #[test]
+    fn a_new_key_is_another_one_each_time() {
+        let home = tempfile::tempdir().unwrap();
+        let keys = Keys::new(home.path());
+        let (one, other) = (keys.add().unwrap(), keys.add().unwrap());
+        assert_ne!(one, other);
+        let read = |id| keys.read(id).unwrap().unwrap();
+        assert_ne!(read(one).key.reveal(), read(other).key.reveal());
+        assert_eq!(read(one).copies, 0);
     }
 
     #[test]

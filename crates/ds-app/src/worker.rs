@@ -5,6 +5,8 @@
 
 use crate::Problem;
 use crate::proposals::{self, ProposeTask};
+use crate::protecting::CopyRequest;
+use crate::protecting::look::{self as people, LookTask};
 use crate::session::{
     Current, DraftJob, KeyLook, Listed, SaveRequest, Shared, SheetChoice, State, Subject, lock,
 };
@@ -104,6 +106,10 @@ enum Task {
         areas: Arc<Areas>,
         stages: Arc<Vec<Rows>>,
     },
+    /// What the rows say about people, and what remains in the copy that a person looks at.
+    People(Box<LookTask>),
+    /// A protected copy.
+    Copy(Box<CopyRequest>),
     Suggest(Box<SuggestTask>),
     Propose(Box<ProposeTask>),
 }
@@ -219,6 +225,20 @@ pub(crate) fn run(shared: &Shared, base: &Work) {
                 let result = run.work(|_| read(&work, &snapshot, &areas, &stages, wanted));
                 finish_values(shared, revision, wanted, result);
             }
+            Task::People(task) => {
+                let about = task.about();
+                let result = run.work(|_| people::look(&work, *task));
+                people::finish(shared, about, result);
+            }
+            Task::Copy(request) => {
+                let runs = lock(&shared.state).project.runs_of(request.copy());
+                let result = run.work(|run| {
+                    let password = password(shared, Some(request.place()));
+                    let password = password.map_err(|_| RunError::Record)?;
+                    people::write(run, &work, &request, (&runs, &password), context())
+                });
+                people::finish_write(shared, &request, result);
+            }
             Task::Suggest(task) => {
                 let revision = task.revision;
                 let result = run.work(|_| suggestions::search(shared, &work, *task));
@@ -270,6 +290,8 @@ fn next(
                         Task::Draft { id, .. } => Subject::Draft(*id),
                         Task::Save(_) => Subject::Save,
                         Task::Trial(_) => Subject::Trial,
+                        Task::People(_) => Subject::People,
+                        Task::Copy(_) => Subject::Copy,
                         Task::Prepare { .. }
                         | Task::Keys { .. }
                         | Task::View { .. }
@@ -303,6 +325,8 @@ fn next(
                 Task::Values { wanted, .. } => {
                     state.values.insert(wanted, Err(error.into()));
                 }
+                Task::People(task) => state.protecting.fail(task.about(), error.into()),
+                Task::Copy(request) => state.protecting.not_saved(request.copy(), error.into()),
                 Task::Suggest(_) => suggestions::give_up(&mut state),
                 Task::Propose(_) => proposals::give_up(&mut state),
             },
@@ -345,6 +369,9 @@ fn pick(state: &mut State) -> Option<Task> {
     }
     if let Some(request) = state.save.take() {
         return Some(Task::Save(Box::new(request)));
+    }
+    if let Some(request) = state.protecting.save.take() {
+        return Some(Task::Copy(Box::new(request)));
     }
     if let Some(task) = pick_trial(state) {
         return Some(task);
@@ -389,6 +416,9 @@ fn pick(state: &mut State) -> Option<Task> {
                 stages: Arc::clone(stages),
             });
         }
+    }
+    if let Some(task) = people::pick(state) {
+        return Some(Task::People(Box::new(task)));
     }
     if let Some(task) = suggestions::pick(state) {
         return Some(Task::Suggest(Box::new(task)));

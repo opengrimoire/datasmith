@@ -32,9 +32,14 @@ pub(crate) fn status(state: &State) -> Status {
                 state: current.run.state().into(),
                 draft: match current.about {
                     Subject::Draft(draft) => Some(draft),
-                    Subject::Tables | Subject::Trial | Subject::Save | Subject::Idle => None,
+                    Subject::Tables
+                    | Subject::Trial
+                    | Subject::People
+                    | Subject::Save
+                    | Subject::Copy
+                    | Subject::Idle => None,
                 },
-                saving: current.about == Subject::Save,
+                saving: matches!(current.about, Subject::Save | Subject::Copy),
                 done: progress.done,
                 all: progress.all,
             }

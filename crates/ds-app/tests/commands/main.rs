@@ -19,6 +19,7 @@ mod next;
 mod orders;
 mod path;
 mod proposals;
+mod protecting;
 mod relations;
 mod rules;
 mod same;

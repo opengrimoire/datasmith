@@ -4,6 +4,7 @@
 //! it. Every decision raises the revision, and a result of an older revision is dropped.
 
 use crate::proposals::Proposed;
+use crate::protecting::Protecting;
 use crate::steps::{AloneRows, Trial};
 use crate::suggestions::Suggested;
 use crate::values::{Found, Wanted};
@@ -14,8 +15,10 @@ use ds_engine::rows::{Order, Rows};
 use ds_engine::table::Plan;
 use ds_engine::{EngineError, Resources, Work};
 use ds_import::layout::Start;
+use ds_project::keys::Keys as Vault;
 use ds_project::project::Project;
 use ds_project::secrets::Secrets;
+use ds_recipe::about::About;
 use ds_recipe::check::Place;
 use ds_recipe::formula::Language;
 use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId, ValueId};
@@ -61,6 +64,7 @@ impl Session {
         project: Project,
         resources: Resources,
         secrets: Secrets,
+        vault: Vault,
     ) -> Result<Self, Problem> {
         let base = open_work(&project.working(), resources)?;
         let desk = Mutex::new(base.another()?);
@@ -69,7 +73,7 @@ impl Session {
         let servers = project.private().places.values();
         tidy_copies(base.folder(), servers.filter_map(place::Place::server));
         let shared = Arc::new(Shared {
-            state: Mutex::new(State::new(project, secrets.clone())),
+            state: Mutex::new(State::new(project, secrets.clone(), vault)),
             wake: Condvar::new(),
             secrets,
         });
@@ -162,6 +166,8 @@ pub(crate) struct State {
     pub(crate) project: Project,
     /// The passwords of the servers.
     pub(crate) secrets: Secrets,
+    /// The keys of protected copies.
+    pub(crate) vault: Vault,
     /// The present decisions, ready to share with long work.
     pub(crate) snapshot: Snapshot,
     pub(crate) revision: u64,
@@ -177,6 +183,7 @@ pub(crate) struct State {
     /// What a person can clean next.
     pub(crate) suggestions: BTreeMap<TableId, Suggested>,
     pub(crate) proposed: Proposed,
+    pub(crate) protecting: Protecting,
     pub(crate) tables: BTreeMap<TableId, Prepared>,
     /// Rows that a person looks at, besides the result. `None` when there is no such row.
     pub(crate) views: BTreeMap<(TableId, View), Result<Option<Listed>, Problem>>,
@@ -226,6 +233,10 @@ pub(crate) enum Subject {
     Trial,
     /// The destination. A new decision does not stop it.
     Save,
+    /// What the rows say about people, and what remains in a protected copy. A new decision stops it.
+    People,
+    /// A protected copy that is written. A new decision does not stop it.
+    Copy,
     /// Something that nobody waits for. Any other work stops it.
     Idle,
 }
@@ -354,11 +365,12 @@ impl State {
         broken.any(|fault| fault.place == place)
     }
 
-    fn new(project: Project, secrets: Secrets) -> Self {
+    fn new(project: Project, secrets: Secrets, vault: Vault) -> Self {
         Self {
             snapshot: snapshot(&project),
             project,
             secrets,
+            vault,
             revision: 1,
             changes: 1,
             areas: Arc::default(),
@@ -367,6 +379,7 @@ impl State {
             made: BTreeMap::new(),
             suggestions: BTreeMap::new(),
             proposed: Proposed::default(),
+            protecting: Protecting::default(),
             tables: BTreeMap::new(),
             views: BTreeMap::new(),
             drafts: BTreeMap::new(),
@@ -404,6 +417,7 @@ impl State {
             || self.prepare
             || self.trial.as_ref().is_some_and(|trial| trial.waits)
             || matches!(self.keys, KeyLook::Asked)
+            || self.protecting.waits()
             || !self.jobs.is_empty()
             || !self.wanted.is_empty()
             || !self.wanted_values.is_empty()
@@ -428,6 +442,13 @@ impl State {
     pub(crate) fn is_saving(&self) -> bool {
         let current = self.current.as_ref();
         self.save.is_some() || current.is_some_and(|current| current.about == Subject::Save)
+    }
+
+    /// True when a protected copy waits to be written or is written.
+    pub(crate) fn saves_copy(&self) -> bool {
+        let current = self.current.as_ref();
+        self.protecting.save.is_some()
+            || current.is_some_and(|current| current.about == Subject::Copy)
     }
 
     /// Changes the recipe in one step that a person can undo.
@@ -493,12 +514,17 @@ impl State {
                 is_same(&before, recipe, *id) && areas.all(|area| here(&area))
             })
         };
+        let has_same_rows = recipe.tables.iter().all(|table| same(&table.id))
+            && recipe.relations == before.relations
+            && has_same_people(&before, recipe);
+        self.protecting.decided(has_same_rows);
         areas.finished.retain(|id, _| same(id));
         self.suggestions.retain(|id, _| same(id));
         areas.borders.retain(|(id, _), _| same(id));
         self.studies.retain(|id, _| here(id));
         self.area_problems.clear();
         self.stop(Subject::Tables);
+        self.stop(Subject::People);
         self.stop(Subject::Trial);
     }
 
@@ -556,6 +582,7 @@ impl State {
             known.borders.clear();
             self.suggestions.clear();
             self.decided();
+            self.protecting.forget_rows();
         }
         Ok(())
     }
@@ -710,6 +737,7 @@ impl State {
         }
         self.changes += 1;
         self.stop(Subject::Tables);
+        self.stop(Subject::People);
         self.stop(Subject::Trial);
     }
 
@@ -758,12 +786,23 @@ fn areas_of(recipe: &Recipe, id: TableId) -> impl Iterator<Item = AreaId> {
     areas.unwrap_or_default().iter().copied()
 }
 
-/// True when a table has the same rows of the same files, and the same steps. A refused suggestion changes no row.
+/// True when the rows of all tables are about the same people as before.
+fn has_same_people(before: &Recipe, now: &Recipe) -> bool {
+    let people = |recipe: &Recipe| -> Vec<_> {
+        let tables = recipe.tables.iter();
+        tables.map(|table| (table.id, table.about.who)).collect()
+    };
+    people(before) == people(now)
+}
+
+/// True when a table has the same rows of the same files, and the same steps. A refused suggestion and what a person
+/// says about the columns change no row.
 fn is_same(before: &Recipe, now: &Recipe, id: TableId) -> bool {
     let of = |recipe: &Recipe| {
         let table = recipe.tables.iter().find(|table| table.id == id);
         let mut table = table?.clone();
         table.refused.clear();
+        table.about = About::default();
         Some(table)
     };
     let (Some(old), Some(new)) = (of(before), of(now)) else {

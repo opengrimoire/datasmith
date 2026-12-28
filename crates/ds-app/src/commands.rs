@@ -12,6 +12,11 @@ use crate::projects::{
     CopyInput, Done, ExampleInput, FilePath, Nothing, ProjectCard, ProjectKey, ProjectName,
 };
 use crate::proposals::ProposalsInput;
+use crate::protecting::view::ProtectionView;
+use crate::protecting::{
+    AcceptWayInput, AddCopyInput, ChangeCopyInput, ConfirmInput, CopyIdInput, CopyPlaceInput,
+    CopyServerInput, SaveCopyInput, ShownCopy,
+};
 use crate::saving::{SaveInput, SavingView};
 use crate::server::ServerInput;
 use crate::steps::{OpenStepInput, StepInput, TrialNumber, TryStepInput};
@@ -137,6 +142,28 @@ commands! {
     use_server(ServerInput) -> SavingView;
     /// Saves the project into its database.
     save(SaveInput) -> SavingView;
+    /// Shows who the rows are about, the protected copies, and what remains in one of them.
+    protection(ShownCopy) -> ProtectionView;
+    /// Adds a protected copy. No column is in it before a person confirms it.
+    add_copy(AddCopyInput) -> ProtectionView;
+    /// Changes a protected copy.
+    change_copy(ChangeCopyInput) -> ProtectionView;
+    /// Takes a protected copy out of the project. The files that it made stay.
+    drop_copy(CopyIdInput) -> ProtectionView;
+    /// Confirms who the rows are about and what the columns say.
+    confirm(ConfirmInput) -> ProtectionView;
+    /// Searches for the smallest loss that leaves nobody in a small group.
+    search_better(CopyIdInput) -> ProtectionView;
+    /// Uses the changes that the search found.
+    accept_better(AcceptWayInput) -> ProtectionView;
+    /// Chooses the file or the folder of a protected copy.
+    copy_to(CopyPlaceInput) -> ProtectionView;
+    /// Chooses the server of a protected copy, when it can be used.
+    copy_to_server(CopyServerInput) -> ProtectionView;
+    /// Accepts what remains in a protected copy, and writes it.
+    save_copy(SaveCopyInput) -> ProtectionView;
+    /// Reads again what the rows say about people, after a problem or a stop.
+    look_again(Nothing) -> ProtectionView;
     /// Lists the columns of a view.
     columns(ViewInput) -> Vec<ColumnHead>;
     /// Reads some cells of a view.
@@ -174,13 +201,14 @@ mod tests {
         pub(super) fn add<T: TS + 'static + ?Sized>(&mut self) {
             if T::output_path().is_some() {
                 let name = T::ident(&self.config);
-                if self.declared.contains_key(&name) {
-                    return;
-                }
                 let docs = T::docs().unwrap_or_default();
                 let declaration = T::decl(&self.config);
-                self.declared
-                    .insert(name, format!("{docs}export {declaration}\n"));
+                let text = format!("{docs}export {declaration}\n");
+                if let Some(earlier) = self.declared.get(&name) {
+                    assert_eq!(*earlier, text, "two types have the name {name}");
+                    return;
+                }
+                self.declared.insert(name, text);
             }
             T::visit_dependencies(self);
             T::visit_generics(self);

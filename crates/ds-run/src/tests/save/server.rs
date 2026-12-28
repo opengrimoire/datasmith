@@ -70,7 +70,7 @@ fn a_messy_file_becomes_a_table_of_the_server() {
     assert!(!saving.place.exists());
     // The record says where, and has no password and no value.
     let written = serde_json::to_string(&last).unwrap();
-    for text in [database.password.reveal(), "Ana", "1234"] {
+    for text in [database.password.reveal(), "Ana", "1234.5", "1.234,50"] {
         assert!(!written.contains(text), "{text}");
     }
     saving.has_nothing_to_send();

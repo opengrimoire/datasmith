@@ -415,6 +415,108 @@ pub enum KeyChoice {
     },
 }
 
+mirror! {
+    /// What a column says about a person.
+    ClassName = ds_recipe::about::Class {
+        /// It names one person.
+        Identifies,
+        /// Others can know it.
+        Describes,
+        /// It can hurt somebody.
+        Sensitive,
+        /// Text that somebody wrote.
+        FreeText,
+        /// It is not about a person.
+        Other,
+    }
+
+    /// The kind of an identifier.
+    IdentifierName = ds_recipe::about::Identifier {
+        /// The Mexican population number.
+        Curp,
+        /// The Mexican tax number.
+        Rfc,
+        /// The Mexican social security number.
+        Nss,
+        /// A Mexican bank account.
+        Clabe,
+        /// An international bank account.
+        Iban,
+        /// A bank card.
+        Card,
+        /// A mail address.
+        Email,
+        /// A phone number.
+        Phone,
+        /// An address of a computer.
+        Ip,
+        /// A point on the map.
+        Coordinates,
+        /// A complete name.
+        Name,
+        /// A first name.
+        FirstName,
+        /// A surname.
+        Surname,
+        /// A company.
+        Company,
+        /// A street with a number.
+        Address,
+        /// A code of an organization.
+        Code,
+    }
+
+    /// The length of a period.
+    PeriodName = ds_recipe::copies::Period {
+        /// A month.
+        Month,
+        /// A quarter.
+        Quarter,
+        /// A year.
+        Year,
+        /// Five years.
+        FiveYears,
+        /// Ten years.
+        TenYears,
+    }
+
+    /// Who receives a copy.
+    ReceiverName = ds_recipe::copies::Receiver {
+        /// People of the same team.
+        Team,
+        /// Another organization.
+        Organization,
+        /// Everybody.
+        Everybody,
+    }
+
+    /// A way to change a column.
+    WayName = ds_protect::method::Way {
+        /// Nothing changes.
+        Keep,
+        /// The column leaves.
+        Remove,
+        /// A code in place of each value.
+        Token,
+        /// An invented value.
+        Invented,
+        /// A longer period of time.
+        Period,
+        /// A group of numbers.
+        Range,
+        /// Only the start of a code.
+        Start,
+        /// Rare values become one.
+        Common,
+        /// Days that are different for each person.
+        MoveDates,
+        /// A factor that is different for each person.
+        ChangeAmounts,
+        /// Values change places between people.
+        Exchange,
+    }
+}
+
 /// The language of the interface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -424,6 +526,24 @@ pub enum Language {
     En,
     /// Spanish.
     Es,
+}
+
+impl From<Language> for ds_recipe::copies::Language {
+    fn from(language: Language) -> Self {
+        match language {
+            Language::En => Self::En,
+            Language::Es => Self::Es,
+        }
+    }
+}
+
+impl From<ds_recipe::copies::Language> for Language {
+    fn from(language: ds_recipe::copies::Language) -> Self {
+        match language {
+            ds_recipe::copies::Language::En => Self::En,
+            ds_recipe::copies::Language::Es => Self::Es,
+        }
+    }
 }
 
 /// The type of a column.
@@ -1559,7 +1679,7 @@ pub struct WorkView {
     pub state: WorkState,
     /// The draft that it is about, or nothing when it is about the tables or the database.
     pub draft: Option<u32>,
-    /// True when it saves the database. A new decision does not stop it.
+    /// True when it saves the database or a protected copy. A new decision does not stop it.
     pub saving: bool,
     /// How much is done, in the unit of the state.
     pub done: u64,

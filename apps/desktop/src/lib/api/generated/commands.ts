@@ -1,6 +1,57 @@
 // Written by a test of the crate `ds-app`. Do not edit it: run `pnpm run types`.
 
 /**
+ * What a column says about a person.
+ */
+export type AboutName = { 
+/**
+ * The class.
+ */
+class: ClassName, 
+/**
+ * The kind of identifier.
+ */
+identifier: IdentifierName | null, };
+
+/**
+ * The changes of the search that a person accepts.
+ */
+export type AcceptWayInput = { 
+/**
+ * The revision that the person saw.
+ */
+revision: number, 
+/**
+ * The copy.
+ */
+copy: string, 
+/**
+ * True for the changes that also leave a few people out.
+ */
+nearly: boolean, };
+
+/**
+ * A new copy.
+ */
+export type AddCopyInput = { 
+/**
+ * The revision that the person saw.
+ */
+revision: number, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * Who receives it.
+ */
+receiver: ReceiverName, 
+/**
+ * The language of invented values.
+ */
+language: Language, };
+
+/**
  * A draft that enters the project.
  */
 export type AddDraftInput = { 
@@ -96,9 +147,137 @@ ignored: Array<string>,
 problem: Problem | null, };
 
 /**
+ * A change of one column.
+ */
+export type BetterChange = { 
+/**
+ * The column.
+ */
+column: ColumnName, 
+/**
+ * What the copy does now.
+ */
+before: MethodName, 
+/**
+ * What it would do.
+ */
+after: MethodName, };
+
+/**
+ * What the search for a better copy found.
+ */
+export type BetterView = { "type": "tooMany", } | { "type": "found", 
+/**
+ * The people of the copy.
+ */
+people: number, 
+/**
+ * The people in small groups now.
+ */
+small: number, 
+/**
+ * The smallest loss with nobody in a small group.
+ */
+whole: BetterWay | null, 
+/**
+ * A smaller loss that leaves a few people out.
+ */
+nearly: BetterWay | null, 
+/**
+ * False when a smaller loss can exist.
+ */
+complete: boolean, };
+
+/**
+ * Changes that make a copy better.
+ */
+export type BetterWay = { 
+/**
+ * The changes.
+ */
+changes: Array<BetterChange>, 
+/**
+ * The people that the copy leaves out.
+ */
+small: number, 
+/**
+ * What it loses of these columns, in percent.
+ */
+lost: number, 
+/**
+ * True when it loses very much.
+ */
+heavy: boolean, };
+
+/**
  * What happens with a value of the database when the cell of the file is empty.
  */
 export type BlanksChoice = "keep" | "empty";
+
+/**
+ * Something that does not let a copy leave.
+ */
+export type BlockView = { "type": "noPerson", 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * Its name.
+ */
+name: string, } | { "type": "noColumns", } | { "type": "leftover", 
+/**
+ * The column.
+ */
+column: ColumnName, 
+/**
+ * The people.
+ */
+people: number, } | { "type": "name", 
+/**
+ * The name of the table.
+ */
+table: string | null, 
+/**
+ * The name of the column.
+ */
+column: string | null, } | { "type": "pattern", 
+/**
+ * The column.
+ */
+column: ColumnName, } | { "type": "key", 
+/**
+ * The name of the table.
+ */
+table: string, 
+/**
+ * The rows.
+ */
+rows: number, } | { "type": "repeated", 
+/**
+ * The column.
+ */
+column: ColumnName, 
+/**
+ * The rows.
+ */
+rows: number, } | { "type": "rule", 
+/**
+ * The column.
+ */
+column: ColumnName, 
+/**
+ * The rows.
+ */
+rows: number, } | { "type": "noValue", 
+/**
+ * The column.
+ */
+column: ColumnName, 
+/**
+ * The rows.
+ */
+rows: number, };
 
 /**
  * The case of letters.
@@ -387,6 +566,23 @@ table: string,
 key: KeyChoice, };
 
 /**
+ * A change of a copy.
+ */
+export type ChangeCopyInput = { 
+/**
+ * The revision that the person saw.
+ */
+revision: number, 
+/**
+ * The copy.
+ */
+copy: string, 
+/**
+ * The change.
+ */
+change: CopyChange, };
+
+/**
  * A decision of a person.
  */
 export type ChangeInput = { 
@@ -453,6 +649,11 @@ name: string,
  * The table of the project that takes its rows, or nothing for a new table.
  */
 into: string | null, };
+
+/**
+ * What a column says about a person.
+ */
+export type ClassName = "identifies" | "describes" | "sensitive" | "freeText" | "other";
 
 /**
  * What the app cannot decide alone about a column.
@@ -555,6 +756,27 @@ export type ColumnKind = { "type": "raw" } | { "type": "text" } | { "type": "int
  * The number of decimals.
  */
 scale: number, } | { "type": "date" } | { "type": "dateTime" } | { "type": "time" } | { "type": "boolean" };
+
+/**
+ * The names of a column and of its table.
+ */
+export type ColumnName = { 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * Its name.
+ */
+tableName: string, 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * Its name.
+ */
+name: string, };
 
 /**
  * Something in a column that a person should know. It asks nothing.
@@ -699,6 +921,78 @@ column: string,
 limit: string, };
 
 /**
+ * What a column says about a person.
+ */
+export type ConfirmColumn = { 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The class.
+ */
+class: ClassName, 
+/**
+ * The kind of identifier.
+ */
+identifier: IdentifierName | null, };
+
+/**
+ * What a person confirms about the tables, in one step.
+ */
+export type ConfirmInput = { 
+/**
+ * The revision that the person saw.
+ */
+revision: number, 
+/**
+ * The copy that gets the columns.
+ */
+copy: string | null, 
+/**
+ * Who the rows of tables are about.
+ */
+people: Array<ConfirmWho>, 
+/**
+ * What columns say.
+ */
+columns: Array<ConfirmColumn>, 
+/**
+ * The calculations of tables.
+ */
+links: Array<ConfirmLinks>, };
+
+/**
+ * The calculations of a table.
+ */
+export type ConfirmLinks = { 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * All of them. The earlier ones go away.
+ */
+links: Array<LinkName>, };
+
+/**
+ * Who the rows of a table are about.
+ */
+export type ConfirmWho = { 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The person.
+ */
+who: WhoName, };
+
+/**
  * What happens with rows that say something else than the table that a step makes.
  */
 export type ConflictChoice = "mostCommon" | "last" | "setAside";
@@ -707,6 +1001,23 @@ export type ConflictChoice = "mostCommon" | "last" | "setAside";
  * Why a server cannot be used.
  */
 export type ConnectionProblem = "name" | "environment" | "noComputer" | "noServer" | "noAnswer" | "notPostgres" | "noTls" | "authority" | "otherComputer" | "certificate" | "authorityFile" | "login" | "notAllowed" | "noDatabase" | "busy" | "tooOld" | "encoding" | "readOnly" | "noSchema" | "noSchemaRight" | "noCreateRight" | "noTemporaryRight";
+
+/**
+ * A copy in the list.
+ */
+export type CopyCard = { 
+/**
+ * Its id.
+ */
+id: string, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * Who receives it.
+ */
+receiver: ReceiverName, };
 
 /**
  * Cells for another program.
@@ -722,6 +1033,69 @@ cells: TablePageInput,
 names: boolean, };
 
 /**
+ * One change of a copy.
+ */
+export type CopyChange = { "type": "rename", 
+/**
+ * The new name.
+ */
+name: string, } | { "type": "receiver", 
+/**
+ * The new receiver.
+ */
+receiver: ReceiverName, } | { "type": "group", 
+/**
+ * People.
+ */
+group: number, } | { "type": "language", 
+/**
+ * The new language.
+ */
+language: Language, } | { "type": "leaveOut", 
+/**
+ * True when they leave.
+ */
+leaves: boolean, } | { "type": "key", 
+/**
+ * Which one.
+ */
+key: CopyKeyChoice, } | { "type": "kind", 
+/**
+ * The kind.
+ */
+kind: DestinationKind, } | { "type": "methods", 
+/**
+ * The columns.
+ */
+columns: Array<MethodInput>, };
+
+/**
+ * How the save of a copy ended.
+ */
+export type CopyEnd = { "type": "saved", } | { "type": "waits", } | { "type": "blocked", 
+/**
+ * What.
+ */
+blocks: Array<BlockView>, } | { "type": "worse", } | { "type": "original", } | { "type": "shared", } | { "type": "failed", 
+/**
+ * Why.
+ */
+problem: Problem, };
+
+/**
+ * A copy, with the decisions that the person saw.
+ */
+export type CopyIdInput = { 
+/**
+ * The revision that the person saw.
+ */
+revision: number, 
+/**
+ * The copy.
+ */
+copy: string, };
+
+/**
  * A project of the list, and a name for its copy.
  */
 export type CopyInput = { 
@@ -733,6 +1107,107 @@ key: string,
  * The name of the copy.
  */
 name: string, };
+
+/**
+ * The secret that a copy gets.
+ */
+export type CopyKeyChoice = { "type": "new", } | { "type": "once", } | { "type": "same", 
+/**
+ * The other copy.
+ */
+copy: string, };
+
+/**
+ * The secret of a copy.
+ */
+export type CopyKeyView = { "type": "kept", 
+/**
+ * Copies that were written with it.
+ */
+copies: number, 
+/**
+ * The names of the other copies of the project that use it.
+ */
+shared: Array<string>, } | { "type": "once", } | { "type": "missing", };
+
+/**
+ * A place for a copy.
+ */
+export type CopyPlaceInput = { 
+/**
+ * The copy.
+ */
+copy: string, 
+/**
+ * The file or the folder.
+ */
+path: string, };
+
+/**
+ * A server for a copy.
+ */
+export type CopyServerInput = { 
+/**
+ * The copy.
+ */
+copy: string, 
+/**
+ * The server.
+ */
+server: ServerInput, };
+
+/**
+ * The settings of a copy.
+ */
+export type CopyView = { 
+/**
+ * Its id.
+ */
+id: string, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * Who receives it.
+ */
+receiver: ReceiverName, 
+/**
+ * The smallest group.
+ */
+group: number, 
+/**
+ * The group that the app offers for this receiver.
+ */
+offered: number, 
+/**
+ * The language of invented values.
+ */
+language: Language, 
+/**
+ * True when the people of small groups are not in the copy.
+ */
+leavesOut: boolean, 
+/**
+ * Its secret.
+ */
+key: CopyKeyView, 
+/**
+ * What it makes.
+ */
+kind: DestinationKind, 
+/**
+ * The file, the folder or the server. Nothing when a server is not chosen yet.
+ */
+place: string | null, 
+/**
+ * The server, when it goes to one.
+ */
+server: ServerView | null, 
+/**
+ * True when a person saved it before.
+ */
+accepted: boolean, };
 
 /**
  * Where the rows of a table ended. The parts are together the rows that were read.
@@ -1811,6 +2286,49 @@ removed: number,
 setAside: number, };
 
 /**
+ * What a column seems to say.
+ */
+export type GuessView = { 
+/**
+ * The class.
+ */
+class: ClassName, 
+/**
+ * The kind of identifier.
+ */
+identifier: IdentifierName | null, 
+/**
+ * Why.
+ */
+reason: ReasonName, 
+/**
+ * What the app offers to do.
+ */
+method: MethodName, };
+
+/**
+ * A calculation that the rows show.
+ */
+export type GuessedLink = { 
+/**
+ * The calculation.
+ */
+link: LinkName, 
+/**
+ * The rows where it is true.
+ */
+right: number, 
+/**
+ * The rows that were looked at.
+ */
+of: number, };
+
+/**
+ * The kind of an identifier.
+ */
+export type IdentifierName = "curp" | "rfc" | "nss" | "clabe" | "iban" | "card" | "email" | "phone" | "ip" | "coordinates" | "name" | "firstName" | "surname" | "company" | "address" | "code";
+
+/**
  * The row that stays when more than one says the same.
  */
 export type Kept = { "type": "first", } | { "type": "last", } | { "type": "largest", 
@@ -1883,6 +2401,23 @@ column: string | null,
  * Why.
  */
 why: WhyOut, };
+
+/**
+ * A number that is calculated from others of its row.
+ */
+export type LinkName = { 
+/**
+ * The result.
+ */
+result: string, 
+/**
+ * Where it comes from.
+ */
+parts: Array<string>, 
+/**
+ * True for a product, false for a sum.
+ */
+product: boolean, };
 
 /**
  * How the values of a column are written now, and were not before.
@@ -2004,6 +2539,48 @@ own: string,
  * The column of the other table.
  */
 other: string, };
+
+/**
+ * What a copy does with a column.
+ */
+export type MethodInput = { 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * The column.
+ */
+column: string, 
+/**
+ * The method.
+ */
+method: MethodName, };
+
+/**
+ * What a copy does with a column.
+ */
+export type MethodName = { "type": "keep", } | { "type": "remove", } | { "type": "token", } | { "type": "invented", } | { "type": "period", 
+/**
+ * The time.
+ */
+to: PeriodName, } | { "type": "range", 
+/**
+ * The size of a group.
+ */
+size: string, 
+/**
+ * Lower numbers become this one.
+ */
+least: string | null, 
+/**
+ * Higher numbers become this one.
+ */
+most: string | null, } | { "type": "start", 
+/**
+ * How many.
+ */
+letters: number, } | { "type": "common", } | { "type": "moveDates", } | { "type": "changeAmounts", } | { "type": "exchange", };
 
 /**
  * What happens with values that do not fit a type.
@@ -2198,6 +2775,93 @@ to: string | null, };
  * What happens with rows that refer to a row of another table that is not there.
  */
 export type PartnerChoice = "setAside" | "empty" | "add";
+
+/**
+ * A column, with what it says about a person and what the copy does with it.
+ */
+export type PeopleColumn = { 
+/**
+ * Its id.
+ */
+id: string, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * Its type.
+ */
+kind: ColumnKind, 
+/**
+ * What it says, when a person confirmed it.
+ */
+about: AboutName | null, 
+/**
+ * What it seems to say.
+ */
+guess: GuessView | null, 
+/**
+ * What the copy does with it. A column without this is not in the copy.
+ */
+method: MethodName | null, 
+/**
+ * The ways that fit the column.
+ */
+ways: Array<WayName>, 
+/**
+ * The first value, for this screen only.
+ */
+before: string | null, 
+/**
+ * The same value in the copy.
+ */
+after: string | null, };
+
+/**
+ * A table, with what is known about its people.
+ */
+export type PeopleTable = { 
+/**
+ * Its id.
+ */
+id: string, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * Its rows, when they were counted.
+ */
+rows: number | null, 
+/**
+ * Who the rows are about, when a person said it.
+ */
+who: WhoName | null, 
+/**
+ * Who they seem to be about.
+ */
+guess: WhoName | null, 
+/**
+ * The tables that a row of this one refers to.
+ */
+ways: Array<WayToPerson>, 
+/**
+ * Columns that are calculated from others, when a person confirmed them.
+ */
+links: Array<LinkName>, 
+/**
+ * Columns that seem to be.
+ */
+guessedLinks: Array<GuessedLink>, 
+/**
+ * Its columns.
+ */
+columns: Array<PeopleColumn>, };
+
+/**
+ * The length of a period.
+ */
+export type PeriodName = "month" | "quarter" | "year" | "fiveYears" | "tenYears";
 
 /**
  * A new place for a file.
@@ -2496,6 +3160,59 @@ proposals: Array<number>, };
 export type ProtectionChoice = "checked" | "unchecked" | "off";
 
 /**
+ * The screen of protected copies.
+ */
+export type ProtectionView = { 
+/**
+ * The decisions that it shows.
+ */
+revision: number, 
+/**
+ * All copies.
+ */
+copies: Array<CopyCard>, 
+/**
+ * The copy that the person looks at.
+ */
+copy: CopyView | null, 
+/**
+ * The tables of the project.
+ */
+tables: Array<PeopleTable>, 
+/**
+ * True when what the rows say is not the one of the present decisions yet.
+ */
+waits: boolean, 
+/**
+ * True while the app searches for a better copy.
+ */
+searches: boolean, 
+/**
+ * Why the last search did not end.
+ */
+unfound: Problem | null, 
+/**
+ * Why the rows could not be read.
+ */
+problem: Problem | null, 
+/**
+ * What remains in the copy.
+ */
+remains: RemainsView | null, 
+/**
+ * What the last save of the copy said.
+ */
+end: CopyEnd | null, 
+/**
+ * True while the copy is written.
+ */
+saves: boolean, 
+/**
+ * The last saves of the copy, the newest first.
+ */
+runs: Array<RunView>, };
+
+/**
  * A row of a file as it is.
  */
 export type RawRowView = { 
@@ -2592,6 +3309,37 @@ yes: string | null,
 no: string | null, };
 
 /**
+ * Why a column seems to be of a class.
+ */
+export type ReasonName = { "type": "shape", 
+/**
+ * The share.
+ */
+percent: number, } | { "type": "name", } | { "type": "key", } | { "type": "allDifferent", } | { "type": "inside", } | { "type": "long", } | { "type": "when", } | { "type": "onePerPerson", } | { "type": "nothing", };
+
+/**
+ * Who receives a copy.
+ */
+export type ReceiverName = "team" | "organization" | "everybody";
+
+/**
+ * Two columns that move together, before and after, from -1 to 1.
+ */
+export type RelatedView = { 
+/**
+ * One column.
+ */
+one: ColumnName, 
+/**
+ * The other one.
+ */
+other: ColumnName, 
+/**
+ * How much.
+ */
+together: [number, number], };
+
+/**
  * Columns of a table whose values are the key of rows in another table.
  */
 export type RelationView = { 
@@ -2623,6 +3371,79 @@ alone: number | null,
  * True when it does nothing because one of its parts changed.
  */
 broken: boolean, };
+
+/**
+ * What remains in a copy.
+ */
+export type RemainsView = { 
+/**
+ * The people of the copy.
+ */
+people: number, 
+/**
+ * The columns that describe a person.
+ */
+descriptions: Array<ColumnName>, 
+/**
+ * People whose description nobody else has.
+ */
+alone: number, 
+/**
+ * People in a group that is smaller than the chosen one, with the ones that are alone.
+ */
+few: number, 
+/**
+ * The columns with something sensitive.
+ */
+secrets: Array<ColumnName>, 
+/**
+ * People whose group says their sensitive value.
+ */
+sameSecret: number, 
+/**
+ * The columns with events.
+ */
+events: Array<ColumnName>, 
+/**
+ * People with events.
+ */
+tried: number, 
+/**
+ * People that one, two and three known events find.
+ */
+found: [number, number, number], 
+/**
+ * People that somebody with the original finds.
+ */
+matched: number, 
+/**
+ * People that are not in the copy because their group was small.
+ */
+leftOut: number, 
+/**
+ * The rows that left with them.
+ */
+leftRows: number, 
+/**
+ * What does not let the copy leave.
+ */
+blocks: Array<BlockView>, 
+/**
+ * True when more people can be found than a person accepted.
+ */
+worse: boolean, 
+/**
+ * How the columns changed.
+ */
+still: Array<StillView>, 
+/**
+ * How the numbers move together.
+ */
+related: Array<RelatedView>, 
+/**
+ * What the search for a better copy found.
+ */
+better: BetterView | null, };
 
 /**
  * Another text for a cell. All equal cells of the column change with it, also in the next files.
@@ -2826,6 +3647,10 @@ otherForm: Array<string>,
  */
 dictionary: DictionaryView | null, 
 /**
+ * What happened with the page that says what remains in a protected copy.
+ */
+report: DictionaryView | null, 
+/**
  * The tables, when they were counted.
  */
 tables: Array<RunTableView>, };
@@ -2850,6 +3675,23 @@ examples: Array<string>,
  * True when the project goes on without the column too.
  */
 canMiss: boolean, };
+
+/**
+ * A save of a copy. The person saw what remains with this revision, so this also accepts it.
+ */
+export type SaveCopyInput = { 
+/**
+ * The revision that the person saw.
+ */
+revision: number, 
+/**
+ * The copy.
+ */
+copy: string, 
+/**
+ * The language of its dictionary and its report.
+ */
+language: Language, };
 
 /**
  * The start of a run.
@@ -3105,6 +3947,15 @@ longest: number,
  * The most common values.
  */
 common: Array<CommonValue>, };
+
+/**
+ * The copy that a person wants to see.
+ */
+export type ShownCopy = { 
+/**
+ * Its id. Without one, the first copy.
+ */
+copy: string | null, };
 
 /**
  * A side of a text.
@@ -3604,6 +4455,23 @@ took: number,
  * The rows that got nothing from the other table, when they are counted.
  */
 alone: AloneRows | null, };
+
+/**
+ * A column before and after.
+ */
+export type StillView = { 
+/**
+ * The column.
+ */
+column: ColumnName, 
+/**
+ * The different values of the original and of the copy.
+ */
+different: [number, number], 
+/**
+ * The averages.
+ */
+average: [number, number] | null, };
 
 /**
  * The cells of a column by their kind.
@@ -4171,6 +5039,37 @@ headers: Array<string>, };
 export type WayChoice = "replace" | "add" | "update";
 
 /**
+ * A way to change a column.
+ */
+export type WayName = "keep" | "remove" | "token" | "invented" | "period" | "range" | "start" | "common" | "moveDates" | "changeAmounts" | "exchange";
+
+/**
+ * A relation that can lead to the person.
+ */
+export type WayToPerson = { 
+/**
+ * The relation.
+ */
+relation: string, 
+/**
+ * The name of the table there.
+ */
+table: string, };
+
+/**
+ * Who the rows of a table are about.
+ */
+export type WhoName = { "type": "column", 
+/**
+ * The column.
+ */
+column: string, } | { "type": "through", 
+/**
+ * The relation.
+ */
+relation: string, } | { "type": "nobody", };
+
+/**
  * Why a part of a database is not read.
  */
 export type WhyOut = "view" | "virtual" | "empty" | "content" | "unreadable" | "lists" | "denied" | "hidden";
@@ -4193,7 +5092,7 @@ state: WorkState,
  */
 draft: number | null, 
 /**
- * True when it saves the database. A new decision does not stop it.
+ * True when it saves the database or a protected copy. A new decision does not stop it.
  */
 saving: boolean, 
 /**
@@ -4325,6 +5224,28 @@ export interface Commands {
   use_server: { input: ServerInput; output: SavingView };
   /** Saves the project into its database. */
   save: { input: SaveInput; output: SavingView };
+  /** Shows who the rows are about, the protected copies, and what remains in one of them. */
+  protection: { input: ShownCopy; output: ProtectionView };
+  /** Adds a protected copy. No column is in it before a person confirms it. */
+  add_copy: { input: AddCopyInput; output: ProtectionView };
+  /** Changes a protected copy. */
+  change_copy: { input: ChangeCopyInput; output: ProtectionView };
+  /** Takes a protected copy out of the project. The files that it made stay. */
+  drop_copy: { input: CopyIdInput; output: ProtectionView };
+  /** Confirms who the rows are about and what the columns say. */
+  confirm: { input: ConfirmInput; output: ProtectionView };
+  /** Searches for the smallest loss that leaves nobody in a small group. */
+  search_better: { input: CopyIdInput; output: ProtectionView };
+  /** Uses the changes that the search found. */
+  accept_better: { input: AcceptWayInput; output: ProtectionView };
+  /** Chooses the file or the folder of a protected copy. */
+  copy_to: { input: CopyPlaceInput; output: ProtectionView };
+  /** Chooses the server of a protected copy, when it can be used. */
+  copy_to_server: { input: CopyServerInput; output: ProtectionView };
+  /** Accepts what remains in a protected copy, and writes it. */
+  save_copy: { input: SaveCopyInput; output: ProtectionView };
+  /** Reads again what the rows say about people, after a problem or a stop. */
+  look_again: { input: Nothing; output: ProtectionView };
   /** Lists the columns of a view. */
   columns: { input: ViewInput; output: Array<ColumnHead> };
   /** Reads some cells of a view. */

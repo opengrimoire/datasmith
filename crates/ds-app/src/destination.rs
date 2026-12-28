@@ -4,6 +4,8 @@ use crate::session::State;
 use crate::{Folders, Problem};
 use ds_output::names::{file_stem, names};
 use ds_project::runs::Record;
+use ds_recipe::copies::ProtectedCopy;
+use ds_recipe::ids::CopyId;
 use ds_recipe::place::Place;
 use ds_recipe::recipe::{Destination, FilesFormat, Recipe, Way};
 use ds_run::prepare::Snapshot;
@@ -35,9 +37,17 @@ impl DestinationKind {
     /// What a recipe makes. One that never saved makes a database.
     pub(crate) const fn of(recipe: &Recipe) -> Self {
         match recipe.destination {
-            None | Some(Destination::Sqlite { .. }) => Self::Sqlite,
-            Some(Destination::Postgres { .. }) => Self::Postgres,
-            Some(Destination::Files { format }) => Self::of_files(format),
+            None => Self::Sqlite,
+            Some(destination) => Self::of_destination(destination),
+        }
+    }
+
+    /// The kind of this destination.
+    pub(crate) const fn of_destination(destination: Destination) -> Self {
+        match destination {
+            Destination::Sqlite { .. } => Self::Sqlite,
+            Destination::Postgres { .. } => Self::Postgres,
+            Destination::Files { format } => Self::of_files(format),
         }
     }
 
@@ -138,12 +148,35 @@ pub(crate) fn decided(snapshot: &Snapshot) -> Option<&Place> {
 /// The file or the folder for the tables: the one that a person chose, or one beside the first file. A server gets the
 /// second one, for what it cannot keep.
 pub(crate) fn place(state: &State, folders: &Folders) -> PathBuf {
-    let private = &state.snapshot.private;
     let recipe = &state.snapshot.recipe;
     let kind = DestinationKind::of(recipe);
-    if let Some(place) = decided(&state.snapshot).and_then(Place::file) {
-        return fitted(place, kind);
+    match decided(&state.snapshot).and_then(Place::file) {
+        Some(place) => fitted(place, kind),
+        None => free_place(state, folders, (&recipe.name, kind), None),
     }
+}
+
+/// The file or the folder of a protected copy: the one that a person chose, or one beside the first file. A server
+/// gets the second one, for the pages about the copy.
+pub(crate) fn copy_place(state: &State, folders: &Folders, copy: &ProtectedCopy) -> PathBuf {
+    let kind = DestinationKind::of_destination(copy.destination);
+    let place = state.snapshot.private.copies.get(&copy.id);
+    match place.and_then(Place::file) {
+        Some(place) => fitted(place, kind),
+        None => free_place(state, folders, (&copy.name, kind), Some(copy.id)),
+    }
+}
+
+/// A place beside the first file that is not the place of a source or of a copy. A copy also stays away from the
+/// original.
+fn free_place(
+    state: &State,
+    folders: &Folders,
+    (name, kind): (&str, DestinationKind),
+    copy: Option<CopyId>,
+) -> PathBuf {
+    let private = &state.snapshot.private;
+    let recipe = &state.snapshot.recipe;
     let mut files = recipe.sources.iter();
     let first = files.find_map(|source| private.places.get(&source.id)?.file());
     let folder = first
@@ -153,11 +186,16 @@ pub(crate) fn place(state: &State, folders: &Folders) -> PathBuf {
         .unwrap_or(&folders.documents);
     // A project of a file often has the name of that file. The result goes beside it, never into it.
     let lower = |place: &Path| PathBuf::from(place.to_string_lossy().to_lowercase());
+    let original = copy.map(|_| self::place(state, folders));
+    let mut taken: Vec<PathBuf> = original.iter().map(|place| lower(place)).collect();
+    let others = private.copies.iter().filter(|(id, _)| Some(**id) != copy);
+    taken.extend(others.filter_map(|(_, place)| Some(lower(place.file()?))));
     let is_source = |place: &Path| {
         let mut files = private.places.values().filter_map(Place::file);
-        files.any(|file| lower(file).starts_with(lower(place)))
+        let place = lower(place);
+        files.any(|file| lower(file).starts_with(&place)) || taken.contains(&place)
     };
-    let name = file_name(&recipe.name);
+    let name = file_name(name);
     let mut place = with(folder.join(&name), kind.ending());
     let mut number = 2_u32;
     while is_source(&place) {

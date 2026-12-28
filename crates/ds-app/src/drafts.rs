@@ -875,7 +875,8 @@ impl App {
                 current.run.stop();
             }
             // A run that did not start is only a wish.
-            if state.save.take().is_some() {
+            let has_wish = state.save.take().is_some();
+            if state.protecting.save.take().is_some() || has_wish {
                 state.changes += 1;
             }
             Ok(overview::project(&state))

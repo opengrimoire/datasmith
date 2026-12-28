@@ -14,6 +14,7 @@ mod overview;
 mod problem;
 mod projects;
 mod proposals;
+mod protecting;
 mod rules;
 mod saving;
 mod server;

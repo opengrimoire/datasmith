@@ -100,7 +100,7 @@ pub struct Store {
 }
 
 /// A random number for an id.
-fn random() -> Result<u64, ProjectError> {
+pub(crate) fn random() -> Result<u64, ProjectError> {
     getrandom::u64().map_err(|_| ProjectError::Storage)
 }
 

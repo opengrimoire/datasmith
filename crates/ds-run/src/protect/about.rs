@@ -2,7 +2,7 @@
 
 use crate::RunError;
 use crate::prepare::Snapshot;
-use crate::protect::make::{Original, Originals};
+use crate::protect::make::{Example, Original, Originals};
 use ds_engine::Work;
 use ds_engine::export::sample;
 use ds_engine::facts::spread;
@@ -23,7 +23,7 @@ const ROWS: u64 = 2_000;
 const VALUES: usize = 300;
 
 /// The guesses about one table.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Guessed {
     /// What each column is.
     pub columns: BTreeMap<ColumnId, Guess>,
@@ -34,6 +34,8 @@ pub struct Guessed {
     /// The columns that are calculated from others, with the rows of the sample where it is true and all rows with
     /// numbers.
     pub links: Vec<(Linked, (usize, usize))>,
+    /// A value of each column, only for the screen.
+    pub examples: BTreeMap<ColumnId, Example>,
 }
 
 /// Looks at all tables. The tables that others refer to come first, so that a row can be about a person of another
@@ -72,9 +74,17 @@ pub fn guesses(
             };
             let guess = guess(&evidence);
             guessed.columns.insert(column.id, guess);
+            if let Some(before) = values.into_iter().next() {
+                let example = Example {
+                    before,
+                    after: None,
+                };
+                guessed.examples.insert(column.id, example);
+            }
         }
         guessed.who = who(recipe, table, &guessed.columns, &found);
-        if let Some(Who::Column { column }) = guessed.who
+        // What a person said about the rows goes before the guess.
+        if let Some(Who::Column { column }) = table.about.who.or(guessed.who)
             && let Some(person) = states.last.iter().position(|own| own.id == column)
         {
             let fixed = fixed(work, original, &kinds, person)?;

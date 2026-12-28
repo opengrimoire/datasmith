@@ -13,7 +13,7 @@ use crate::{App, Folders, Problem, view};
 use ds_output::compared::Other;
 use ds_output::files::Misfit;
 use ds_postgres::Purpose;
-use ds_project::runs::{Cause, Dictionary};
+use ds_project::runs::{Cause, Dictionary, Record};
 use ds_recipe::check::ColumnType;
 use ds_recipe::ids::{AreaId, ColumnId, RelationId, SourceId, StepId, TableId};
 use ds_recipe::place::Place;
@@ -647,6 +647,8 @@ pub struct RunView {
     pub other_form: Vec<String>,
     /// What happened with the page that says what the tables are, when the run saved them.
     pub dictionary: Option<DictionaryView>,
+    /// What happened with the page that says what remains in a protected copy.
+    pub report: Option<DictionaryView>,
     /// The tables, when they were counted.
     pub tables: Vec<RunTableView>,
 }
@@ -1394,50 +1396,54 @@ fn saving(state: &State, folders: &Folders) -> Result<SavingView, Problem> {
             })
             .map(|asked| asked.number),
         problem: state.save_problem,
-        runs: runs
-            .map(|(_, record)| RunView {
-                started: record.started.to_string(),
-                ended: record.ended.map(|ended| ended.to_string()),
-                outcome: record.outcome.into(),
-                cause: record.cause.map(Into::into),
-                kind: DestinationKind::of_run(&record),
-                destination: written(&record.destination),
-                other_form: record
-                    .other_form
-                    .iter()
-                    .filter_map(|id| recipe.sources.iter().find(|source| source.id == *id))
-                    .map(|source| source.name.clone())
-                    .collect(),
-                dictionary: record.dictionary.map(Into::into),
-                tables: record
-                    .tables
-                    .into_iter()
-                    .map(|table| RunTableView {
-                        count: view::Count {
-                            read: table.read,
-                            saved: table.saved,
-                            joined: table.joined,
-                            set_aside: table.set_aside,
-                            removed: table.removed,
-                            rows: table.rows,
-                            added: table.added,
-                        },
-                        changed: table.changed.map(|changed| ChangedView {
-                            inserted: changed.inserted,
-                            updated: changed.updated,
-                            there: changed.there,
-                            kept: changed.kept,
-                            total: changed.total,
-                        }),
-                        new_numbers: table.new_numbers,
-                        guarded: table.guarded,
-                        as_text: table.as_text,
-                        name: table.name,
-                    })
-                    .collect(),
+        runs: runs.map(|(_, record)| run_view(record, recipe)).collect(),
+    })
+}
+
+/// A run as a screen shows it.
+pub(crate) fn run_view(record: Record, recipe: &Recipe) -> RunView {
+    RunView {
+        started: record.started.to_string(),
+        ended: record.ended.map(|ended| ended.to_string()),
+        outcome: record.outcome.into(),
+        cause: record.cause.map(Into::into),
+        kind: DestinationKind::of_run(&record),
+        destination: written(&record.destination),
+        other_form: record
+            .other_form
+            .iter()
+            .filter_map(|id| recipe.sources.iter().find(|source| source.id == *id))
+            .map(|source| source.name.clone())
+            .collect(),
+        dictionary: record.dictionary.map(Into::into),
+        report: record.report.map(Into::into),
+        tables: record
+            .tables
+            .into_iter()
+            .map(|table| RunTableView {
+                count: view::Count {
+                    read: table.read,
+                    saved: table.saved,
+                    joined: table.joined,
+                    set_aside: table.set_aside,
+                    removed: table.removed,
+                    rows: table.rows,
+                    added: table.added,
+                },
+                changed: table.changed.map(|changed| ChangedView {
+                    inserted: changed.inserted,
+                    updated: changed.updated,
+                    there: changed.there,
+                    kept: changed.kept,
+                    total: changed.total,
+                }),
+                new_numbers: table.new_numbers,
+                guarded: table.guarded,
+                as_text: table.as_text,
+                name: table.name,
             })
             .collect(),
-    })
+    }
 }
 
 /// The recipe without its broken parts. A key with a column that is gone counts as no key.
@@ -1567,6 +1573,7 @@ fn start(state: &mut State, folders: &Folders, input: &SaveInput) -> Result<(), 
         language: input.language.into(),
     });
     state.stop(Subject::Tables);
+    state.stop(Subject::People);
     state.stop(Subject::Trial);
     Ok(())
 }

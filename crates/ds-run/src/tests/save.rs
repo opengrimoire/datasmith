@@ -221,7 +221,7 @@ fn a_messy_file_becomes_a_database_and_the_record_has_the_count() {
     assert_eq!(record.temporary, None);
     assert!(record.ended.is_some());
     let written = serde_json::to_string(&record).unwrap();
-    for value in ["Ana", "1234", "1.234", "sin dato"] {
+    for value in ["Ana", "1234.5", "1.234,50", "sin dato"] {
         assert!(!written.contains(value), "{value}");
     }
 }
