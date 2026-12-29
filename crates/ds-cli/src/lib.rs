@@ -5,6 +5,7 @@ pub mod answer;
 pub mod args;
 pub mod guide;
 pub mod job;
+pub mod notice;
 pub mod output;
 pub mod signals;
 pub mod text;
@@ -144,8 +145,36 @@ fn on_folder(args: &Args, stop: &Stop) -> (Report, Language) {
     (report, language)
 }
 
+/// Tells the person about a run with `--notify` that needs them. The title is the name of the project and the
+/// text is a fixed sentence, so no value of the data is in it.
+fn tell(args: &Args, exit: u8, language: Language, notify: &dyn Fn(&str, &str)) {
+    let line = if exit == Exit::Decide.code() {
+        Line::NeedsPerson
+    } else if exit == Exit::Rule.code() {
+        Line::StoppedByRule
+    } else {
+        return;
+    };
+    if !args.notify || args.command != Command::Run {
+        return;
+    }
+    let recipe = Pipeline::open(&folder(args)).and_then(|pipeline| pipeline.recipe());
+    let name = recipe.map(|recipe| recipe.name).unwrap_or_default();
+    notify(&notice::title(&name), text::line(line, language));
+}
+
 /// Does what the words of a command ask, writes the result to `out`, and gives the exit code.
 pub fn start(words: impl IntoIterator<Item = OsString>, stop: &Stop, out: &mut dyn Write) -> u8 {
+    start_with(words, stop, out, &notice::send)
+}
+
+/// Does the same as [`start`], and shows a notification with `notify`, which gets a title and a text.
+pub fn start_with(
+    words: impl IntoIterator<Item = OsString>,
+    stop: &Stop,
+    out: &mut dyn Write,
+    notify: &dyn Fn(&str, &str),
+) -> u8 {
     let args = match args::read(words) {
         Ok(args) => args,
         Err(wrong) => {
@@ -161,6 +190,7 @@ pub fn start(words: impl IntoIterator<Item = OsString>, stop: &Stop, out: &mut d
         }
         Command::Check | Command::Run | Command::Answer(_) => {
             let (report, language) = on_folder(&args, stop);
+            tell(&args, report.exit, language, notify);
             let text = if args.json {
                 format!("{}\n", report.json())
             } else {

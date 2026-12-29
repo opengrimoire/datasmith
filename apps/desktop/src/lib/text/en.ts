@@ -1568,6 +1568,8 @@ export const en = {
     in_use: "This project is open in another window.",
     disk_full: "The disk is full. Make space and try again.",
     folder: "The folder could not be used. Check that you can write in it.",
+    schedule:
+      "The schedule of this project could not be removed from the system, so the project was not deleted. Open the project and remove its schedule on the screen Run.",
     does_not_fit: "This change does not fit the other steps, so nothing changed.",
     name_taken: "Another column has this name already.",
     needs_header: "First say which row has the names of the columns.",

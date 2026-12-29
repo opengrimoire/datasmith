@@ -1273,6 +1273,19 @@ added: number, };
 export type DateFormat = "yearFirst" | "dayFirst" | "monthFirst" | "named" | "serial";
 
 /**
+ * The days of a schedule.
+ */
+export type DaysView = { "type": "every" } | { "type": "week", 
+/**
+ * The day.
+ */
+day: WeekdayView, } | { "type": "month", 
+/**
+ * The day.
+ */
+day: number, };
+
+/**
  * Something that a run needs from a person.
  */
 export type DecisionView = { "type": "questions", 
@@ -2272,6 +2285,19 @@ rows: number,
 out: boolean, };
 
 /**
+ * A run of the folder.
+ */
+export type FolderRunView = { 
+/**
+ * The protected copy that the run made, or nothing for the database.
+ */
+copy: string | null, 
+/**
+ * The run.
+ */
+run: RunView, };
+
+/**
  * How a file is read.
  */
 export type Format = { "type": "text", 
@@ -2972,7 +2998,11 @@ taken: Array<TakenView>,
 /**
  * The name of the page of instructions in the folder.
  */
-page: string | null, };
+page: string | null, 
+/**
+ * The last runs of the folder, with the newest first. They also happen while the app is closed.
+ */
+runs: Array<FolderRunView>, };
 
 /**
  * A new place for a file.
@@ -3016,7 +3046,7 @@ of: number, };
 /**
  * Why a command did not work. It never has values, names or paths.
  */
-export type Problem = { "code": "request" } | { "code": "nothing_open" } | { "code": "stale" } | { "code": "not_there" } | { "code": "damaged" } | { "code": "newer" } | { "code": "changed_outside" } | { "code": "in_use" } | { "code": "disk_full" } | { "code": "folder" } | { "code": "does_not_fit" } | { "code": "name_taken" } | { "code": "needs_header" } | { "code": "unclear_table" } | { "code": "needs_values" } | { "code": "bad_value" } | { "code": "file", 
+export type Problem = { "code": "request" } | { "code": "nothing_open" } | { "code": "stale" } | { "code": "not_there" } | { "code": "damaged" } | { "code": "newer" } | { "code": "changed_outside" } | { "code": "in_use" } | { "code": "disk_full" } | { "code": "folder" } | { "code": "schedule" } | { "code": "does_not_fit" } | { "code": "name_taken" } | { "code": "needs_header" } | { "code": "unclear_table" } | { "code": "needs_values" } | { "code": "bad_value" } | { "code": "file", 
 /**
  * Which one.
  */
@@ -3897,6 +3927,33 @@ runs: Array<RunView>, };
 export type Say = "accept" | "without" | "yes" | "no";
 
 /**
+ * How the schedule of the project stands in the system.
+ */
+export type ScheduleState = "off" | "on" | "lost" | "unavailable";
+
+/**
+ * The schedule of the open project.
+ */
+export type ScheduleView = { 
+/**
+ * How it stands.
+ */
+state: ScheduleState, 
+/**
+ * The moment that the person chose. A schedule that is on without it is one that the project does not know,
+ * and it can only be removed.
+ */
+when: WhenView | null, 
+/**
+ * The next start, as `2026-01-31T08:00:00Z`, when the schedule is on.
+ */
+next: string | null, 
+/**
+ * Why the last action did not work.
+ */
+problem: string | null, };
+
+/**
  * Whose secret it is.
  */
 export type SecretOf = "source" | "destination" | "copy";
@@ -4022,6 +4079,19 @@ authority: string | null,
  * True when this computer keeps a password for it.
  */
 hasPassword: boolean, };
+
+/**
+ * A new moment for the schedule.
+ */
+export type SetScheduleInput = { 
+/**
+ * The moment.
+ */
+when: WhenView, 
+/**
+ * The language of the person.
+ */
+language: Language, };
 
 /**
  * Texts that are written in the same way.
@@ -5241,6 +5311,28 @@ relation: string,
 table: string, };
 
 /**
+ * A day of the week.
+ */
+export type WeekdayView = "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+
+/**
+ * The moment when a run starts, in the time of the computer.
+ */
+export type WhenView = { 
+/**
+ * The days.
+ */
+days: DaysView, 
+/**
+ * The hour, from 0 to 23.
+ */
+hour: number, 
+/**
+ * The minute, from 0 to 59.
+ */
+minute: number, };
+
+/**
  * Who the rows of a table are about.
  */
 export type WhoName = { "type": "column", 
@@ -5452,4 +5544,10 @@ export interface Commands {
   put_pipeline_secrets: { input: PipelineInput; output: PipelineView };
   /** Answers the open question of the folder. */
   answer_pipeline: { input: PipelineAnswerInput; output: PipelineView };
+  /** Shows the schedule of the project, as the system has it. */
+  schedule: { input: PipelineInput; output: ScheduleView };
+  /** Installs the schedule of the project for this user. */
+  set_schedule: { input: SetScheduleInput; output: ScheduleView };
+  /** Removes the schedule of the project completely. */
+  remove_schedule: { input: PipelineInput; output: ScheduleView };
 }

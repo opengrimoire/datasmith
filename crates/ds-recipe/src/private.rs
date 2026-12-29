@@ -6,6 +6,7 @@ use crate::place::Place;
 use crate::reading::Stored;
 use crate::reading::text::Encoding;
 use crate::recipe::AreaDoubt;
+use crate::schedule::When;
 use crate::words::plain;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,6 +43,9 @@ pub struct Private {
     /// The folder that runs the project without the app, when the person made one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pipeline: Option<PathBuf>,
+    /// When the folder runs by itself on this computer, as the person chose it. The system has the schedule.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<When>,
 }
 
 /// It says how much there is, and never what.
@@ -58,6 +62,7 @@ impl Debug for Private {
             .field("destination", &self.destination.is_some())
             .field("copies", &self.copies.len())
             .field("pipeline", &self.pipeline.is_some())
+            .field("schedule", &self.schedule.is_some())
             .finish()
     }
 }

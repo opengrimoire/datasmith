@@ -860,6 +860,8 @@ pub enum Content<'a> {
     Text(&'a str),
     /// What this file has.
     Copy(&'a Path),
+    /// These bytes, for a file that is not in UTF-8.
+    Bytes(&'a [u8]),
 }
 
 /// What the app gives to a pipeline folder.
@@ -1059,6 +1061,9 @@ fn write_extra(folder: &Path, extra: &Extra<'_>) -> Result<(), PipelineError> {
     match extra.content {
         Content::Text(text) => {
             files::replace(&place, text.as_bytes(), Readers::Normal).map_err(storage)?;
+        }
+        Content::Bytes(bytes) => {
+            files::replace(&place, bytes, Readers::Normal).map_err(storage)?;
         }
         Content::Copy(from) => {
             // The program that runs at this moment can be the old file, so the new one takes its name at the end.

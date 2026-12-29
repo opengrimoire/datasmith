@@ -25,6 +25,7 @@ Commands:
 Options:
   --folder <path>   The pipeline folder. Without it: this folder, or the folder of the program.
   --json            Write the result as JSON.
+  --notify          With run: show a notification of the system when the run needs a person.
 
 Exit codes:
   0   Saved, or nothing was new.
@@ -49,6 +50,7 @@ Comandos:
 Opciones:
   --folder <ruta>   La carpeta de proceso. Sin ella: esta carpeta, o la carpeta del programa.
   --json            Escribe el resultado como JSON.
+  --notify          Con run: muestra una notificación del sistema cuando la ejecución necesita a una persona.
 
 Códigos de salida:
   0   Se guardó, o no había nada nuevo.
@@ -351,6 +353,18 @@ pub enum Line {
     NoProgram,
     /// The app does not have a password or a key that the folder needs.
     NotKept,
+    /// The notification of a run that waits for a person.
+    NeedsPerson,
+    /// The notification of a run that a rule stopped.
+    StoppedByRule,
+    /// The computer has no scheduler that the app can use.
+    NoScheduler,
+    /// The system did not take a schedule.
+    ScheduleRefused,
+    /// The path of the folder cannot be in a schedule.
+    SchedulePath,
+    /// A file of a schedule could not be written or removed.
+    ScheduleStorage,
 }
 
 /// A short sentence of the command.
@@ -432,6 +446,38 @@ pub const fn line(line: Line, language: Language) -> &'static str {
         Line::NotKept => {
             "The app does not have all passwords and keys. Write the missing ones into the folder."
         }
+        Line::NeedsPerson if es => {
+            "Una ejecución se detuvo y te necesita. Abre el proyecto en DataSmith para ver qué pregunta."
+        }
+        Line::NeedsPerson => {
+            "A run stopped and needs you. Open the project in DataSmith to see what it asks."
+        }
+        Line::StoppedByRule if es => {
+            "Una regla del proyecto detuvo una ejecución. Abre el proyecto en DataSmith para ver cuál."
+        }
+        Line::StoppedByRule => {
+            "A rule of the project stopped a run. Open the project in DataSmith to see which one."
+        }
+        Line::NoScheduler if es => {
+            "Esta computadora no tiene un programador de tareas que la aplicación pueda usar. La página de la \
+             carpeta dice cómo iniciar una ejecución de otra manera."
+        }
+        Line::NoScheduler => {
+            "This computer has no scheduler that the app can use. The page of the folder says how to start a run \
+             in another way."
+        }
+        Line::ScheduleRefused if es => "El sistema no aceptó el horario. No se instaló nada.",
+        Line::ScheduleRefused => "The system did not accept the schedule. Nothing was installed.",
+        Line::SchedulePath if es => {
+            "La ruta de la carpeta tiene un signo que un horario del sistema no admite, como unas comillas. Crea \
+             la carpeta de nuevo con un nombre más sencillo."
+        }
+        Line::SchedulePath => {
+            "The path of the folder has a sign that a schedule of the system cannot have, such as a quotation \
+             mark. Create the folder again with a simpler name."
+        }
+        Line::ScheduleStorage if es => "Un archivo del horario no se pudo escribir o quitar.",
+        Line::ScheduleStorage => "A file of the schedule could not be written or removed.",
     }
 }
 

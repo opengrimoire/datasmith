@@ -7,6 +7,7 @@ use crate::view::{ProjectView, Status};
 use crate::{App, Problem, overview};
 use ds_project::keys::Keys;
 use ds_project::project::{Project, ProjectError};
+use ds_project::schedule::Name;
 use ds_project::secrets::Secrets;
 use ds_project::store::Key;
 use jiff::Timestamp;
@@ -145,7 +146,13 @@ impl App {
     }
 
     pub(crate) fn delete_project(&self, input: ProjectKey) -> Result<Done, Problem> {
-        self.store.delete(&key(input.key)?, Timestamp::now())?;
+        let key = key(input.key)?;
+        // A deleted project cannot show or remove its schedule, so the schedule goes first.
+        if let Some(project) = self.store.scheduled(&key)? {
+            let removed = self.scheduler.remove(&Name::of(project));
+            removed.map_err(|_| Problem::Schedule)?;
+        }
+        self.store.delete(&key, Timestamp::now())?;
         Ok(Done {})
     }
 

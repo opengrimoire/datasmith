@@ -2,8 +2,8 @@
 
 use crate::answer::{TAKEN, Taken};
 use crate::job::{QUESTION, Question, Stop};
-use crate::start;
 use crate::told::{Answer, Kind};
+use crate::{start, start_with};
 use ds_engine::{Resources, Work};
 use ds_import::Limits;
 use ds_project::pipeline::{Export, Pipeline, export};
@@ -84,6 +84,18 @@ impl Folder {
         let mut out = Vec::new();
         let code = start(words, &self.stop, &mut out);
         (code, String::from_utf8(out).unwrap())
+    }
+
+    /// Does a command on the folder, and gives its exit code and the notifications that it showed.
+    fn told(&self, words: &[&str]) -> (u8, Vec<(String, String)>) {
+        let folder = [OsString::from("--folder"), self.folder().into()];
+        let words = words.iter().map(OsString::from).chain(folder);
+        let told = std::cell::RefCell::new(Vec::new());
+        let notify = |title: &str, text: &str| {
+            told.borrow_mut().push((title.to_owned(), text.to_owned()));
+        };
+        let code = start_with(words, &self.stop, &mut Vec::new(), &notify);
+        (code, told.into_inner())
     }
 
     fn json(&self, words: &[&str]) -> (u8, serde_json::Value) {
@@ -386,6 +398,32 @@ fn a_file_that_breaks_a_rule_of_the_database_stops_with_code_3() {
     assert_eq!(std::fs::read(folder.database()).unwrap(), before);
     let (code, checked) = folder.json(&["check"]);
     assert_eq!(code, 3, "{checked}");
+}
+
+#[test]
+fn a_run_that_needs_a_person_shows_a_notification_without_values_when_it_is_asked_to() {
+    let folder = Folder::new(Language::Es);
+    // A run that saves has nothing to tell.
+    assert_eq!(folder.told(&["run", "--notify"]), (0, Vec::new()));
+
+    folder.write("Folio;Cliente\nA-1;Ana\nA-2;Luis\nA-3;Eva\nA-4;Ana\n");
+    assert_eq!(folder.told(&["run"]), (2, Vec::new()));
+    // A check is the work of a person at the terminal.
+    assert_eq!(folder.told(&["check", "--notify"]), (2, Vec::new()));
+    let (code, told) = folder.told(&["run", "--notify"]);
+    assert_eq!(code, 2);
+    let name = folder.pipeline().recipe().unwrap().name;
+    let text = "Una ejecución se detuvo y te necesita. Abre el proyecto en DataSmith para ver qué pregunta.";
+    assert_eq!(told, [(name, text.to_owned())]);
+
+    folder.write(&format!("{SALES}A-1;Luz;9,00\nA-2;Luz;9,00\n"));
+    let (code, told) = folder.told(&["run", "--notify"]);
+    assert_eq!(code, 3);
+    assert_eq!(told.len(), 1);
+    assert!(told[0].1.starts_with("Una regla del proyecto"), "{told:?}");
+    for planted in ["Luz", "A-1", "9,00", "Importe", "Cliente"] {
+        assert!(!told[0].1.contains(planted), "{told:?}");
+    }
 }
 
 #[test]

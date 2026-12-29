@@ -60,6 +60,129 @@ pub struct Facts {
     pub project: String,
     /// The secrets that the settings name.
     pub secrets: Vec<Secret>,
+    /// The files of the schedule that the folder has.
+    pub schedule: Option<Schedule>,
+}
+
+/// The files of a schedule in the folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Schedule {
+    /// The name of the schedule in the system. The files for systemd have it.
+    pub name: String,
+    /// True when the files are for Windows.
+    pub is_windows: bool,
+}
+
+/// The place of the name of a schedule in a sentence of [`Timed`].
+const NAME: &str = "{name}";
+
+/// What the page says about a schedule. The paragraphs are as in a [`Part`], with [`NAME`] for the name.
+struct Timed {
+    title: &'static str,
+    app: &'static str,
+    systemd: &'static [&'static str],
+    windows: &'static [&'static str],
+    moved: &'static str,
+}
+
+const TIMED_EN: Timed = Timed {
+    title: "At fixed moments",
+    app: "The app can start this folder at fixed moments: open the project, go to the screen Run and choose the \
+          moment. The app installs the schedule for your user, shows it, and removes it completely.",
+    systemd: &[
+        "To do it by hand, the folder <code>schedule</code> has the files, with the paths of this folder and the \
+         moment that the app had. With systemd, a run that the computer missed starts later, one time:",
+        "$ mkdir -p ~/.config/systemd/user\n\
+         cp schedule/{name}.service schedule/{name}.timer ~/.config/systemd/user/\n\
+         systemctl --user daemon-reload\n\
+         systemctl --user enable --now {name}.timer",
+        "To remove it:",
+        "$ systemctl --user disable --now {name}.timer\n\
+         rm ~/.config/systemd/user/{name}.service ~/.config/systemd/user/{name}.timer\n\
+         systemctl --user daemon-reload",
+        "These timers work while your user is logged in. An administrator can let them work always, with \
+         <code>loginctl enable-linger</code> and your user name.",
+        "Without systemd, write <code>crontab -e</code> and add the line of <code>schedule/cron.txt</code>. Cron \
+         does not start a run that the computer missed.",
+        "A run of a schedule shows a notification when it needs you, on a desktop that has the program \
+         <code>notify-send</code>. The notification says only that a run stopped, and never a value of your data.",
+    ],
+    windows: &[
+        "To do it by hand, <code>schedule\\task.xml</code> is a task for the Task Scheduler, with the paths of \
+         this folder and the moment that the app had. A run that the computer missed starts later, one time. In \
+         a terminal in this folder:",
+        "$ schtasks /Create /TN {name} /XML schedule\\task.xml",
+        "To remove it:",
+        "$ schtasks /Delete /TN {name} /F",
+        "The task works while your user is logged on. A run of a schedule shows a notification of Windows when \
+         it needs you. The notification says only that a run stopped, and never a value of your data.",
+    ],
+    moved: "When this folder moves, the paths in these files are old. Create the folder again from the app, or \
+            correct the paths, and install the schedule again.",
+};
+
+const TIMED_ES: Timed = Timed {
+    title: "En momentos fijos",
+    app: "La aplicación puede iniciar esta carpeta en momentos fijos: abre el proyecto, ve a la pantalla Ejecutar \
+          y elige el momento. La aplicación instala el horario para tu usuario, lo muestra y lo quita por completo.",
+    systemd: &[
+        "Para hacerlo a mano, la carpeta <code>schedule</code> tiene los archivos, con las rutas de esta carpeta \
+         y el momento que la aplicación tenía. Con systemd, una ejecución que la computadora no pudo hacer \
+         empieza después, una vez:",
+        "$ mkdir -p ~/.config/systemd/user\n\
+         cp schedule/{name}.service schedule/{name}.timer ~/.config/systemd/user/\n\
+         systemctl --user daemon-reload\n\
+         systemctl --user enable --now {name}.timer",
+        "Para quitarlo:",
+        "$ systemctl --user disable --now {name}.timer\n\
+         rm ~/.config/systemd/user/{name}.service ~/.config/systemd/user/{name}.timer\n\
+         systemctl --user daemon-reload",
+        "Estos temporizadores trabajan mientras tu usuario tiene una sesión abierta. Un administrador puede \
+         dejarlos trabajar siempre, con <code>loginctl enable-linger</code> y tu nombre de usuario.",
+        "Sin systemd, escribe <code>crontab -e</code> y agrega la línea de <code>schedule/cron.txt</code>. Cron no \
+         inicia una ejecución que la computadora no pudo hacer.",
+        "Una ejecución de un horario muestra una notificación cuando te necesita, en un escritorio que tiene el \
+         programa <code>notify-send</code>. La notificación solo dice que una ejecución se detuvo, y nunca un \
+         valor de tus datos.",
+    ],
+    windows: &[
+        "Para hacerlo a mano, <code>schedule\\task.xml</code> es una tarea para el Programador de tareas, con las \
+         rutas de esta carpeta y el momento que la aplicación tenía. Una ejecución que la computadora no pudo \
+         hacer empieza después, una vez. En una terminal en esta carpeta:",
+        "$ schtasks /Create /TN {name} /XML schedule\\task.xml",
+        "Para quitarla:",
+        "$ schtasks /Delete /TN {name} /F",
+        "La tarea trabaja mientras tu usuario tiene una sesión abierta. Una ejecución de un horario muestra una \
+         notificación de Windows cuando te necesita. La notificación solo dice que una ejecución se detuvo, y \
+         nunca un valor de tus datos.",
+    ],
+    moved: "Cuando esta carpeta se mueve, las rutas de estos archivos son viejas. Crea la carpeta otra vez desde \
+            la aplicación, o corrige las rutas, e instala el horario de nuevo.",
+};
+
+/// Writes one paragraph of a part: a command, a table or a sentence.
+fn paragraph(page: &mut String, text: &str) {
+    let _ = match text.strip_prefix("$ ") {
+        Some(command) => writeln!(page, "<pre>{command}</pre>"),
+        None if text.starts_with("<table>") => writeln!(page, "{text}"),
+        None => writeln!(page, "<p>{text}</p>"),
+    };
+}
+
+/// Writes the part about the schedule.
+fn timed(page: &mut String, words: &Timed, schedule: &Schedule) {
+    let name = escaped(&schedule.name);
+    let _ = writeln!(page, "<h2>{}</h2>", words.title);
+    paragraph(page, words.app);
+    let by_hand = if schedule.is_windows {
+        words.windows
+    } else {
+        words.systemd
+    };
+    for text in by_hand {
+        paragraph(page, &text.replace(NAME, &name));
+    }
+    paragraph(page, words.moved);
 }
 
 /// Writes a text of a person into a page.
@@ -188,6 +311,7 @@ const EN: &[Part] = &[
              <td>The project. The app writes them. <code>private.json</code> can have values of your data, so \
              share it only with people who can see the data.</td></tr>\
              <tr><td><code>secrets</code></td><td>Passwords and keys. Never share them.</td></tr>\
+             <tr><td><code>schedule</code></td><td>The files of a schedule, for this computer</td></tr>\
              <tr><td><code>state</code></td><td>What the runs learned, their records, and an open question</td></tr>\
              </table>"],
     ),
@@ -295,6 +419,7 @@ const ES: &[Part] = &[
              <td>El proyecto. La aplicación los escribe. <code>private.json</code> puede tener valores de tus \
              datos, así que compártelo solo con personas que pueden ver los datos.</td></tr>\
              <tr><td><code>secrets</code></td><td>Contraseñas y claves. Nunca las compartas.</td></tr>\
+             <tr><td><code>schedule</code></td><td>Los archivos de un horario, para esta computadora</td></tr>\
              <tr><td><code>state</code></td><td>Lo que las ejecuciones aprendieron, sus registros y una pregunta \
              abierta</td></tr>\
              </table>"],
@@ -350,9 +475,9 @@ const WORDS_ES: Words = Words {
 /// The page of instructions of a folder.
 #[must_use]
 pub fn page(language: Language, facts: &Facts) -> String {
-    let (code, parts, words) = match language {
-        Language::En => ("en", EN, &WORDS_EN),
-        Language::Es => ("es", ES, &WORDS_ES),
+    let (code, parts, words, moments) = match language {
+        Language::En => ("en", EN, &WORDS_EN, &TIMED_EN),
+        Language::Es => ("es", ES, &WORDS_ES, &TIMED_ES),
     };
     let project = escaped(&facts.project);
     let mut page = format!(
@@ -387,20 +512,14 @@ pub fn page(language: Language, facts: &Facts) -> String {
             let _ = writeln!(page, "<p>{}</p>", words.key_note);
         }
     }
-    for (title, paragraphs) in parts {
+    for (place, (title, paragraphs)) in parts.iter().enumerate() {
         let _ = writeln!(page, "<h2>{title}</h2>");
-        for paragraph in *paragraphs {
-            match paragraph.strip_prefix("$ ") {
-                Some(command) => {
-                    let _ = writeln!(page, "<pre>{command}</pre>");
-                }
-                None if paragraph.starts_with("<table>") => {
-                    let _ = writeln!(page, "{paragraph}");
-                }
-                None => {
-                    let _ = writeln!(page, "<p>{paragraph}</p>");
-                }
-            }
+        for text in *paragraphs {
+            paragraph(&mut page, text);
+        }
+        // The schedule comes after the part that says how to start a run by hand, which is the first one.
+        if let (0, Some(schedule)) = (place, &facts.schedule) {
+            timed(&mut page, moments, schedule);
         }
     }
     page.push_str("</body>\n</html>\n");
@@ -426,7 +545,46 @@ mod tests {
                     is_key: true,
                 },
             ],
+            schedule: None,
         }
+    }
+
+    fn scheduled(is_windows: bool) -> Facts {
+        Facts {
+            schedule: Some(Schedule {
+                name: "datasmith-d00000000000000a1".to_owned(),
+                is_windows,
+            }),
+            ..Facts::default()
+        }
+    }
+
+    #[test]
+    fn the_page_says_how_to_install_and_remove_the_schedule_of_its_system() {
+        for (language, words) in [(Language::En, &TIMED_EN), (Language::Es, &TIMED_ES)] {
+            let without = page(language, &Facts::default());
+            assert!(!without.contains(words.title));
+
+            let linux = page(language, &scheduled(false));
+            assert!(linux.contains(words.title));
+            assert!(
+                linux.contains("systemctl --user enable --now datasmith-d00000000000000a1.timer")
+            );
+            assert!(
+                linux.contains("systemctl --user disable --now datasmith-d00000000000000a1.timer")
+            );
+            assert!(linux.contains("schedule/cron.txt") && linux.contains("enable-linger"));
+            assert!(!linux.contains("schtasks") && !linux.contains(NAME));
+
+            let windows = page(language, &scheduled(true));
+            assert!(windows.contains(
+                "schtasks /Create /TN datasmith-d00000000000000a1 /XML schedule\\task.xml"
+            ));
+            assert!(windows.contains("schtasks /Delete /TN datasmith-d00000000000000a1 /F"));
+            assert!(!windows.contains("systemctl") && !windows.contains(NAME));
+        }
+        assert_eq!(TIMED_EN.systemd.len(), TIMED_ES.systemd.len());
+        assert_eq!(TIMED_EN.windows.len(), TIMED_ES.windows.len());
     }
 
     #[test]

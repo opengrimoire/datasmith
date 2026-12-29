@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 const PROGRAM: &str = "a program that only a test has";
 
 /// An app that finds the program `datasmith`.
-fn app_with_program(home: &Path) -> App {
+pub(crate) fn app_with_program(home: &Path) -> App {
     let program = home.join("installed").join("datasmith");
     fs::create_dir_all(program.parent().unwrap()).unwrap();
     fs::write(&program, PROGRAM).unwrap();
@@ -27,7 +27,7 @@ fn orders(rows: u32, price: &str) -> String {
 }
 
 /// A project that reads a file of orders, saved one time by the app.
-fn saved(app: &App, home: &Path) -> Value {
+pub(crate) fn saved(app: &App, home: &Path) -> Value {
     let file = write(home, "orders.csv", &orders(40, "Price"));
     call(app, "create_project", json!({ "name": "Orders" }));
     call(app, "read_files", json!({ "paths": [file] }));

@@ -4,6 +4,8 @@
 //! `datasmith`, so the app and the terminal say the same.
 
 use crate::destination::written;
+use crate::saving::{RunView, run_view};
+use crate::schedule;
 use crate::session::State;
 use crate::view::Language;
 use crate::{App, Problem};
@@ -17,14 +19,19 @@ use ds_project::pipeline::{
 };
 use ds_project::project::ProjectError;
 use ds_project::runs::{Outcome, Runs};
+use ds_project::schedule::{Name, Plan, ScheduleError, Scheduler};
 use ds_recipe::ids::{CopyId, KeyId};
 use ds_recipe::place::Place;
 use ds_recipe::private::Private;
 use ds_recipe::recipe::Recipe;
+use ds_recipe::schedule::When;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+/// The runs of the folder that the view shows.
+const SHOWN_RUNS: usize = 20;
 
 /// The runs of the app that an export looks at, to know when the app saved the last time.
 const LAST_RUNS: usize = 50;
@@ -201,6 +208,19 @@ pub struct PipelineView {
     pub taken: Vec<TakenView>,
     /// The name of the page of instructions in the folder.
     pub page: Option<String>,
+    /// The last runs of the folder, with the newest first. They also happen while the app is closed.
+    pub runs: Vec<FolderRunView>,
+}
+
+/// A run of the folder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRunView {
+    /// The protected copy that the run made, or nothing for the database.
+    pub copy: Option<String>,
+    /// The run.
+    pub run: RunView,
 }
 
 /// Why an action on the folder did not work.
@@ -211,6 +231,8 @@ enum Failed {
     Folder(PipelineError),
     /// A short sentence says it.
     Line(Line),
+    /// The system did not take the schedule for the folder.
+    Schedule(ScheduleError),
     /// A person must choose a side first. It is no problem.
     Choose,
 }
@@ -241,6 +263,10 @@ impl Failed {
             Self::App(problem) => Err(problem),
             Self::Folder(error) => Ok(Some(text::folder_problem(&error, language))),
             Self::Line(line) => Ok(Some(text::line(line, language).to_owned())),
+            Self::Schedule(error) => {
+                let line = schedule::line(&error).ok_or(Problem::Request)?;
+                Ok(Some(text::line(line, language).to_owned()))
+            }
             Self::Choose => Ok(None),
         }
     }
@@ -402,7 +428,41 @@ fn read(
             });
         }
     }
+    let mut runs = Vec::new();
+    for (_, record) in pipeline.runs().last(SHOWN_RUNS)? {
+        runs.push((None, record));
+    }
+    for copy in &theirs.copies {
+        for (_, record) in pipeline.runs_of(copy.id).last(SHOWN_RUNS)? {
+            runs.push((Some(copy.name.clone()), record));
+        }
+    }
+    runs.sort_by_key(|(_, record)| std::cmp::Reverse(record.started));
+    runs.truncate(SHOWN_RUNS);
+    view.runs
+        .extend(runs.into_iter().map(|(copy, record)| FolderRunView {
+            copy,
+            run: run_view(record, &theirs),
+        }));
     Ok(())
+}
+
+/// Gives the schedule of the project its new folder, when the system has the schedule. It still names the old
+/// folder, and two folders must not write the same database.
+fn move_schedule(
+    scheduler: &dyn Scheduler,
+    name: &Name,
+    plan: Result<Plan, ScheduleError>,
+) -> Result<(), ScheduleError> {
+    if !matches!(scheduler.is_there(name), Ok(true)) {
+        return Ok(());
+    }
+    let installed = plan.and_then(|plan| scheduler.install(&plan));
+    if installed.is_err() {
+        // The view then says that the schedule is lost, and the person can install it again.
+        scheduler.remove(name)?;
+    }
+    installed
 }
 
 /// The view of the folder. A sentence that an action gave comes first.
@@ -422,6 +482,7 @@ fn view(
         question: None,
         taken: Vec::new(),
         page: None,
+        runs: Vec::new(),
     };
     let Some(folder) = folder else {
         return Ok(view);
@@ -437,6 +498,7 @@ fn view(
         view.secrets.clear();
         view.question = None;
         view.taken.clear();
+        view.runs.clear();
     }
     Ok(view)
 }
@@ -458,7 +520,7 @@ fn keys_of(state: &State) -> Result<Keys, ProjectError> {
 }
 
 /// The page of instructions of a folder, with the files that its settings name.
-fn page(pipeline: &Pipeline, recipe: &Recipe) -> String {
+fn page(pipeline: &Pipeline, recipe: &Recipe, schedule: Option<&Name>) -> String {
     let secrets = pipeline.secrets();
     let secrets = secrets.iter().filter_map(|secret| {
         let file = secret.file.as_ref()?;
@@ -476,6 +538,10 @@ fn page(pipeline: &Pipeline, recipe: &Recipe) -> String {
     let facts = guide::Facts {
         project: recipe.name.clone(),
         secrets: secrets.collect(),
+        schedule: schedule.map(|name| guide::Schedule {
+            name: name.text().to_owned(),
+            is_windows: cfg!(windows),
+        }),
     };
     guide::page(pipeline.language(), &facts)
 }
@@ -529,6 +595,7 @@ pub(crate) fn follow(state: &mut State) {
 /// Writes or renews the folder. An answer of the folder that the project does not have comes in first.
 fn export_to(
     state: &mut State,
+    scheduler: &dyn Scheduler,
     program: Option<&Path>,
     folder: &Path,
     input: &ExportPipelineInput,
@@ -596,7 +663,13 @@ fn export_to(
             extras: &extras,
         },
     )?;
-    let page = page(&pipeline, &recipe);
+    let when = state.snapshot.private.schedule;
+    // A folder whose path a file of the system cannot name has no files of a schedule.
+    let plan = schedule::plan(state, when.unwrap_or(When::USUAL), folder);
+    if let Ok(plan) = &plan {
+        schedule::write_ready(&pipeline, plan)?;
+    }
+    let page = page(&pipeline, &recipe, plan.as_ref().ok().map(Plan::name));
     pipeline.add(&Extra {
         name: guide::page_name(pipeline.language()),
         content: Content::Text(&page),
@@ -614,6 +687,9 @@ fn export_to(
             .project
             .change_private(|private| private.pipeline = Some(folder))?;
         state.refresh_private();
+        if when.is_some() {
+            move_schedule(scheduler, &schedule::name(state), plan).map_err(Failed::Schedule)?;
+        }
     }
     Ok(())
 }
@@ -676,7 +752,14 @@ impl App {
                 }
             };
             let revision = state.revision;
-            let done = export_to(&mut state, self.runner.as_deref(), &folder, &input);
+            let scheduler = self.scheduler.as_ref();
+            let done = export_to(
+                &mut state,
+                scheduler,
+                self.runner.as_deref(),
+                &folder,
+                &input,
+            );
             if state.revision != revision {
                 session.shared.wake(&state);
             }

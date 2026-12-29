@@ -47,6 +47,9 @@ pub enum Problem {
     /// The system does not allow to read or write the project.
     #[error("the project cannot be read or written")]
     Folder,
+    /// The system kept the schedule of a project that must go.
+    #[error("the schedule of the project could not be removed")]
+    Schedule,
     /// The change does not fit with the other steps, for example because a later one needs the column.
     #[error("the change does not fit with the other steps")]
     DoesNotFit,

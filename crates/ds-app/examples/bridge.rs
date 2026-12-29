@@ -16,6 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use ds_app::{App, Folders, Problem};
+use ds_project::schedule::Memory;
 use serde_json::Value;
 use std::error::Error;
 use std::ffi::OsStr;
@@ -141,11 +142,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     let home = std::env::var_os("DATASMITH_BRIDGE_HOME")
         .map_or_else(|| temporary.path().to_owned(), PathBuf::from);
     let bridge = Arc::new(Bridge {
+        // A try of the interface never installs a schedule for the person.
         app: App::new(Folders {
             data: home.join("data"),
             cache: home.join("cache"),
             documents: home.clone(),
-        }),
+        })
+        .with_scheduler(Arc::new(Memory::default())),
         files: temporary.path().join("files"),
         count: AtomicU32::new(0),
         token: format!("Bearer {token}"),

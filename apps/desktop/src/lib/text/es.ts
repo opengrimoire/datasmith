@@ -1550,6 +1550,8 @@ export const es: Catalog = {
     in_use: "Este proyecto está abierto en otra ventana.",
     disk_full: "El disco está lleno. Libera espacio e inténtalo de nuevo.",
     folder: "No se pudo usar la carpeta. Revisa que puedas escribir en ella.",
+    schedule:
+      "El horario de este proyecto no se pudo quitar del sistema, así que el proyecto no se borró. Abre el proyecto y quita su horario en la pantalla Ejecutar.",
     does_not_fit: "Este cambio no es compatible con los otros pasos, así que nada cambió.",
     name_taken: "Ya hay otra columna con este nombre.",
     needs_header: "Primero indica qué fila tiene los nombres de las columnas.",

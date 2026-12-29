@@ -19,6 +19,7 @@ use crate::protecting::{
     CopyServerInput, SaveCopyInput, ShownCopy,
 };
 use crate::saving::{SaveInput, SavingView};
+use crate::schedule::{ScheduleView, SetScheduleInput};
 use crate::server::ServerInput;
 use crate::steps::{OpenStepInput, StepInput, TrialNumber, TryStepInput};
 use crate::table::{ColumnHead, CopyCellsInput, PageCell, TablePage, TablePageInput, ViewInput};
@@ -187,6 +188,12 @@ commands! {
     put_pipeline_secrets(PipelineInput) -> PipelineView;
     /// Answers the open question of the folder.
     answer_pipeline(PipelineAnswerInput) -> PipelineView;
+    /// Shows the schedule of the project, as the system has it.
+    schedule(PipelineInput) -> ScheduleView;
+    /// Installs the schedule of the project for this user.
+    set_schedule(SetScheduleInput) -> ScheduleView;
+    /// Removes the schedule of the project completely.
+    remove_schedule(PipelineInput) -> ScheduleView;
 }
 
 #[cfg(test)]

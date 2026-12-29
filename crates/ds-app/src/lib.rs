@@ -18,6 +18,7 @@ mod proposals;
 mod protecting;
 mod rules;
 mod saving;
+mod schedule;
 mod server;
 mod session;
 mod steps;
@@ -33,10 +34,11 @@ pub use formula::{FormulaFault, FormulaNeed};
 pub use problem::{DestinationProblem, FileProblem, Problem};
 
 use ds_engine::Resources;
+use ds_project::schedule::{Scheduler, System};
 use ds_project::store::Store;
 use session::Session;
 use std::path::PathBuf;
-use std::sync::{PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
 /// What the engine can use at most.
 const RESOURCES: Resources = Resources {
@@ -63,6 +65,8 @@ pub struct App {
     resources: Resources,
     /// The program `datasmith`, which a folder gets to run without the app.
     runner: Option<PathBuf>,
+    /// What installs the schedule of a project for this user.
+    scheduler: Arc<dyn Scheduler>,
     open: RwLock<Option<Session>>,
 }
 
@@ -82,6 +86,7 @@ impl App {
             folders,
             resources: RESOURCES,
             runner: beside_app(),
+            scheduler: Arc::new(System),
             open: RwLock::new(None),
         }
     }
@@ -90,6 +95,14 @@ impl App {
     #[must_use]
     pub fn with_runner(mut self, runner: PathBuf) -> Self {
         self.runner = Some(runner);
+        self
+    }
+
+    /// Gives the schedules to this scheduler, and not to the system of the computer. The tests and the tries of
+    /// the interface use it, so that they never install anything for the person.
+    #[must_use]
+    pub fn with_scheduler(mut self, scheduler: Arc<dyn Scheduler>) -> Self {
+        self.scheduler = scheduler;
         self
     }
 

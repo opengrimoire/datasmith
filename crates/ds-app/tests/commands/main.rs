@@ -26,6 +26,7 @@ mod rules;
 mod runner;
 mod same;
 mod saving;
+mod schedule;
 mod server;
 mod shape;
 mod spellings;
@@ -34,21 +35,25 @@ mod steps;
 mod suggestions;
 
 use ds_app::{App, Folders};
+use ds_project::schedule::Memory;
 use serde_json::{Value, json};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// More than any work of these tests needs, also on a slow computer.
 const PATIENCE: Duration = Duration::from_secs(120);
 
+/// An app whose schedules never reach the system of the computer.
 fn app(home: &Path) -> App {
-    App::new(Folders {
+    let folders = Folders {
         data: home.join("data"),
         cache: home.join("cache"),
         documents: home.join("documents"),
-    })
+    };
+    App::new(folders).with_scheduler(Arc::new(Memory::default()))
 }
 
 fn call(app: &App, name: &str, input: Value) -> Value {

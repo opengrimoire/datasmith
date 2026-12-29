@@ -183,6 +183,16 @@ impl Store {
         }
     }
 
+    /// The project of this key, when it has a schedule in the system of this computer.
+    ///
+    /// # Errors
+    ///
+    /// When the project cannot be read.
+    pub fn scheduled(&self, key: &Key) -> Result<Option<ProjectId>, ProjectError> {
+        let card = self.card(key)?;
+        Ok(self.private(key)?.schedule.map(|_| card.project))
+    }
+
     pub(crate) fn save_private(&self, key: &Key, private: &Private) -> Result<(), ProjectError> {
         let content = private_text(private)?;
         files::replace(&self.folder(key).join(PRIVATE), &content, Readers::Owner).map_err(storage)
@@ -330,6 +340,9 @@ impl Store {
         let mut private = self.private(key)?;
         private.destination = None;
         private.copies.clear();
+        // The folder and the schedule are the ones of the first project.
+        private.pipeline = None;
+        private.schedule = None;
         self.add(recipe, private, None, now)
     }
 

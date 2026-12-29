@@ -28,6 +28,8 @@ pub struct Args {
     pub folder: Option<PathBuf>,
     /// True when a program reads the result.
     pub json: bool,
+    /// True when a run that needs a person shows a notification of the system.
+    pub notify: bool,
 }
 
 /// Why the words cannot be used. A word of the person is not repeated with signs that change the terminal.
@@ -45,6 +47,7 @@ pub enum Wrong {
 
 const FOLDER: &str = "--folder";
 const JSON: &str = "--json";
+const NOTIFY: &str = "--notify";
 
 /// Reads the words after the name of the program.
 ///
@@ -55,6 +58,7 @@ pub fn read(words: impl IntoIterator<Item = OsString>) -> Result<Args, Wrong> {
     let mut words = words.into_iter();
     let mut folder = None;
     let mut json = false;
+    let mut notify = false;
     let mut plain: Vec<String> = Vec::new();
     while let Some(word) = words.next() {
         let Some(text) = word.to_str() else {
@@ -62,6 +66,7 @@ pub fn read(words: impl IntoIterator<Item = OsString>) -> Result<Args, Wrong> {
         };
         match text {
             JSON => json = true,
+            NOTIFY => notify = true,
             FOLDER => folder = Some(PathBuf::from(words.next().ok_or(Wrong::NoValue(FOLDER))?)),
             "-h" | "--help" => plain.insert(0, "help".to_owned()),
             "-V" | "--version" => plain.insert(0, "version".to_owned()),
@@ -81,6 +86,7 @@ pub fn read(words: impl IntoIterator<Item = OsString>) -> Result<Args, Wrong> {
                 command: Command::Help,
                 folder,
                 json,
+                notify,
             });
         }
         Some("version") => {
@@ -88,6 +94,7 @@ pub fn read(words: impl IntoIterator<Item = OsString>) -> Result<Args, Wrong> {
                 command: Command::Version,
                 folder,
                 json,
+                notify,
             });
         }
         Some("check") => Command::Check,
@@ -102,6 +109,7 @@ pub fn read(words: impl IntoIterator<Item = OsString>) -> Result<Args, Wrong> {
         command,
         folder,
         json,
+        notify,
     })
 }
 
@@ -126,6 +134,7 @@ mod tests {
             command: Command::Run,
             folder: Some(PathBuf::from("/data/pipeline")),
             json: true,
+            notify: false,
         };
         let ways: [&[&str]; 3] = [
             &["run", "--json", "--folder", "/data/pipeline"],
@@ -140,6 +149,13 @@ mod tests {
             (check.command, check.folder, check.json),
             (Command::Check, None, false)
         );
+    }
+
+    #[test]
+    fn a_run_tells_the_person_only_when_the_words_ask_for_it() {
+        assert!(!args(&["run"]).unwrap().notify);
+        assert!(args(&["run", "--notify"]).unwrap().notify);
+        assert!(args(&["--notify", "run", "--json"]).unwrap().notify);
     }
 
     #[test]
