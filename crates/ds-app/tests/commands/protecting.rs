@@ -554,9 +554,12 @@ fn a_list_of_products_is_not_taken_for_people() {
     let home = tempfile::tempdir().unwrap();
     let app = app(home.path());
     let rows: String = (1..=30)
-        .map(|product| format!("P-{product:03},Screw of {product} mm,{product}.50\n"))
+        .map(|product| {
+            let month = 1 + product % 3;
+            format!("P-{product:03},Screw of {product} mm,{product}.50,2024-0{month}-15\n")
+        })
         .collect();
-    let text = format!("Product code,Description,List price\n{rows}");
+    let text = format!("Product code,Description,List price,Listed on\n{rows}");
     let file = write(home.path(), "products.csv", &text);
     call(&app, "create_project", json!({ "name": "Shop" }));
     read(&app, &file);
@@ -569,9 +572,55 @@ fn a_list_of_products_is_not_taken_for_people() {
     };
     // Until a person says that the rows are about nobody, the careful guess stays.
     assert_eq!(class(&view, "Product code"), "identifies");
+    assert_eq!(class(&view, "Listed on"), "describes");
     let view = confirm(&app);
     assert_eq!(view["tables"][0]["who"]["type"], "nobody");
-    for column in ["Product code", "Description", "List price"] {
+    // A date that describes nobody stays as it is: a secret move for each row would only make it useless.
+    for column in ["Product code", "Description", "List price", "Listed on"] {
         assert_eq!(class(&view, column), "other", "{column}");
+    }
+}
+
+/// All files below a folder that have something in them.
+fn below(folder: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(below(&path));
+        } else if path.metadata().unwrap().len() > 0 {
+            found.push(path);
+        }
+    }
+    found
+}
+
+#[test]
+fn the_key_of_a_copy_is_only_in_its_own_file() {
+    let home = tempfile::tempdir().unwrap();
+    let app = app(home.path());
+    clinic(&app, home.path());
+    add(&app, "One", "team");
+    confirm(&app);
+    save(&app);
+
+    let keys = below(&home.path().join("data/keys"));
+    let [own] = keys.as_slice() else {
+        panic!("{keys:?}")
+    };
+    // The file has the key and then the number of its copies.
+    let key = fs::read(own).unwrap()[..32].to_vec();
+    let hex: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
+    let files = below(home.path());
+    // The project, its recipe, the record of the run, the working data and the copy are all here.
+    for name in ["recipe.datasmith.json", "private.json", "work.duckdb"] {
+        assert!(files.iter().any(|file| file.ends_with(name)), "{name}");
+    }
+    for file in files.iter().filter(|file| *file != own) {
+        let content = fs::read(file).unwrap();
+        let has = |part: &[u8]| content.windows(part.len()).any(|window| window == part);
+        assert!(!has(&key), "{file:?}");
+        assert!(!has(hex.as_bytes()), "{file:?}");
+        assert!(!has(hex.to_uppercase().as_bytes()), "{file:?}");
     }
 }

@@ -85,14 +85,12 @@ pub fn guesses(
                 }
             } else {
                 match guess(&evidence) {
-                    // One row of a list of products is not one person.
-                    guess if is_about_nobody(table) && guess.reason == Reason::AllDifferent => {
-                        Guess {
-                            class: Class::Other,
-                            identifier: None,
-                            reason: Reason::Nothing,
-                        }
-                    }
+                    // One row of a list of products is not one person, and its date or amount describes nobody.
+                    guess if is_about_nobody(table) && says_nothing_of_a_person(&guess) => Guess {
+                        class: Class::Other,
+                        identifier: None,
+                        reason: Reason::Nothing,
+                    },
                     guess => guess,
                 }
             };
@@ -185,6 +183,13 @@ const fn kind(kind: ColumnType) -> Kind {
         ColumnType::Date | ColumnType::DateTime => Kind::Date,
         ColumnType::Time | ColumnType::Boolean => Kind::Small,
     }
+}
+
+/// True for a guess that only holds when the rows of the table are about people. An identifier and a free text can be
+/// about a person in every table.
+fn says_nothing_of_a_person(guess: &Guess) -> bool {
+    guess.reason == Reason::AllDifferent
+        || matches!(guess.class, Class::Describes | Class::Sensitive)
 }
 
 /// True for a table where a person said that its rows are about nobody.

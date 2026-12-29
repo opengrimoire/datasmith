@@ -128,6 +128,26 @@ fn a_few_known_events_find_a_person() {
 }
 
 #[test]
+fn what_a_person_bought_is_an_event_also_when_the_column_is_not_about_people() {
+    // Eight people buy on the same three days. Only the product and the amount tell them apart.
+    let shop = Shop::new(&same(
+        "SELECT r AS p, unnest([1, 2, 3]) AS c0, unnest(['a' || (r // 4), 'b' || (r % 4), 'c']) AS c1, \
+         unnest([r, 100 + r, 200 + r]) AS c2 FROM range(8) AS s(r)",
+    ));
+    let day = kept(0, Class::Describes, Integer, Change::Open);
+    let product = kept(1, Class::Other, Text, Change::Open);
+    assert_eq!(shop.measure(&[day]).found, [0, 0, 0]);
+    let risk = shop.measure(&[day, product]);
+    assert_eq!(risk.events, [(0, ColumnId(0)), (0, ColumnId(1))]);
+    assert_eq!((risk.found[0], risk.found[2]), (0, 8));
+    // An amount that nobody else paid is enough alone. A code that only the key gives says nothing.
+    let amount = kept(2, Class::Other, Integer, Change::Open);
+    assert_eq!(shop.measure(&[day, product, amount]).found[0], 8);
+    let secret = kept(2, Class::Other, Integer, Change::Secret);
+    assert_eq!(shop.measure(&[day, product, secret]).found[0], 0);
+}
+
+#[test]
 fn moved_days_still_say_the_days_between_them() {
     // Each person has another offset, but also another number of days between two visits.
     let shop = Shop::new(

@@ -149,11 +149,12 @@ impl<'a> CopyWriter<'a> {
     }
 }
 
-/// Exchanges the values of a column inside blocks of rows with similar values. All values stay, so totals and averages
-/// do not change, but most of them stand beside another person. `group` is the smallest number of rows in a block.
+/// Exchanges the values of a column inside blocks of people with similar values. A value that a person has in many
+/// rows goes as one to another person, so their most common value is not their own. `group` is the smallest number of
+/// people in a block.
 ///
-/// The order inside a block comes from the secret numbers of the row. It is another order than the one of the copy, so
-/// the copy does not show who gave a value.
+/// All values stay. Totals and averages only stay exact when the people of a block have the same number of rows.
+/// The order inside a block comes from the secret number of the person, so the copy does not show who gave a value.
 ///
 /// # Errors
 ///
@@ -161,14 +162,15 @@ impl<'a> CopyWriter<'a> {
 pub fn exchange(work: &Work, name: &str, place: usize, group: u32) -> Result<(), EngineError> {
     let (table, cell) = (quote::name(name), quote::name(&column(place)));
     let sql = format!(
-        "UPDATE {table} AS t SET {cell} = given.value FROM (\
-           SELECT {POSITION}, coalesce(lead(value) OVER inside, first_value(value) OVER inside) AS value FROM (\
-             SELECT {POSITION}, value, secret, least(place // {group}, greatest(rows // {group}, 1) - 1) AS block FROM (\
-               SELECT {POSITION}, {cell} AS value, hash({PERSON}, {TURN}, {place}) AS secret, \
-               row_number() OVER (ORDER BY {cell}, {TURN}, {POSITION}) - 1 AS place, count(*) OVER () AS rows \
-               FROM {table} WHERE {cell} IS NOT NULL)) \
-           WINDOW inside AS (PARTITION BY block ORDER BY secret, {POSITION})) AS given \
-         WHERE t.{POSITION} = given.{POSITION}"
+        "UPDATE {table} AS t SET {cell} = given.gets FROM (\
+           SELECT who, was, coalesce(lead(was) OVER inside, first_value(was) OVER inside) AS gets FROM (\
+             SELECT who, was, secret, least(place // {group}, greatest(units // {group}, 1) - 1) AS block FROM (\
+               SELECT {PERSON} AS who, {cell} AS was, hash({PERSON}, {place}) AS secret, \
+               row_number() OVER (ORDER BY {cell}, hash({PERSON}, {place}), {PERSON}) - 1 AS place, \
+               count(*) OVER () AS units \
+               FROM {table} WHERE {cell} IS NOT NULL GROUP BY {PERSON}, {cell})) \
+           WINDOW inside AS (PARTITION BY block ORDER BY secret, who)) AS given \
+         WHERE t.{PERSON} = given.who AND t.{cell} = given.was"
     );
     work.connection().execute_batch(&sql)?;
     Ok(())
@@ -308,6 +310,40 @@ mod tests {
         let mut values: Vec<i64> = rows.into_iter().filter_map(|(_, value)| value).collect();
         values.sort_unstable();
         assert_eq!(values, (0..16).map(|place| place * 10).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_value_in_many_rows_of_a_person_goes_as_one_to_another_person() {
+        let data = Temporary::new();
+        let work = data.get();
+        let mut writer = CopyWriter::new(work, "c_y1_t1", &[ColumnType::Integer]).unwrap();
+        // Ten people with twelve rows each, all with the pay of the person.
+        for place in 0..120_u64 {
+            let person = place / 12;
+            let row = CopiedRow {
+                person: u128::from(person) * 7,
+                order: place.wrapping_mul(0x9E37_79B9_7F4A_7C15),
+            };
+            let pay = (1000 + person).to_string();
+            writer.add(row, &[Some(pay)]).unwrap();
+        }
+        writer.finish().unwrap();
+        exchange(work, "c_y1_t1", 0, 5).unwrap();
+        let sql = "SELECT CAST(person / 7 AS BIGINT), min(c0), max(c0), count(*) FROM c_y1_t1 GROUP BY person";
+        let mut read = work.connection().prepare(sql).unwrap();
+        let people = read
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .unwrap();
+        let people: Vec<(i64, i64, i64, i64)> = people.map(Result::unwrap).collect();
+        assert_eq!(people.len(), 10);
+        for (person, least, most, rows) in people {
+            // One value in all rows, of another person of the same block of five.
+            assert_eq!((least, rows), (most, 12));
+            assert_ne!(least, 1000 + person);
+            assert_eq!((least - 1000) / 5, person / 5);
+        }
     }
 
     #[test]

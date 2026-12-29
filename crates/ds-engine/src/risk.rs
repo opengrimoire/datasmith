@@ -215,7 +215,9 @@ impl Look<'_> {
         pairs.filter(|(_, pair)| pair.has_people && pair.is_copied)
     }
 
-    /// Sorts the columns that describe people: the ones with one value for each person, and the ones with events.
+    /// Sorts the columns that somebody can know about a person: the ones with one value for each person, and the ones
+    /// with events. A column that is not about a person, such as the product of a purchase, is part of an event when
+    /// its row is about a person, because who saw the purchase also saw the product.
     fn sort_descriptions(&self) -> Result<(Vec<Described>, Vec<Described>), EngineError> {
         let mut fixed = Vec::new();
         let mut events = Vec::new();
@@ -223,7 +225,7 @@ impl Look<'_> {
             let described = own
                 .columns
                 .iter()
-                .filter(|one| one.class == Class::Describes);
+                .filter(|one| matches!(one.class, Class::Describes | Class::Other));
             let described: Vec<Described> = described
                 .filter_map(|&column| {
                     let (place, _, change) = column.after?;
@@ -262,7 +264,13 @@ impl Look<'_> {
             for (one, same) in described.into_iter().zip(counts.into_iter().skip(1)) {
                 // Nobody knows the true day of a date that moved, only the days between two of them.
                 let is_open = matches!(one.change, Change::Open | Change::Secret);
-                if is_open && same.saturating_mul(100) >= people.saturating_mul(FIXED) {
+                let is_fixed = same.saturating_mul(100) >= people.saturating_mul(FIXED);
+                if one.column.class == Class::Other {
+                    // Nobody knows a value that only the key gives.
+                    if matches!(one.change, Change::Open | Change::Moved) {
+                        events.push(one);
+                    }
+                } else if is_open && is_fixed {
                     fixed.push(one);
                 } else if one.change != Change::Scaled {
                     events.push(one);

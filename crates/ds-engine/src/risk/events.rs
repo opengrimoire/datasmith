@@ -53,11 +53,15 @@ impl Look<'_> {
         }
         let points = points.join(" UNION ALL ");
         self.help("r_points", &format!("SELECT DISTINCT * FROM ({points})"))?;
+        // The choice of the known events does not depend on the key, so two copies of the same data have the same
+        // result: it uses the days after the first date of the person, which stay when the dates move.
         self.help(
             "r_known",
             &format!(
-                "SELECT *, row_number() OVER (PARTITION BY {PERSON} ORDER BY hash({PERSON}, what, day), what, day) \
-                 AS turn FROM r_points QUALIFY turn <= 3"
+                "SELECT {PERSON}, what, day, \
+                 row_number() OVER (PARTITION BY {PERSON} ORDER BY hash(what, since), what, since) AS turn \
+                 FROM (SELECT *, day - min(day) OVER (PARTITION BY {PERSON}) AS since FROM r_points) \
+                 QUALIFY turn <= 3"
             ),
         )?;
         self.help(

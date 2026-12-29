@@ -6,6 +6,9 @@ use ds_recipe::copies::Receiver;
 use ds_recipe::formula::Language;
 use std::fmt::{Display, Formatter, Result, Write};
 
+/// The part of a number that two sums of the same values can differ by.
+const SAME: f64 = 1e-9;
+
 /// A count with a comma between each three digits, as Mexico and the United States write it.
 struct Count(u64);
 
@@ -351,8 +354,16 @@ impl Page<'_> {
         }
         let columns = Columns(&report.learn.secrets);
         self.say(
-            format_args!("These columns are sensitive: {columns}."),
-            format_args!("Estas columnas son sensibles: {columns}."),
+            format_args!(
+                "These columns are sensitive: {columns}. The counts of this page take them for what somebody wants \
+                 to learn. Somebody who already knows such a value of a person, for example a colleague who knows a \
+                 salary, can use it to find them."
+            ),
+            format_args!(
+                "Estas columnas son sensibles: {columns}. Los conteos de esta página las toman como lo que alguien \
+                 quiere averiguar. Quien ya conoce un valor así de una persona, por ejemplo un colega que conoce un \
+                 sueldo, puede usarlo para encontrarla."
+            ),
         )?;
         if report.learn.same == 0 {
             return self.say(
@@ -447,7 +458,8 @@ impl Page<'_> {
     /// How much a number changed, in whole percent of the old one.
     fn moved(&self, (before, now): (f64, f64)) -> String {
         let same = self.pick(("The same", "Igual"));
-        if (before - now).abs() <= f64::EPSILON * before.abs().max(1.0) {
+        // Sums of the same numbers in another order differ a little.
+        if (before - now).abs() <= SAME * before.abs().max(1.0) {
             return same.to_owned();
         }
         if before == 0.0 {
@@ -521,6 +533,26 @@ impl Page<'_> {
             (
                 "Whether a column says more in your context than its name shows.",
                 "Si una columna dice más en tu contexto de lo que muestra su nombre.",
+            ),
+            (
+                "How well a moved date hides the true one. Somebody who finds a person and knows one true date of \
+                 them knows all their dates. When somebody knows the time that the data covers, such as two years, \
+                 few numbers of days are possible for a person with a long history, and the dates themselves help \
+                 to find that person. The same holds for a date that many people share, such as a first day. The \
+                 hour of a moved date stays.",
+                "Qué tan bien esconde una fecha movida a la verdadera. Quien encuentra a una persona y conoce una \
+                 fecha verdadera suya conoce todas sus fechas. Cuando alguien sabe qué tiempo cubren los datos, \
+                 como dos años, quedan pocos números de días posibles para una persona con una historia larga, y \
+                 las fechas mismas ayudan a encontrarla. Lo mismo pasa con una fecha que muchas personas comparten, \
+                 como un primer día. La hora de una fecha movida se queda.",
+            ),
+            (
+                "The true value of a changed amount. When the true amounts are round, such as prices, few factors \
+                 give round numbers again, and somebody can calculate them. An amount that is not in the copy can \
+                 also come back from a total and its other parts.",
+                "El valor verdadero de un monto cambiado. Cuando los montos verdaderos son redondos, como los \
+                 precios, pocos factores dan otra vez números redondos, y alguien puede calcularlos. Un monto que \
+                 no está en la copia también puede volver a partir de un total y sus otras partes.",
             ),
             (
                 "Names and other details inside a text. No program finds all of them.",
