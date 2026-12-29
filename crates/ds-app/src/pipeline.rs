@@ -630,7 +630,7 @@ fn export_to(
     }
     let (keys, marks) = keys_of(state)?;
     let (saved, of_app) = of_app(state)?;
-    let extras = [
+    let mut extras = vec![
         Extra {
             name: guide::PROGRAM,
             content: Content::Copy(program),
@@ -647,6 +647,14 @@ fn export_to(
             starts: false,
         },
     ];
+    // The image is for Linux, so only a program for Linux can be in it.
+    if cfg!(target_os = "linux") {
+        extras.push(Extra {
+            name: guide::CONTAINER,
+            content: Content::Text(guide::CONTAINER_TEXT),
+            starts: false,
+        });
+    }
     let recipe = state.snapshot.recipe.clone();
 
     let pipeline = export(

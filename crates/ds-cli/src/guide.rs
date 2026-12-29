@@ -42,6 +42,26 @@ cd /d \"%~dp0\"\r\n\
 datasmith.exe run %*\r\n\
 exit /b %ERRORLEVEL%\r\n";
 
+/// The file that builds a container image with the program of the folder. A folder made on Linux has it.
+pub const CONTAINER: &str = "Containerfile";
+
+/// An image with the program and nothing else of the folder: no shell, no package manager, and a user that is not
+/// root. The folder with its settings, secrets and state is given at the start, so the image has no data.
+pub const CONTAINER_TEXT: &str = "# An image with the program of this pipeline folder, without a shell and without root.\n\
+# The image has no data, no settings and no secret: give the folder when you start it.\n\
+#\n\
+#   podman build -t datasmith-run .\n\
+#   podman run --rm --userns=keep-id:uid=65532,gid=65532 -v \"$PWD\":/pipeline datasmith-run\n\
+#\n\
+# The last word is the command: run (the usual one), check, answer, watch or serve.\n\
+# Every path of settings.toml must be a place that the container sees.\n\
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd\n\
+COPY --chmod=0555 datasmith /datasmith\n\
+USER 65532:65532\n\
+WORKDIR /pipeline\n\
+ENTRYPOINT [\"/datasmith\", \"--folder\", \"/pipeline\"]\n\
+CMD [\"run\"]\n";
+
 /// A secret that the folder needs before it can run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Secret {
@@ -375,6 +395,19 @@ const EN: &[Part] = &[
         ],
     ),
     (
+        "In a container",
+        &[
+            "A folder that was made on Linux has a <code>Containerfile</code>. It builds an image with the program \
+             only: no shell, and a user that is not root. The image has no data, no settings and no secret. You \
+             give it this folder at each start:",
+            "$ podman build -t datasmith-run .",
+            "$ podman run --rm --userns=keep-id:uid=65532,gid=65532 -v \"$PWD\":/pipeline datasmith-run",
+            "The container sees only what you give it. Every path of <code>settings.toml</code> must be inside \
+             this folder, or inside another folder that you add with <code>-v</code>. The exit code is the one of \
+             the run. For another command, write it at the end, for example <code>check</code>.",
+        ],
+    ),
+    (
         "For other programs",
         &[
             "A program on this computer can read the tables and start a run through a local API. First make a \
@@ -400,6 +433,7 @@ const EN: &[Part] = &[
         "The files of this folder",
         &["<table>\
              <tr><td><code>datasmith</code></td><td>The program</td></tr>\
+             <tr><td><code>Containerfile</code></td><td>Builds a container image with the program</td></tr>\
              <tr><td><code>run.sh</code>, <code>run.cmd</code></td><td>Start a run</td></tr>\
              <tr><td><code>settings.toml</code></td><td>Where things are. Yours to change.</td></tr>\
              <tr><td><code>recipe.datasmith.json</code>, <code>private.json</code>, <code>pipeline.json</code></td>\
@@ -505,6 +539,19 @@ const ES: &[Part] = &[
         ],
     ),
     (
+        "En un contenedor",
+        &[
+            "Una carpeta creada en Linux tiene un <code>Containerfile</code>. Construye una imagen solo con el \
+             programa: sin shell, y con un usuario que no es root. La imagen no tiene datos, ni ajustes, ni \
+             secretos. Le das esta carpeta en cada inicio:",
+            "$ podman build -t datasmith-run .",
+            "$ podman run --rm --userns=keep-id:uid=65532,gid=65532 -v \"$PWD\":/pipeline datasmith-run",
+            "El contenedor solo ve lo que le das. Cada ruta de <code>settings.toml</code> debe estar dentro de \
+             esta carpeta, o dentro de otra carpeta que agregues con <code>-v</code>. El código de salida es el \
+             de la ejecución. Para otro comando, escríbelo al final, por ejemplo <code>check</code>.",
+        ],
+    ),
+    (
         "Para otros programas",
         &[
             "Un programa de esta computadora puede leer las tablas e iniciar una ejecución con una API local. \
@@ -531,6 +578,7 @@ const ES: &[Part] = &[
         "Los archivos de esta carpeta",
         &["<table>\
              <tr><td><code>datasmith</code></td><td>El programa</td></tr>\
+             <tr><td><code>Containerfile</code></td><td>Construye una imagen de contenedor con el programa</td></tr>\
              <tr><td><code>run.sh</code>, <code>run.cmd</code></td><td>Inician una ejecución</td></tr>\
              <tr><td><code>settings.toml</code></td><td>Dónde están las cosas. Tú lo cambias.</td></tr>\
              <tr><td><code>recipe.datasmith.json</code>, <code>private.json</code>, <code>pipeline.json</code></td>\
@@ -774,7 +822,7 @@ mod tests {
             lines.map(str::to_owned).collect::<Vec<_>>()
         };
         assert_eq!(commands(&english), commands(&spanish));
-        assert_eq!(commands(&english).len(), 9);
+        assert_eq!(commands(&english).len(), 11);
         for code in ["<td>0</td>", "<td>1</td>", "<td>2</td>", "<td>3</td>"] {
             assert!(english.contains(code) && spanish.contains(code), "{code}");
         }
@@ -785,6 +833,31 @@ mod tests {
     fn a_folder_without_secrets_has_no_part_about_them() {
         let page = page(Language::En, &Facts::default());
         assert!(!page.contains(WORDS_EN.secrets));
+    }
+
+    #[test]
+    fn the_container_has_only_the_program_and_a_user_that_is_not_root() {
+        let lines: Vec<&str> = CONTAINER_TEXT.lines().collect();
+        let orders = lines.iter().filter(|line| !line.starts_with('#'));
+        let orders: Vec<&str> = orders.copied().collect();
+        // The base is fixed by its digest, and it has no shell.
+        assert!(orders[0].starts_with("FROM gcr.io/distroless/") && orders[0].contains("@sha256:"));
+        let copies = orders.iter().filter(|line| line.starts_with("COPY"));
+        assert_eq!(
+            copies.collect::<Vec<_>>(),
+            [&"COPY --chmod=0555 datasmith /datasmith"]
+        );
+        assert!(orders.contains(&"USER 65532:65532"));
+        // No order needs a shell: there is no RUN, and the start is a list of words.
+        assert!(orders.iter().all(|line| !line.starts_with("RUN")));
+        assert!(orders.contains(&"ENTRYPOINT [\"/datasmith\", \"--folder\", \"/pipeline\"]"));
+        for language in [Language::En, Language::Es] {
+            let page = page(language, &Facts::default());
+            let said = lines.iter().filter_map(|line| line.strip_prefix("#   "));
+            for command in said {
+                assert!(page.contains(&format!("<pre>{command}</pre>")), "{command}");
+            }
+        }
     }
 
     #[test]

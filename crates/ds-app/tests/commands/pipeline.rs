@@ -111,6 +111,8 @@ fn a_folder_has_all_that_a_run_needs_and_the_run_works() {
     ] {
         assert!(folder(home.path()).join(name).is_file(), "{name}");
     }
+    let container = folder(home.path()).join("Containerfile");
+    assert_eq!(container.is_file(), cfg!(target_os = "linux"));
     let copied = fs::read_to_string(folder(home.path()).join(program)).unwrap();
     assert_eq!(copied, PROGRAM);
     #[cfg(unix)]
