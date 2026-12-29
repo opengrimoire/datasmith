@@ -116,7 +116,7 @@ fn hash(text: &str) -> u64 {
 }
 
 /// The definitions of the tables and all their rows, in the order of the file.
-fn content(place: &Path) -> String {
+pub(crate) fn content(place: &Path) -> String {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -138,6 +138,10 @@ fn content(place: &Path) -> String {
                     .fetch_all(&mut connection)
                     .await
                     .unwrap();
+            // An index has a definition and no rows.
+            if columns.is_empty() {
+                continue;
+            }
             // The text of each value with its type, so that 1 and '1' are different.
             let values: Vec<String> = columns
                 .iter()
@@ -155,16 +159,22 @@ fn content(place: &Path) -> String {
     })
 }
 
-#[test]
-fn each_system_gives_the_same_database() {
-    let home = tempfile::tempdir().unwrap();
-    let app = app(home.path());
-    files(home.path());
+/// A project with steps of every kind, before its first save.
+pub(crate) fn sales(home: &Path) -> App {
+    let app = app(home);
+    files(home);
     call(&app, "create_project", json!({ "name": "Sales" }));
-    let paths = ["sales.csv", "visits.csv", "regions.csv"].map(|name| home.path().join(name));
+    let paths = ["sales.csv", "visits.csv", "regions.csv"].map(|name| home.join(name));
     call(&app, "read_files", json!({ "paths": paths }));
     accept_open(&app, &add_all(&app));
     steps(&app);
+    app
+}
+
+#[test]
+fn each_system_gives_the_same_database() {
+    let home = tempfile::tempdir().unwrap();
+    let app = sales(home.path());
 
     saving(&app);
     start(&app, false);

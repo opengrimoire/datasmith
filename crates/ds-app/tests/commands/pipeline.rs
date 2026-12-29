@@ -40,11 +40,11 @@ fn saved(app: &App, home: &Path) -> Value {
     project
 }
 
-fn folder(home: &Path) -> PathBuf {
+pub(crate) fn folder(home: &Path) -> PathBuf {
     home.join("pipeline")
 }
 
-fn export(app: &App, home: &Path, keep: Option<&str>) -> Value {
+pub(crate) fn export(app: &App, home: &Path, keep: Option<&str>) -> Value {
     let input = json!({ "path": folder(home), "language": "en", "keep": keep });
     call(app, "export_pipeline", input)
 }
@@ -54,7 +54,7 @@ fn shown(app: &App) -> Value {
 }
 
 /// Does a command of the terminal on the folder, and gives its exit code and what it wrote.
-fn datasmith(home: &Path, words: &[&str]) -> (u8, String) {
+pub(crate) fn datasmith(home: &Path, words: &[&str]) -> (u8, String) {
     let place = [OsString::from("--folder"), folder(home).into()];
     let words = words.iter().map(OsString::from).chain(place);
     let mut out = Vec::new();

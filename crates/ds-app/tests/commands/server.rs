@@ -9,11 +9,11 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 const ORDERS: &str = "Order;Customer;Price\nP-1;Ana;1,50\nP-2;Luis;2,00\nP-3;Eva;3,25\n";
-const ROWS: &str =
+pub(crate) const ROWS: &str =
     "SELECT concat_ws('|', \"order_\", customer, price) FROM public.orders ORDER BY 1";
 
 /// A project whose tables go to a server that nobody chose yet.
-fn project(home: &Path) -> App {
+pub(crate) fn project(home: &Path) -> App {
     let app = app(home);
     let file = write(home, "orders.csv", ORDERS);
     call(&app, "create_project", json!({ "name": "Shop" }));
@@ -26,7 +26,7 @@ fn project(home: &Path) -> App {
     app
 }
 
-fn form(database: &Database, password: Option<&str>) -> Value {
+pub(crate) fn form(database: &Database, password: Option<&str>) -> Value {
     json!({
         "host": format!(" {} ", database.server.host),
         "port": database.server.port,

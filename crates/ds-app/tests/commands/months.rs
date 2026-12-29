@@ -28,7 +28,7 @@ fn plain(row: usize, month: usize) -> String {
 }
 
 /// A project that turns the months of a file into rows, saved one time.
-fn project(home: &Path, months: &[&str]) -> (App, PathBuf) {
+pub(crate) fn project(home: &Path, months: &[&str]) -> (App, PathBuf) {
     let app = app(home);
     call(&app, "create_project", json!({ "name": "Sales" }));
     let file = write(home, "sales.csv", &sales(months, plain));

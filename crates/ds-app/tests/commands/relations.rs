@@ -11,7 +11,7 @@ const ORDERS: &str = "Order,Client,Amount\n\
 const CLIENTS: &str = "Code,Name\nC-1,Ana Ruiz\nC-2,Beto Sosa\nC-3,Eva Luna\n";
 
 /// Orders and clients, without a relation. The clients have their key.
-fn shop(home: &Path) -> (App, Value) {
+pub(crate) fn shop(home: &Path) -> (App, Value) {
     let app = app(home);
     call(&app, "create_project", json!({ "name": "Shop" }));
     for (name, text) in [("orders.csv", ORDERS), ("clients.csv", CLIENTS)] {
@@ -37,7 +37,7 @@ fn clients(project: &Value) -> &Value {
     named(&project["tables"], "clients")
 }
 
-fn column(table: &Value, name: &str) -> Value {
+pub(crate) fn column(table: &Value, name: &str) -> Value {
     named(&table["columns"], name)["id"].clone()
 }
 

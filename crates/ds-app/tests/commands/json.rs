@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 /// Orders with lists inside. Nothing names an order.
-const JANUARY: &str = r#"[
+pub(crate) const JANUARY: &str = r#"[
     {"day": "2026-01-03", "client": {"name": "Planted Ana", "city": "Colima"}, "total": 1.50,
      "lines": [{"what": "Paint", "count": 2}, {"what": "Brush", "count": 1}], "tags": ["new", "paid"]},
     {"day": "2026-01-03", "client": {"name": "Luis", "city": "Tepic"}, "total": 20,
@@ -36,7 +36,7 @@ const NAMED: &str = r#"{"orders": [
 ]}"#;
 
 /// Adds the tables of a file and accepts what the file says about them.
-fn accepted(home: &std::path::Path, text: &str) -> (App, PathBuf, Value) {
+pub(crate) fn accepted(home: &std::path::Path, text: &str) -> (App, PathBuf, Value) {
     let place = write(home, "orders.json", text);
     let app = app(home);
     call(&app, "create_project", json!({ "name": "Shop" }));

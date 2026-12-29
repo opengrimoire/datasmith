@@ -15,7 +15,7 @@ const ORDERS: &str = "Order,Customer,City,Amount\n\
     A-105,,Piura,50.25\n";
 
 /// The project with a table of its own for the customers.
-fn customers(home: &Path) -> (App, Value) {
+pub(crate) fn customers(home: &Path) -> (App, Value) {
     let app = app(home);
     call(&app, "create_project", json!({ "name": "Orders" }));
     let file = write(home, "orders.csv", ORDERS);
@@ -35,7 +35,7 @@ fn table<'a>(project: &'a Value, name: &str) -> &'a Value {
 }
 
 /// The step of the orders that makes the other table.
-fn split_of(project: &Value) -> &Value {
+pub(crate) fn split_of(project: &Value) -> &Value {
     let orders = project["tables"].as_array().unwrap().iter();
     let mut steps = orders.flat_map(|table| table["steps"].as_array().unwrap());
     steps
