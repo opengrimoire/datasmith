@@ -192,6 +192,11 @@ export const en = {
     light: "Light",
     dark: "Dark",
     save: "Save",
+    licenses: {
+      title: "Licenses of the included packages",
+      show: "Show the licenses",
+      none: "This program was not installed from a package, so it has no file with the licenses.",
+    },
     helper: {
       title: "Help from a language model",
       way: "How the app reaches it",

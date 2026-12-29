@@ -23,3 +23,7 @@ tauri.workspace = true
 tauri-plugin-dialog.workspace = true
 ds-app.workspace = true
 serde_json.workspace = true
+
+[features]
+# The app shows its own built interface, and not the address of the development server.
+custom-protocol = ["tauri/custom-protocol"]

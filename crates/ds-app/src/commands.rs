@@ -13,6 +13,7 @@ use crate::helper::{
     HelperAnswerInput, HelperAnswerView, HelperStepInput, HelperStepView, HelperTextInput,
     HelperTextView,
 };
+use crate::licenses::LicensesView;
 use crate::local_api::{ApiTokenInput, ApiView};
 use crate::pipeline::{ExportPipelineInput, PipelineAnswerInput, PipelineInput, PipelineView};
 use crate::projects::{
@@ -152,6 +153,8 @@ commands! {
     set_helper_key(HelperKeyInput) -> HelperWayView;
     /// Sends the text that the person saw to the model of the way, and reads its answer as proposed steps.
     ask_helper(HelperAskInput) -> HelperAnswerView;
+    /// Gives the licenses of the packages inside the app, when the app was installed from a package.
+    licenses(Nothing) -> LicensesView;
     /// Stops the present work.
     stop(Nothing) -> ProjectView;
     /// Prepares the tables again, after a problem or a stop.

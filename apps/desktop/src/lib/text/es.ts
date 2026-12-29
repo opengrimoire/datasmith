@@ -166,6 +166,11 @@ export const es: Catalog = {
     light: "Claro",
     dark: "Oscuro",
     save: "Guardar",
+    licenses: {
+      title: "Licencias de los paquetes incluidos",
+      show: "Mostrar las licencias",
+      none: "Este programa no se instaló desde un paquete, así que no tiene el archivo con las licencias.",
+    },
     helper: {
       title: "Ayuda de un modelo de lenguaje",
       way: "Cómo llega la aplicación a él",

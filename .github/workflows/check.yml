@@ -134,3 +134,78 @@ jobs:
       # No server of Postgres and no way to take the network away here. Linux has both.
       - name: Run the complete path
         run: pnpm run scenario
+
+  # The packages are built in release mode with their own stored build, apart from the checks. They are not signed.
+  package:
+    name: Package (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            runner: ubuntu-24.04
+            kind: deb
+            file: "*.deb"
+          - name: Windows
+            runner: windows-2022
+            kind: nsis
+            file: "*.exe"
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      # actions/setup-node v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+
+      - name: Install tools
+        run: |
+          corepack enable
+          rustup show
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update --quiet
+            sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev
+          fi
+
+      # actions/cache v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: package-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}
+          restore-keys: package-${{ runner.os }}-
+
+      - name: Install packages
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the package
+        run: pnpm run package
+
+      # actions/upload-artifact v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: datasmith-${{ matrix.kind }}
+          path: target/release/bundle/${{ matrix.kind }}/${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 14
+
+      # The stored build does not need a second copy of the package.
+      - name: Remove the package from the stored build
+        run: rm -rf target/release/bundle target/package
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}

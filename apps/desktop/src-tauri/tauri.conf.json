@@ -28,7 +28,7 @@
   "bundle": {
     "active": true,
     "targets": ["deb", "nsis"],
-    "category": "Office",
+    "category": "Productivity",
     "shortDescription": "Turns messy files into a sound database",
     "copyright": "Copyright the DataSmith contributors",
     "license": "Apache-2.0",

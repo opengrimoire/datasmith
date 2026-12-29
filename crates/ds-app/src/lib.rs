@@ -12,6 +12,7 @@ mod drafts;
 mod example;
 mod formula;
 mod helper;
+pub mod licenses;
 mod local_api;
 mod overview;
 mod pipeline;
@@ -71,6 +72,8 @@ pub struct App {
     runner: Option<PathBuf>,
     /// What installs the schedule of a project for this user.
     scheduler: Arc<dyn Scheduler>,
+    /// The file with the licenses of the packages inside the app, which an installed app has.
+    licenses: Option<PathBuf>,
     open: RwLock<Option<Session>>,
 }
 
@@ -91,6 +94,7 @@ impl App {
             resources: RESOURCES,
             runner: beside_app(),
             scheduler: Arc::new(System),
+            licenses: licenses::installed(),
             open: RwLock::new(None),
         }
     }
@@ -99,6 +103,13 @@ impl App {
     #[must_use]
     pub fn with_runner(mut self, runner: PathBuf) -> Self {
         self.runner = Some(runner);
+        self
+    }
+
+    /// Takes the licenses of the included packages from this file, and not from the place of an installed app.
+    #[must_use]
+    pub fn with_licenses(mut self, licenses: PathBuf) -> Self {
+        self.licenses = Some(licenses);
         self
     }
 

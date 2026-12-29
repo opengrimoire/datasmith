@@ -245,3 +245,15 @@ fn page(app: &App, project: &Value, table: &Value, view: &Value) -> Value {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+#[test]
+fn the_licenses_of_an_installed_app_are_shown_and_another_program_has_none() {
+    let home = tempfile::tempdir().unwrap();
+    let alone = call(&app(home.path()), "licenses", json!({}));
+    assert_eq!(alone["text"], Value::Null, "{alone}");
+    let file = home.path().join("licenses.txt");
+    std::fs::write(&file, "Apache License").unwrap();
+    let installed = app(home.path()).with_licenses(file);
+    let view = call(&installed, "licenses", json!({}));
+    assert_eq!(view["text"], "Apache License", "{view}");
+}

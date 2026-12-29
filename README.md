@@ -16,8 +16,9 @@ It is free and open source, and it works on your own computer. It needs no accou
 - **Save** into a SQLite or Postgres database with exact types and keys, or as an Excel workbook, CSV files or Parquet files. What was there before stays as it was until the new result is complete.
 - **Explain** the saved tables with a page beside them, and the same as JSON: what each table and column means, its type, its relations and the file it comes from. It has no values of the data.
 - **Protect** a copy for somebody who must not know who the people are. The app proposes what is about a person and what happens to it, and says with numbers what somebody can still find out. It never calls a copy anonymous. [What it does, measures and cannot know](docs/protection.md) has the name of a test for each claim.
-
 - **Repeat** the work without the app. The screen Run makes a folder with a small program that reads the new files on a schedule or when a file arrives, and that can serve the result to other programs on the same computer. When a file has another shape, it stops, changes nothing and asks. [What a pipeline folder does and cannot do](docs/pipelines.md) has the name of a test for each claim.
+
+- **Ask** in your own words for steps, when you want. This help from a language model is off until you choose a way: copy and paste by hand, a service with your key, or a model on your computer. The model gets the names and the shapes of the columns and never a value of a cell. It only proposes steps, and you see each result before you accept it. [What the help sends and cannot do](docs/helper.md).
 
 The interface is in English and Spanish.
 
@@ -33,6 +34,29 @@ pnpm run app
 ```
 
 The first build compiles a database engine, so it can take an hour on a small computer. The next ones are fast. The app has an example with invented data, so you can try it without a file of your own.
+
+`pnpm run package` makes the package for the system that you build on: a `.deb` for Linux or an installer for Windows. The package has the app, the command `datasmith` and the licenses of the included packages. The packages are not signed.
+
+`pnpm run validate` runs every check. `pnpm run scenario` goes the complete path of a small company with invented files, without a network.
+
+## Known limits
+
+This is a first prototype. Nobody outside the project has used it yet.
+
+- The app proposes and asks, and it can still be wrong. The checks measure 0 results that are wrong in silence on the generated messy files of the project, which are not your files. Look at the counts and at the rows that were set aside.
+- These changes inside the values are not noticed: a number such as 0 or 9999 that means "missing", another unit in the same column, and codes that change their letters but keep their shape.
+- A protected copy lowers the risk and does not remove it. The page of each copy says what somebody can still find out. Somebody who already knows some events of a person can often find that person when the event columns stay.
+- Passwords of saved connections, keys of protected copies and the key of a language model service are files that only your user can open. They are not encrypted and not in the keyring of the system.
+- With 1 million rows and 20 columns the app needs about 600 MB of memory and about half a minute to read the file. Larger files work, more slowly.
+- Parquet files and other database servers than Postgres are not sources. Relations of a table with itself are not supported.
+- The packages are not signed, and the app does not update itself. The Windows package is built and tested by the automatic checks only, not tried by a person.
+- The help from a language model was never measured with a real model.
+
+## More to read
+
+- [Architecture](docs/architecture.md) and the [format of a recipe](docs/recipe.md).
+- [Protection](docs/protection.md), [pipeline folders](docs/pipelines.md) and [help from a language model](docs/helper.md).
+- [Interface](docs/ui.md) and [dependencies](docs/dependencies.md).
 
 ## License
 

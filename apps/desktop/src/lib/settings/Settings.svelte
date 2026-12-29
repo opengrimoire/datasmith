@@ -7,6 +7,7 @@
   import Dialog from "../ui/Dialog.svelte";
   import Select from "../ui/Select.svelte";
   import HelperWay from "./HelperWay.svelte";
+  import Licenses from "./Licenses.svelte";
   import { type Choice, type Language, type Theme, preferences } from "./preferences.svelte.ts";
 
   const { onclose }: { onclose: () => void } = $props();
@@ -36,6 +37,7 @@
       onchange={(value: Choice<Language>) => (preferences.language = value)}
     />
     <HelperWay />
+    <Licenses />
   </div>
   {#snippet actions()}<Button onclick={onclose}>{t.common.close}</Button>{/snippet}
 </Dialog>

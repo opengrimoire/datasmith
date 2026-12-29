@@ -2750,6 +2750,15 @@ column: string | null,
 why: WhyOut, };
 
 /**
+ * The licenses, as the settings show them.
+ */
+export type LicensesView = { 
+/**
+ * The text of the licenses. A program that was not installed from a package has none.
+ */
+text: string | null, };
+
+/**
  * A number that is calculated from others of its row.
  */
 export type LinkName = { 
@@ -5806,6 +5815,8 @@ export interface Commands {
   set_helper_key: { input: HelperKeyInput; output: HelperWayView };
   /** Sends the text that the person saw to the model of the way, and reads its answer as proposed steps. */
   ask_helper: { input: HelperAskInput; output: HelperAnswerView };
+  /** Gives the licenses of the packages inside the app, when the app was installed from a package. */
+  licenses: { input: Nothing; output: LicensesView };
   /** Stops the present work. */
   stop: { input: Nothing; output: ProjectView };
   /** Prepares the tables again, after a problem or a stop. */
