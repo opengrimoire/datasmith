@@ -110,8 +110,11 @@ fn improves(person: &Person) -> Outcome<Value> {
 fn with(folder: &Path, texts: &[String], may: &dyn Fn(&Path) -> bool) -> Outcome<Vec<PathBuf>> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(folder)? {
-        let path = entry?.path();
-        if may(&path) {
+        let entry = entry?;
+        let path = entry.path();
+        // A file without content has no text. The file that holds the project for this program is one of them, and
+        // Windows lets nobody else read it.
+        if may(&path) || (path.is_file() && entry.metadata()?.len() == 0) {
             continue;
         }
         if path.is_dir() {
