@@ -38,6 +38,8 @@ pub struct Args {
     pub notify: bool,
     /// For how many seconds a watch waits until a file that stays the same counts as complete.
     pub wait: Option<u32>,
+    /// The mark of the question that an answer is for.
+    pub question: Option<String>,
 }
 
 /// Why the words cannot be used. A word of the person is not repeated with signs that change the terminal.
@@ -59,6 +61,7 @@ const FOLDER: &str = "--folder";
 const JSON: &str = "--json";
 const NOTIFY: &str = "--notify";
 const WAIT: &str = "--wait";
+const QUESTION: &str = "--question";
 
 /// For how many seconds a file must stay the same before a watch reads it, when the person says nothing.
 pub const USUAL_WAIT: u32 = 5;
@@ -84,6 +87,7 @@ pub fn read(words: impl IntoIterator<Item = OsString>) -> Result<Args, Wrong> {
     let mut json = false;
     let mut notify = false;
     let mut wait = None;
+    let mut question = None;
     let mut plain: Vec<String> = Vec::new();
     while let Some(word) = words.next() {
         let Some(text) = word.to_str() else {
@@ -96,6 +100,10 @@ pub fn read(words: impl IntoIterator<Item = OsString>) -> Result<Args, Wrong> {
             WAIT => {
                 let word = words.next().map(|word| word.to_string_lossy().into_owned());
                 wait = Some(seconds(word.as_deref())?);
+            }
+            QUESTION => {
+                let word = words.next().ok_or(Wrong::NoValue(QUESTION))?;
+                question = Some(word.to_string_lossy().into_owned());
             }
             "-h" | "--help" => plain.insert(0, "help".to_owned()),
             "-V" | "--version" => plain.insert(0, "version".to_owned()),
@@ -132,6 +140,7 @@ pub fn read(words: impl IntoIterator<Item = OsString>) -> Result<Args, Wrong> {
         json,
         notify,
         wait,
+        question,
     })
 }
 
@@ -158,6 +167,7 @@ mod tests {
             json: true,
             notify: false,
             wait: None,
+            question: None,
         };
         let ways: [&[&str]; 3] = [
             &["run", "--json", "--folder", "/data/pipeline"],

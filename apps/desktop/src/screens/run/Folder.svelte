@@ -100,7 +100,9 @@
         {:else}
           <div class="flex flex-wrap gap-2">
             {#each question.answers as answer (answer.word)}
-              <Button disabled={busy} onclick={() => void without.answer(answer.word)}>{answer.text}</Button>
+              <Button disabled={busy} onclick={() => void without.answer(answer.word, question.mark)}>
+                {answer.text}
+              </Button>
             {/each}
           </div>
         {/if}

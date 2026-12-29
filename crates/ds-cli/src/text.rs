@@ -32,6 +32,7 @@ Options:
   --json            Write the result as JSON.
   --notify          With run and watch: show a notification of the system when a run needs a person.
   --wait <seconds>  With watch: a file is complete when it stays the same for this time. Usually 5.
+  --question <mark> With answer: use the answer only when the open question has this mark. --json shows the mark.
 
 Exit codes:
   0   Saved, or nothing was new.
@@ -63,6 +64,7 @@ Opciones:
   --json            Escribe el resultado como JSON.
   --notify          Con run y watch: muestra una notificación del sistema cuando una ejecución necesita a una persona.
   --wait <segundos> Con watch: un archivo está completo cuando no cambia durante este tiempo. Normalmente 5.
+  --question <marca> Con answer: usa la respuesta solo cuando la pregunta abierta tiene esta marca. --json la muestra.
 
 Códigos de salida:
   0   Se guardó, o no había nada nuevo.
@@ -383,6 +385,8 @@ pub enum Line {
     NeedsPerson,
     /// The notification of a run that a rule stopped.
     StoppedByRule,
+    /// The notification of a watch whose runs fail again and again.
+    KeepsFailing,
     /// The computer has no scheduler that the app can use.
     NoScheduler,
     /// The system did not take a schedule.
@@ -491,6 +495,14 @@ pub const fn line(line: Line, language: Language) -> &'static str {
         }
         Line::StoppedByRule => {
             "A rule of the project stopped a run. Open the project in DataSmith to see which one."
+        }
+        Line::KeepsFailing if es => {
+            "Las ejecuciones fallan una y otra vez. Se intentan de nuevo, cada vez más tarde. Abre el proyecto en \
+             DataSmith para ver por qué."
+        }
+        Line::KeepsFailing => {
+            "The runs fail again and again. They are tried again, each time later. Open the project in DataSmith \
+             to see why."
         }
         Line::NoScheduler if es => {
             "Esta computadora no tiene un programador de tareas que la aplicación pueda usar. La página de la \

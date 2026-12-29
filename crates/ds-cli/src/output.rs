@@ -1,6 +1,6 @@
 //! The result of a command, as text for a person or as JSON for a program. It never has a value of the data.
 
-use crate::job::{Ended, Part, Refused};
+use crate::job::{Ended, Part, Question, Refused};
 use crate::text::{self, Line};
 use crate::told::{Answer, IN_FOLDER, Notice, clean};
 use ds_project::pipeline::{Pipeline, PipelineError};
@@ -133,6 +133,8 @@ pub enum End {
     NothingNew,
     /// A person must decide.
     Waits {
+        /// The mark of the question, for an answer that counts only for this question.
+        mark: String,
         /// The question, with names and counts.
         question: Box<Notice>,
         /// The question as a sentence.
@@ -206,13 +208,14 @@ fn table_name(recipe: &Recipe, id: TableId) -> String {
 
 /// The question of a notice, with its sentence and its answers.
 #[must_use]
-pub fn waits(notice: Notice, language: Language) -> End {
+pub fn waits(part: Part, notice: Notice, language: Language) -> End {
     let in_folder = notice.details.iter().any(|detail| detail == IN_FOLDER);
     let choice = |answer: &Answer| Choice {
         word: answer.word(),
         text: text::answer(notice.kind, in_folder, *answer, language),
     };
     End::Waits {
+        mark: Question::mark(part, &notice),
         text: text::question(&notice, language),
         answers: notice.answers.iter().map(choice).collect(),
         question: Box::new(notice),
@@ -275,7 +278,7 @@ impl PartEnd {
             Ended::WouldCopy(tables) => End::Ready {
                 tables: copied(tables),
             },
-            Ended::Waits(decision) => waits(Notice::of(recipe, decision), language),
+            Ended::Waits(decision) => waits(part, Notice::of(recipe, decision), language),
             Ended::Refused(refused) => End::Refused {
                 reason: reason(*refused),
                 text: text::refused(*refused, language),

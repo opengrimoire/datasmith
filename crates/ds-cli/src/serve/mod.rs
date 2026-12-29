@@ -322,6 +322,7 @@ fn work(folder: &Path, stop: &Stop, jobs: &Receiver<Option<u64>>, app: &App) {
         json: false,
         notify: false,
         wait: None,
+        question: None,
     };
     while let Ok(Some(id)) = jobs.recv() {
         let (report, _) = crate::on_folder(&args, stop);

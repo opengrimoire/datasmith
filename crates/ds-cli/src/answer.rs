@@ -48,7 +48,7 @@ pub fn show(pipeline: &Pipeline, language: Language) -> Result<Report, PipelineE
     };
     let recipe = pipeline.recipe()?;
     let exit = Exit::of_cause(question.notice.cause);
-    let end = waits(question.notice, language);
+    let end = waits(question.part, question.notice, language);
     Ok(Report {
         command: COMMAND,
         exit: exit.code(),
@@ -59,8 +59,17 @@ pub fn show(pipeline: &Pipeline, language: Language) -> Result<Report, PipelineE
 
 /// Takes the answer of the open question, and says in a language what happened. The command holds the lock of the
 /// folder.
-pub fn take(pipeline: &mut Pipeline, stop: &Stop, word: &str, language: Language) -> Report {
-    match taken(pipeline, stop, word, language) {
+///
+/// `seen` is the mark of the question that the person read. When the folder has another question now, the answer is
+/// not used.
+pub fn take(
+    pipeline: &mut Pipeline,
+    stop: &Stop,
+    word: &str,
+    seen: Option<&str>,
+    language: Language,
+) -> Report {
+    match taken(pipeline, stop, word, seen, language) {
         Ok(report) => report,
         Err(error) => only(
             Exit::of_folder(&error),
@@ -73,12 +82,19 @@ fn taken(
     pipeline: &mut Pipeline,
     stop: &Stop,
     word: &str,
+    seen: Option<&str>,
     language: Language,
 ) -> Result<Report, PipelineError> {
     let Some(question) = pipeline.read_state::<Question>(QUESTION)? else {
         let message = text::line(Line::NoQuestion, language).to_owned();
         return Ok(only(Exit::Done, message));
     };
+    // A run can put another question in the folder after the person read this one.
+    if seen.is_some_and(|seen| seen != Question::mark(question.part, &question.notice)) {
+        let mut report = show(pipeline, language)?;
+        report.message = Some(text::line(Line::OtherQuestion, language).to_owned());
+        return Ok(report);
+    }
     let answer = Answer::of(word).filter(|answer| question.notice.answers.contains(answer));
     let Some(answer) = answer else {
         let mut report = show(pipeline, language)?;

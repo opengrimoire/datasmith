@@ -271,7 +271,14 @@ fn an_answer_of_the_folder_comes_into_the_project_with_the_next_export() {
         .map(|answer| answer["word"].as_str().unwrap())
         .collect();
     assert_eq!(words, ["yes"]);
-    let wrong = json!({ "word": "perhaps", "language": "en" });
+    let mark = question["mark"].as_str().unwrap().to_owned();
+    // An answer for a question that is not the open one changes nothing.
+    let other = json!({ "word": "yes", "question": "0000000000000000", "language": "en" });
+    let view = call(&app, "answer_pipeline", other);
+    assert!(view["problem"].is_string(), "{view}");
+    assert_eq!(view["question"]["mark"], mark.as_str(), "{view}");
+    assert_eq!(view["taken"], json!([]), "{view}");
+    let wrong = json!({ "word": "perhaps", "question": mark, "language": "en" });
     let view = call(&app, "answer_pipeline", wrong);
     assert!(view["problem"].is_string(), "{view}");
     assert_eq!(view["said"], Value::Null);
@@ -280,7 +287,7 @@ fn an_answer_of_the_folder_comes_into_the_project_with_the_next_export() {
     let view = call(
         &app,
         "answer_pipeline",
-        json!({ "word": "yes", "language": "en" }),
+        json!({ "word": "yes", "question": mark, "language": "en" }),
     );
     assert_eq!(view["problem"], Value::Null, "{view}");
     assert!(view["said"].is_string(), "{view}");

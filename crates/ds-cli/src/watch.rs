@@ -175,6 +175,20 @@ impl Watching {
     }
 }
 
+/// How one run of a watch went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ran {
+    /// It ended, also when it waits for a person. The same files do not start a run again.
+    Done,
+    /// It could not start, because another command works on the folder now.
+    Busy,
+    /// It failed, for example because a server did not answer. The same files are tried again, each time later.
+    Failed,
+}
+
+/// The longest time between two tries of a run that fails.
+const LONGEST: Duration = Duration::from_secs(15 * 60);
+
 /// How often a watch looks, and how long the files must stay the same.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pace {
@@ -193,6 +207,14 @@ impl Pace {
             quiet,
             look: quiet / 2,
         }
+    }
+
+    /// The time until the next look after this number of failed runs in a row. It grows to two times with each
+    /// one, so that a server that is down for hours is not asked each few seconds.
+    #[must_use]
+    pub fn after(self, failures: u32) -> Duration {
+        let times = 1_u32 << failures.min(16);
+        self.look.saturating_mul(times).min(LONGEST.max(self.look))
     }
 }
 
@@ -216,28 +238,39 @@ fn kept(folder: &Path) -> Look {
     look.unwrap_or_default()
 }
 
-/// Watches the files of a folder until somebody asks to stop. `run` does one run, and says false when it could not
-/// start because another command works on the folder now. The next look tries it again then.
-pub fn watch(folder: &Path, pace: Pace, stop: &Stop, run: &mut dyn FnMut() -> bool) {
+/// Watches the files of a folder until somebody asks to stop. `run` does one run and says how it went. Only a run
+/// that ended is remembered: a later look tries the other ones again.
+pub fn watch(folder: &Path, pace: Pace, stop: &Stop, run: &mut dyn FnMut() -> Ran) {
     let mut watching = Watching::new(kept(folder));
+    let mut failures = 0_u32;
     while !stop.is_asked() {
+        let mut pause = pace.look;
         // A folder that cannot be read at this moment is looked at the next time.
         if let Ok(look) = Look::take(folder)
             && watching.see(&look, Instant::now(), pace.quiet)
-            && run()
         {
-            // A run that was stopped is not done. The next watch does it.
-            if stop.is_asked() {
-                return;
-            }
-            let after = Look::take(folder).ok();
-            let done = watching.ran(look, after.as_ref());
-            // Without this file, the next start of the watch does one run more, which finds nothing new.
-            if let Ok(pipeline) = Pipeline::open(folder) {
-                let _ = pipeline.write_state(WATCHED, done);
+            match run() {
+                Ran::Busy => {}
+                Ran::Failed => {
+                    failures = failures.saturating_add(1);
+                    pause = pace.after(failures);
+                }
+                Ran::Done => {
+                    // A run that was stopped is not done. The next watch does it.
+                    if stop.is_asked() {
+                        return;
+                    }
+                    failures = 0;
+                    let after = Look::take(folder).ok();
+                    let done = watching.ran(look, after.as_ref());
+                    // Without this file, the next start of the watch does one run more, which finds nothing new.
+                    if let Ok(pipeline) = Pipeline::open(folder) {
+                        let _ = pipeline.write_state(WATCHED, done);
+                    }
+                }
             }
         }
-        sleep(pace.look, stop);
+        sleep(pause, stop);
     }
 }
 
@@ -319,6 +352,16 @@ mod tests {
         // A new file that a run would read is a change.
         fs::write(home.path().join("February.xlsx"), "two").unwrap();
         assert_ne!(look(home.path()), before);
+    }
+
+    #[test]
+    fn a_run_that_fails_is_tried_again_each_time_later_and_not_more_than_a_limit() {
+        let pace = Pace::of_seconds(10);
+        assert_eq!(pace.after(1), Duration::from_secs(10));
+        assert_eq!(pace.after(2), Duration::from_secs(20));
+        assert_eq!(pace.after(5), Duration::from_secs(160));
+        assert_eq!(pace.after(12), super::LONGEST);
+        assert_eq!(pace.after(u32::MAX), super::LONGEST);
     }
 
     #[test]

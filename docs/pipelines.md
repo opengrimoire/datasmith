@@ -52,6 +52,8 @@ The screen Run makes the folder with "Run without the app". The folder can go to
 
 - A run reads the files again. The database is the first part, and each protected copy is one more part. A part changes only when all its checks passed. (`a_new_row_of_the_file_is_saved_by_the_next_run`, `the_program_updates_and_adds_the_same_rows_as_the_app`)
 - The part that stopped did not change. A part before it that says "saved" is saved. For example, the database can be new while a rule stopped a protected copy.
+- When the new files have many more people who are alone in their group than the person accepted, the copy is refused with code 3, and the copy of the last good run stays. (`a_month_with_many_more_people_alone_stops_with_code_3_and_the_old_copy_stays`)
+- `pnpm run scenario` ends a run by force at ten moments, on SQLite and on Postgres. The database is the old or the new state each time, and the next run ends well. It also moves the folder, gives the program an empty home and no network, and a new file is saved.
 - Only one command works on a folder at the same time. The second one ends with code 1. (`only_one_command_works_on_a_folder_at_the_same_time`, `only_one_run_has_the_folder`)
 - A stop ends the run with code 1 and leaves the old state. (`a_stop_ends_with_code_1_and_leaves_no_database`)
 - The folder keeps what the last saved run learned about the files, for example the usual number of rows. (`what_the_last_saved_run_learned_stays`)
@@ -68,6 +70,7 @@ A run that needs a person writes the question in `state/question.json`, stops wi
 - A question about a file of a folder names the file, and the run can go on without it. (`a_question_about_a_file_of_a_folder_names_the_file_and_can_go_on_without_it`)
 - An answer is one of four words: `accept`, `without`, `yes` or `no`. (`an_answer_is_one_of_four_words`)
 - An answer counts only for the question that it answered. An answer that no run needed is forgotten when a run ends well. (`an_answer_for_a_question_that_changed_is_not_used`, `an_answer_that_no_run_needed_is_forgotten_when_a_run_ends_well`)
+- An answer can name the question that the person read, with `--question` and the mark that `--json` shows. When the folder has another question at that moment, the answer is not used. The app always sends the mark. (`a_file_with_far_fewer_rows_stops_with_code_2_and_its_answer_lets_the_run_save`, `an_answer_of_the_folder_comes_into_the_project_with_the_next_export`)
 - Some questions have no list of answers. Then the person opens the project in the app, decides there and makes the folder again. (`a_file_without_a_needed_column_stops_with_code_2_and_only_the_app_can_answer`)
 
 The app and its folder:
@@ -100,6 +103,7 @@ The screen Run installs a schedule for the user of the computer. It needs no adm
 
 - A file that still grows, or that another program holds, starts no run. (`a_file_that_still_grows_starts_no_run_and_a_complete_file_starts_one`, `a_file_that_another_program_holds_is_not_complete`)
 - The watch never changes the files of the person. (`a_watch_runs_when_a_file_is_complete_and_never_changes_the_files_of_the_person`)
+- A run that fails, for example because a server does not answer, is tried again with the same files. Each try waits two times longer than the one before, at most 15 minutes. With `--notify`, the third failure in a row shows a notification. (`a_watch_tries_a_failed_run_again_with_the_same_files`, `a_run_that_fails_is_tried_again_each_time_later_and_not_more_than_a_limit`)
 - An open question stops the watch from running again until the person answers. (`a_question_stops_a_watch_from_running_again_until_the_person_answers`)
 - The files that a spreadsheet program writes beside an open file change nothing. (`the_files_that_a_spreadsheet_program_writes_beside_an_open_file_change_nothing`)
 

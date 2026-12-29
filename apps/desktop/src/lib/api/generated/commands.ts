@@ -2996,6 +2996,10 @@ export type PipelineAnswerInput = {
  */
 word: string, 
 /**
+ * The mark of the question that the person saw. Another question does not get this answer.
+ */
+question: string, 
+/**
  * The language of the person.
  */
 language: Language, };
@@ -3421,6 +3425,10 @@ export type QuestionView = {
  * The protected copy that asked, or nothing for the database.
  */
 copy: string | null, 
+/**
+ * The mark of the question. The answer sends it back.
+ */
+mark: string, 
 /**
  * The question.
  */

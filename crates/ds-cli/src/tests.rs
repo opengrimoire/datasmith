@@ -270,7 +270,13 @@ fn a_file_with_far_fewer_rows_stops_with_code_2_and_its_answer_lets_the_run_save
     assert!(folder.question().is_some());
     assert_eq!(std::fs::read(folder.database()).unwrap(), before);
 
-    let (code, taken) = folder.datasmith(&["answer", "accept"]);
+    // An answer that names another question is not used.
+    let mark = said["parts"][0]["mark"].as_str().unwrap().to_owned();
+    let (code, other) = folder.datasmith(&["answer", "accept", "--question", "0000000000000000"]);
+    assert_eq!(code, 2, "{other}");
+    assert!(folder.question().is_some());
+
+    let (code, taken) = folder.datasmith(&["answer", "accept", "--question", &mark]);
     assert_eq!(code, 0, "{taken}");
     assert!(folder.question().is_none());
     assert_eq!(std::fs::read(folder.database()).unwrap(), before);
@@ -561,6 +567,7 @@ impl Folder {
             json,
             notify: false,
             wait: None,
+            question: None,
         }
     }
 
@@ -625,6 +632,33 @@ fn a_watch_runs_when_a_file_is_complete_and_never_changes_the_files_of_the_perso
     let code = folder.watched(&later, || {
         let runs = later.waits_for(1);
         assert_eq!(runs[0]["parts"][0]["tables"][0]["rows"], 7, "{}", runs[0]);
+    });
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn a_watch_tries_a_failed_run_again_with_the_same_files() {
+    let folder = Folder::new(Language::En);
+    // Something that is not a database is where the database must be.
+    std::fs::create_dir_all(folder.database().join("inside")).unwrap();
+    let out = Written::default();
+    let code = folder.watched(&out, || {
+        let runs = out.waits_for(2);
+        assert_eq!(
+            (&runs[0]["exit"], &runs[1]["exit"]),
+            (&serde_json::json!(1), &serde_json::json!(1)),
+            "{runs:?}"
+        );
+        std::fs::remove_dir_all(folder.database()).unwrap();
+        // No file changed, and the watch still saves them when the place works again.
+        let end = Instant::now() + Duration::from_secs(120);
+        while out.runs().last().is_some_and(|run| run["exit"] != 0) {
+            assert!(Instant::now() < end, "{}", out.text());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let runs = out.runs();
+        let last = runs.last().unwrap();
+        assert_eq!(last["parts"][0]["state"], "saved", "{last}");
     });
     assert_eq!(code, 0);
 }

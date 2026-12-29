@@ -83,9 +83,9 @@ export class Without {
   }
 
   /** Gives an answer to the open question of the folder. */
-  answer(word: string): Promise<void> {
+  answer(word: string, question: string): Promise<void> {
     return this.#act(async (language) => {
-      this.pipeline = await call("answer_pipeline", { word, language });
+      this.pipeline = await call("answer_pipeline", { word, question, language });
     });
   }
 
@@ -108,7 +108,8 @@ export class Without {
     const language = preferences.shownLanguage;
     await this.action.run(async () => {
       const api = await call("new_api_token", { right, language });
-      this.api = api;
+      // The token lives in one place only, so that hiding it removes it from the memory of the screen.
+      this.api = { ...api, token: null };
       if (api.token !== null) this.token = api.token;
     });
   }

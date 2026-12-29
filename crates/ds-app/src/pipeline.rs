@@ -76,6 +76,8 @@ pub struct ExportPipelineInput {
 pub struct PipelineAnswerInput {
     /// The word of the answer, one of the list of the question.
     pub word: String,
+    /// The mark of the question that the person saw. Another question does not get this answer.
+    pub question: String,
     /// The language of the person.
     pub language: Language,
 }
@@ -170,6 +172,8 @@ pub struct ChoiceView {
 pub struct QuestionView {
     /// The protected copy that asked, or nothing for the database.
     pub copy: Option<String>,
+    /// The mark of the question. The answer sends it back.
+    pub mark: String,
     /// The question.
     pub text: String,
     /// Its answers. A question without them needs a change of the project, and a new export.
@@ -400,13 +404,18 @@ fn read(
     }
     let theirs = pipeline.recipe()?;
     let said = |notice, part| {
-        let ds_cli::output::End::Waits { text, answers, .. } = waits(notice, language.into())
+        let ds_cli::output::End::Waits { text, answers, .. } = waits(part, notice, language.into())
         else {
             return None;
         };
         Some((copy_name(&theirs, part), text, answers))
     };
-    if let Some(question) = pipeline.read_state::<Question>(QUESTION)?
+    let question = pipeline.read_state::<Question>(QUESTION)?;
+    let mark = question
+        .as_ref()
+        .map(|question| Question::mark(question.part, &question.notice));
+    if let Some(question) = question
+        && let Some(mark) = mark
         && let Some((copy, text, answers)) = said(question.notice, question.part)
     {
         let answers = answers.iter().map(|choice| ChoiceView {
@@ -415,6 +424,7 @@ fn read(
         });
         view.question = Some(QuestionView {
             copy,
+            mark,
             text,
             answers: answers.collect(),
         });
@@ -842,7 +852,14 @@ fn answer(folder: &Path, input: &PipelineAnswerInput) -> Result<(bool, String), 
     let mut pipeline = Pipeline::open(folder)?;
     let _lock = pipeline.lock()?;
     let stop = Stop::default();
-    let report = ds_cli::answer::take(&mut pipeline, &stop, &input.word, input.language.into());
+    let seen = Some(input.question.as_str());
+    let report = ds_cli::answer::take(
+        &mut pipeline,
+        &stop,
+        &input.word,
+        seen,
+        input.language.into(),
+    );
     let said = report.message.unwrap_or_default();
     Ok((report.exit == 0, said))
 }

@@ -21,7 +21,9 @@ use ds_run::tables::Count;
 use ds_run::{Password, RunError};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -61,6 +63,21 @@ pub struct Question {
     pub part: Part,
     /// What it asks.
     pub notice: Notice,
+}
+
+impl Question {
+    /// A short mark of a question. An answer that names a mark counts only for the question with this mark, so
+    /// an answer never goes to a question that the person did not read.
+    #[must_use]
+    pub fn mark(part: Part, notice: &Notice) -> String {
+        let written = serde_json::to_vec(&(part, notice)).unwrap_or_default();
+        let digest = Sha256::digest(&written);
+        let mut text = String::new();
+        for byte in digest.iter().take(8) {
+            let _ = write!(text, "{byte:02x}");
+        }
+        text
+    }
 }
 
 /// What a copy was made from. While nothing of it changes, a run does not write the copy again.

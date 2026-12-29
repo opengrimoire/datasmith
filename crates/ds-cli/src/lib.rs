@@ -25,7 +25,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::PathBuf;
 use text::Line;
-use watch::Pace;
+use watch::{Pace, Ran};
 
 /// The variables that say the language of a person on Linux, the first one that is set counts.
 const LANGUAGE_VARIABLES: [&str; 3] = ["LC_ALL", "LC_MESSAGES", "LANG"];
@@ -144,7 +144,13 @@ fn on_folder(args: &Args, stop: &Stop) -> (Report, Language) {
         Err(error) => return (unusable(command, &error, language), language),
     };
     let report = match &args.command {
-        Command::Answer(Some(word)) => answer::take(&mut pipeline, stop, word, language),
+        Command::Answer(Some(word)) => answer::take(
+            &mut pipeline,
+            stop,
+            word,
+            args.question.as_deref(),
+            language,
+        ),
         Command::Check => work(&pipeline, stop, command, Depth::Check),
         _ => work(&pipeline, stop, command, Depth::Run),
     };
@@ -161,6 +167,14 @@ fn tell(args: &Args, exit: u8, language: Language, notify: &dyn Fn(&str, &str)) 
     } else {
         return;
     };
+    say(args, line, language, notify);
+}
+
+/// How many runs of a watch fail in a row before the person hears about it.
+const TOLD_AFTER: u32 = 3;
+
+/// Shows a fixed sentence as a notification, when the words of the command ask for notifications.
+fn say(args: &Args, line: Line, language: Language, notify: &dyn Fn(&str, &str)) {
     if !args.notify || !matches!(args.command, Command::Run | Command::Watch) {
         return;
     }
@@ -219,22 +233,34 @@ fn watched(
         let _ = out.write_all(shown(args, &report, language).as_bytes());
         return report.exit;
     }
+    let mut failures = 0_u32;
     let mut run = || {
         let Ok(pipeline) = Pipeline::open(&folder) else {
-            return false;
+            return Ran::Busy;
         };
         let language = pipeline.language();
         let report = match pipeline.lock() {
             // Another command works on the folder now.
-            Err(PipelineError::InUse) => return false,
+            Err(PipelineError::InUse) => return Ran::Busy,
             Err(error) => unusable(command, &error, language),
             Ok(_lock) => work(&pipeline, stop, command, Depth::Run),
         };
+        let is_failed = report.exit == Exit::Failed.code() && !stop.is_asked();
+        failures = if is_failed {
+            failures.saturating_add(1)
+        } else {
+            0
+        };
         tell(args, report.exit, language, notify);
+        // One failure can be a server that starts again. The person hears about it when it does not go away, and
+        // only one time.
+        if failures == TOLD_AFTER {
+            say(args, Line::KeepsFailing, language, notify);
+        }
         let text = shown(args, &report, language);
         // A closed pipe is not a problem of the run.
         let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
-        true
+        if is_failed { Ran::Failed } else { Ran::Done }
     };
     watch::watch(&folder, pace, stop, &mut run);
     Exit::Done.code()
