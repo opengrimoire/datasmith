@@ -172,6 +172,88 @@ fn read(app: &App, project: &Value, words: &str, answer: &str) -> Value {
     call(app, "read_helper_answer", input)
 }
 
+/// Makes a proposed step ready for the table as it is now, as the screen does when a person opens it.
+pub(crate) fn opened(app: &App, project: &Value, words: &str, step: &Value) -> Value {
+    let input = json!({
+        "revision": project["status"]["revision"], "table": project["tables"][0]["id"],
+        "words": words, "text": step["text"],
+    });
+    call(app, "helper_step", input)
+}
+
+#[test]
+fn a_step_after_one_that_was_not_accepted_never_opens_on_another_column() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = people(home.path());
+    let (person, city) = (id(&project, "Person"), id(&project, "City"));
+    let answer = json!({ "steps": [
+        { "type": "copy", "column": person, "name": "First" },
+        { "type": "copy", "column": city, "name": "Second" },
+        { "type": "remove", "columns": ["new:First"] },
+    ] })
+    .to_string();
+    let words = "Copy two columns and remove the first copy";
+    let found = read(&app, &project, words, &answer);
+    assert_eq!(found["refused"], Value::Null, "{found}");
+    let steps = found["steps"].as_array().unwrap();
+
+    // The person does not accept the first step. The second one gets the id that the first one had in the answer.
+    let second = opened(&app, &project, words, &steps[1]);
+    let project = accepted(&app, &tried(&app, &project, &Value::Null, &second["step"]));
+    let third = opened(&app, &project, words, &steps[2]);
+    assert_eq!(
+        (&third["step"], &third["refused"]),
+        (&Value::Null, &json!("doesNotFit"))
+    );
+
+    // A step that a screen changed is checked again, as an answer is.
+    let other =
+        json!({ "text": json!({ "type": "formula", "name": "X", "formula": "1" }).to_string() });
+    assert_ne!(
+        opened(&app, &project, words, &other)["refused"],
+        Value::Null
+    );
+    let other = json!({ "text": "DROP TABLE people" });
+    assert_eq!(opened(&app, &project, words, &other)["refused"], "notJson");
+}
+
+#[test]
+fn a_name_that_a_step_made_from_a_value_is_not_sent() {
+    const NAMES: [&str; 14] = [
+        "Alba", "Bruno", "Carla", "Dario", "Elena", "Fabio", "Gema", "Hugo", "Ines", "Joel",
+        "Karen", "Leonor", "Marta", "Noelia",
+    ];
+    let home = tempfile::tempdir().unwrap();
+    let rows = |name: &&str| format!("S-1;{name};10\nS-2;{name};20\n");
+    let text = format!(
+        "Shop;Patient;Amount\n{}",
+        NAMES.iter().map(rows).collect::<String>()
+    );
+    let app = app(home.path());
+    let file = write(home.path(), "visits.csv", &text);
+    call(&app, "create_project", json!({ "name": "Visits" }));
+    call(&app, "read_files", json!({ "paths": [file] }));
+    let project = add_all(&app);
+    let to: Vec<Value> = NAMES
+        .iter()
+        .map(|name| json!({ "text": name, "name": name }))
+        .collect();
+    let pivot = json!({
+        "type": "pivot", "columns": [id(&project, "Shop")], "label": id(&project, "Patient"),
+        "value": id(&project, "Amount"), "to": to, "several": null,
+    });
+    let project = accepted(&app, &tried(&app, &project, &Value::Null, &pivot));
+
+    // The app only knows the most common values of a column, and the column of the names is gone.
+    let found = sent(&app, &project, "Tidy this table", true);
+    let text = found["text"].as_str().unwrap();
+    assert!(text.contains("\"Shop\""), "{text}");
+    for name in NAMES {
+        assert!(!text.contains(name), "{name} is in the text");
+    }
+    assert_eq!(found["hidden"], NAMES.len());
+}
+
 #[test]
 fn an_answer_becomes_proposed_steps_and_changes_nothing() {
     let home = tempfile::tempdir().unwrap();
@@ -198,9 +280,9 @@ fn an_answer_becomes_proposed_steps_and_changes_nothing() {
     assert_eq!(found["refused"], Value::Null, "{found}");
     let steps = found["steps"].as_array().unwrap();
     assert_eq!(steps.len(), 4);
-    // The column of the earlier step has its id now.
-    let first = steps[2]["columns"][0].as_str().unwrap();
-    assert!(first.starts_with('c') && !first.contains(':'), "{first}");
+    // The column of the earlier step has no id until the person accepts that step.
+    assert_eq!(steps[2]["seen"]["type"], "join");
+    assert!(steps[2]["text"].as_str().unwrap().contains("new:Nombre"));
 
     // Nothing is a decision, and nothing is tried.
     let after = settled(&app);
@@ -211,7 +293,9 @@ fn an_answer_becomes_proposed_steps_and_changes_nothing() {
     // A person looks at each step as at one of their own, and accepts it or not.
     let mut project = after;
     for step in steps {
-        let seen = tried(&app, &project, &Value::Null, step);
+        let ready = opened(&app, &project, words, step);
+        assert_eq!(ready["refused"], Value::Null, "{ready}");
+        let seen = tried(&app, &project, &Value::Null, &ready["step"]);
         project = accepted(&app, &seen);
     }
     let names: Vec<&str> = project["tables"][0]["columns"]
@@ -533,8 +617,8 @@ fn a_request_sends_only_the_text_that_the_person_saw_and_only_proposes_steps() {
     let found = ask(&text["text"]).unwrap();
     assert_eq!(found["refused"], Value::Null, "{found}");
     assert_eq!(
-        found["steps"],
-        json!([{ "type": "remove", "columns": [note] }])
+        found["steps"][0]["seen"],
+        json!({ "type": "remove", "columns": [note] })
     );
     let received = received.join().unwrap();
     assert!(

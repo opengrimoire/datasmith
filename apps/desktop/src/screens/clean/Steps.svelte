@@ -23,6 +23,8 @@
   import { withoutPartnerText } from "../../lib/project/relations.ts";
   import { openSuggestion, suggestedColumns, suggestionText } from "../../lib/project/suggestions.ts";
   import { workbench } from "../../lib/project/workbench.svelte.ts";
+  import { Attempt } from "../../lib/ui/attempt.svelte.ts";
+  import Trouble from "../../lib/ui/Trouble.svelte";
   import { preferences } from "../../lib/settings/preferences.svelte.ts";
   import { stepText } from "../../lib/text/step.ts";
   import Button from "../../lib/ui/Button.svelte";
@@ -46,6 +48,7 @@
 
   const t = $derived(preferences.t);
   let asks = $state(false);
+  const opening = new Attempt();
   // Without a way that a person chose, nothing shows the help of a model.
   if (helper.view === null) void helper.load().catch(() => undefined);
   /** The steps of an answer that the person did not open yet. They wait while another step is open. */
@@ -193,6 +196,12 @@
     if (by.type === "noPartner") return withoutPartnerText(t, by.relation, table, tables);
     const column = by.type === "required" ? table.columns.find((one) => one.id === by.column) : undefined;
     return t.steps.required(column?.name ?? "");
+  }
+
+  function openProposed(): void {
+    const revision = workbench.project?.status.revision;
+    if (revision === undefined) return;
+    void opening.run(() => helper.openNext(place, revision));
   }
 
   function openMenu(step: StepView, event: MouseEvent): void {
@@ -367,14 +376,23 @@
       <div class="-mx-2 mt-2 flex min-h-8 items-center gap-x-1 rounded pl-2 hover:bg-hover">
         <button
           type="button"
-          onclick={() => helper.openNext(place)}
+          disabled={opening.busy}
+          onclick={openProposed}
           class="my-1 min-w-0 flex-1 rounded text-left wrap-break-word text-accent"
         >
-          {t.helper.next(t.forms.names[next.type], proposed.at + 1, proposed.steps.length)}
+          {t.helper.next(t.forms.names[next.seen.type], proposed.at + 1, proposed.steps.length)}
         </button>
-        <IconButton label={t.helper.drop} icon={X} onclick={() => (helper.proposed = null)} />
+        <IconButton label={t.helper.drop} icon={X} onclick={() => helper.forget()} />
       </div>
+      {#if opening.problem !== null}
+        <Trouble problem={opening.problem} onretry={openProposed} />
+      {/if}
     {/if}
+  {:else if helper.lost}
+    <div class="-mx-2 mt-2 flex items-start gap-x-1 pl-2">
+      <p class="my-1 min-w-0 flex-1 wrap-break-word text-text-2">{t.helper.lost}</p>
+      <IconButton label={t.common.close} icon={X} onclick={() => helper.forget()} />
+    </div>
   {/if}
   {#if table.suggestions.length > 0}
     <ul class="mt-4 flex flex-col text-text-2" aria-label={t.suggestions.label}>

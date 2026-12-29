@@ -110,10 +110,14 @@
 
   function look(): void {
     const project = workbench.project;
-    if (answer === null || project === null) return;
-    helper.proposed = { project: project.key, table: table.id, steps: answer.steps, at: 0 };
-    helper.openNext(place);
-    onclose();
+    if (answer === null || project === null || revision === undefined) return;
+    // The answer on the screen is always the one for the words on the screen.
+    const proposed = { project: project.key, table: table.id, words, steps: answer.steps };
+    void asking.run(async () => {
+      helper.propose(proposed);
+      await helper.openNext(place, revision);
+      onclose();
+    });
   }
 </script>
 
@@ -164,7 +168,7 @@
   {#snippet actions()}
     <Button onclick={onclose}>{t.common.cancel}</Button>
     {#if answer !== null && answer.refused === null && answer.steps.length > 0}
-      <Button kind="main" onclick={look}>{texts.look}</Button>
+      <Button kind="main" disabled={asking.busy} onclick={look}>{texts.look}</Button>
     {:else if way.type === "paste"}
       <Button kind="main" disabled={!canAsk || pasted.trim() === ""} onclick={read}>{texts.read}</Button>
     {:else if host !== null}

@@ -9,7 +9,10 @@ use crate::drafts::{
     AddDraftInput, DraftChangeInput, DraftId, DraftView, FilePaths, RawRowView, RawRowsInput,
     ReadAgainInput,
 };
-use crate::helper::{HelperAnswerInput, HelperAnswerView, HelperTextInput, HelperTextView};
+use crate::helper::{
+    HelperAnswerInput, HelperAnswerView, HelperStepInput, HelperStepView, HelperTextInput,
+    HelperTextView,
+};
 use crate::local_api::{ApiTokenInput, ApiView};
 use crate::pipeline::{ExportPipelineInput, PipelineAnswerInput, PipelineInput, PipelineView};
 use crate::projects::{
@@ -139,6 +142,8 @@ commands! {
     helper_text(HelperTextInput) -> HelperTextView;
     /// Reads the answer of a language model about a table. Its steps are only proposals, and nothing changes.
     read_helper_answer(HelperAnswerInput) -> HelperAnswerView;
+    /// Makes one proposed step ready to open for the table as it is now. Nothing changes.
+    helper_step(HelperStepInput) -> HelperStepView;
     /// Says how this computer reaches a language model. Without a decision it does not.
     helper_way(Nothing) -> HelperWayView;
     /// Chooses how this computer reaches a language model.

@@ -251,7 +251,14 @@ impl App {
         match read_file(&self.way_file(), LARGEST) {
             Ok(content) => Ok(serde_json::from_slice(&content).unwrap_or_default()),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(HelperWay::Off),
-            Err(error) if error.kind() == ErrorKind::InvalidData => Ok(HelperWay::Off),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::InvalidData | ErrorKind::FileTooLarge
+                ) =>
+            {
+                Ok(HelperWay::Off)
+            }
             Err(_) => Err(Problem::Folder),
         }
     }

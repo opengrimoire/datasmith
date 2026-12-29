@@ -223,6 +223,7 @@ export const es: Catalog = {
     look: "Ver el primer paso",
     next: (kind, at, of) => `Paso propuesto ${n(at)} de ${n(of)}: ${kind}`,
     drop: "Descartar los pasos propuestos",
+    lost: "El siguiente paso propuesto no encaja con la tabla como está ahora, por ejemplo porque necesita un paso que no aceptaste. Los pasos propuestos se descartaron.",
     refusals: {
       notJson: "La respuesta no tiene la forma que pide el texto. No se usó nada de ella.",
       notSteps: "La respuesta no es una lista de pasos. No se usó nada de ella.",

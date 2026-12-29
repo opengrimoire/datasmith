@@ -5,7 +5,7 @@
 <script lang="ts">
   import type { HelperForm, HelperWay } from "../api/generated/commands.ts";
   import { helper } from "../project/helper.svelte.ts";
-  import { type WayDraft, draftOf, receiver, wayOf, withChoice } from "../project/helper.ts";
+  import { type WayDraft, draftOf, isSameWay, receiver, wayOf, withChoice } from "../project/helper.ts";
   import { Attempt } from "../ui/attempt.svelte.ts";
   import Button from "../ui/Button.svelte";
   import Field from "../ui/Field.svelte";
@@ -29,8 +29,10 @@
   load();
 
   const sends = $derived(draft?.type === "service" || draft?.type === "local");
-  const saved = $derived(helper.view === null ? null : JSON.stringify(helper.view.way));
-  const isChanged = $derived(draft !== null && (JSON.stringify(wayOf(draft)) !== saved || key.trim() !== ""));
+  const saved = $derived(helper.view?.way);
+  const isChanged = $derived(
+    draft !== null && saved !== undefined && (!isSameWay(wayOf(draft), saved) || key.trim() !== ""),
+  );
   const contacts = $derived.by(() => {
     const way = helper.view?.way;
     const host = way === undefined ? null : receiver(way);
@@ -77,6 +79,7 @@
         { value: "service", label: texts.ways.service },
         { value: "local", label: texts.ways.local },
       ]}
+      disabled={saving.busy}
       onchange={(type: HelperWay["type"]) => choose(type, now.form)}
     />
     {#if now.type === "service"}
@@ -87,6 +90,7 @@
           { value: "anthropic", label: texts.forms.anthropic },
           { value: "openAi", label: texts.forms.openAi },
         ]}
+        disabled={saving.busy}
         onchange={(form: HelperForm) => choose(now.type, form)}
       />
     {/if}

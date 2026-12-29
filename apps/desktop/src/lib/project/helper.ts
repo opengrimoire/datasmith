@@ -64,3 +64,19 @@ export function receiver(way: HelperWay): string | null {
     return way.address;
   }
 }
+
+/** Says if two ways are the same. The order of their fields means nothing. */
+export function isSameWay(one: HelperWay, other: HelperWay): boolean {
+  const parts = (way: HelperWay): readonly string[] => {
+    switch (way.type) {
+      case "service":
+        return [way.type, way.form, way.address, way.model];
+      case "local":
+        return [way.type, way.address, way.model];
+      default:
+        return [way.type];
+    }
+  };
+  const [first, second] = [parts(one), parts(other)];
+  return first.length === second.length && first.every((part, at) => part === second[at]);
+}

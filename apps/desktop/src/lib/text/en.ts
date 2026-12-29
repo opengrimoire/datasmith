@@ -249,6 +249,7 @@ export const en = {
     look: "Look at the first step",
     next: (kind: string, at: number, of: number) => `Proposed step ${n(at)} of ${n(of)}: ${kind}`,
     drop: "Drop the proposed steps",
+    lost: "The next proposed step does not fit the table as it is now, for example because it needs a step that you did not accept. The proposed steps are gone.",
     refusals: {
       notJson: "The answer is not in the form that the text asks for. Nothing of it was used.",
       notSteps: "The answer is not a list of steps. Nothing of it was used.",

@@ -19,7 +19,7 @@ The text never has a value of a cell, a common value, a smallest or largest valu
 
 A shape is sent only when at least 5% of the cells have it, and at least 5 cells. A rare shape can describe one person. (`a_shape_of_few_cells_is_not_sent`)
 
-The name of a column can be private too. The screen says so, and it has a choice to send no names. Then the text has only the ids. A name that looks like a value is never sent: a name that is equal to a value of the table, a name with an `@`, or a name with 6 or more digits. The text says how many names were left out. (`a_name_of_a_column_that_looks_like_a_value_is_found`, `the_text_for_a_model_has_no_value_also_when_a_header_is_one`)
+The name of a column can be private too. The screen says so, and it has a choice to send no names. Then the text has only the ids. A name that looks like a value is never sent: a name that is equal to one of the common values that the app knows of a column, a name that a pivot step made from a value, a name with an `@`, or a name with 6 or more digits. (`a_name_that_a_step_made_from_a_value_is_not_sent`) The text says how many names were left out. (`a_name_of_a_column_that_looks_like_a_value_is_found`, `the_text_for_a_model_has_no_value_also_when_a_header_is_one`)
 
 The words of the person are sent as the person wrote them. A value that the person writes there leaves the computer. The request has a limit of 2,000 letters. (`a_request_that_is_too_long_is_refused`)
 
@@ -31,7 +31,7 @@ An answer is JSON with a list of at most 8 steps. Each step must have the shape 
 - A step has an unknown kind or a field that the kind does not have. So SQL, a path or a script has no place in an answer.
 - A step is a formula, a rule, a lookup or a pivot. These kinds hold text that only a person writes.
 - A name of a new column has other signs than letters, digits, spaces, `_` and `-`, or more than 60 letters.
-- A step has a value that is not in the words of the person. So a model cannot bring in a value from a name of a column or from its own memory.
+- A step has a value that is not in the words of the person as whole words. So a model cannot bring in a value from a name of a column or from its own memory, and a part of a longer word is not enough. (`a_value_is_said_only_as_whole_words`)
 - A step does not fit the table, for example because a column does not exist.
 
 (`an_answer_that_is_more_than_known_steps_is_refused_with_its_reason`)
@@ -39,6 +39,8 @@ An answer is JSON with a list of at most 8 steps. Each step must have the shape 
 The names of columns are data. A name can have text that tries to give orders to the model. This cannot do more than change the proposed steps, because the app accepts nothing else from an answer. No text of the model appears on the screen.
 
 A checked answer changes nothing. The app tries the steps on a copy of the state, and it gives them back as a list. Each step then opens as a form with its preview, one after the other. (`an_answer_becomes_proposed_steps_and_changes_nothing`)
+
+A later step can use a column that an earlier step of the same answer makes. Such a column has no id until the person accepts the step that makes it. So the app checks each step again when it opens, for the table as it is at that moment. When the person did not accept the earlier step, the later step does not open, and the steps that still wait are dropped. It never opens on another column. (`a_step_after_one_that_was_not_accepted_never_opens_on_another_column`)
 
 ## Ways to connect
 
@@ -75,9 +77,13 @@ The command `datasmith` has no part of this. A pipeline folder never contacts a 
 - Nobody measured how often a real model gives the correct steps. The screen says so. The tests use invented answers. They show what the app does with an answer, not how good a model is. For 30 usual requests, 15 in English and 15 in Spanish, an invented answer passes the checks and its steps give the known result. (`fifteen_requests_in_english_give_the_known_result`, `fifteen_requests_in_spanish_give_the_known_result`)
 - No test made a request to a real service. The tests use a server on the same computer without encryption.
 - The encrypted connection uses the `ring` provider of `rustls`. It has no key exchange that resists a quantum computer.
-- A name of a column that is a value, but is in no cell and has no `@` and fewer than 6 digits, is sent as a name. The choice to send no names exists for this.
+- The app knows the 12 most common values of each column and one example of each shape, not every value. A name of a column that is a value, but is not one of these and has no `@` and fewer than 6 digits, is sent as a name. This happens when a file has no header and its first row is a rare value. The person sees the names in the text, and the choice to send no names exists for this.
+- A value in a step must be in the words as whole words, but the app does not understand the sentence. "Do not remove Leon" allows a step that removes Leon. The preview shows what the step does.
 - The counts in the text come from the files. They are not the counts after the steps of the table.
-- A later proposed step can use a column of an earlier proposed step. When the person does not accept the earlier step, the later one does not fit.
+- When a proposed step does not open, all the steps that wait are dropped, also those that did not need the missing column.
+- The key of a service stays in its file when the person chooses another way or another address. The app forgets it only when the person presses the button for that address.
+- The address on the button comes from the way at the moment the window read it. A way that changes in another window is used for the next request.
+- On Windows, the file of the key has the permissions of its folder. The app sets no own permissions there.
 - A request cannot be stopped from the screen. It ends after 240 seconds at the latest.
 - A computer that reaches the internet only through a proxy cannot reach a service.
 - The app trusts that `localhost` is this computer.

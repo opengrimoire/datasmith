@@ -4,6 +4,7 @@
 //! the answer becomes steps, and the steps give the known result. They do not show how often a model is right.
 
 use crate::call;
+use crate::helper::opened;
 use crate::steps::{accepted, id, people, texts, tried};
 use serde_json::{Value, json};
 
@@ -309,7 +310,9 @@ fn gives_the_known_result(request: &Request) {
     let steps = found["steps"].as_array().unwrap();
     assert_eq!(steps.len(), wanted.as_array().unwrap().len(), "{words}");
     for step in steps {
-        let seen = tried(&app, &project, &Value::Null, step);
+        let ready = opened(&app, &project, words, step);
+        assert_eq!(ready["refused"], Value::Null, "{words}: {ready}");
+        let seen = tried(&app, &project, &Value::Null, &ready["step"]);
         project = accepted(&app, &seen);
     }
 

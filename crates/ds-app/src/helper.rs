@@ -12,6 +12,7 @@ use crate::values::{Found, ValuesInput, Wanted, find};
 use crate::{App, Problem};
 use ds_recipe::check::{Column, ColumnType};
 use ds_recipe::ids::{ColumnId, TableId};
+use ds_recipe::recipe::{Action, Table};
 use ds_run::propose::ColumnStudy;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -225,6 +226,16 @@ fn common_share(cells: u64, all: u64) -> Option<u64> {
     (share >= LEAST_SHARE && cells >= LEAST_CELLS).then_some(share)
 }
 
+/// The names that a step made from the values of a column. A person who gave such a column another name wrote that
+/// name, so it is not in this list.
+fn made_from_values(table: &Table) -> HashSet<String> {
+    let made = table.steps.iter().filter_map(|step| match &step.action {
+        Action::Pivot { to, .. } => Some(to),
+        _ => None,
+    });
+    made.flatten().map(|column| plain(&column.name)).collect()
+}
+
 /// The text for a table and a request, or `None` while the app still looks at the columns.
 pub(crate) fn text_of(
     state: &mut State,
@@ -234,11 +245,12 @@ pub(crate) fn text_of(
         return Err(Problem::TooLarge);
     }
     let table = table_of(state, input.table)?;
+    let made = made_from_values(table);
     let studies = studies(state, table);
     let states = state.snapshot.checked.tables.get(&input.table);
     let last: Vec<Column> = states.map_or_else(Vec::new, |states| states.last.clone());
     let left_out = last.len().saturating_sub(MOST_COLUMNS);
-    let mut values: HashSet<String> = HashSet::new();
+    let mut values: HashSet<String> = made;
     let common = |study: &ColumnStudy| study.summary.common.clone();
     values.extend(
         studies
@@ -338,14 +350,52 @@ pub enum HelperRefusal {
     DoesNotFit,
 }
 
+/// One step of an answer that passed every check.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct HelperStep {
+    /// The step as a person would write it when every step before it is accepted. It only says what waits.
+    pub seen: StepInput,
+    /// The step as the model wrote it. It still names the columns of earlier steps, because a column only gets its
+    /// id when the person accepts the step that makes it.
+    pub text: String,
+}
+
+/// A proposed step that a person wants to look at now.
+#[derive(Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HelperStepInput {
+    /// The revision that the person saw.
+    pub revision: u64,
+    /// The table.
+    #[cfg_attr(test, ts(as = "String"))]
+    pub table: TableId,
+    /// What the person asked. A value in the step must be in these words.
+    pub words: String,
+    /// The step as the model wrote it.
+    pub text: String,
+}
+
+/// A proposed step for the table as it is now, or why it cannot open.
+#[derive(Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct HelperStepView {
+    /// The step as a person would write it.
+    pub step: Option<StepInput>,
+    /// Why the step cannot open. A step that needs a column of a step that the person did not accept does not fit.
+    pub refused: Option<HelperRefusal>,
+}
+
 /// What an answer proposes. Nothing of it is a decision.
 #[derive(Clone, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct HelperAnswerView {
-    /// The steps in their order, each as a person would write it. Empty when the answer is refused, and when the
-    /// model found no step.
-    pub steps: Vec<StepInput>,
+    /// The steps in their order. Empty when the answer is refused, and when the model found no step.
+    pub steps: Vec<HelperStep>,
     /// Why the answer is refused.
     pub refused: Option<HelperRefusal>,
     /// The step that is the reason, counted from one, when the reason is one step.
@@ -461,6 +511,63 @@ fn names_and_values(step: &StepInput) -> Option<(Vec<&str>, Vec<&str>)> {
     })
 }
 
+/// True when the words of the person have a value as whole words. A model never saw a value, so a value that the
+/// person did not write is invented, and a part of a longer word can say the opposite.
+fn is_said(words: &str, value: &str) -> bool {
+    let value = plain(value);
+    let is_letter = |sign: Option<char>| sign.is_some_and(char::is_alphanumeric);
+    let stands_alone = |(start, found): (usize, &str)| {
+        let before = words.get(..start).and_then(|text| text.chars().next_back());
+        let after = words.get(start + found.len()..);
+        !is_letter(before) && !is_letter(after.and_then(|text| text.chars().next()))
+    };
+    !value.is_empty() && words.match_indices(&value).any(stands_alone)
+}
+
+/// One step of an answer as a person would write it, for the columns that the table has now.
+fn checked(
+    mut step: serde_json::Value,
+    columns: &[Column],
+    words: &str,
+) -> Result<StepInput, HelperRefusal> {
+    name_columns(&mut step, columns).ok_or(HelperRefusal::DoesNotFit)?;
+    let step: StepInput = serde_json::from_value(step).map_err(|_| HelperRefusal::UnknownStep)?;
+    let (names, values) = names_and_values(&step).ok_or(HelperRefusal::NotAllowed)?;
+    if !names.into_iter().all(is_good_name) {
+        return Err(HelperRefusal::BadName);
+    }
+    if !values.into_iter().all(|value| is_said(words, value)) {
+        return Err(HelperRefusal::BadValue);
+    }
+    Ok(step)
+}
+
+/// Makes a proposed step ready to open. The columns of earlier steps get the ids that they really have, so a step
+/// after one that the person did not accept is refused and never points at another column.
+pub(crate) fn open(state: &State, input: &HelperStepInput) -> Result<HelperStepView, Problem> {
+    state.is_current(input.revision)?;
+    table_of(state, input.table)?;
+    let refused = |why: HelperRefusal| HelperStepView {
+        step: None,
+        refused: Some(why),
+    };
+    if input.text.chars().count() > MOST_ANSWER {
+        return Ok(refused(HelperRefusal::NotJson));
+    }
+    let Ok(step) = serde_json::from_str::<serde_json::Value>(&input.text) else {
+        return Ok(refused(HelperRefusal::NotJson));
+    };
+    let states = state.snapshot.checked.tables.get(&input.table);
+    let last = states.map_or(&[][..], |states| &states.last);
+    Ok(match checked(step, last, &plain(&input.words)) {
+        Ok(step) => HelperStepView {
+            step: Some(step),
+            refused: None,
+        },
+        Err(why) => refused(why),
+    })
+}
+
 /// Reads an answer. Each step is checked on a copy of the decisions with the steps before it, and nothing is written.
 pub(crate) fn read(state: &State, input: &HelperAnswerInput) -> Result<HelperAnswerView, Problem> {
     state.is_current(input.revision)?;
@@ -485,27 +592,15 @@ pub(crate) fn read(state: &State, input: &HelperAnswerInput) -> Result<HelperAns
     let words = plain(&input.words);
     let mut now = state.snapshot.clone();
     let mut good = Vec::new();
-    for (place, mut step) in proposed.into_iter().enumerate() {
+    for (place, step) in proposed.into_iter().enumerate() {
         let refused = |why: HelperRefusal| Ok(refused(why, Some(place + 1)));
         let states = now.checked.tables.get(&input.table);
         let last = states.map_or(&[][..], |states| &states.last);
-        if name_columns(&mut step, last).is_none() {
-            return refused(HelperRefusal::DoesNotFit);
-        }
-        let Ok(step) = serde_json::from_value::<StepInput>(step) else {
-            return refused(HelperRefusal::UnknownStep);
+        let text = step.to_string();
+        let step = match checked(step, last, &words) {
+            Ok(step) => step,
+            Err(why) => return refused(why),
         };
-        let Some((names, values)) = names_and_values(&step) else {
-            return refused(HelperRefusal::NotAllowed);
-        };
-        if !names.into_iter().all(is_good_name) {
-            return refused(HelperRefusal::BadName);
-        }
-        // A model never saw a value, so a value that the person did not write is invented.
-        let is_written = |value: &str| !plain(value).is_empty() && words.contains(&plain(value));
-        if !values.into_iter().all(is_written) {
-            return refused(HelperRefusal::BadValue);
-        }
         let tried = TryStepInput {
             revision: input.revision,
             table: input.table,
@@ -520,7 +615,10 @@ pub(crate) fn read(state: &State, input: &HelperAnswerInput) -> Result<HelperAns
             Ok((snapshot, _)) => now = snapshot,
             Err(_) => return refused(HelperRefusal::DoesNotFit),
         }
-        good.push(tried.to);
+        good.push(HelperStep {
+            seen: tried.to,
+            text,
+        });
     }
     Ok(HelperAnswerView {
         steps: good,
@@ -535,6 +633,10 @@ impl App {
         input: HelperAnswerInput,
     ) -> Result<HelperAnswerView, Problem> {
         self.with(|session| read(&session.state(), &input))
+    }
+
+    pub(crate) fn helper_step(&self, input: HelperStepInput) -> Result<HelperStepView, Problem> {
+        self.with(|session| open(&session.state(), &input))
     }
 
     pub(crate) fn helper_text(&self, input: HelperTextInput) -> Result<HelperTextView, Problem> {
@@ -577,6 +679,19 @@ mod tests {
         // Half of a small table is still only a few people.
         assert_eq!(common_share(4, 8), None);
         assert_eq!(common_share(0, 0), None);
+    }
+
+    #[test]
+    fn a_value_is_said_only_as_whole_words() {
+        let words = plain("Remove the inactive people of \"San Luis\", and keep 2024");
+        for said in ["inactive", "San Luis", " san luis ", "2024", "people"] {
+            assert!(is_said(&words, said), "{said}");
+        }
+        // A part of a word can say the opposite, and one letter is in almost every request.
+        for invented in ["active", "a", "202", "Luis P", "", "  ", "inactive users"] {
+            assert!(!is_said(&words, invented), "{invented}");
+        }
+        assert!(is_said("año 2024, niñas", "niñas") && !is_said("niñas", "niña"));
     }
 
     #[test]

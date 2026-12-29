@@ -2473,10 +2473,9 @@ answer: string, };
  */
 export type HelperAnswerView = { 
 /**
- * The steps in their order, each as a person would write it. Empty when the answer is refused, and when the
- * model found no step.
+ * The steps in their order. Empty when the answer is refused, and when the model found no step.
  */
-steps: Array<StepInput>, 
+steps: Array<HelperStep>, 
 /**
  * Why the answer is refused.
  */
@@ -2534,6 +2533,54 @@ export type HelperProblem = "off" | "address" | "notLocal" | "model" | "noKey" |
  * Why an answer is not used. No part of the answer is in it.
  */
 export type HelperRefusal = "notJson" | "notSteps" | "tooMany" | "unknownStep" | "notAllowed" | "badName" | "badValue" | "doesNotFit";
+
+/**
+ * One step of an answer that passed every check.
+ */
+export type HelperStep = { 
+/**
+ * The step as a person would write it when every step before it is accepted. It only says what waits.
+ */
+seen: StepInput, 
+/**
+ * The step as the model wrote it. It still names the columns of earlier steps, because a column only gets its
+ * id when the person accepts the step that makes it.
+ */
+text: string, };
+
+/**
+ * A proposed step that a person wants to look at now.
+ */
+export type HelperStepInput = { 
+/**
+ * The revision that the person saw.
+ */
+revision: number, 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * What the person asked. A value in the step must be in these words.
+ */
+words: string, 
+/**
+ * The step as the model wrote it.
+ */
+text: string, };
+
+/**
+ * A proposed step for the table as it is now, or why it cannot open.
+ */
+export type HelperStepView = { 
+/**
+ * The step as a person would write it.
+ */
+step: StepInput | null, 
+/**
+ * Why the step cannot open. A step that needs a column of a step that the person did not accept does not fit.
+ */
+refused: HelperRefusal | null, };
 
 /**
  * What a person wants to ask about a table.
@@ -5749,6 +5796,8 @@ export interface Commands {
   helper_text: { input: HelperTextInput; output: HelperTextView };
   /** Reads the answer of a language model about a table. Its steps are only proposals, and nothing changes. */
   read_helper_answer: { input: HelperAnswerInput; output: HelperAnswerView };
+  /** Makes one proposed step ready to open for the table as it is now. Nothing changes. */
+  helper_step: { input: HelperStepInput; output: HelperStepView };
   /** Says how this computer reaches a language model. Without a decision it does not. */
   helper_way: { input: Nothing; output: HelperWayView };
   /** Chooses how this computer reaches a language model. */

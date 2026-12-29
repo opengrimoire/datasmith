@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HelperWayView } from "../api/generated/commands.ts";
-import { draftOf, receiver, usualAddress, wayOf, withChoice } from "./helper.ts";
+import { draftOf, isSameWay, receiver, usualAddress, wayOf, withChoice } from "./helper.ts";
 
 const view: HelperWayView = {
   way: { type: "off" },
@@ -45,5 +45,13 @@ describe("the way to a language model", () => {
     const service = { type: "service", form: "openAi", model: "m" } as const;
     expect(receiver({ ...service, address: "https://api.example.org/v1" })).toBe("api.example.org");
     expect(receiver({ ...service, address: "not an address" })).toBe("not an address");
+  });
+
+  it("compares two ways by their content, not by the order of their fields", () => {
+    const saved = JSON.parse('{"model":"m","address":"http://localhost:1/v1","type":"local"}') as unknown;
+    const written = { type: "local", address: "http://localhost:1/v1", model: "m" } as const;
+    expect(isSameWay(written, saved as typeof written)).toBe(true);
+    expect(isSameWay(written, { ...written, model: "other" })).toBe(false);
+    expect(isSameWay(written, { type: "paste" })).toBe(false);
   });
 });
