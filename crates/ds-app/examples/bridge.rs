@@ -129,6 +129,13 @@ fn variable(name: &str) -> Result<String, Box<dyn Error>> {
     std::env::var(name).map_err(|_| format!("{name} is missing").into())
 }
 
+/// The program `datasmith` of the same build. An example is one folder under it.
+fn runner() -> Option<PathBuf> {
+    let example = std::env::current_exe().ok()?;
+    let program = example.parent()?.parent()?.join(ds_cli::guide::PROGRAM);
+    program.is_file().then_some(program)
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let token = variable("DATASMITH_BRIDGE_TOKEN")?;
     if token.len() < SHORTEST_TOKEN {
@@ -141,14 +148,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     let temporary = tempfile::tempdir()?;
     let home = std::env::var_os("DATASMITH_BRIDGE_HOME")
         .map_or_else(|| temporary.path().to_owned(), PathBuf::from);
+    // A try of the interface never installs a schedule for the person.
+    let app = App::new(Folders {
+        data: home.join("data"),
+        cache: home.join("cache"),
+        documents: home.clone(),
+    })
+    .with_scheduler(Arc::new(Memory::default()));
     let bridge = Arc::new(Bridge {
-        // A try of the interface never installs a schedule for the person.
-        app: App::new(Folders {
-            data: home.join("data"),
-            cache: home.join("cache"),
-            documents: home.clone(),
-        })
-        .with_scheduler(Arc::new(Memory::default())),
+        app: match runner() {
+            Some(runner) => app.with_runner(runner),
+            None => app,
+        },
         files: temporary.path().join("files"),
         count: AtomicU32::new(0),
         token: format!("Bearer {token}"),

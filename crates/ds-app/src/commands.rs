@@ -8,6 +8,7 @@ use crate::drafts::{
     AddDraftInput, DraftChangeInput, DraftId, DraftView, FilePaths, RawRowView, RawRowsInput,
     ReadAgainInput,
 };
+use crate::local_api::{ApiTokenInput, ApiView};
 use crate::pipeline::{ExportPipelineInput, PipelineAnswerInput, PipelineInput, PipelineView};
 use crate::projects::{
     CopyInput, Done, ExampleInput, FilePath, Nothing, ProjectCard, ProjectKey, ProjectName,
@@ -194,6 +195,12 @@ commands! {
     set_schedule(SetScheduleInput) -> ScheduleView;
     /// Removes the schedule of the project completely.
     remove_schedule(PipelineInput) -> ScheduleView;
+    /// Shows the local API of the folder: its address, what it serves, and how many tokens it has.
+    local_api(PipelineInput) -> ApiView;
+    /// Makes a token for the local API. It is visible one time.
+    new_api_token(ApiTokenInput) -> ApiView;
+    /// Removes all tokens of the local API.
+    remove_api_tokens(PipelineInput) -> ApiView;
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ pub mod problem;
 pub mod reader;
 pub mod runs;
 pub mod tokens;
-mod words;
+pub mod words;
 
 #[cfg(test)]
 mod tests;
@@ -288,6 +288,13 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response {
     }
 }
 
+/// Where the server of these settings listens.
+#[must_use]
+pub fn address(api: &Api) -> SocketAddr {
+    let address = api.listen.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    SocketAddr::new(address, api.port.unwrap_or(USUAL_PORT))
+}
+
 /// What a request can name as this computer.
 fn hosts(api: &Api, address: SocketAddr) -> Vec<String> {
     let port = address.port();
@@ -354,9 +361,11 @@ fn ready(pipeline: Pipeline, port: Option<u16>) -> Result<Ready, NotStarted> {
     let api = pipeline.settings().api.clone();
     let megabytes = u64::from(api.upload_mb.unwrap_or(USUAL_UPLOAD_MB));
     let inbox = Inbox::open(&pipeline, megabytes * 1024 * 1024).map_err(NotStarted::Folder)?;
-    let address = api.listen.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-    let port = port.or(api.port).unwrap_or(USUAL_PORT);
-    let listener = TcpListener::bind((address, port)).map_err(|_| NotStarted::NoAddress)?;
+    let mut address = address(&api);
+    if let Some(port) = port {
+        address.set_port(port);
+    }
+    let listener = TcpListener::bind(address).map_err(|_| NotStarted::NoAddress)?;
     let ready = listener
         .set_nonblocking(true)
         .and_then(|()| listener.local_addr());

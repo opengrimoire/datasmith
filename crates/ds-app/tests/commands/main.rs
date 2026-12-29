@@ -11,6 +11,7 @@ mod files;
 mod folder;
 mod formulas;
 mod json;
+mod local_api;
 mod looks;
 mod lookup;
 mod meaning;

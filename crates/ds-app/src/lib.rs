@@ -10,6 +10,7 @@ mod destination;
 mod drafts;
 mod example;
 mod formula;
+mod local_api;
 mod overview;
 mod pipeline;
 mod problem;

@@ -6,7 +6,8 @@ import { join } from "node:path";
 /**
  * Runs the complete path without a window: `pnpm run scenario`.
  *
- * First a small company goes from its files to a database, with an empty home. Then the lab makes all its messy files
+ * First a small company goes from its files to a database, with an empty home. The program of its pipeline folder does
+ * the next month without the app, and the local API serves the result. Then the lab makes all its messy files
  * and counts the ones that are wrong without a warning. Both programs run without a network and without a key of a
  * service. Postgres is there through a socket in the file system.
  */
@@ -14,7 +15,17 @@ interface Metadata {
   readonly target_directory: string;
 }
 
-const BUILD = ["build", "--workspace", "--locked", "--example", "scenario", "--bin", "ds-lab"];
+const BUILD = [
+  "build",
+  "--workspace",
+  "--locked",
+  "--example",
+  "scenario",
+  "--bin",
+  "ds-lab",
+  "--bin",
+  "datasmith",
+];
 /** Only the own computer can be reached. */
 const OWN = "ip link set lo up && exec";
 /** Names of variables that give access to a service. */

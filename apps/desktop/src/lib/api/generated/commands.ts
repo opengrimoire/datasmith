@@ -105,6 +105,62 @@ number: number,
 say: Say, };
 
 /**
+ * What a token can do.
+ */
+export type ApiRight = "read" | "run";
+
+/**
+ * What the API of the folder serves.
+ */
+export type ApiServes = { "type": "original" } | { "type": "copy", 
+/**
+ * Its name.
+ */
+name: string, };
+
+/**
+ * A new token.
+ */
+export type ApiTokenInput = { 
+/**
+ * What the token can do.
+ */
+right: ApiRight, 
+/**
+ * The language of the person.
+ */
+language: Language, };
+
+/**
+ * The local API of the open project.
+ */
+export type ApiView = { 
+/**
+ * Where the server listens when it runs, as `http://127.0.0.1:8737`. `None` without a folder.
+ */
+address: string | null, 
+/**
+ * What a terminal in the folder writes to start the server.
+ */
+command: string | null, 
+/**
+ * What it serves, when the settings of the folder are clear about it.
+ */
+serves: ApiServes | null, 
+/**
+ * How many tokens the folder has.
+ */
+tokens: number, 
+/**
+ * A token that was made now. Nobody can read it again.
+ */
+token: string | null, 
+/**
+ * Why the API cannot serve, or why the last action did not work.
+ */
+problem: string | null, };
+
+/**
  * What the reading of a table was not sure about.
  */
 export type AreaDoubt = "letters" | "header" | "hiddenRows" | "doubtfulTotals" | "singleCells";
@@ -2992,6 +3048,10 @@ secrets: Array<SecretView>,
  */
 question: QuestionView | null, 
 /**
+ * Where the window for a new folder starts: beside the database when it is a file.
+ */
+proposed: string, 
+/**
  * The answers of the terminal that the project does not have yet.
  */
 taken: Array<TakenView>, 
@@ -5559,4 +5619,10 @@ export interface Commands {
   set_schedule: { input: SetScheduleInput; output: ScheduleView };
   /** Removes the schedule of the project completely. */
   remove_schedule: { input: PipelineInput; output: ScheduleView };
+  /** Shows the local API of the folder: its address, what it serves, and how many tokens it has. */
+  local_api: { input: PipelineInput; output: ApiView };
+  /** Makes a token for the local API. It is visible one time. */
+  new_api_token: { input: ApiTokenInput; output: ApiView };
+  /** Removes all tokens of the local API. */
+  remove_api_tokens: { input: PipelineInput; output: ApiView };
 }

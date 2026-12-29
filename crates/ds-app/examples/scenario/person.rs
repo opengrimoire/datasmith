@@ -22,12 +22,17 @@ pub fn items(value: &Value) -> &[Value] {
 impl Person {
     /// Opens the app for the first time in a home.
     pub fn new(home: &Path) -> Self {
+        let app = App::new(Folders {
+            data: home.join("data"),
+            cache: home.join("cache"),
+            documents: home.join("documents"),
+        });
+        // The app of a person has the program beside it. Here it comes from the same build.
         Self {
-            app: App::new(Folders {
-                data: home.join("data"),
-                cache: home.join("cache"),
-                documents: home.join("documents"),
-            }),
+            app: match crate::alone::program() {
+                Some(program) => app.with_runner(program),
+                None => app,
+            },
         }
     }
 

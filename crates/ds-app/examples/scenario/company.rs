@@ -15,11 +15,12 @@ const SEED: u64 = 20_261_001;
 const ORDERS: usize = 90;
 const CITIES: &[&str] = &["Aveiro", "Bergen", "Cuenca", "Dundee", "Évora"];
 /// The months in the order in which their files arrive.
-pub const MONTHS: [(&str, u32); 4] = [
-    ("September", 9),
-    ("October", 10),
-    ("November", 11),
-    ("December", 12),
+pub const MONTHS: [(&str, i32, u32); 5] = [
+    ("September", 2026, 9),
+    ("October", 2026, 10),
+    ("November", 2026, 11),
+    ("December", 2026, 12),
+    ("January", 2027, 1),
 ];
 
 /// A client. The name, the mail and the phone are easy to search, and nothing else has them.
@@ -49,7 +50,7 @@ pub struct Company {
     orders: Vec<Order>,
 }
 
-fn code(letter: char, number: usize) -> String {
+pub fn code(letter: char, number: usize) -> String {
     format!("{letter}-{:03}", number + 1)
 }
 
@@ -87,14 +88,14 @@ impl Company {
         });
         let clients: Vec<Client> = clients.collect();
         let mut orders = Vec::new();
-        for (place, (_, month)) in MONTHS.iter().enumerate() {
+        for (place, (_, year, month)) in MONTHS.iter().enumerate() {
             for _ in 0..ORDERS {
                 let product = random.index(PRODUCTS.len());
                 orders.push(Order {
                     month: place,
                     code: code('A', orders.len()),
                     day: Day::new(
-                        2026,
+                        *year,
                         *month,
                         u32::try_from(random.between(1, 28)).unwrap_or(1),
                     ),
@@ -116,10 +117,10 @@ impl Company {
     /// The orders of one month: a title, all about the client and the seller in each row, and a total at the end.
     pub fn orders(&self, month: usize, units: &str) -> Vec<u8> {
         let mut text = format!(
-            "Northfield Supplies;;;;;;;;;;\nOrders of {} 2026;;;;;;;;;;\n;;;;;;;;;;\n\
+            "Northfield Supplies;;;;;;;;;;\nOrders of {} {};;;;;;;;;;\n;;;;;;;;;;\n\
              Order;Order date;Client code;Client name;Client mail;Client phone;Client city;\
              Seller code;Product code;{units};Unit price\n",
-            MONTHS[month].0
+            MONTHS[month].0, MONTHS[month].1
         );
         let mut total = 0;
         for order in self.orders.iter().filter(|order| order.month == month) {
@@ -206,7 +207,7 @@ impl Company {
     /// The stock, with one column for each month.
     pub fn stock(last: usize) -> String {
         let mut random = Random::new(SEED, "stock");
-        let months: Vec<&str> = MONTHS[..=last].iter().map(|(name, _)| *name).collect();
+        let months: Vec<&str> = MONTHS[..=last].iter().map(|(name, ..)| *name).collect();
         let mut text = format!("Product code,{}\n", months.join(","));
         for place in 0..PRODUCTS.len() {
             let line: Vec<String> = MONTHS
@@ -218,12 +219,17 @@ impl Company {
         text
     }
 
+    /// The file with the orders of a month, from the folder of the company.
+    pub fn file(month: usize) -> String {
+        let (_, year, number) = MONTHS[month];
+        format!("orders/{year}-{number:02}.csv")
+    }
+
     /// Writes the files as they are at the end of a month.
     pub fn write(&self, folder: &Path, month: usize) -> std::io::Result<()> {
         std::fs::create_dir_all(folder.join("orders"))?;
-        for (place, (_, number)) in MONTHS.iter().enumerate().take(month + 1) {
-            let name = format!("orders/2026-{number:02}.csv");
-            std::fs::write(folder.join(name), self.orders(place, "Units"))?;
+        for place in 0..=month {
+            std::fs::write(folder.join(Self::file(place)), self.orders(place, "Units"))?;
         }
         std::fs::write(folder.join("products.xlsx"), Self::products())?;
         std::fs::write(folder.join("sellers.tsv"), self.sellers())?;

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 /// Orders that reach their client, their product and their seller.
-const JOINED: &str = "SELECT CAST(count(*) AS TEXT) FROM @orders o \
+pub const JOINED: &str = "SELECT CAST(count(*) AS TEXT) FROM @orders o \
     JOIN @client c ON c.client_code = o.client_code \
     JOIN @products p ON p.product_code = o.product_code \
     JOIN @sellers s ON s.seller_code = o.seller_code";
@@ -131,7 +131,7 @@ fn with(folder: &Path, texts: &[String], may: &dyn Fn(&Path) -> bool) -> Outcome
 }
 
 /// The texts that are in a row of a database.
-fn left<'a>(place: &Place, texts: &'a [String]) -> Outcome<Vec<&'a String>> {
+pub fn left<'a>(place: &Place, texts: &'a [String]) -> Outcome<Vec<&'a String>> {
     let mut rows = Vec::new();
     for table in TABLES {
         rows.extend(place.rows(table)?);

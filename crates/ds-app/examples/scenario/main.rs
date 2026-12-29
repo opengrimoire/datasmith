@@ -4,6 +4,7 @@
 //! `scripts/postgres.ts` it goes the path a second time, to Postgres.
 //! `scenario <empty folder>` keeps the files and the databases there.
 
+mod alone;
 mod company;
 mod person;
 mod place;
@@ -231,7 +232,7 @@ impl Journey<'_> {
 
         println!("  The files of {}, with another header", MONTHS[3].0);
         std::fs::write(
-            self.files.join("orders/2026-12.csv"),
+            self.files.join(Company::file(3)),
             self.company.orders(3, "Pieces"),
         )?;
         std::fs::write(self.files.join("payments.json"), self.company.payments(3))?;
@@ -264,7 +265,8 @@ impl Journey<'_> {
             (&self.place, &self.copy),
             &planted,
             orders,
-        )
+        )?;
+        self.runs_alone()
     }
 }
 

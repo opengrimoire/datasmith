@@ -204,6 +204,8 @@ pub struct PipelineView {
     pub secrets: Vec<SecretView>,
     /// The open question.
     pub question: Option<QuestionView>,
+    /// Where the window for a new folder starts: beside the database when it is a file.
+    pub proposed: String,
     /// The answers of the terminal that the project does not have yet.
     pub taken: Vec<TakenView>,
     /// The name of the page of instructions in the folder.
@@ -466,6 +468,19 @@ fn move_schedule(
 }
 
 /// The view of the folder. A sentence that an action gave comes first.
+/// A place for a new folder. A person can choose another one.
+fn proposed(state: &State) -> String {
+    const WORD: &str = "pipeline";
+    let Some(Place::File(file)) = &state.snapshot.private.destination else {
+        return WORD.to_owned();
+    };
+    let name = file.file_stem().map_or_else(
+        || WORD.to_owned(),
+        |stem| format!("{}-{WORD}", stem.to_string_lossy()),
+    );
+    written(&Place::File(file.with_file_name(name)))
+}
+
 fn view(
     state: &State,
     language: Language,
@@ -478,6 +493,7 @@ fn view(
         state: PipelineState::None,
         problem,
         said,
+        proposed: proposed(state),
         secrets: Vec::new(),
         question: None,
         taken: Vec::new(),
