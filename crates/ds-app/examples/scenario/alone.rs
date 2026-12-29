@@ -5,6 +5,7 @@ use crate::company::{Company, MONTHS, code as coded};
 use crate::person::items;
 use crate::protected::{JOINED, left};
 use crate::{Journey, Outcome, check};
+use ds_lab::random::Random;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -14,6 +15,21 @@ use std::time::{Duration, Instant};
 
 /// The month that arrives when nobody has the app open.
 const LATER: usize = 4;
+/// How many times a run is stopped by force.
+const KILLS: usize = 10;
+/// The moments of the stops are the same in each run of the scenario.
+const SEED: u64 = 20_270_101;
+/// What a program of a desktop reads to find the folders of its user.
+const HOMES: [&str; 8] = [
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_STATE_HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+];
 /// More than the start of the server needs, also on a slow computer.
 const PATIENCE: Duration = Duration::from_secs(60);
 /// A token of the right form that nobody made.
@@ -30,6 +46,8 @@ pub fn program() -> Option<PathBuf> {
 struct Runner {
     program: PathBuf,
     folder: PathBuf,
+    /// An empty home. The program gets it in place of the one of the person.
+    home: PathBuf,
 }
 
 impl Runner {
@@ -37,6 +55,9 @@ impl Runner {
         let mut command = Command::new(&self.program);
         command.arg("--folder").arg(&self.folder).args(words);
         command.stdin(Stdio::null());
+        for name in HOMES {
+            command.env(name, &self.home);
+        }
         command
     }
 
@@ -141,7 +162,13 @@ impl Journey<'_> {
                 .map(|secret| &secret["state"])
                 .collect::<Vec<_>>(),
         )?;
-        let runner = Runner { program, folder };
+        let nobody = self.home.join("nobody");
+        std::fs::create_dir_all(&nobody)?;
+        let runner = Runner {
+            program,
+            folder,
+            home: nobody,
+        };
 
         let before = self.content()?;
         let (code, said, _) = runner.does(&["run"])?;
@@ -215,7 +242,112 @@ impl Journey<'_> {
         let view = person.call("pipeline", json!({ "language": "en" }))?;
         let runs = items(&view["runs"]).len();
         check("the app shows the runs of the folder", runs >= 4, &runs)?;
-        self.serves(&runner)
+        self.serves(&runner)?;
+        self.is_stopped_by_force(&runner)?;
+        self.moves(runner)
+    }
+
+    /// The payments that the database has, as the checks count them.
+    fn received(&self) -> Outcome<Vec<String>> {
+        self.place.texts(crate::RECEIVED)
+    }
+
+    /// Something ends a run without a warning, as a power cut does. The payments of the last month come and go, so
+    /// each run has something to write.
+    fn is_stopped_by_force(&self, runner: &Runner) -> Outcome<()> {
+        println!("  Stopped by force at {KILLS} moments");
+        let company = self.company;
+        let payments = self.files.join("payments.json");
+        let states = [company.received(LATER - 1), company.received(LATER)];
+        std::fs::write(&payments, company.payments(LATER - 1))?;
+        let start = Instant::now();
+        let (code, said, _) = runner.does(&["run"])?;
+        let whole = start.elapsed();
+        let found = self.received()?;
+        check(
+            "payments that left the file leave the database",
+            code == 0 && found == states[..1],
+            &(code, &said, &found),
+        )?;
+        let mut random = Random::new(SEED, "kills");
+        let mut ends = [0, 0];
+        for round in 0..KILLS {
+            // The first round brings the payments back, the second one takes them away again.
+            let new = (round + 1) % 2;
+            std::fs::write(&payments, company.payments(LATER - 1 + new))?;
+            let mut command = runner.command(&["run"]);
+            command.stdout(Stdio::null()).stderr(Stdio::null());
+            let mut child = command.spawn()?;
+            let share = u32::try_from(random.between(0, 1000)).unwrap_or(0);
+            std::thread::sleep(whole * share / 1000);
+            // The run can be at its end already, and then there is nothing to stop.
+            let _ = child.kill();
+            child.wait()?;
+            let found = self.received()?;
+            let Some(state) = states.iter().position(|state| found == [state.clone()]) else {
+                return Err(format!("WRONG: a mix after a stop by force: {found:?}").into());
+            };
+            ends[usize::from(state == new)] += 1;
+            let faults = (self.place.faults()?, self.copy.faults()?);
+            if faults != (Vec::new(), Vec::new()) {
+                return Err(
+                    format!("WRONG: broken rules after a stop by force: {faults:?}").into(),
+                );
+            }
+            let (code, said, _) = runner.does(&["run"])?;
+            let found = self.received()?;
+            if code != 0 || found != [states[new].clone()] {
+                return Err(format!(
+                    "WRONG: the run after a stop by force: {code} {said} {found:?}"
+                )
+                .into());
+            }
+        }
+        println!(
+            "      {} times the old state, {} times the new one",
+            ends[0], ends[1]
+        );
+        check(
+            "the database is always the old or the new state, never a mix",
+            ends[0] + ends[1] == KILLS,
+            &ends,
+        )?;
+        check("and the next run always ends well", true, &())?;
+        let joined = self.copy.texts(JOINED)?;
+        check(
+            "the protected copy has every order after all stops",
+            joined == [company.until(LATER).to_string()],
+            &joined,
+        )
+    }
+
+    /// The folder goes to another place, and a new file arrives there.
+    fn moves(&self, runner: Runner) -> Outcome<()> {
+        println!("  The folder in another place");
+        let moved = self.home.join("moved").join("pipeline");
+        std::fs::create_dir_all(self.home.join("moved"))?;
+        std::fs::rename(&runner.folder, &moved)?;
+        let runner = Runner {
+            folder: moved,
+            ..runner
+        };
+        let company = self.company;
+        std::fs::write(self.files.join("payments.json"), company.payments(LATER))?;
+        let (code, said, _) = runner.does(&["run"])?;
+        check(
+            "the moved folder saves a new file, with an empty home",
+            code == 0,
+            &(code, &said),
+        )?;
+        self.is_right(LATER, 3)?;
+        let written: Vec<PathBuf> = std::fs::read_dir(&runner.home)?
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .collect();
+        check(
+            "the program wrote nothing into the home",
+            written.is_empty(),
+            &written,
+        )
     }
 
     /// The API of the folder answers only a request that has a token of the folder.

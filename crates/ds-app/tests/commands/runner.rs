@@ -228,3 +228,59 @@ fn the_program_gives_the_same_tables_on_a_server() {
     assert_eq!(theirs.texts(crate::server::ROWS).len(), 3);
     assert!(!theirs.texts(SHAPE[1]).is_empty());
 }
+
+#[test]
+fn a_month_with_many_more_people_alone_stops_with_code_3_and_the_old_copy_stays() {
+    let home = tempfile::tempdir().unwrap();
+    let app = app(home.path());
+    let file = crate::protecting::clinic(&app, home.path());
+    crate::protecting::add(&app, "One", "organization");
+    let view = crate::protecting::confirm(&app);
+    let of = json!({ "revision": view["revision"], "copy": view["copy"]["id"] });
+    call(&app, "search_better", of);
+    let view = crate::protecting::looked(&app);
+    let input = json!({
+        "revision": view["revision"], "copy": view["copy"]["id"], "nearly": false,
+    });
+    call(&app, "accept_better", input);
+    let view = crate::protecting::looked(&app);
+    assert_eq!(view["remains"]["few"], 0, "{view}");
+    save(&app);
+    save_copy(&app);
+
+    let (_app, places) = alone(app, home.path());
+    let (code, said) = datasmith(home.path(), &["run", "--json"]);
+    assert_eq!(code, 0, "{said}");
+    let (database, copy) = (content(&places[0]), content(&places[1]));
+
+    // Each new person has a city that nobody shares.
+    let stranger = |person: u32| {
+        let year = 1951 + person;
+        format!(
+            "PT-9{person:03},Stranger{person} Person,stranger{person}@example.org,Town{person},{year}-03-04,150\n"
+        )
+    };
+    let more: String = (0..30).map(stranger).collect();
+    let all = format!("{}{more}", fs::read_to_string(&file).unwrap());
+    write(home.path(), "patients.csv", &all);
+    let (code, said) = datasmith(home.path(), &["run", "--json"]);
+    assert_eq!(code, 3, "{said}");
+    let report: Value = serde_json::from_str(&said).unwrap();
+    let states: Vec<&Value> = report["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|part| &part["state"])
+        .collect();
+    assert_eq!(states, ["saved", "refused"], "{said}");
+    assert!(
+        !said.contains("Stranger") && !said.contains("Town1"),
+        "{said}"
+    );
+    // The database of the same run is new, and the copy is the one of the last good run.
+    assert_ne!(content(&places[0]), database);
+    assert_eq!(content(&places[1]), copy);
+    let (code, _) = datasmith(home.path(), &["run", "--json"]);
+    assert_eq!(code, 3, "the same files are refused again");
+    assert_eq!(content(&places[1]), copy);
+}

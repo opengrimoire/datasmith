@@ -38,7 +38,7 @@ pub(crate) fn clinic(app: &App, home: &Path) -> PathBuf {
 }
 
 /// The screen, when the app has looked at the rows with the present decisions.
-fn looked(app: &App) -> Value {
+pub(crate) fn looked(app: &App) -> Value {
     call(app, "protection", json!({ "copy": null }));
     settled(app);
     let view = call(app, "protection", json!({ "copy": null }));
