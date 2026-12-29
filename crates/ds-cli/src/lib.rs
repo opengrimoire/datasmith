@@ -10,6 +10,7 @@ pub mod output;
 pub mod signals;
 pub mod text;
 pub mod told;
+pub mod watch;
 
 #[cfg(test)]
 mod tests;
@@ -23,6 +24,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::PathBuf;
 use text::Line;
+use watch::Pace;
 
 /// The variables that say the language of a person on Linux, the first one that is set counts.
 const LANGUAGE_VARIABLES: [&str; 3] = ["LC_ALL", "LC_MESSAGES", "LANG"];
@@ -59,6 +61,7 @@ fn word(command: &Command) -> &'static str {
     match command {
         Command::Check => "check",
         Command::Run => "run",
+        Command::Watch => "watch",
         Command::Answer(_) => "answer",
         Command::Help => "help",
         Command::Version => "version",
@@ -155,12 +158,83 @@ fn tell(args: &Args, exit: u8, language: Language, notify: &dyn Fn(&str, &str)) 
     } else {
         return;
     };
-    if !args.notify || args.command != Command::Run {
+    if !args.notify || !matches!(args.command, Command::Run | Command::Watch) {
         return;
     }
     let recipe = Pipeline::open(&folder(args)).and_then(|pipeline| pipeline.recipe());
     let name = recipe.map(|recipe| recipe.name).unwrap_or_default();
     notify(&notice::title(&name), text::line(line, language));
+}
+
+/// A report as the words of the command ask for it.
+fn shown(args: &Args, report: &Report, language: Language) -> String {
+    if args.json {
+        format!("{}\n", report.json())
+    } else {
+        report.text(language)
+    }
+}
+
+/// Waits for new files of a folder and runs each time that one is complete, until somebody asks to stop. Each run
+/// writes its report. With `--json`, that is one line for each run.
+fn watched(
+    args: &Args,
+    pace: Pace,
+    stop: &Stop,
+    out: &mut dyn Write,
+    notify: &dyn Fn(&str, &str),
+) -> u8 {
+    let command = word(&args.command);
+    let folder = folder(args);
+    let opened = Pipeline::open(&folder);
+    let known =
+        opened.and_then(|pipeline| Ok((watch::has_places(&pipeline)?, pipeline.language())));
+    let stopped = match known {
+        Ok((true, language)) => {
+            if !args.json {
+                let _ = writeln!(out, "{}", text::line(Line::Watching, language));
+                let _ = out.flush();
+            }
+            None
+        }
+        Ok((false, language)) => {
+            let message = text::line(Line::NothingToWatch, language).to_owned();
+            let report = Report {
+                command,
+                exit: Exit::Failed.code(),
+                message: Some(message),
+                parts: Vec::new(),
+            };
+            Some((report, language))
+        }
+        Err(error) => {
+            let language = system_language();
+            Some((unusable(command, &error, language), language))
+        }
+    };
+    if let Some((report, language)) = stopped {
+        let _ = out.write_all(shown(args, &report, language).as_bytes());
+        return report.exit;
+    }
+    let mut run = || {
+        let Ok(pipeline) = Pipeline::open(&folder) else {
+            return false;
+        };
+        let language = pipeline.language();
+        let report = match pipeline.lock() {
+            // Another command works on the folder now.
+            Err(PipelineError::InUse) => return false,
+            Err(error) => unusable(command, &error, language),
+            Ok(_lock) => work(&pipeline, stop, command, Depth::Run),
+        };
+        tell(args, report.exit, language, notify);
+        let text = shown(args, &report, language);
+        // A closed pipe is not a problem of the run.
+        let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+        true
+    };
+    watch::watch(&folder, pace, stop, &mut run);
+    Exit::Done.code()
 }
 
 /// Does what the words of a command ask, writes the result to `out`, and gives the exit code.
@@ -188,15 +262,14 @@ pub fn start_with(
             let version = format!("datasmith {}\n", env!("CARGO_PKG_VERSION"));
             (Exit::Done.code(), version)
         }
+        Command::Watch => {
+            let pace = Pace::of_seconds(args.wait.unwrap_or(args::USUAL_WAIT));
+            return watched(&args, pace, stop, out, notify);
+        }
         Command::Check | Command::Run | Command::Answer(_) => {
             let (report, language) = on_folder(&args, stop);
             tell(&args, report.exit, language, notify);
-            let text = if args.json {
-                format!("{}\n", report.json())
-            } else {
-                report.text(language)
-            };
-            (report.exit, text)
+            (report.exit, shown(&args, &report, language))
         }
     };
     // A closed pipe is not a problem of the run.

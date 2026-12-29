@@ -756,6 +756,18 @@ impl Pipeline {
     pub fn add(&self, extra: &Extra<'_>) -> Result<(), PipelineError> {
         write_extra(&self.folder, extra)
     }
+
+    /// Removes one file that [`Self::add`] wrote. A file that is not there is not an error.
+    ///
+    /// # Errors
+    ///
+    /// When the name leaves the folder or is a file of the pipeline, or the system does not allow it.
+    pub fn remove_extra(&self, name: &str) -> Result<(), PipelineError> {
+        match fs::remove_file(extra_place(&self.folder, name)?) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(storage(error)),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// The text of a key for its file: 64 signs. Who has it can find the original of each secret code.
@@ -901,7 +913,7 @@ pub fn export(folder: &Path, export: &Export<'_>) -> Result<Pipeline, PipelineEr
     let folder = std::path::absolute(folder).map_err(storage)?;
     // A name that is refused must not leave half of an export.
     for extra in export.extras {
-        extra_place(&folder, extra)?;
+        extra_place(&folder, extra.name)?;
     }
     fs::create_dir_all(&folder).map_err(storage)?;
     let old = read_manifest(&folder)?;
@@ -1038,8 +1050,8 @@ impl Pipeline {
 
 /// Where another file of the folder goes. A name that leaves the folder, or that is one of the files of the pipeline,
 /// has no place.
-fn extra_place(folder: &Path, extra: &Extra<'_>) -> Result<PathBuf, PipelineError> {
-    let name = Path::new(extra.name);
+fn extra_place(folder: &Path, extra: &str) -> Result<PathBuf, PipelineError> {
+    let name = Path::new(extra);
     let is_plain = name
         .components()
         .all(|part| matches!(part, Component::Normal(_)));
@@ -1047,14 +1059,14 @@ fn extra_place(folder: &Path, extra: &Extra<'_>) -> Result<PathBuf, PipelineErro
     let is_ours = [RECIPE, PRIVATE, MANIFEST, SETTINGS, STATE, SECRETS]
         .iter()
         .any(|ours| first == Some(Component::Normal(ours.as_ref())));
-    if !is_plain || is_ours || extra.name.is_empty() {
+    if !is_plain || is_ours || extra.is_empty() {
         return Err(PipelineError::Storage);
     }
     Ok(folder.join(name))
 }
 
 fn write_extra(folder: &Path, extra: &Extra<'_>) -> Result<(), PipelineError> {
-    let place = extra_place(folder, extra)?;
+    let place = extra_place(folder, extra.name)?;
     if let Some(parent) = place.parent() {
         fs::create_dir_all(parent).map_err(storage)?;
     }

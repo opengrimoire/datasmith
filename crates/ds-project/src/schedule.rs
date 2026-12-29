@@ -5,7 +5,7 @@
 //! that this module made, and the paths of the folder go into files, escaped for the format of each file.
 
 use ds_recipe::ids::ProjectId;
-use ds_recipe::schedule::{Days, When};
+use ds_recipe::schedule::{Days, Start, When};
 use jiff::civil::{Date, DateTime, Time};
 use jiff::{ToSpan, ZonedDateTime};
 use std::collections::BTreeMap;
@@ -72,7 +72,7 @@ impl Name {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     name: Name,
-    when: When,
+    start: Start,
     program: String,
     file: String,
     folder: String,
@@ -80,6 +80,22 @@ pub struct Plan {
 
 /// The program that starts another one in the folder where it stands.
 const ENV: &str = "/usr/bin/env";
+
+/// How often Windows looks whether the watch of a folder still works, and starts it when it does not.
+const LOOK_AGAIN: &str = "PT5M";
+
+/// The shell of Windows, which starts a watch without a window. Its complete path when the system says where it
+/// is, so that no other program with this name starts.
+fn shell() -> String {
+    const NAME: &str = "powershell.exe";
+    let root = std::env::var_os("SystemRoot").map(PathBuf::from);
+    let path = root.map(|root| {
+        let folder = root.join("System32").join("WindowsPowerShell").join("v1.0");
+        folder.join(NAME)
+    });
+    let path = path.and_then(|path| path.to_str().map(str::to_owned));
+    path.unwrap_or_else(|| NAME.to_owned())
+}
 
 impl Plan {
     /// A schedule for the program of a pipeline folder.
@@ -91,11 +107,11 @@ impl Plan {
     /// program is the name of a file in the folder.
     pub fn new(
         name: Name,
-        when: When,
+        start: Start,
         folder: &Path,
         program: &str,
     ) -> Result<Self, ScheduleError> {
-        if !when.is_valid() {
+        if !start.is_valid() {
             return Err(ScheduleError::Moment);
         }
         let text = |path: &Path| {
@@ -114,7 +130,7 @@ impl Plan {
         let folder = text(folder).ok_or(ScheduleError::Path)?;
         Ok(Self {
             name,
-            when,
+            start,
             program,
             file,
             folder,
@@ -127,16 +143,33 @@ impl Plan {
         &self.name
     }
 
-    /// The service of systemd: one run, where a question or a rule is not a failure of the system.
+    /// The command of the program that the schedule starts: one run at a moment, or a watch that stays.
+    #[must_use]
+    pub const fn command(&self) -> &'static str {
+        match self.start {
+            Start::Moment { .. } => "run",
+            Start::NewFile => "watch",
+        }
+    }
+
+    /// The service of systemd. For a moment it is one run, where a question or a rule is not a failure of the
+    /// system. For new files it is a watch that starts when the user logs in, and again after a failure.
     ///
     /// systemd refuses a program whose path has a quote or `\`, and its versions do not read `$` in that path in
     /// the same way. So the service starts in the folder, and `env` starts the program by its name there.
     #[must_use]
     pub fn service(&self) -> String {
+        let (kind, end) = match self.start {
+            Start::Moment { .. } => ("Type=oneshot\n", "SuccessExitStatus=2 3\n"),
+            Start::NewFile => (
+                "",
+                "Restart=on-failure\nRestartSec=60\n\n[Install]\nWantedBy=default.target\n",
+            ),
+        };
         format!(
-            "[Unit]\nDescription=DataSmith run ({name})\n\n[Service]\nType=oneshot\n\
-             WorkingDirectory={place}\nExecStart={ENV} ./{file} run --folder {folder} --notify\n\
-             SuccessExitStatus=2 3\n",
+            "[Unit]\nDescription=DataSmith {command} ({name})\n\n[Service]\n{kind}\
+             WorkingDirectory={place}\nExecStart={ENV} ./{file} {command} --folder {folder} --notify\n{end}",
+            command = self.command(),
             name = self.name.0,
             place = self.folder.replace('%', "%%"),
             file = self.file,
@@ -144,32 +177,29 @@ impl Plan {
         )
     }
 
-    /// The timer of systemd. A run that the computer missed starts later, one time.
+    /// The timer of systemd, for a moment. A run that the computer missed starts later, one time.
     #[must_use]
-    pub fn timer(&self) -> String {
-        format!(
+    pub fn timer(&self) -> Option<String> {
+        let Start::Moment { when } = self.start else {
+            return None;
+        };
+        Some(format!(
             "[Unit]\nDescription=DataSmith schedule ({name})\n\n[Timer]\nOnCalendar={calendar}\n\
              Persistent=true\n\n[Install]\nWantedBy=timers.target\n",
             name = self.name.0,
-            calendar = self.calendar()
-        )
-    }
-
-    /// The moment in the words of systemd.
-    fn calendar(&self) -> String {
-        let When { days, hour, minute } = self.when;
-        match days {
-            Days::Every => format!("*-*-* {hour:02}:{minute:02}:00"),
-            Days::Week { day } => format!("{} *-*-* {hour:02}:{minute:02}:00", SHORT[day.number()]),
-            Days::Month { day } => format!("*-*-{day:02} {hour:02}:{minute:02}:00"),
-        }
+            calendar = calendar(when)
+        ))
     }
 
     /// The first day of the schedule after this moment. A task of Windows starts to count there, so that no run
-    /// of the past counts as missed.
+    /// of the past counts as missed. A watch counts from today.
     #[must_use]
     pub fn first(&self, now: &ZonedDateTime) -> Date {
-        next(self.when, now).map_or_else(|| now.date(), |moment| moment.date())
+        let next = match self.start {
+            Start::Moment { when } => next(when, now),
+            Start::NewFile => None,
+        };
+        next.map_or_else(|| now.date(), |moment| moment.date())
     }
 
     /// The file of a task, as the Task Scheduler reads it: UTF-16 with its mark.
@@ -182,9 +212,16 @@ impl Plan {
 
     /// The task of the Windows Task Scheduler, which counts from a first day. It runs only while the user is
     /// logged on, so the system keeps no password, and a run that the computer missed starts later, one time.
+    ///
+    /// For new files, the task is a watch that has no end. Windows starts it again every few minutes, and a
+    /// watch that still works ignores that. So it comes back after the user logs on, without the rights of an
+    /// administrator that a task "at log on" needs. The shell starts it without a window that stays open.
     #[must_use]
     pub fn task(&self, first: Date) -> String {
-        let When { days, hour, minute } = self.when;
+        let Start::Moment { when } = self.start else {
+            return self.watch_task(first);
+        };
+        let When { days, hour, minute } = when;
         let days = match days {
             Days::Every => {
                 "<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>".to_owned()
@@ -225,18 +262,62 @@ impl Plan {
         )
     }
 
-    /// The line for cron. Cron does not start a run that the computer missed.
+    /// The task of a watch.
+    fn watch_task(&self, first: Date) -> String {
+        let command = format!(
+            "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"& '.\\{file}' watch --notify; \
+             exit $LASTEXITCODE\"",
+            file = self.file.replace('\'', "''")
+        );
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n\
+             <Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n\
+             <RegistrationInfo><Description>DataSmith watch ({name})</Description></RegistrationInfo>\n\
+             <Triggers><TimeTrigger><Repetition><Interval>{LOOK_AGAIN}</Interval>\
+             <StopAtDurationEnd>false</StopAtDurationEnd></Repetition>\
+             <StartBoundary>{first}T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger></Triggers>\n\
+             <Principals><Principal id=\"Author\"><LogonType>InteractiveToken</LogonType>\
+             <RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\n\
+             <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\
+             <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\
+             <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\
+             <StartWhenAvailable>true</StartWhenAvailable><Enabled>true</Enabled>\
+             <ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>\n\
+             <Actions Context=\"Author\"><Exec><Command>{shell}</Command>\
+             <Arguments>{command}</Arguments><WorkingDirectory>{folder}</WorkingDirectory></Exec></Actions>\n\
+             </Task>\n",
+            name = self.name.0,
+            shell = xml(&shell()),
+            command = xml(&command),
+            folder = xml(&self.folder),
+        )
+    }
+
+    /// The line for cron. Cron does not start a run that the computer missed. A watch starts with the computer.
     #[must_use]
     pub fn cron(&self) -> String {
-        let When { days, hour, minute } = self.when;
+        let (program, folder) = (shell_word(&self.program), shell_word(&self.folder));
+        let Start::Moment { when } = self.start else {
+            return format!("@reboot {program} watch --folder {folder} --notify\n");
+        };
+        let When { days, hour, minute } = when;
         let (day, weekday) = match days {
             Days::Every => ("*".to_owned(), "*".to_owned()),
             // Cron counts from Sunday.
             Days::Week { day } => ("*".to_owned(), ((day.number() + 1) % 7).to_string()),
             Days::Month { day } => (day.to_string(), "*".to_owned()),
         };
-        let (program, folder) = (shell_word(&self.program), shell_word(&self.folder));
         format!("{minute} {hour} {day} * {weekday} {program} run --folder {folder} --notify\n")
+    }
+}
+
+/// A moment in the words of systemd.
+fn calendar(when: When) -> String {
+    let When { days, hour, minute } = when;
+    match days {
+        Days::Every => format!("*-*-* {hour:02}:{minute:02}:00"),
+        Days::Week { day } => format!("{} *-*-* {hour:02}:{minute:02}:00", SHORT[day.number()]),
+        Days::Month { day } => format!("*-*-{day:02} {hour:02}:{minute:02}:00"),
     }
 }
 
@@ -392,10 +473,23 @@ pub struct Ready {
 }
 
 impl Plan {
-    /// The moment of the schedule.
+    /// What starts a run.
     #[must_use]
-    pub const fn when(&self) -> When {
-        self.when
+    pub const fn start(&self) -> Start {
+        self.start
+    }
+
+    /// Every name that a file of [`Self::ready`] can have, for each start and each system. A folder can still
+    /// have a file of the schedule that was there before.
+    #[must_use]
+    pub fn names(&self) -> Vec<String> {
+        let name = &self.name.0;
+        vec![
+            format!("{name}.service"),
+            format!("{name}.timer"),
+            CRON.to_owned(),
+            TASK.to_owned(),
+        ]
     }
 
     /// The folder that the schedule runs.
@@ -419,11 +513,14 @@ impl Plan {
             name,
             content: text.into_bytes(),
         };
-        vec![
-            file(format!("{name}.service"), self.service()),
-            file(format!("{name}.timer"), self.timer()),
-            file(CRON.to_owned(), self.cron()),
-        ]
+        let timer = self.timer();
+        let timer = timer.map(|timer| file(format!("{name}.timer"), timer));
+        let service = file(format!("{name}.service"), self.service());
+        let cron = file(CRON.to_owned(), self.cron());
+        [Some(service), timer, Some(cron)]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 }
 
@@ -581,16 +678,22 @@ mod system {
         let units = units().ok_or(ScheduleError::Unavailable)?;
         fs::create_dir_all(&units).map_err(|_| ScheduleError::Storage)?;
         let name = plan.name();
-        let texts = [(service(name), plan.service()), (timer(name), plan.timer())];
-        let written = texts.iter().try_for_each(|(file, text)| {
-            files::replace(&units.join(file), text.as_bytes(), Readers::Normal)
+        // The schedule that was there can be of the other kind, with a unit that the new one does not have.
+        remove(name)?;
+        let moment = plan.timer();
+        // A timer starts the service of a moment. The service of a watch starts by itself.
+        let starts = match moment {
+            Some(_) => timer(name),
+            None => service(name),
+        };
+        let texts = [(service(name), Some(plan.service())), (timer(name), moment)];
+        let written = texts.iter().try_for_each(|(file, text)| match text {
+            Some(text) => files::replace(&units.join(file), text.as_bytes(), Readers::Normal),
+            None => Ok(()),
         });
         let is_on = written.is_ok()
             && matches!(systemctl(&["daemon-reload"]), Some((true, _)))
-            && matches!(
-                systemctl(&["enable", "--now", &timer(name)]),
-                Some((true, _))
-            );
+            && matches!(systemctl(&["enable", "--now", &starts]), Some((true, _)));
         if is_on {
             return Ok(());
         }
@@ -605,14 +708,20 @@ mod system {
 
     pub(super) fn is_there(name: &Name) -> Result<bool, ScheduleError> {
         works()?;
-        let is = |word: &str, answer: &str| matches!(systemctl(&[word, &timer(name)]), Some((true, said)) if said == answer);
-        Ok(is("is-enabled", "enabled") && is("is-active", "active"))
+        let is = |word: &str, unit: &str, answer: &str| matches!(systemctl(&[word, unit]), Some((true, said)) if said == answer);
+        let (timer, service) = (timer(name), service(name));
+        // A moment has a timer that waits. A watch has a service that the system starts when the user logs in.
+        let is_moment = is("is-enabled", &timer, "enabled") && is("is-active", &timer, "active");
+        Ok(is_moment || is("is-enabled", &service, "enabled"))
     }
 
     pub(super) fn remove(name: &Name) -> Result<(), ScheduleError> {
         works()?;
-        // The answer is not needed: a timer that is not there cannot be stopped.
+        // The answers are not needed: a unit that is not there cannot be stopped. Nothing of the schedule works
+        // after this, also not a run that started or a watch.
         let _ = systemctl(&["disable", "--now", &timer(name)]);
+        let _ = systemctl(&["disable", "--now", &service(name)]);
+        let _ = systemctl(&["stop", &service(name)]);
         let mut result = Ok(());
         for file in files(name) {
             match fs::remove_file(&file) {
@@ -630,7 +739,7 @@ mod system {
 
 #[cfg(windows)]
 mod system {
-    use super::{Name, Plan, ScheduleError};
+    use super::{Name, Plan, ScheduleError, Start};
     use std::env;
     use std::io::Write as _;
     use std::path::PathBuf;
@@ -663,12 +772,22 @@ mod system {
         file.write_all(&bytes)
             .and_then(|()| file.flush())
             .map_err(|_| ScheduleError::Storage)?;
-        let place = file.path().to_str().ok_or(ScheduleError::Storage)?;
-        match schtasks(&["/Create", "/TN", plan.name().text(), "/XML", place, "/F"]) {
-            Some(true) => Ok(()),
-            Some(false) => Err(ScheduleError::Refused),
-            None => Err(ScheduleError::Unavailable),
+        // The system does not read a file that a program still has open to write.
+        let file = file.into_temp_path();
+        let place = file.to_str().ok_or(ScheduleError::Storage)?;
+        let name = plan.name().text();
+        // A watch of the schedule that was there does not end when a new task takes its name.
+        let _ = schtasks(&["/End", "/TN", name]);
+        match schtasks(&["/Create", "/TN", name, "/XML", place, "/F"]) {
+            Some(true) => {}
+            Some(false) => return Err(ScheduleError::Refused),
+            None => return Err(ScheduleError::Unavailable),
         }
+        // A watch starts now, and not only when Windows looks the next time.
+        if plan.start() == Start::NewFile {
+            let _ = schtasks(&["/Run", "/TN", name]);
+        }
+        Ok(())
     }
 
     pub(super) fn is_there(name: &Name) -> Result<bool, ScheduleError> {
@@ -679,6 +798,8 @@ mod system {
         if !is_there(name)? {
             return Ok(());
         }
+        // Nothing of the schedule works after this, also not a run that started or a watch.
+        let _ = schtasks(&["/End", "/TN", name.text()]);
         match schtasks(&["/Delete", "/TN", name.text(), "/F"]) {
             Some(true) => Ok(()),
             Some(false) => Err(ScheduleError::Refused),

@@ -95,9 +95,50 @@ impl When {
     }
 }
 
+/// What starts a run without the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Start {
+    /// A moment that repeats.
+    Moment {
+        /// The moment.
+        when: When,
+    },
+    /// A new file of a source, or a file of a source that changed.
+    NewFile,
+}
+
+impl Start {
+    /// The start of a schedule that a person did not choose yet.
+    pub const USUAL: Self = Self::Moment { when: When::USUAL };
+
+    /// Is this a start that exists?
+    #[must_use]
+    pub const fn is_valid(&self) -> bool {
+        match self {
+            Self::Moment { when } => when.is_valid(),
+            Self::NewFile => true,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_is_written_with_its_kind() {
+        let moment = serde_json::to_value(Start::USUAL).unwrap();
+        assert_eq!(moment["type"], "moment");
+        assert_eq!(moment["when"]["hour"], 8);
+        let file = serde_json::to_value(Start::NewFile).unwrap();
+        assert_eq!(file, serde_json::json!({ "type": "newFile" }));
+        assert_eq!(
+            serde_json::from_value::<Start>(file).unwrap(),
+            Start::NewFile
+        );
+        assert!(Start::NewFile.is_valid() && Start::USUAL.is_valid());
+    }
 
     #[test]
     fn a_moment_that_does_not_exist_is_not_valid() {

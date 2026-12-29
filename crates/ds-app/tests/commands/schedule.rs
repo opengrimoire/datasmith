@@ -26,7 +26,7 @@ fn set(app: &App, days: Value, hour: u8, minute: u8) -> Value {
     call(
         app,
         "set_schedule",
-        json!({ "when": when, "language": "en" }),
+        json!({ "start": { "type": "moment", "when": when }, "language": "en" }),
     )
 }
 
@@ -67,7 +67,7 @@ fn a_schedule_is_installed_shown_changed_and_removed_completely() {
     let before = shown(&app);
     assert_eq!(
         before,
-        json!({ "state": "off", "when": null, "next": null, "problem": null })
+        json!({ "state": "off", "start": null, "next": null, "problem": null })
     );
     // A folder has the files for the hand from its first export, with the usual moment.
     assert!(says(
@@ -80,7 +80,7 @@ fn a_schedule_is_installed_shown_changed_and_removed_completely() {
     let on = set(&app, json!({ "type": "month", "day": 3 }), 6, 30);
     assert_eq!(on["state"], "on", "{on}");
     assert_eq!(
-        on["when"],
+        on["start"]["when"],
         json!({ "days": { "type": "month", "day": 3 }, "hour": 6, "minute": 30 })
     );
     let next: jiff::Timestamp = on["next"].as_str().unwrap().parse().unwrap();
@@ -110,7 +110,7 @@ fn a_schedule_is_installed_shown_changed_and_removed_completely() {
     let key = call(&app, "project", json!({}))["key"].clone();
     call(&app, "close_project", json!({}));
     call(&app, "open_project", json!({ "key": key }));
-    assert_eq!(shown(&app)["when"], changed["when"]);
+    assert_eq!(shown(&app)["start"], changed["start"]);
 
     let off = call(&app, "remove_schedule", json!({ "language": "en" }));
     assert_eq!(off, before);
@@ -121,12 +121,70 @@ fn a_schedule_is_installed_shown_changed_and_removed_completely() {
 }
 
 #[test]
+fn a_schedule_for_new_files_is_a_watch_without_a_next_moment() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, scheduler) = scheduled_app(home.path(), Memory::default());
+    saved(&app, home.path());
+    export(&app, home.path(), None);
+    let place = folder(home.path());
+    set(&app, monday(), 8, 0);
+    let names = scheduler.names();
+    let timed = scheduler.plan(&names[0]).unwrap();
+
+    let input = json!({ "start": { "type": "newFile" }, "language": "en" });
+    let on = call(&app, "set_schedule", input);
+    assert_eq!(
+        on,
+        json!({ "state": "on", "start": { "type": "newFile" }, "next": null, "problem": null })
+    );
+    // The same name: the watch takes the place of the moment.
+    assert_eq!(scheduler.names(), names);
+    let plan = scheduler.plan(&names[0]).unwrap();
+    assert_ne!(plan, timed);
+    assert_eq!(plan.command(), "watch");
+    // The files for the hand are those of a watch. A timer of the old moment would start runs again.
+    let files = fs::read_dir(place.join(FOLDER)).unwrap();
+    let files: Vec<String> = files
+        .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert!(
+        files.iter().all(|file| !file.ends_with(".timer")),
+        "{files:?}"
+    );
+    if cfg!(windows) {
+        assert!(ready(&place, TASK).contains("watch --notify"));
+    } else {
+        assert!(ready(&place, ".service").contains(" watch --folder "));
+        assert!(ready(&place, CRON).starts_with("@reboot "));
+    }
+
+    // The page of the next export says how to install the watch.
+    let made = export(&app, home.path(), None);
+    let page = fs::read_to_string(place.join(made["page"].as_str().unwrap())).unwrap();
+    let command = if cfg!(windows) {
+        "schtasks /Run /TN datasmith-d"
+    } else {
+        ".service"
+    };
+    assert!(page.contains(command), "{page}");
+    assert!(!page.contains(".timer"), "{page}");
+
+    let key = call(&app, "project", json!({}))["key"].clone();
+    call(&app, "close_project", json!({}));
+    call(&app, "open_project", json!({ "key": key }));
+    assert_eq!(shown(&app), on);
+    let off = call(&app, "remove_schedule", json!({ "language": "en" }));
+    assert_eq!(off["state"], "off");
+    assert!(scheduler.names().is_empty());
+}
+
+#[test]
 fn a_schedule_needs_a_folder_and_a_moment_that_exists() {
     let home = tempfile::tempdir().unwrap();
     let (app, scheduler) = scheduled_app(home.path(), Memory::default());
     saved(&app, home.path());
     let when = json!({ "days": monday(), "hour": 8, "minute": 0 });
-    let input = json!({ "when": when, "language": "en" });
+    let input = json!({ "start": { "type": "moment", "when": when }, "language": "en" });
     assert_eq!(
         app.call("set_schedule", input).unwrap_err(),
         Problem::NotThere
@@ -140,7 +198,7 @@ fn a_schedule_needs_a_folder_and_a_moment_that_exists() {
         (monday(), 8, 60),
     ] {
         let when = json!({ "days": days, "hour": hour, "minute": minute });
-        let input = json!({ "when": when, "language": "en" });
+        let input = json!({ "start": { "type": "moment", "when": when }, "language": "en" });
         assert_eq!(
             app.call("set_schedule", input).unwrap_err(),
             Problem::Request
@@ -161,7 +219,7 @@ fn a_schedule_that_somebody_removed_outside_of_the_app_shows_as_lost() {
 
     let lost = shown(&app);
     assert_eq!(lost["state"], "lost", "{lost}");
-    assert_eq!(lost["when"], on["when"]);
+    assert_eq!(lost["start"], on["start"]);
     assert_eq!(lost["next"], Value::Null);
 
     assert_eq!(set(&app, monday(), 8, 0)["state"], "on");
@@ -178,7 +236,7 @@ fn a_computer_without_a_scheduler_says_so_and_the_project_stays_as_it_was() {
 
     let refused = set(&app, monday(), 8, 0);
     assert_eq!(refused["state"], "unavailable", "{refused}");
-    assert_eq!(refused["when"], Value::Null);
+    assert_eq!(refused["start"], Value::Null);
     assert!(
         refused["problem"]
             .as_str()
@@ -277,7 +335,7 @@ fn the_page_of_the_folder_says_how_to_install_the_schedule_by_hand() {
     let made = export(&app, home.path(), None);
     let page = folder(home.path()).join(made["page"].as_str().unwrap());
     let page = fs::read_to_string(page).unwrap();
-    assert!(page.contains("At fixed moments"));
+    assert!(page.contains("At fixed moments, or when a new file arrives"));
     let command = if cfg!(windows) {
         "schtasks /Create /TN datasmith-d"
     } else {

@@ -6,7 +6,7 @@ use crate::place::Place;
 use crate::reading::Stored;
 use crate::reading::text::Encoding;
 use crate::recipe::AreaDoubt;
-use crate::schedule::When;
+use crate::schedule::Start;
 use crate::words::plain;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,7 +45,7 @@ pub struct Private {
     pub pipeline: Option<PathBuf>,
     /// When the folder runs by itself on this computer, as the person chose it. The system has the schedule.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub schedule: Option<When>,
+    pub schedule: Option<Start>,
 }
 
 /// It says how much there is, and never what.

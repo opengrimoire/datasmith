@@ -11,6 +11,8 @@ pub enum Command {
     Check,
     /// Read, compare and write.
     Run,
+    /// Wait for new files, and run each time that one is complete.
+    Watch,
     /// Show the open question, or answer it with this word.
     Answer(Option<String>),
     /// Say how to use the command.
@@ -30,6 +32,8 @@ pub struct Args {
     pub json: bool,
     /// True when a run that needs a person shows a notification of the system.
     pub notify: bool,
+    /// For how many seconds a watch waits until a file that stays the same counts as complete.
+    pub wait: Option<u32>,
 }
 
 /// Why the words cannot be used. A word of the person is not repeated with signs that change the terminal.
@@ -41,6 +45,8 @@ pub enum Wrong {
     Unknown(String),
     /// An option that needs a value after it.
     NoValue(&'static str),
+    /// An option with a value that it cannot take.
+    BadValue(&'static str),
     /// More words than the command takes.
     TooMany,
 }
@@ -48,6 +54,20 @@ pub enum Wrong {
 const FOLDER: &str = "--folder";
 const JSON: &str = "--json";
 const NOTIFY: &str = "--notify";
+const WAIT: &str = "--wait";
+
+/// For how many seconds a file must stay the same before a watch reads it, when the person says nothing.
+pub const USUAL_WAIT: u32 = 5;
+/// The longest wait that a person can ask for, in seconds.
+pub const LONGEST_WAIT: u32 = 3_600;
+
+/// The wait of a watch, from its word.
+fn seconds(word: Option<&str>) -> Result<u32, Wrong> {
+    let word = word.filter(|word| !word.is_empty());
+    let seconds = word.ok_or(Wrong::NoValue(WAIT))?.parse::<u32>().ok();
+    let seconds = seconds.filter(|seconds| (1..=LONGEST_WAIT).contains(seconds));
+    seconds.ok_or(Wrong::BadValue(WAIT))
+}
 
 /// Reads the words after the name of the program.
 ///
@@ -59,6 +79,7 @@ pub fn read(words: impl IntoIterator<Item = OsString>) -> Result<Args, Wrong> {
     let mut folder = None;
     let mut json = false;
     let mut notify = false;
+    let mut wait = None;
     let mut plain: Vec<String> = Vec::new();
     while let Some(word) = words.next() {
         let Some(text) = word.to_str() else {
@@ -68,41 +89,35 @@ pub fn read(words: impl IntoIterator<Item = OsString>) -> Result<Args, Wrong> {
             JSON => json = true,
             NOTIFY => notify = true,
             FOLDER => folder = Some(PathBuf::from(words.next().ok_or(Wrong::NoValue(FOLDER))?)),
+            WAIT => {
+                let word = words.next().map(|word| word.to_string_lossy().into_owned());
+                wait = Some(seconds(word.as_deref())?);
+            }
             "-h" | "--help" => plain.insert(0, "help".to_owned()),
             "-V" | "--version" => plain.insert(0, "version".to_owned()),
-            text => match text.strip_prefix("--folder=") {
-                Some(path) if !path.is_empty() => folder = Some(PathBuf::from(path)),
-                Some(_) => return Err(Wrong::NoValue(FOLDER)),
-                None if text.starts_with('-') => return Err(Wrong::Unknown(shown(text))),
-                None => plain.push(text.to_owned()),
+            text => match (text.strip_prefix("--folder="), text.strip_prefix("--wait=")) {
+                (Some(path), _) if !path.is_empty() => folder = Some(PathBuf::from(path)),
+                (Some(_), _) => return Err(Wrong::NoValue(FOLDER)),
+                (_, Some(word)) => wait = Some(seconds(Some(word))?),
+                _ if text.starts_with('-') => return Err(Wrong::Unknown(shown(text))),
+                _ => plain.push(text.to_owned()),
             },
         }
     }
     let mut plain = plain.into_iter();
     let command = match plain.next().as_deref() {
         None => return Err(Wrong::Nothing),
-        Some("help") => {
-            return Ok(Args {
-                command: Command::Help,
-                folder,
-                json,
-                notify,
-            });
-        }
-        Some("version") => {
-            return Ok(Args {
-                command: Command::Version,
-                folder,
-                json,
-                notify,
-            });
-        }
+        Some("help") => Command::Help,
+        Some("version") => Command::Version,
         Some("check") => Command::Check,
         Some("run") => Command::Run,
+        Some("watch") => Command::Watch,
         Some("answer") => Command::Answer(plain.next()),
         Some(other) => return Err(Wrong::Unknown(shown(other))),
     };
-    if plain.next().is_some() {
+    // Help and the version do not look at the other words.
+    let is_strict = !matches!(command, Command::Help | Command::Version);
+    if is_strict && plain.next().is_some() {
         return Err(Wrong::TooMany);
     }
     Ok(Args {
@@ -110,6 +125,7 @@ pub fn read(words: impl IntoIterator<Item = OsString>) -> Result<Args, Wrong> {
         folder,
         json,
         notify,
+        wait,
     })
 }
 
@@ -135,6 +151,7 @@ mod tests {
             folder: Some(PathBuf::from("/data/pipeline")),
             json: true,
             notify: false,
+            wait: None,
         };
         let ways: [&[&str]; 3] = [
             &["run", "--json", "--folder", "/data/pipeline"],
@@ -156,6 +173,20 @@ mod tests {
         assert!(!args(&["run"]).unwrap().notify);
         assert!(args(&["run", "--notify"]).unwrap().notify);
         assert!(args(&["--notify", "run", "--json"]).unwrap().notify);
+    }
+
+    #[test]
+    fn a_watch_takes_its_wait_in_seconds() {
+        let watch = args(&["watch"]).unwrap();
+        assert_eq!((watch.command, watch.wait), (Command::Watch, None));
+        assert_eq!(args(&["watch", "--wait", "30"]).unwrap().wait, Some(30));
+        assert_eq!(args(&["--wait=1", "watch"]).unwrap().wait, Some(1));
+        assert_eq!(args(&["watch", "--wait"]), Err(Wrong::NoValue("--wait")));
+        assert_eq!(args(&["watch", "--wait="]), Err(Wrong::NoValue("--wait")));
+        for word in ["0", "3601", "-5", "2.5", "soon", "99999999999"] {
+            let wrong = Err(Wrong::BadValue("--wait"));
+            assert_eq!(args(&["watch", "--wait", word]), wrong, "{word}");
+        }
     }
 
     #[test]

@@ -1,9 +1,11 @@
 //! The command on a folder: what it writes, what it leaves, and its exit codes.
 
 use crate::answer::{TAKEN, Taken};
+use crate::args::{Args, Command};
 use crate::job::{QUESTION, Question, Stop};
 use crate::told::{Answer, Kind};
-use crate::{start, start_with};
+use crate::watch::Pace;
+use crate::{start, start_with, watched};
 use ds_engine::{Resources, Work};
 use ds_import::Limits;
 use ds_project::pipeline::{Export, Pipeline, export};
@@ -17,8 +19,10 @@ use ds_run::join::Target;
 use ds_run::propose::Draft;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 const SALES: &str =
@@ -482,4 +486,193 @@ fn the_list_of_answers_says_how_the_program_starts_and_what_to_do_when_none_is_r
     let (code, taken) = folder.datasmith(&["answer", "accept"]);
     assert_eq!(code, 0, "{taken}");
     assert!(taken.contains("Start the run again"), "{taken}");
+}
+
+/// What a watch wrote, for a test that reads it while the watch works.
+#[derive(Clone, Default)]
+struct Written(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Written {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Written {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+
+    /// The reports of the runs, one in each line.
+    fn runs(&self) -> Vec<serde_json::Value> {
+        let text = self.text();
+        let lines = text.lines();
+        lines
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    /// Waits until the watch wrote this number of reports.
+    fn waits_for(&self, runs: usize) -> Vec<serde_json::Value> {
+        let end = Instant::now() + Duration::from_secs(120);
+        while self.runs().len() < runs {
+            assert!(
+                Instant::now() < end,
+                "the watch did not run: {}",
+                self.text()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.runs()
+    }
+}
+
+const QUIET: Duration = Duration::from_millis(600);
+
+/// Stops a watch also when its test fails, so that the test ends.
+struct AtEnd<'a>(&'a Stop);
+
+impl Drop for AtEnd<'_> {
+    fn drop(&mut self) {
+        self.0.now();
+    }
+}
+
+impl Folder {
+    /// The words of a watch on the folder.
+    fn watch(&self, json: bool) -> Args {
+        Args {
+            command: Command::Watch,
+            folder: Some(self.folder()),
+            json,
+            notify: false,
+            wait: None,
+        }
+    }
+
+    /// Watches the folder until `during` ends, and gives the exit code of the watch.
+    fn watched(&self, out: &Written, during: impl FnOnce()) -> u8 {
+        let pace = Pace {
+            quiet: QUIET,
+            look: QUIET / 6,
+        };
+        let args = self.watch(true);
+        let stop = Stop::default();
+        let mut out = out.clone();
+        std::thread::scope(|scope| {
+            let watch = scope.spawn(|| watched(&args, pace, &stop, &mut out, &|_, _| {}));
+            let end = AtEnd(&stop);
+            during();
+            drop(end);
+            watch.join().unwrap()
+        })
+    }
+}
+
+#[test]
+fn a_watch_runs_when_a_file_is_complete_and_never_changes_the_files_of_the_person() {
+    let folder = Folder::new(Language::En);
+    let file = folder.home.path().join("ventas.csv");
+    let more = format!("{SALES}A-5;Luz;9,00\nA-6;Eva;1,25\n");
+    let out = Written::default();
+    let code = folder.watched(&out, || {
+        // The file that was there before the watch is read one time.
+        let runs = out.waits_for(1);
+        assert_eq!(runs[0]["parts"][0]["state"], "saved", "{}", runs[0]);
+        assert_eq!(runs[0]["parts"][0]["tables"][0]["rows"], 4);
+        assert_eq!(runs[0]["command"], "watch");
+        // Another program writes the file in two parts. The first part ends in the middle of a row.
+        let (first, rest) = more.split_at(SALES.len() + 9);
+        std::fs::write(&file, first).unwrap();
+        std::thread::sleep(QUIET / 6);
+        let mut open = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .unwrap();
+        open.write_all(rest.as_bytes()).unwrap();
+        drop(open);
+        let runs = out.waits_for(2);
+        assert_eq!(runs[1]["parts"][0]["state"], "saved", "{}", runs[1]);
+        assert_eq!(runs[1]["parts"][0]["tables"][0]["rows"], 6);
+        // Nothing changes, so nothing runs.
+        std::thread::sleep(QUIET * 2);
+        assert_eq!(out.runs().len(), 2);
+    });
+    assert_eq!(code, 0);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), more);
+
+    // A watch that starts again knows the files that it read.
+    let again = Written::default();
+    let code = folder.watched(&again, || std::thread::sleep(QUIET * 2));
+    assert_eq!((code, again.text()), (0, String::new()));
+    // A file that came while nobody watched is read by the next watch.
+    folder.write(&format!("{more}A-7;Ana;2,00\n"));
+    let later = Written::default();
+    let code = folder.watched(&later, || {
+        let runs = later.waits_for(1);
+        assert_eq!(runs[0]["parts"][0]["tables"][0]["rows"], 7, "{}", runs[0]);
+    });
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn a_question_stops_a_watch_from_running_again_until_the_person_answers() {
+    let folder = Folder::new(Language::En);
+    assert_eq!(folder.datasmith(&["run"]).0, 0);
+    let out = Written::default();
+    let code = folder.watched(&out, || {
+        out.waits_for(1);
+        // A file with far fewer rows needs a person.
+        folder.write("Folio;Cliente;Importe\nA-1;Ana;1,50\n");
+        let runs = out.waits_for(2);
+        assert_eq!(runs[1]["exit"], 2, "{}", runs[1]);
+        std::thread::sleep(QUIET * 2);
+        assert_eq!(out.runs().len(), 2);
+        // The answer comes from another terminal, and the watch does the run that waited.
+        let (code, said) = folder.datasmith(&["answer", "accept"]);
+        assert_eq!(code, 0, "{said}");
+        let runs = out.waits_for(3);
+        assert_eq!(runs[2]["exit"], 0, "{}", runs[2]);
+        assert_eq!(runs[2]["parts"][0]["tables"][0]["rows"], 1);
+    });
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn a_watch_says_that_it_waits_and_ends_with_code_0_when_it_is_stopped() {
+    for (language, said) in [
+        (Language::En, "Waiting for new files. Stop with Ctrl+C.\n"),
+        (
+            Language::Es,
+            "Esperando archivos nuevos. Detén con Ctrl+C.\n",
+        ),
+    ] {
+        let folder = Folder::new(language);
+        folder.stop.now();
+        assert_eq!(folder.datasmith(&["watch"]), (0, said.to_owned()));
+        assert!(!folder.database().exists());
+    }
+}
+
+#[test]
+fn a_watch_on_a_folder_that_cannot_run_says_why_and_ends() {
+    let folder = Folder::new(Language::En);
+    let settings = folder.folder().join("settings.toml");
+    let text = std::fs::read_to_string(&settings).unwrap();
+    let from = text.find("[sources.").unwrap();
+    let to = text.find("[destination]").unwrap();
+    std::fs::write(&settings, format!("{}{}", &text[..from], &text[to..])).unwrap();
+    let (code, said) = folder.datasmith(&["watch"]);
+    assert_eq!(code, 2, "{said}");
+    assert!(said.contains("settings.toml"), "{said}");
+    let nowhere = folder.home.path().join("nowhere");
+    let words = ["watch", "--folder"].map(OsString::from);
+    let words = words.into_iter().chain([nowhere.into()]);
+    let mut out = Vec::new();
+    assert_eq!(start(words, &folder.stop, &mut out), 1);
 }

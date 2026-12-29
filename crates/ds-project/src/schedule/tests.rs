@@ -18,25 +18,98 @@ fn folder(name: &str) -> PathBuf {
 
 fn plan(when: When, name: &str) -> Plan {
     let schedule = Name::new("datasmith-test-texts").unwrap();
-    Plan::new(schedule, when, &folder(name), "datasmith").unwrap()
+    Plan::new(schedule, Start::Moment { when }, &folder(name), "datasmith").unwrap()
 }
 
 fn at(days: Days, hour: u8, minute: u8) -> When {
     When { days, hour, minute }
 }
 
+const fn moment(when: When) -> Start {
+    Start::Moment { when }
+}
+
+/// The plan of a watch.
+fn watch(name: &str) -> Plan {
+    let schedule = Name::new("datasmith-test-texts").unwrap();
+    Plan::new(schedule, Start::NewFile, &folder(name), "datasmith").unwrap()
+}
+
+#[test]
+fn a_watch_is_a_service_that_stays_and_has_no_timer() {
+    let plan = watch("sales");
+    assert_eq!(plan.timer(), None);
+    let service = plan.service();
+    assert!(
+        service.contains(" ./datasmith watch --folder "),
+        "{service}"
+    );
+    assert!(
+        service.contains("--notify\nRestart=on-failure\n"),
+        "{service}"
+    );
+    assert!(service.contains("WantedBy=default.target"), "{service}");
+    assert!(!service.contains("oneshot"), "{service}");
+    let now = date(2027, 1, 4)
+        .at(9, 0, 0, 0)
+        .to_zoned_datetime(TimeZone::UTC)
+        .unwrap();
+    let files: Vec<String> = plan.ready(&now).into_iter().map(|file| file.name).collect();
+    if cfg!(windows) {
+        assert_eq!(files, [TASK]);
+    } else {
+        assert_eq!(files, ["datasmith-test-texts.service", CRON]);
+    }
+    assert!(plan.cron().starts_with("@reboot "), "{}", plan.cron());
+    assert!(plan.cron().contains(" watch --folder "), "{}", plan.cron());
+}
+
+#[test]
+fn the_task_of_a_watch_comes_back_by_itself_and_has_no_end() {
+    let task = watch("Tom & Ana's <files>").task(date(2027, 1, 4));
+    assert!(task.contains("<Interval>PT5M</Interval>"), "{task}");
+    assert!(
+        task.contains("<StartBoundary>2027-01-04T00:00:00</StartBoundary>"),
+        "{task}"
+    );
+    assert!(
+        task.contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"),
+        "{task}"
+    );
+    assert!(
+        task.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"),
+        "{task}"
+    );
+    assert!(task.contains("powershell.exe</Command>"), "{task}");
+    assert!(
+        task.contains(
+            "&amp; &apos;.\\datasmith&apos; watch --notify; exit $LASTEXITCODE&quot;</Arguments>"
+        ),
+        "{task}"
+    );
+    // The folder is the place where the task starts, and never a part of the text that the shell reads.
+    assert!(
+        task.contains("Tom &amp; Ana&apos;s &lt;files&gt;</WorkingDirectory>"),
+        "{task}"
+    );
+    assert_eq!(task.matches("Tom &amp; Ana").count(), 1, "{task}");
+    assert!(!task.contains("LogonTrigger"), "{task}");
+}
+
 #[test]
 fn the_timer_says_when_and_starts_a_missed_run_later() {
-    let timer = plan(MONDAY, "sales").timer();
+    let timer = plan(MONDAY, "sales").timer().unwrap();
     assert!(
         timer.contains("\nOnCalendar=Mon *-*-* 08:00:00\n"),
         "{timer}"
     );
     assert!(timer.contains("\nPersistent=true\n"), "{timer}");
     assert!(timer.contains("\nWantedBy=timers.target\n"), "{timer}");
-    let each = plan(at(Days::Every, 23, 5), "sales").timer();
+    let each = plan(at(Days::Every, 23, 5), "sales").timer().unwrap();
     assert!(each.contains("\nOnCalendar=*-*-* 23:05:00\n"), "{each}");
-    let month = plan(at(Days::Month { day: 3 }, 6, 30), "sales").timer();
+    let month = plan(at(Days::Month { day: 3 }, 6, 30), "sales")
+        .timer()
+        .unwrap();
     assert!(month.contains("\nOnCalendar=*-*-03 06:30:00\n"), "{month}");
 }
 
@@ -144,19 +217,19 @@ fn the_line_of_cron_counts_the_week_from_sunday_and_keeps_the_signs_of_a_path() 
 fn a_path_that_a_file_of_the_system_cannot_name_is_refused() {
     let name = || Name::new("datasmith-test-texts").unwrap();
     for wrong in ["sales", "", "./sales"] {
-        let plan = Plan::new(name(), MONDAY, Path::new(wrong), "datasmith");
+        let plan = Plan::new(name(), moment(MONDAY), Path::new(wrong), "datasmith");
         assert_eq!(plan, Err(ScheduleError::Path), "{wrong}");
     }
     for wrong in ["a\nb", "a\"b", "a\u{7}b", "a "] {
-        let plan = Plan::new(name(), MONDAY, &folder(wrong), "datasmith");
+        let plan = Plan::new(name(), moment(MONDAY), &folder(wrong), "datasmith");
         assert_eq!(plan, Err(ScheduleError::Path), "{wrong:?}");
     }
     for wrong in ["", "-x", "a b", "a/b", "a=b", "a'b"] {
-        let plan = Plan::new(name(), MONDAY, &folder("sales"), wrong);
+        let plan = Plan::new(name(), moment(MONDAY), &folder("sales"), wrong);
         assert_eq!(plan, Err(ScheduleError::Path), "{wrong:?}");
     }
     let never = at(Days::Month { day: 31 }, 8, 0);
-    let plan = Plan::new(name(), never, &folder("sales"), "datasmith");
+    let plan = Plan::new(name(), moment(never), &folder("sales"), "datasmith");
     assert_eq!(plan, Err(ScheduleError::Moment));
 }
 
@@ -249,7 +322,7 @@ fn the_system_installs_starts_and_removes_a_schedule_completely() {
     let script = "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/said\"\nexit 2\n";
     std::fs::write(&program, script).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let plan = Plan::new(name.clone(), MONDAY, &folder, "datasmith").unwrap();
+    let plan = Plan::new(name.clone(), moment(MONDAY), &folder, "datasmith").unwrap();
     let guard = Guard(name.clone());
 
     System.install(&plan).unwrap();
@@ -280,7 +353,7 @@ fn the_system_installs_starts_and_removes_a_schedule_completely() {
 
     // The same name again takes the place of the first one.
     let other = at(Days::Every, 5, 30);
-    let plan = Plan::new(name.clone(), other, &folder, "datasmith").unwrap();
+    let plan = Plan::new(name.clone(), moment(other), &folder, "datasmith").unwrap();
     System.install(&plan).unwrap();
     let (_, calendar) = systemctl(&["show", &timer, "--property=TimersCalendar", "--value"]);
     assert!(calendar.contains("05:30:00"), "{calendar}");
@@ -300,6 +373,112 @@ fn the_system_installs_starts_and_removes_a_schedule_completely() {
     drop(guard);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn the_system_starts_a_watch_at_once_and_stops_it_when_the_schedule_is_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    let name = test_name();
+    // A computer without the services of a user, such as a container, cannot show this.
+    if System.is_there(&name) == Err(ScheduleError::Unavailable) {
+        return;
+    }
+    let systemctl = |words: &[&str]| {
+        let output = Command::new("systemctl")
+            .arg("--user")
+            .args(words)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("Ana's %h data");
+    std::fs::create_dir(&folder).unwrap();
+    let program = folder.join("datasmith");
+    // A program that says how it was started and then stays, as a watch does.
+    let script = "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/said\"\nexec sleep 600\n";
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let guard = Guard(name.clone());
+    let service = format!("{}.service", name.text());
+
+    // A schedule at a moment is there first. The watch takes its place, and the timer goes away.
+    let plan = Plan::new(name.clone(), moment(MONDAY), &folder, "datasmith").unwrap();
+    System.install(&plan).unwrap();
+    let plan = Plan::new(name.clone(), Start::NewFile, &folder, "datasmith").unwrap();
+    System.install(&plan).unwrap();
+    assert_eq!(System.is_there(&name), Ok(true));
+    let files = System::files(&name);
+    let there: Vec<bool> = files.iter().map(|file| file.exists()).collect();
+    assert_eq!(there, [true, false], "{files:?}");
+
+    let said = folder.join("said");
+    let start = Instant::now();
+    while !said.exists() && start.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let words = std::fs::read_to_string(&said).unwrap();
+    let words: Vec<&str> = words.lines().collect();
+    assert_eq!(
+        words,
+        ["watch", "--folder", folder.to_str().unwrap(), "--notify"]
+    );
+    assert_eq!(systemctl(&["is-active", &service]), "active");
+
+    System.remove(&name).unwrap();
+    assert_eq!(System.is_there(&name), Ok(false));
+    assert!(files.iter().all(|file| !file.exists()), "{files:?}");
+    let pattern = format!("{}.*", name.text());
+    assert_eq!(systemctl(&["list-unit-files", "--no-legend", &pattern]), "");
+    assert_eq!(
+        systemctl(&["list-units", "--all", "--no-legend", &pattern]),
+        ""
+    );
+    drop(guard);
+}
+
+/// Installs a schedule. When the system refuses it, the test says what the system says about the same task.
+#[cfg(windows)]
+fn installed(plan: &Plan) {
+    let Err(error) = System.install(plan) else {
+        return;
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join(TASK);
+    std::fs::write(&file, plan.task_file(date(2027, 1, 4))).unwrap();
+    let said = std::process::Command::new("schtasks.exe")
+        .args(["/Create", "/TN", plan.name().text(), "/F", "/XML"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let (out, problem) = (said.stdout, said.stderr);
+    panic!(
+        "{error:?}: {} {}",
+        String::from_utf8_lossy(&out),
+        String::from_utf8_lossy(&problem)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn the_system_takes_the_task_of_a_watch_and_removes_it() {
+    let name = test_name();
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("Tom & Ana's files");
+    std::fs::create_dir(&folder).unwrap();
+    // The program is not there, so the task that starts at once ends at once.
+    let plan = Plan::new(name.clone(), Start::NewFile, &folder, "datasmith.exe").unwrap();
+    let guard = Guard(name.clone());
+
+    installed(&plan);
+    assert_eq!(System.is_there(&name), Ok(true));
+    System.remove(&name).unwrap();
+    assert_eq!(System.is_there(&name), Ok(false));
+    drop(guard);
+}
+
 #[cfg(windows)]
 #[test]
 fn the_system_installs_finds_and_removes_a_task() {
@@ -307,14 +486,14 @@ fn the_system_installs_finds_and_removes_a_task() {
     let home = tempfile::tempdir().unwrap();
     let folder = home.path().join("Tom & Ana's files");
     std::fs::create_dir(&folder).unwrap();
-    let plan = Plan::new(name.clone(), MONDAY, &folder, "datasmith.exe").unwrap();
+    let plan = Plan::new(name.clone(), moment(MONDAY), &folder, "datasmith.exe").unwrap();
     let guard = Guard(name.clone());
 
     assert_eq!(System.is_there(&name), Ok(false));
-    System.install(&plan).unwrap();
+    installed(&plan);
     assert_eq!(System.is_there(&name), Ok(true));
     // The same name again takes the place of the first one.
-    System.install(&plan).unwrap();
+    installed(&plan);
     System.remove(&name).unwrap();
     assert_eq!(System.is_there(&name), Ok(false));
     // To remove what is not there is not an error.

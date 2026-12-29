@@ -17,6 +17,7 @@ pub const fn help(language: Language) -> &'static str {
 Commands:
   datasmith check           Read the files and say what a run would do. Nothing changes.
   datasmith run             Read the files and save the result.
+  datasmith watch           Wait for new files, and run each time that one is complete.
   datasmith answer          Show the open question.
   datasmith answer <word>   Answer the open question with one of its words.
   datasmith help            Show this text.
@@ -25,7 +26,8 @@ Commands:
 Options:
   --folder <path>   The pipeline folder. Without it: this folder, or the folder of the program.
   --json            Write the result as JSON.
-  --notify          With run: show a notification of the system when the run needs a person.
+  --notify          With run and watch: show a notification of the system when a run needs a person.
+  --wait <seconds>  With watch: a file is complete when it stays the same for this time. Usually 5.
 
 Exit codes:
   0   Saved, or nothing was new.
@@ -42,6 +44,7 @@ In a terminal in the pipeline folder on Linux, write `./datasmith` in place of `
 Comandos:
   datasmith check           Lee los archivos y dice qué haría una ejecución. Nada cambia.
   datasmith run             Lee los archivos y guarda el resultado.
+  datasmith watch           Espera archivos nuevos, y ejecuta cada vez que uno está completo.
   datasmith answer          Muestra la pregunta abierta.
   datasmith answer <word>   Responde la pregunta abierta con una de sus palabras.
   datasmith help            Muestra este texto.
@@ -50,7 +53,8 @@ Comandos:
 Opciones:
   --folder <ruta>   La carpeta de proceso. Sin ella: esta carpeta, o la carpeta del programa.
   --json            Escribe el resultado como JSON.
-  --notify          Con run: muestra una notificación del sistema cuando la ejecución necesita a una persona.
+  --notify          Con run y watch: muestra una notificación del sistema cuando una ejecución necesita a una persona.
+  --wait <segundos> Con watch: un archivo está completo cuando no cambia durante este tiempo. Normalmente 5.
 
 Códigos de salida:
   0   Se guardó, o no había nada nuevo.
@@ -84,6 +88,16 @@ pub fn wrong(wrong: &crate::args::Wrong, language: Language) -> String {
         }
         Wrong::NoValue(option) if es => format!("Falta el valor de `{option}`."),
         Wrong::NoValue(option) => format!("The value of `{option}` is missing."),
+        Wrong::BadValue(option) if es => {
+            format!(
+                "El valor de `{option}` no sirve. Escribe `datasmith help` para ver cuál acepta."
+            )
+        }
+        Wrong::BadValue(option) => {
+            format!(
+                "The value of `{option}` cannot be used. Write `datasmith help` to see what it takes."
+            )
+        }
         Wrong::TooMany if es => {
             "Hay demasiadas palabras. Escribe `datasmith help` para ver la lista.".to_owned()
         }
@@ -353,6 +367,10 @@ pub enum Line {
     NoProgram,
     /// The app does not have a password or a key that the folder needs.
     NotKept,
+    /// What a watch says when it starts.
+    Watching,
+    /// A watch has no file and no folder to look at.
+    NothingToWatch,
     /// The notification of a run that waits for a person.
     NeedsPerson,
     /// The notification of a run that a rule stopped.
@@ -445,6 +463,14 @@ pub const fn line(line: Line, language: Language) -> &'static str {
         }
         Line::NotKept => {
             "The app does not have all passwords and keys. Write the missing ones into the folder."
+        }
+        Line::Watching if es => "Esperando archivos nuevos. Detén con Ctrl+C.",
+        Line::Watching => "Waiting for new files. Stop with Ctrl+C.",
+        Line::NothingToWatch if es => {
+            "Ninguna fuente de este proceso es un archivo o una carpeta, así que no hay nada que esperar."
+        }
+        Line::NothingToWatch => {
+            "No source of this pipeline is a file or a folder, so there is nothing to wait for."
         }
         Line::NeedsPerson if es => {
             "Una ejecución se detuvo y te necesita. Abre el proyecto en DataSmith para ver qué pregunta."

@@ -3940,12 +3940,12 @@ export type ScheduleView = {
  */
 state: ScheduleState, 
 /**
- * The moment that the person chose. A schedule that is on without it is one that the project does not know,
+ * The start that the person chose. A schedule that is on without it is one that the project does not know,
  * and it can only be removed.
  */
-when: WhenView | null, 
+start: StartView | null, 
 /**
- * The next start, as `2026-01-31T08:00:00Z`, when the schedule is on.
+ * The next start, as `2026-01-31T08:00:00Z`, when the schedule is on and starts at a moment.
  */
 next: string | null, 
 /**
@@ -4081,13 +4081,13 @@ authority: string | null,
 hasPassword: boolean, };
 
 /**
- * A new moment for the schedule.
+ * A new start for the schedule.
  */
 export type SetScheduleInput = { 
 /**
- * The moment.
+ * What starts a run.
  */
-when: WhenView, 
+start: StartView, 
 /**
  * The language of the person.
  */
@@ -4319,6 +4319,15 @@ more: boolean,
  * True when the column has too many values. Then the least common ones were not compared.
  */
 leftOut: boolean, };
+
+/**
+ * What starts a run without the app.
+ */
+export type StartView = { "type": "moment", 
+/**
+ * The moment.
+ */
+when: WhenView, } | { "type": "newFile" };
 
 /**
  * A small answer that the interface can ask for often.

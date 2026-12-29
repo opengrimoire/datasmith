@@ -24,7 +24,7 @@ use ds_recipe::ids::{CopyId, KeyId};
 use ds_recipe::place::Place;
 use ds_recipe::private::Private;
 use ds_recipe::recipe::Recipe;
-use ds_recipe::schedule::When;
+use ds_recipe::schedule::Start;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -520,7 +520,7 @@ fn keys_of(state: &State) -> Result<Keys, ProjectError> {
 }
 
 /// The page of instructions of a folder, with the files that its settings name.
-fn page(pipeline: &Pipeline, recipe: &Recipe, schedule: Option<&Name>) -> String {
+fn page(pipeline: &Pipeline, recipe: &Recipe, schedule: Option<&Plan>) -> String {
     let secrets = pipeline.secrets();
     let secrets = secrets.iter().filter_map(|secret| {
         let file = secret.file.as_ref()?;
@@ -538,9 +538,10 @@ fn page(pipeline: &Pipeline, recipe: &Recipe, schedule: Option<&Name>) -> String
     let facts = guide::Facts {
         project: recipe.name.clone(),
         secrets: secrets.collect(),
-        schedule: schedule.map(|name| guide::Schedule {
-            name: name.text().to_owned(),
+        schedule: schedule.map(|plan| guide::Schedule {
+            name: plan.name().text().to_owned(),
             is_windows: cfg!(windows),
+            is_watch: plan.start() == Start::NewFile,
         }),
     };
     guide::page(pipeline.language(), &facts)
@@ -663,13 +664,13 @@ fn export_to(
             extras: &extras,
         },
     )?;
-    let when = state.snapshot.private.schedule;
+    let start = state.snapshot.private.schedule;
     // A folder whose path a file of the system cannot name has no files of a schedule.
-    let plan = schedule::plan(state, when.unwrap_or(When::USUAL), folder);
+    let plan = schedule::plan(state, start.unwrap_or(Start::USUAL), folder);
     if let Ok(plan) = &plan {
         schedule::write_ready(&pipeline, plan)?;
     }
-    let page = page(&pipeline, &recipe, plan.as_ref().ok().map(Plan::name));
+    let page = page(&pipeline, &recipe, plan.as_ref().ok());
     pipeline.add(&Extra {
         name: guide::page_name(pipeline.language()),
         content: Content::Text(&page),
@@ -687,7 +688,7 @@ fn export_to(
             .project
             .change_private(|private| private.pipeline = Some(folder))?;
         state.refresh_private();
-        if when.is_some() {
+        if start.is_some() {
             move_schedule(scheduler, &schedule::name(state), plan).map_err(Failed::Schedule)?;
         }
     }

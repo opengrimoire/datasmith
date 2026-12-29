@@ -71,6 +71,8 @@ pub struct Schedule {
     pub name: String,
     /// True when the files are for Windows.
     pub is_windows: bool,
+    /// True when the schedule waits for new files, and false when it starts at fixed moments.
+    pub is_watch: bool,
 }
 
 /// The place of the name of a schedule in a sentence of [`Timed`].
@@ -82,13 +84,16 @@ struct Timed {
     app: &'static str,
     systemd: &'static [&'static str],
     windows: &'static [&'static str],
+    watch_systemd: &'static [&'static str],
+    watch_windows: &'static [&'static str],
     moved: &'static str,
 }
 
 const TIMED_EN: Timed = Timed {
-    title: "At fixed moments",
-    app: "The app can start this folder at fixed moments: open the project, go to the screen Run and choose the \
-          moment. The app installs the schedule for your user, shows it, and removes it completely.",
+    title: "At fixed moments, or when a new file arrives",
+    app: "The app can start this folder at fixed moments, or each time a new file arrives: open the project, go \
+          to the screen Run and choose. The app installs the schedule for your user, shows it, and removes it \
+          completely.",
     systemd: &[
         "To do it by hand, the folder <code>schedule</code> has the files, with the paths of this folder and the \
          moment that the app had. With systemd, a run that the computer missed starts later, one time:",
@@ -117,14 +122,47 @@ const TIMED_EN: Timed = Timed {
         "The task works while your user is logged on. A run of a schedule shows a notification of Windows when \
          it needs you. The notification says only that a run stopped, and never a value of your data.",
     ],
+    watch_systemd: &[
+        "To do it by hand, the folder <code>schedule</code> has the files, with the paths of this folder. The \
+         service waits for new files of your sources, and runs when a file is complete. It never moves or \
+         deletes your files:",
+        "$ mkdir -p ~/.config/systemd/user\n\
+         cp schedule/{name}.service ~/.config/systemd/user/\n\
+         systemctl --user daemon-reload\n\
+         systemctl --user enable --now {name}.service",
+        "To remove it:",
+        "$ systemctl --user disable --now {name}.service\n\
+         rm ~/.config/systemd/user/{name}.service\n\
+         systemctl --user daemon-reload",
+        "The service works while your user is logged in. An administrator can let it work always, with \
+         <code>loginctl enable-linger</code> and your user name.",
+        "Without systemd, write <code>crontab -e</code> and add the line of <code>schedule/cron.txt</code>. It \
+         starts to wait when the computer starts.",
+        "A run shows a notification when it needs you, on a desktop that has the program \
+         <code>notify-send</code>. The notification says only that a run stopped, and never a value of your data.",
+    ],
+    watch_windows: &[
+        "To do it by hand, <code>schedule\\task.xml</code> is a task for the Task Scheduler, with the paths of \
+         this folder. It waits for new files of your sources, and runs when a file is complete. It never moves \
+         or deletes your files. Windows looks every five minutes whether it still waits, and starts it again \
+         when it does not. In a terminal in this folder:",
+        "$ schtasks /Create /TN {name} /XML schedule\\task.xml\n\
+         schtasks /Run /TN {name}",
+        "To remove it:",
+        "$ schtasks /End /TN {name}\n\
+         schtasks /Delete /TN {name} /F",
+        "The task works while your user is logged on. A run shows a notification of Windows when it needs you. \
+         The notification says only that a run stopped, and never a value of your data.",
+    ],
     moved: "When this folder moves, the paths in these files are old. Create the folder again from the app, or \
             correct the paths, and install the schedule again.",
 };
 
 const TIMED_ES: Timed = Timed {
-    title: "En momentos fijos",
-    app: "La aplicación puede iniciar esta carpeta en momentos fijos: abre el proyecto, ve a la pantalla Ejecutar \
-          y elige el momento. La aplicación instala el horario para tu usuario, lo muestra y lo quita por completo.",
+    title: "En momentos fijos, o cuando llega un archivo nuevo",
+    app: "La aplicación puede iniciar esta carpeta en momentos fijos, o cada vez que llega un archivo nuevo: abre \
+          el proyecto, ve a la pantalla Ejecutar y elige. La aplicación instala el horario para tu usuario, lo \
+          muestra y lo quita por completo.",
     systemd: &[
         "Para hacerlo a mano, la carpeta <code>schedule</code> tiene los archivos, con las rutas de esta carpeta \
          y el momento que la aplicación tenía. Con systemd, una ejecución que la computadora no pudo hacer \
@@ -156,6 +194,40 @@ const TIMED_ES: Timed = Timed {
          notificación de Windows cuando te necesita. La notificación solo dice que una ejecución se detuvo, y \
          nunca un valor de tus datos.",
     ],
+    watch_systemd: &[
+        "Para hacerlo a mano, la carpeta <code>schedule</code> tiene los archivos, con las rutas de esta \
+         carpeta. El servicio espera archivos nuevos de tus fuentes y ejecuta cuando un archivo está completo. \
+         Nunca mueve ni borra tus archivos:",
+        "$ mkdir -p ~/.config/systemd/user\n\
+         cp schedule/{name}.service ~/.config/systemd/user/\n\
+         systemctl --user daemon-reload\n\
+         systemctl --user enable --now {name}.service",
+        "Para quitarlo:",
+        "$ systemctl --user disable --now {name}.service\n\
+         rm ~/.config/systemd/user/{name}.service\n\
+         systemctl --user daemon-reload",
+        "El servicio trabaja mientras tu usuario tiene una sesión abierta. Un administrador puede dejarlo \
+         trabajar siempre, con <code>loginctl enable-linger</code> y tu nombre de usuario.",
+        "Sin systemd, escribe <code>crontab -e</code> y agrega la línea de <code>schedule/cron.txt</code>. \
+         Empieza a esperar cuando la computadora inicia.",
+        "Una ejecución muestra una notificación cuando te necesita, en un escritorio que tiene el programa \
+         <code>notify-send</code>. La notificación solo dice que una ejecución se detuvo, y nunca un valor de \
+         tus datos.",
+    ],
+    watch_windows: &[
+        "Para hacerlo a mano, <code>schedule\\task.xml</code> es una tarea para el Programador de tareas, con las \
+         rutas de esta carpeta. Espera archivos nuevos de tus fuentes y ejecuta cuando un archivo está completo. \
+         Nunca mueve ni borra tus archivos. Windows revisa cada cinco minutos si todavía espera, y la inicia otra \
+         vez cuando no. En una terminal en esta carpeta:",
+        "$ schtasks /Create /TN {name} /XML schedule\\task.xml\n\
+         schtasks /Run /TN {name}",
+        "Para quitarla:",
+        "$ schtasks /End /TN {name}\n\
+         schtasks /Delete /TN {name} /F",
+        "La tarea trabaja mientras tu usuario tiene una sesión abierta. Una ejecución muestra una notificación \
+         de Windows cuando te necesita. La notificación solo dice que una ejecución se detuvo, y nunca un valor \
+         de tus datos.",
+    ],
     moved: "Cuando esta carpeta se mueve, las rutas de estos archivos son viejas. Crea la carpeta otra vez desde \
             la aplicación, o corrige las rutas, e instala el horario de nuevo.",
 };
@@ -174,10 +246,11 @@ fn timed(page: &mut String, words: &Timed, schedule: &Schedule) {
     let name = escaped(&schedule.name);
     let _ = writeln!(page, "<h2>{}</h2>", words.title);
     paragraph(page, words.app);
-    let by_hand = if schedule.is_windows {
-        words.windows
-    } else {
-        words.systemd
+    let by_hand = match (schedule.is_windows, schedule.is_watch) {
+        (true, false) => words.windows,
+        (false, false) => words.systemd,
+        (true, true) => words.watch_windows,
+        (false, true) => words.watch_systemd,
     };
     for text in by_hand {
         paragraph(page, &text.replace(NAME, &name));
@@ -554,9 +627,43 @@ mod tests {
             schedule: Some(Schedule {
                 name: "datasmith-d00000000000000a1".to_owned(),
                 is_windows,
+                is_watch: false,
             }),
             ..Facts::default()
         }
+    }
+
+    fn watched(is_windows: bool) -> Facts {
+        let mut facts = scheduled(is_windows);
+        if let Some(schedule) = &mut facts.schedule {
+            schedule.is_watch = true;
+        }
+        facts
+    }
+
+    #[test]
+    fn the_page_of_a_watch_installs_a_service_or_a_task_that_waits_and_never_a_timer() {
+        for (language, words) in [(Language::En, &TIMED_EN), (Language::Es, &TIMED_ES)] {
+            let linux = page(language, &watched(false));
+            assert!(linux.contains(words.title));
+            assert!(
+                linux.contains("systemctl --user enable --now datasmith-d00000000000000a1.service")
+            );
+            assert!(
+                linux
+                    .contains("systemctl --user disable --now datasmith-d00000000000000a1.service")
+            );
+            assert!(!linux.contains(".timer") && !linux.contains(NAME));
+            assert!(!linux.contains("schtasks"));
+
+            let windows = page(language, &watched(true));
+            assert!(windows.contains("schtasks /Run /TN datasmith-d00000000000000a1"));
+            assert!(windows.contains("schtasks /End /TN datasmith-d00000000000000a1"));
+            assert!(windows.contains("schtasks /Delete /TN datasmith-d00000000000000a1 /F"));
+            assert!(!windows.contains("systemctl") && !windows.contains(NAME));
+        }
+        assert_eq!(TIMED_EN.watch_systemd.len(), TIMED_ES.watch_systemd.len());
+        assert_eq!(TIMED_EN.watch_windows.len(), TIMED_ES.watch_windows.len());
     }
 
     #[test]
