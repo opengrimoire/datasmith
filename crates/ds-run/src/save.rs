@@ -1822,6 +1822,21 @@ pub fn tidy(runs: &Runs) -> Result<(), RunError> {
     tidy_with(runs, None)
 }
 
+/// When the last run saved in a place. The records name the real place of a file, without links, so the place is
+/// compared in that form.
+///
+/// # Errors
+///
+/// When the records cannot be read.
+pub fn last_saved_at(runs: &Runs, place: &Place) -> Result<Option<Timestamp>, RunError> {
+    let real = match place {
+        Place::File(file) => resolve(file).map_or_else(|_| place.clone(), Place::from),
+        Place::Server(_) => place.clone(),
+    };
+    let saved = runs.last_saved_in(&real).map_err(|_| RunError::Record)?;
+    Ok(saved.and_then(|run| run.ended))
+}
+
 pub(crate) fn tidy_with(runs: &Runs, site: Option<Site<'_>>) -> Result<(), RunError> {
     for (id, mut record) in runs.last(usize::MAX).map_err(|_| RunError::Record)? {
         let is_open = record.outcome == Outcome::Started;

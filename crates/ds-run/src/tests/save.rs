@@ -4,7 +4,7 @@ use super::{SALES, Test, context};
 use crate::RunError;
 use crate::compare::Accepted;
 use crate::run::{Run, State};
-use crate::save::{Decision, End, Target, remember, save, tidy};
+use crate::save::{Decision, End, Target, last_saved_at, remember, save, tidy};
 use ds_engine::Work;
 use ds_import::ReadError;
 use ds_output::sqlite::{Found, look, resolve};
@@ -235,6 +235,43 @@ fn the_next_run_replaces_its_own_database_without_a_question() {
     saving.saves();
     let found = saving.rows("SELECT CAST(count(*) AS TEXT) FROM ventas_csv");
     assert_eq!(found, [cells(["5"])]);
+}
+
+/// Another way to write the place of a file: through a link to its folder. On Windows the place stays, because
+/// the real place of a file is never written there as a person writes it.
+fn written_in_another_way(folder: &Path, place: &Path) -> PathBuf {
+    #[cfg(unix)]
+    {
+        let link = folder.join("link");
+        std::os::unix::fs::symlink(folder, &link).unwrap();
+        link.join(place.file_name().unwrap())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = folder;
+        place.to_owned()
+    }
+}
+
+#[test]
+fn the_moment_of_the_last_save_is_found_when_the_place_is_written_in_another_way() {
+    let mut saving = Saving::new("ventas.csv", PLAIN);
+    let real = saving.place.clone();
+    saving.place = written_in_another_way(saving.test.folder.path(), &real);
+    assert_eq!(
+        last_saved_at(&saving.runs, &saving.place.clone().into()),
+        Ok(None)
+    );
+    saving.saves();
+    let ended = saving.last().ended;
+    assert!(ended.is_some());
+    // The record names the real place. The place of the settings and the real place give the same moment.
+    assert_eq!(saving.last().destination, resolve(&real).unwrap().into());
+    for place in [saving.place.clone(), real] {
+        assert_eq!(last_saved_at(&saving.runs, &place.into()), Ok(ended));
+    }
+    let other = saving.test.folder.path().join("other.sqlite");
+    assert_eq!(last_saved_at(&saving.runs, &other.into()), Ok(None));
 }
 
 #[test]

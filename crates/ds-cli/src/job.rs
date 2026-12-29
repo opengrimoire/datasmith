@@ -365,9 +365,9 @@ impl<'a> Job<'a> {
         let Some(destination) = self.snapshot.private.destination.as_ref() else {
             return Ok(None);
         };
-        let saved = self.pipeline.runs().last_saved_in(destination);
+        let saved = save::last_saved_at(&self.pipeline.runs(), destination);
         let saved = saved.map_err(|_| PipelineError::Storage)?;
-        Ok(saved.and_then(|run| run.ended).map(|saved| Made {
+        Ok(saved.map(|saved| Made {
             revision: self.pipeline.manifest().revision,
             saved,
             place: place.clone(),
