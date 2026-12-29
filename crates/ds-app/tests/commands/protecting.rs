@@ -213,10 +213,6 @@ fn a_person_confirms_the_guesses_and_saves_a_copy_without_any_original() {
         number(&place, "SELECT count(*) FROM patients"),
         i64::from(PEOPLE)
     );
-    // The file of the person and the working data are the only places with originals.
-    let mut found = files_with(home.path(), "Planted7");
-    found.retain(|file| !file.starts_with("work.duckdb"));
-    assert_eq!(found, ["patients.csv"]);
     // The project itself has its own runs.
     assert_eq!(saving(&app)["runs"], json!([]));
 
@@ -224,6 +220,12 @@ fn a_person_confirms_the_guesses_and_saves_a_copy_without_any_original() {
     let view = save(&app);
     assert_eq!(view["end"], json!({ "type": "saved" }), "{view}");
     assert_eq!(view["copy"]["key"]["copies"], 2);
+
+    // The file of the person and the working data are the only places with originals.
+    call(&app, "close_project", json!({}));
+    let mut found = files_with(home.path(), "Planted7");
+    found.retain(|file| !file.starts_with("work.duckdb"));
+    assert_eq!(found, ["patients.csv"]);
 }
 
 #[test]
@@ -514,6 +516,7 @@ fn a_copy_goes_to_a_server_that_the_person_chooses() {
     );
     // The page and the report stand beside the project, and have nothing of the originals.
     assert_eq!(view["runs"][0]["report"]["type"], "written");
+    call(&app, "close_project", json!({}));
     let mut found = files_with(home.path(), "Planted7");
     found.retain(|file| !file.starts_with("work.duckdb"));
     assert_eq!(found, ["patients.csv"]);
@@ -627,6 +630,7 @@ fn the_key_of_a_copy_is_only_in_its_own_file() {
     add(&app, "One", "team");
     confirm(&app);
     save(&app);
+    call(&app, "close_project", json!({}));
 
     let keys = below(&home.path().join("data/keys"));
     let [own] = keys.as_slice() else {

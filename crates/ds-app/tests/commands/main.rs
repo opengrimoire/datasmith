@@ -202,7 +202,8 @@ fn run(place: &Path, sql: &str) {
     });
 }
 
-/// The files below a folder that have a text. Windows does not let anybody read the empty file that locks a project.
+/// The files below a folder that have a text. Windows does not let anybody read the empty file that locks a project,
+/// and also not the working data of an open project, so a test closes the project before it looks there.
 fn files_with(folder: &Path, text: &str) -> Vec<String> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(folder).unwrap() {

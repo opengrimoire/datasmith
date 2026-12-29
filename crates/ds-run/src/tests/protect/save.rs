@@ -7,8 +7,8 @@ use crate::protect::measure::{Block, limit};
 use crate::protect::save::{End, Refusal, save};
 use crate::run::{Run, State};
 use crate::save::{Decision, Target};
-use crate::tests::context;
 use crate::tests::save::rows_of;
+use crate::tests::{Test, context};
 
 use ds_postgres::Password;
 use ds_postgres::testing::Database;
@@ -487,7 +487,10 @@ fn a_key_is_never_in_the_working_data_or_in_a_file_of_the_copy() {
     let copying = Copying::sqlite();
     copying.saves(&Secret::new(&bytes).unwrap());
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    let all = files(copying.clinic.test.folder.path());
+    // Windows lets nobody read the working data while the engine has it open.
+    let Test { folder, work, .. } = copying.clinic.test;
+    drop(work);
+    let all = files(folder.path());
     assert!(
         all.iter().any(|file| file.ends_with("work.duckdb")),
         "{all:?}"
