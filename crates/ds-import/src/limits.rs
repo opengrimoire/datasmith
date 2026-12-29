@@ -26,6 +26,9 @@ pub struct Limits {
     pub unpacked_bytes: u64,
     /// How many times larger the content of an archive can be than the archive.
     pub expansion: u64,
+    /// Size of a part of an Excel file that is complete in memory while the file is read, such as the list of its
+    /// texts. The rows of a sheet are not such a part.
+    pub kept_bytes: u64,
     /// Size of a book of Excel before 2007, which is complete in memory.
     pub old_book_bytes: u64,
     /// Cells of such a book, with the empty ones between two others.
@@ -45,6 +48,7 @@ impl Default for Limits {
             cell_bytes: 1024 * 1024,
             unpacked_bytes: 4 * 1024 * 1024 * 1024,
             expansion: 1_000,
+            kept_bytes: 256 * 1024 * 1024,
             old_book_bytes: 200 * 1024 * 1024,
             old_book_cells: 12_000_000,
         }

@@ -146,6 +146,8 @@ The build of the image needs a network one time, for the base image. The base im
 - `datasmith check` does not find the questions that only the writing finds, for example rows that somebody changed in the database by hand.
 - The questions of the program are shorter than the ones of the app, and they have no examples, because they never have a value.
 - A protected copy that a rule refuses (code 3) comes after the database of the same run, so the database is already new.
+- A pipeline folder is a program with its settings. `settings.toml` can name any server, any file with a password and any variable of the environment. Run only a folder that you made, or that comes from a person you trust. A recipe alone is safe to open, a pipeline folder is not.
+- When a protected copy has the name `original`, `serves = "original"` serves that copy and not the full database.
 - Everybody with a token reads everything that the API serves. The API has no limit of time for a slow request, so do not open it to a network that you do not trust.
 - The identifiers of the runs of the API are lost when the server starts again.
 - User timers on Linux need a user who is logged in, or `loginctl enable-linger`. Cron does not start a missed run.

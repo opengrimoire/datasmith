@@ -15,6 +15,7 @@ use ds_engine::rows::{Order, Rows};
 use ds_engine::table::Plan;
 use ds_engine::{EngineError, Resources, Work};
 use ds_import::layout::Start;
+use ds_project::files::private_folder;
 use ds_project::keys::Keys as Vault;
 use ds_project::project::Project;
 use ds_project::secrets::Secrets;
@@ -131,11 +132,12 @@ impl Session {
 
 /// Opens the working data. It only has what the files and the decisions give, so a damaged one starts again.
 fn open_work(folder: &Path, resources: Resources) -> Result<Work, Problem> {
-    std::fs::create_dir_all(folder).map_err(|_| Problem::Storage)?;
+    // The working data has the rows of the files, so other users of the computer must not open its folder.
+    private_folder(folder).map_err(|_| Problem::Storage)?;
     match Work::open(folder, FILE, resources) {
         Err(EngineError::Storage) => {
             std::fs::remove_dir_all(folder).map_err(|_| Problem::Storage)?;
-            std::fs::create_dir_all(folder).map_err(|_| Problem::Storage)?;
+            private_folder(folder).map_err(|_| Problem::Storage)?;
             Ok(Work::open(folder, FILE, resources)?)
         }
         opened => Ok(opened?),

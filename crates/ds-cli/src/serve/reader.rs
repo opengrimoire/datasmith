@@ -120,7 +120,8 @@ impl Reader {
         let copy = match asked {
             None if recipe.copies.is_empty() => None,
             None => return Err(Unserved::Choose),
-            Some(ORIGINAL) => None,
+            // A copy with this name is what a person means, and it is the answer that shows less.
+            Some(ORIGINAL) if recipe.copies.iter().all(|copy| copy.name != ORIGINAL) => None,
             Some(asked) => {
                 let is_asked = |copy: &&ds_recipe::copies::ProtectedCopy| {
                     copy.name == asked || copy.id.to_string() == asked

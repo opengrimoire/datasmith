@@ -565,9 +565,13 @@ fn each_tag<R: Read + Seek>(
     Ok(())
 }
 
+/// The folder of an Excel file with the rows of its sheets.
+const SHEETS: &str = "xl/worksheets/";
+
 /// Checks that the content of an archive is not far larger than the archive, by reading it.
 ///
-/// An archive says the size of its content, but a hostile one can lie.
+/// An archive says the size of its content, but a hostile one can lie. A part that waits complete in memory has a
+/// lower limit than the rows of a sheet.
 pub fn check_archive(path: &Path, limits: &Limits) -> Result<Vec<String>, ReadError> {
     let mut archive = zip::ZipArchive::new(open(path)?).map_err(|_| ReadError::Broken)?;
     let mut names = Vec::new();
@@ -579,10 +583,17 @@ pub fn check_archive(path: &Path, limits: &Limits) -> Result<Vec<String>, ReadEr
             }
             _ => ReadError::Broken,
         })?;
+        let name = file.name().map_err(|_| ReadError::Broken)?.into_owned();
         let allowed = (file.compressed_size().max(1024) * limits.expansion)
             .min(limits.unpacked_bytes - total);
+        // Only the rows of a sheet are read one after the other. Every other part waits complete in memory.
+        let allowed = if name.starts_with(SHEETS) {
+            allowed
+        } else {
+            allowed.min(limits.kept_bytes)
+        };
         total += count_bytes(&mut BufReader::new(&mut file), allowed)?;
-        names.push(file.name().map_err(|_| ReadError::Broken)?.into_owned());
+        names.push(name);
     }
     Ok(names)
 }
@@ -612,6 +623,31 @@ mod tests {
     use crate::error::ReadError;
     use crate::limits::Limits;
     use std::io::Write;
+
+    #[test]
+    fn a_part_that_waits_in_memory_has_a_lower_limit_than_the_rows_of_a_sheet() {
+        let folder = tempfile::tempdir().unwrap();
+        let book = |part: &str| {
+            let path = folder
+                .path()
+                .join(format!("{}.xlsx", part.replace('/', "-")));
+            let mut archive = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            archive.start_file(part, options).unwrap();
+            archive.write_all(&vec![b'0'; 1 << 16]).unwrap();
+            archive.finish().unwrap();
+            path
+        };
+        let limits = Limits {
+            kept_bytes: 1 << 10,
+            ..Limits::default()
+        };
+        let texts = check_archive(&book("xl/sharedStrings.xml"), &limits);
+        assert_eq!(texts, Err(ReadError::TooLarge));
+        let rows = check_archive(&book("xl/worksheets/sheet1.xml"), &limits);
+        assert_eq!(rows, Ok(vec!["xl/worksheets/sheet1.xml".to_owned()]));
+    }
 
     #[test]
     fn an_archive_that_grows_too_much_is_refused() {
