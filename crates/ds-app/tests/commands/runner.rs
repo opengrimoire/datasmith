@@ -205,6 +205,8 @@ fn the_program_gives_the_same_tables_on_a_server() {
     let app = crate::server::project(home.path());
     let form = crate::server::form(&ours, Some(ours.password.reveal()));
     call(&app, "use_server", form);
+    // A save starts only when the tables of the project are prepared.
+    saving(&app);
     start(&app, false);
     let after = saving(&app);
     assert_eq!(after["runs"][0]["outcome"], "saved", "{after}");
