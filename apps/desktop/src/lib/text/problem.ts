@@ -10,6 +10,8 @@ export function problemText(t: Catalog, problem: Problem): string {
       return t.formula.wrong;
     case "destination":
       return t.destinationProblems[problem.why];
+    case "helper":
+      return t.helperProblems[problem.why];
     case "connection":
       return t.connectionProblems[problem.why];
     case "server":

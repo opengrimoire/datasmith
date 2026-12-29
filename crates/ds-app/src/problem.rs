@@ -1,5 +1,6 @@
 //! Failures of commands. The interface has a text for each code, in both languages.
 
+use crate::asking::HelperProblem;
 use crate::formula::FormulaFault;
 use crate::view::ConnectionProblem;
 use ds_engine::EngineError;
@@ -95,6 +96,12 @@ pub enum Problem {
     Connection {
         /// Why.
         why: ConnectionProblem,
+    },
+    /// A language model gave no answer.
+    #[error("the model gave no answer")]
+    Helper {
+        /// Why.
+        why: HelperProblem,
     },
     /// The work with a server did not end.
     #[error("the work with the server did not end")]

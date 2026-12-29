@@ -13,6 +13,10 @@ import type {
   Language,
   MethodName,
   ExcelLimit,
+  HelperForm,
+  HelperProblem,
+  HelperRefusal,
+  HelperWay,
   OtherView,
   PeriodName,
   PipelineState,
@@ -187,6 +191,76 @@ export const en = {
     system: "Same as the system",
     light: "Light",
     dark: "Dark",
+    save: "Save",
+    helper: {
+      title: "Help from a language model",
+      way: "How the app reaches it",
+      ways: {
+        off: "Off",
+        paste: "Copy and paste",
+        service: "A service with a key",
+        local: "A server on this computer",
+      } satisfies Record<HelperWay["type"], string>,
+      form: "Kind of service",
+      forms: {
+        anthropic: "Anthropic",
+        openAi: "OpenAI, or a service with the same form",
+      } satisfies Record<HelperForm, string>,
+      address: "Address",
+      model: "Model",
+      key: "Key",
+      keyKept: "This computer keeps a key for this address. Write another one to replace it.",
+      forgetKey: "Forget the key",
+      contacts: {
+        off: "The app contacts only the database servers that you add.",
+        paste:
+          "The app contacts only the database servers that you add. You carry the text to a program of your choice.",
+        sends: (host: string) =>
+          `The app contacts only the database servers that you add, and ${host} when you press \u201cSend\u201d on a text that you can read first.`,
+      },
+    },
+  },
+  helper: {
+    open: "Ask a language model",
+    words: "What should change in this table?",
+    names: "Send the names of the columns",
+    hidden: (names: number) =>
+      `${some(names, "name looks", "names look")} like a value of the data, so the text has a number in its place.`,
+    leftOut: (columns: number) =>
+      `The text does not describe ${some(columns, "more column", "more columns")} of this table.`,
+    text: "The text that leaves this computer",
+    textNote:
+      "It has no value of your data. The name of a column can say something private too, so read the text first.",
+    pasteNote:
+      "It has no value of your data. Copy it into a program of your choice, and paste the answer below.",
+    reading: "The app is reading the table.",
+    send: (host: string) => `Send to ${host}`,
+    sending: "Waiting for the answer. It can take some minutes.",
+    copy: "Copy the text",
+    copied: "Copied",
+    notCopied: "The text could not be copied. Select it and copy it yourself.",
+    answer: "The answer",
+    read: "Read the answer",
+    notMeasured:
+      "Nobody measured how often a model proposes the right steps. Each step opens as one of your own: look at its result before you accept it.",
+    none: "The answer has no step.",
+    proposed: (steps: number) =>
+      `The answer has ${some(steps, "step", "steps")}. You see each one before anything changes.`,
+    look: "Look at the first step",
+    next: (kind: string, at: number, of: number) => `Proposed step ${n(at)} of ${n(of)}: ${kind}`,
+    drop: "Drop the proposed steps",
+    refusals: {
+      notJson: "The answer is not in the form that the text asks for. Nothing of it was used.",
+      notSteps: "The answer is not a list of steps. Nothing of it was used.",
+      tooMany: "The answer has too many steps. Ask for less in one request.",
+      unknownStep: "The answer has something that is not a step of this app. Nothing of it was used.",
+      notAllowed:
+        "The answer has a formula, a rule, a pivot or columns from another table. A model cannot propose these here. Nothing of it was used.",
+      badName: "The answer gives a column a name that cannot be used. Nothing of it was used.",
+      badValue:
+        "The answer has a value that is not in your words. A model never sees your data, so write the values that a step needs in your request.",
+      doesNotFit: "A step of the answer does not fit this table. Nothing of it was used.",
+    } satisfies Record<HelperRefusal, string>,
   },
   projects: {
     title: "Projects",
@@ -1696,6 +1770,24 @@ export const en = {
     stopped: "Stopped.",
     internal: "Something went wrong in the app. Your files were not changed.",
   },
+  helperProblems: {
+    off: "No way to a language model is chosen. Choose one in the settings.",
+    address:
+      "This address cannot be used. It starts with https://, or with http:// when it is on this computer, and it has no user, password or question mark.",
+    notLocal: "This address is not on this computer. Use localhost or 127.0.0.1.",
+    model: "Write the name of the model.",
+    noKey: "The key has a sign that cannot be sent. Copy it again.",
+    unreachable: "Nothing answers at this address. Check the address in the settings, and your network.",
+    slow: "The answer did not come in time. Try again.",
+    key: "The service refuses the key. Check the key in the settings.",
+    notFound: "The service does not know this model or this address. Check both in the settings.",
+    limit: "The account of the service reached a limit or has no credit. Try again later.",
+    busy: "The service has a problem of its own. Try again later.",
+    refused: "The service refused the request.",
+    answer: "The answer of the service cannot be read.",
+    declined: "The model declined to answer.",
+    cutShort: "The answer was not complete. Ask for less in one request.",
+  } satisfies Record<HelperProblem, string>,
   connectionProblems: {
     name: "The server, the database, the schema or the user has a sign that cannot be used.",
     environment:

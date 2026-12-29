@@ -1,5 +1,6 @@
 //! The list of commands. Types for the interface come from the same list.
 
+use crate::asking::{HelperAskInput, HelperKeyInput, HelperWay, HelperWayView};
 use crate::changes::{
     CellInput, ChangeInput, OpenedCell, PlaceInput, PlaceServerInput, RepairInput, TryTextInput,
 };
@@ -8,6 +9,7 @@ use crate::drafts::{
     AddDraftInput, DraftChangeInput, DraftId, DraftView, FilePaths, RawRowView, RawRowsInput,
     ReadAgainInput,
 };
+use crate::helper::{HelperAnswerInput, HelperAnswerView, HelperTextInput, HelperTextView};
 use crate::local_api::{ApiTokenInput, ApiView};
 use crate::pipeline::{ExportPipelineInput, PipelineAnswerInput, PipelineInput, PipelineView};
 use crate::projects::{
@@ -133,6 +135,18 @@ commands! {
     undo(Nothing) -> ProjectView;
     /// Makes the decision again that was taken back.
     redo(Nothing) -> ProjectView;
+    /// Writes the exact text that a language model would get about a table. It has no value of the table.
+    helper_text(HelperTextInput) -> HelperTextView;
+    /// Reads the answer of a language model about a table. Its steps are only proposals, and nothing changes.
+    read_helper_answer(HelperAnswerInput) -> HelperAnswerView;
+    /// Says how this computer reaches a language model. Without a decision it does not.
+    helper_way(Nothing) -> HelperWayView;
+    /// Chooses how this computer reaches a language model.
+    set_helper_way(HelperWay) -> HelperWayView;
+    /// Keeps or forgets the key of the service of the way.
+    set_helper_key(HelperKeyInput) -> HelperWayView;
+    /// Sends the text that the person saw to the model of the way, and reads its answer as proposed steps.
+    ask_helper(HelperAskInput) -> HelperAnswerView;
     /// Stops the present work.
     stop(Nothing) -> ProjectView;
     /// Prepares the tables again, after a problem or a stop.

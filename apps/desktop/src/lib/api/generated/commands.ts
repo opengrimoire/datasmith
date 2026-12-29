@@ -2448,6 +2448,182 @@ right: number,
 of: number, };
 
 /**
+ * An answer of a model about a table.
+ */
+export type HelperAnswerInput = { 
+/**
+ * The revision that the person saw.
+ */
+revision: number, 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * What the person asked. A value in a step must be in these words.
+ */
+words: string, 
+/**
+ * The answer, as the model wrote it.
+ */
+answer: string, };
+
+/**
+ * What an answer proposes. Nothing of it is a decision.
+ */
+export type HelperAnswerView = { 
+/**
+ * The steps in their order, each as a person would write it. Empty when the answer is refused, and when the
+ * model found no step.
+ */
+steps: Array<StepInput>, 
+/**
+ * Why the answer is refused.
+ */
+refused: HelperRefusal | null, 
+/**
+ * The step that is the reason, counted from one, when the reason is one step.
+ */
+step: number | null, };
+
+/**
+ * A request to the model of the way.
+ */
+export type HelperAskInput = { 
+/**
+ * The revision that the person saw.
+ */
+revision: number, 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * What the person asked.
+ */
+words: string, 
+/**
+ * False to send no name of a column.
+ */
+names: boolean, 
+/**
+ * The text that the person saw. Only this text is sent, and only when it is still the text of the table.
+ */
+shown: string, };
+
+/**
+ * The form of the request that a service understands.
+ */
+export type HelperForm = "anthropic" | "openAi";
+
+/**
+ * A key for the service of the way.
+ */
+export type HelperKeyInput = { 
+/**
+ * The key, or nothing to forget the one that this computer keeps.
+ */
+key: string | null, };
+
+/**
+ * Why a model gave no answer. It never has a text of the service.
+ */
+export type HelperProblem = "off" | "address" | "notLocal" | "model" | "noKey" | "unreachable" | "slow" | "key" | "notFound" | "limit" | "busy" | "refused" | "answer" | "declined" | "cutShort";
+
+/**
+ * Why an answer is not used. No part of the answer is in it.
+ */
+export type HelperRefusal = "notJson" | "notSteps" | "tooMany" | "unknownStep" | "notAllowed" | "badName" | "badValue" | "doesNotFit";
+
+/**
+ * What a person wants to ask about a table.
+ */
+export type HelperTextInput = { 
+/**
+ * The table.
+ */
+table: string, 
+/**
+ * What the person asks, in their words.
+ */
+words: string, 
+/**
+ * False when the names of the columns stay on the computer.
+ */
+names: boolean, };
+
+/**
+ * The exact text that a model would get.
+ */
+export type HelperTextView = { 
+/**
+ * False while the app still looks at the columns.
+ */
+ready: boolean, 
+/**
+ * The text.
+ */
+text: string, 
+/**
+ * The names of columns that look like a value, and that the text does not have for this reason.
+ */
+hidden: number, 
+/**
+ * The columns that the text does not describe, because the table has too many.
+ */
+leftOut: number, };
+
+/**
+ * How the app reaches a language model.
+ */
+export type HelperWay = { "type": "off" } | { "type": "paste" } | { "type": "service", 
+/**
+ * The form of the request.
+ */
+form: HelperForm, 
+/**
+ * The address of the service.
+ */
+address: string, 
+/**
+ * The name of the model.
+ */
+model: string, } | { "type": "local", 
+/**
+ * The address of the server.
+ */
+address: string, 
+/**
+ * The name of the model.
+ */
+model: string, };
+
+/**
+ * The way, as the settings show it.
+ */
+export type HelperWayView = { 
+/**
+ * The way.
+ */
+way: HelperWay, 
+/**
+ * True when this computer keeps a key for the address of the way.
+ */
+hasKey: boolean, 
+/**
+ * The address of the service of Anthropic.
+ */
+anthropic: string, 
+/**
+ * The address of the service of OpenAI.
+ */
+openAi: string, 
+/**
+ * The address where a server on this computer usually listens.
+ */
+local: string, };
+
+/**
  * The kind of an identifier.
  */
 export type IdentifierName = "curp" | "rfc" | "nss" | "clabe" | "iban" | "card" | "email" | "phone" | "ip" | "coordinates" | "name" | "firstName" | "surname" | "company" | "address" | "code";
@@ -3134,7 +3310,11 @@ why: DestinationProblem, } | { "code": "connection",
 /**
  * Why.
  */
-why: ConnectionProblem, } | { "code": "server", 
+why: ConnectionProblem, } | { "code": "helper", 
+/**
+ * Why.
+ */
+why: HelperProblem, } | { "code": "server", 
 /**
  * Why.
  */
@@ -5565,6 +5745,18 @@ export interface Commands {
   undo: { input: Nothing; output: ProjectView };
   /** Makes the decision again that was taken back. */
   redo: { input: Nothing; output: ProjectView };
+  /** Writes the exact text that a language model would get about a table. It has no value of the table. */
+  helper_text: { input: HelperTextInput; output: HelperTextView };
+  /** Reads the answer of a language model about a table. Its steps are only proposals, and nothing changes. */
+  read_helper_answer: { input: HelperAnswerInput; output: HelperAnswerView };
+  /** Says how this computer reaches a language model. Without a decision it does not. */
+  helper_way: { input: Nothing; output: HelperWayView };
+  /** Chooses how this computer reaches a language model. */
+  set_helper_way: { input: HelperWay; output: HelperWayView };
+  /** Keeps or forgets the key of the service of the way. */
+  set_helper_key: { input: HelperKeyInput; output: HelperWayView };
+  /** Sends the text that the person saw to the model of the way, and reads its answer as proposed steps. */
+  ask_helper: { input: HelperAskInput; output: HelperAnswerView };
   /** Stops the present work. */
   stop: { input: Nothing; output: ProjectView };
   /** Prepares the tables again, after a problem or a stop. */

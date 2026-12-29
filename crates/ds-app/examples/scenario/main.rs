@@ -198,6 +198,12 @@ impl Journey<'_> {
     }
 
     fn goes(&self) -> Outcome<()> {
+        let way = self.person.call("helper_way", json!({}))?;
+        check(
+            "in an empty home no way to a language model is chosen",
+            way["way"] == json!({ "type": "off" }) && way["hasKey"] == false,
+            &way,
+        )?;
         self.imports()?;
         self.relates()?;
         self.chooses()?;
@@ -322,6 +328,12 @@ fn run(kept: Option<PathBuf>) -> Outcome<()> {
         std::fs::create_dir_all(&journey.files)?;
         journey.goes()?;
     }
+    let requests = ds_app::requests_to_a_model();
+    check(
+        "the complete path made no request to a language model",
+        requests == 0,
+        &requests,
+    )?;
     Ok(())
 }
 

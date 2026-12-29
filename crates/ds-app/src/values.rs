@@ -189,7 +189,7 @@ impl Wanted {
 }
 
 /// Gives the answer, or `None` after asking the worker for it.
-fn find(state: &mut State, wanted: Wanted) -> Result<Option<Found>, Problem> {
+pub(crate) fn find(state: &mut State, wanted: Wanted) -> Result<Option<Found>, Problem> {
     let table = wanted.table();
     table_of(state, table)?;
     let steps = wanted

@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
+  import PencilLine from "@lucide/svelte/icons/pencil-line";
   import Plus from "@lucide/svelte/icons/plus";
   import X from "@lucide/svelte/icons/x";
   import { tick } from "svelte";
@@ -15,6 +16,7 @@
     Taker,
   } from "../../lib/api/generated/commands.ts";
   import { editStep } from "../../lib/project/edit.ts";
+  import { helper } from "../../lib/project/helper.svelte.ts";
   import { type Addition, additionsOf, isStepKind, startInput } from "../../lib/project/input.ts";
   import { readable } from "../../lib/project/lookup.ts";
   import type { Place } from "../../lib/project/place.svelte.ts";
@@ -27,6 +29,7 @@
   import EditableName from "../../lib/ui/EditableName.svelte";
   import IconButton from "../../lib/ui/IconButton.svelte";
   import Menu from "../../lib/ui/Menu.svelte";
+  import Helper from "./Helper.svelte";
   import StepList from "./StepList.svelte";
 
   interface Props {
@@ -42,6 +45,13 @@
   const MOST_QUIET = 6;
 
   const t = $derived(preferences.t);
+  let asks = $state(false);
+  // Without a way that a person chose, nothing shows the help of a model.
+  if (helper.view === null) void helper.load().catch(() => undefined);
+  /** The steps of an answer that the person did not open yet. They wait while another step is open. */
+  const proposed = $derived(
+    place.form === null ? helper.waiting(workbench.project?.key ?? "", table.id) : null,
+  );
   const quiet = $derived(
     table.steps.filter(
       (step) =>
@@ -344,7 +354,28 @@
       <Plus size="1rem" strokeWidth={1.75} aria-hidden="true" />
       {t.forms.add}
     </Button>
+    {#if helper.isOn}
+      <Button kind="quiet" aria-haspopup="dialog" onclick={() => (asks = true)}>
+        <PencilLine size="1rem" strokeWidth={1.75} aria-hidden="true" />
+        {t.helper.open}
+      </Button>
+    {/if}
   </div>
+  {#if proposed !== null}
+    {const next = $derived(proposed.steps[proposed.at])}
+    {#if next !== undefined}
+      <div class="-mx-2 mt-2 flex min-h-8 items-center gap-x-1 rounded pl-2 hover:bg-hover">
+        <button
+          type="button"
+          onclick={() => helper.openNext(place)}
+          class="my-1 min-w-0 flex-1 rounded text-left wrap-break-word text-accent"
+        >
+          {t.helper.next(t.forms.names[next.type], proposed.at + 1, proposed.steps.length)}
+        </button>
+        <IconButton label={t.helper.drop} icon={X} onclick={() => (helper.proposed = null)} />
+      </div>
+    {/if}
+  {/if}
   {#if table.suggestions.length > 0}
     <ul class="mt-4 flex flex-col text-text-2" aria-label={t.suggestions.label}>
       {#each table.suggestions as suggestion (JSON.stringify(suggestion))}
@@ -363,6 +394,8 @@
     </ul>
   {/if}
 </div>
+
+{#if asks}<Helper {table} {place} onclose={() => (asks = false)} />{/if}
 
 {#if adds && addButton !== undefined}
   <StepList

@@ -165,6 +165,76 @@ export const es: Catalog = {
     system: "Igual que el sistema",
     light: "Claro",
     dark: "Oscuro",
+    save: "Guardar",
+    helper: {
+      title: "Ayuda de un modelo de lenguaje",
+      way: "Cómo llega la aplicación a él",
+      ways: {
+        off: "Apagada",
+        paste: "Copiar y pegar",
+        service: "Un servicio con clave",
+        local: "Un servidor en esta computadora",
+      },
+      form: "Tipo de servicio",
+      forms: {
+        anthropic: "Anthropic",
+        openAi: "OpenAI, o un servicio con la misma forma",
+      },
+      address: "Dirección",
+      model: "Modelo",
+      key: "Clave",
+      keyKept: "Esta computadora guarda una clave para esta dirección. Escribe otra para reemplazarla.",
+      forgetKey: "Olvidar la clave",
+      contacts: {
+        off: "La aplicación solo contacta los servidores de bases de datos que tú agregas.",
+        paste:
+          "La aplicación solo contacta los servidores de bases de datos que tú agregas. Tú llevas el texto al programa que elijas.",
+        sends: (host) =>
+          `La aplicación solo contacta los servidores de bases de datos que tú agregas, y ${host} cuando presionas \u201cEnviar\u201d en un texto que puedes leer antes.`,
+      },
+    },
+  },
+  helper: {
+    open: "Pedir a un modelo de lenguaje",
+    words: "¿Qué debe cambiar en esta tabla?",
+    names: "Enviar los nombres de las columnas",
+    hidden: (names) =>
+      `${some(names, "nombre parece", "nombres parecen")} un valor de los datos, así que el texto tiene un número en su lugar.`,
+    leftOut: (columns) =>
+      `El texto no describe ${some(columns, "columna más", "columnas más")} de esta tabla.`,
+    text: "El texto que sale de esta computadora",
+    textNote:
+      "No tiene ningún valor de tus datos. El nombre de una columna también puede decir algo privado, así que lee el texto antes.",
+    pasteNote:
+      "No tiene ningún valor de tus datos. Cópialo en el programa que elijas y pega la respuesta abajo.",
+    reading: "La aplicación está leyendo la tabla.",
+    send: (host) => `Enviar a ${host}`,
+    sending: "Esperando la respuesta. Puede tardar unos minutos.",
+    copy: "Copiar el texto",
+    copied: "Copiado",
+    notCopied: "No se pudo copiar el texto. Selecciónalo y cópialo tú.",
+    answer: "La respuesta",
+    read: "Leer la respuesta",
+    notMeasured:
+      "Nadie midió qué tan seguido un modelo propone los pasos correctos. Cada paso se abre como uno tuyo: mira su resultado antes de aceptarlo.",
+    none: "La respuesta no tiene ningún paso.",
+    proposed: (steps) =>
+      `La respuesta tiene ${some(steps, "paso", "pasos")}. Ves cada uno antes de que algo cambie.`,
+    look: "Ver el primer paso",
+    next: (kind, at, of) => `Paso propuesto ${n(at)} de ${n(of)}: ${kind}`,
+    drop: "Descartar los pasos propuestos",
+    refusals: {
+      notJson: "La respuesta no tiene la forma que pide el texto. No se usó nada de ella.",
+      notSteps: "La respuesta no es una lista de pasos. No se usó nada de ella.",
+      tooMany: "La respuesta tiene demasiados pasos. Pide menos en una sola petición.",
+      unknownStep: "La respuesta tiene algo que no es un paso de esta aplicación. No se usó nada de ella.",
+      notAllowed:
+        "La respuesta tiene una fórmula, una regla, un pivote o columnas de otra tabla. Un modelo no puede proponer eso aquí. No se usó nada de ella.",
+      badName: "La respuesta le da a una columna un nombre que no se puede usar. No se usó nada de ella.",
+      badValue:
+        "La respuesta tiene un valor que no está en tus palabras. Un modelo nunca ve tus datos, así que escribe en tu petición los valores que un paso necesita.",
+      doesNotFit: "Un paso de la respuesta no encaja en esta tabla. No se usó nada de ella.",
+    },
   },
   projects: {
     title: "Proyectos",
@@ -1675,6 +1745,24 @@ export const es: Catalog = {
     resources: "Faltó memoria o espacio en el disco. Tus archivos no cambiaron.",
     stopped: "Detenido.",
     internal: "Algo falló en la aplicación. Tus archivos no cambiaron.",
+  },
+  helperProblems: {
+    off: "No hay una forma elegida de llegar a un modelo de lenguaje. Elige una en los ajustes.",
+    address:
+      "Esta dirección no se puede usar. Empieza con https://, o con http:// cuando está en esta computadora, y no tiene usuario, contraseña ni signo de interrogación.",
+    notLocal: "Esta dirección no está en esta computadora. Usa localhost o 127.0.0.1.",
+    model: "Escribe el nombre del modelo.",
+    noKey: "La clave tiene un signo que no se puede enviar. Cópiala otra vez.",
+    unreachable: "Nadie responde en esta dirección. Revisa la dirección en los ajustes y tu red.",
+    slow: "La respuesta no llegó a tiempo. Intenta de nuevo.",
+    key: "El servicio rechaza la clave. Revisa la clave en los ajustes.",
+    notFound: "El servicio no conoce este modelo o esta dirección. Revisa ambos en los ajustes.",
+    limit: "La cuenta del servicio llegó a un límite o no tiene crédito. Intenta más tarde.",
+    busy: "El servicio tiene un problema propio. Intenta más tarde.",
+    refused: "El servicio rechazó la petición.",
+    answer: "La respuesta del servicio no se puede leer.",
+    declined: "El modelo no quiso responder.",
+    cutShort: "La respuesta no llegó completa. Pide menos en una sola petición.",
   },
   connectionProblems: {
     name: "El servidor, la base de datos, el esquema o el usuario tiene un signo que no se puede usar.",

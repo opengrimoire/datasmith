@@ -3,6 +3,7 @@
 //! The interface sends a name and an input, and it gets an output or a [`Problem`]. The window, the tests of the
 //! interface and the scenario all use [`App::call`], so there is one way in.
 
+mod asking;
 mod changes;
 mod column;
 mod commands;
@@ -10,6 +11,7 @@ mod destination;
 mod drafts;
 mod example;
 mod formula;
+mod helper;
 mod local_api;
 mod overview;
 mod pipeline;
@@ -30,6 +32,7 @@ mod values;
 mod view;
 mod worker;
 
+pub use asking::{HelperProblem, requests_to_a_model};
 pub use ds_run::run::hide_messages;
 pub use formula::{FormulaFault, FormulaNeed};
 pub use problem::{DestinationProblem, FileProblem, Problem};

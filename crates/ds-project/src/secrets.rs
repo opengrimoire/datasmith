@@ -31,12 +31,10 @@ impl Secrets {
         }
     }
 
-    /// A password belongs to a user of a server. Another schema or another protection is the same user.
-    fn place(&self, server: &Server) -> PathBuf {
+    /// The file of the secret that these parts name.
+    fn named(&self, parts: &[&str]) -> PathBuf {
         let mut hash = Sha256::new();
-        let host = server.host.to_ascii_lowercase();
-        let port = server.port.to_string();
-        for part in [&host, &port, &server.database, &server.user] {
+        for part in parts {
             hash.update(part.len().to_le_bytes());
             hash.update(part.as_bytes());
         }
@@ -46,6 +44,70 @@ impl Secrets {
             let _ = write!(name, "{byte:02x}");
         }
         self.folder.join(name)
+    }
+
+    /// A password belongs to a user of a server. Another schema or another protection is the same user.
+    fn place(&self, server: &Server) -> PathBuf {
+        let host = server.host.to_ascii_lowercase();
+        let port = server.port.to_string();
+        self.named(&[&host, &port, &server.database, &server.user])
+    }
+
+    /// A key belongs to the address of a service, so that it is never sent to another address.
+    fn key_place(&self, address: &str) -> PathBuf {
+        self.named(&["key of a service", address.trim()])
+    }
+
+    /// Keeps the key of the service at an address.
+    ///
+    /// # Errors
+    ///
+    /// When the key is too long, or the system does not allow the file.
+    pub fn save_key(&self, address: &str, key: &str) -> Result<(), ProjectError> {
+        if key.len() > LONGEST {
+            return Err(storage(io::Error::from(ErrorKind::InvalidInput)));
+        }
+        private_folder(&self.folder).map_err(storage)?;
+        replace(&self.key_place(address), key.as_bytes(), Readers::Owner).map_err(storage)
+    }
+
+    /// The key of the service at an address, when this computer has it.
+    ///
+    /// # Errors
+    ///
+    /// When the file is there and cannot be read.
+    pub fn read_key(&self, address: &str) -> Result<Option<String>, ProjectError> {
+        Self::content(&self.key_place(address))
+    }
+
+    /// Forgets the key of the service at an address.
+    ///
+    /// # Errors
+    ///
+    /// When the system does not allow it.
+    pub fn forget_key(&self, address: &str) -> Result<(), ProjectError> {
+        Self::remove(&self.key_place(address))
+    }
+
+    /// The content of the file of a secret, when it is there.
+    fn content(place: &Path) -> Result<Option<String>, ProjectError> {
+        match read(place, LONGEST) {
+            Ok(content) => {
+                let text = String::from_utf8(content);
+                let damaged = |_| storage(io::Error::from(ErrorKind::InvalidData));
+                text.map(Some).map_err(damaged)
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(storage(error)),
+        }
+    }
+
+    /// Removes the file of a secret.
+    fn remove(place: &Path) -> Result<(), ProjectError> {
+        match fs::remove_file(place) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(storage(error)),
+            _ => Ok(()),
+        }
     }
 
     /// Keeps the password of a connection.
@@ -68,15 +130,7 @@ impl Secrets {
     ///
     /// When the file is there and cannot be read.
     pub fn read(&self, server: &Server) -> Result<Option<String>, ProjectError> {
-        match read(&self.place(server), LONGEST) {
-            Ok(content) => {
-                let text = String::from_utf8(content);
-                let damaged = |_| storage(io::Error::from(ErrorKind::InvalidData));
-                text.map(Some).map_err(damaged)
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(storage(error)),
-        }
+        Self::content(&self.place(server))
     }
 
     /// Forgets the password of a connection.
@@ -85,10 +139,7 @@ impl Secrets {
     ///
     /// When the system does not allow it.
     pub fn forget(&self, server: &Server) -> Result<(), ProjectError> {
-        match fs::remove_file(self.place(server)) {
-            Err(error) if error.kind() != ErrorKind::NotFound => Err(storage(error)),
-            _ => Ok(()),
-        }
+        Self::remove(&self.place(server))
     }
 }
 
