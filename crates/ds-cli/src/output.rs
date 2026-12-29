@@ -3,7 +3,7 @@
 use crate::job::{Ended, Part, Refused};
 use crate::text::{self, Line};
 use crate::told::{Answer, IN_FOLDER, Notice, clean};
-use ds_project::pipeline::PipelineError;
+use ds_project::pipeline::{Pipeline, PipelineError};
 use ds_project::runs::Cause;
 use ds_recipe::copies::Language;
 use ds_recipe::ids::TableId;
@@ -18,9 +18,9 @@ pub enum Exit {
     Done,
     /// Something failed, or the work was stopped.
     Failed,
-    /// A person must decide. Nothing changed.
+    /// A person must decide. The part that stopped did not change.
     Decide,
-    /// A rule of the project stopped the work. Nothing changed.
+    /// A rule of the project stopped the work. The part that stopped did not change.
     Rule,
 }
 
@@ -54,7 +54,9 @@ impl Exit {
             | PipelineError::Place(_)
             | PipelineError::NoSecret(_)
             | PipelineError::NotASecret(_)
-            | PipelineError::Readable(_) => Self::Decide,
+            | PipelineError::Readable(_)
+            | PipelineError::OtherKey(_)
+            | PipelineError::NoFolder(_) => Self::Decide,
             _ => Self::Failed,
         }
     }
@@ -63,7 +65,11 @@ impl Exit {
     #[must_use]
     pub fn of(ended: &Ended) -> Self {
         match ended {
-            Ended::Saved(_) | Ended::Ready(_) | Ended::NothingNew | Ended::Copied(_) => Self::Done,
+            Ended::Saved(_)
+            | Ended::Ready(_)
+            | Ended::NothingNew
+            | Ended::Copied(_)
+            | Ended::WouldCopy(_) => Self::Done,
             Ended::Waits(decision) => Self::of_cause(decision.cause()),
             Ended::Refused(Refused::Original | Refused::Shared) => Self::Decide,
             Ended::Refused(_) => Self::Rule,
@@ -226,7 +232,13 @@ const fn reason(refused: Refused) -> &'static str {
 impl PartEnd {
     /// Describes the end of a part with the names of the recipe.
     #[must_use]
-    pub fn of(recipe: &Recipe, part: Part, ended: &Ended, language: Language) -> Self {
+    pub fn of(
+        pipeline: &Pipeline,
+        recipe: &Recipe,
+        part: Part,
+        ended: &Ended,
+        language: Language,
+    ) -> Self {
         let counted = |tables: &[(TableId, ds_run::tables::Count)]| {
             let rows = tables.iter().map(|(table, count)| Rows {
                 table: table_name(recipe, *table),
@@ -238,6 +250,17 @@ impl PartEnd {
             });
             rows.collect()
         };
+        let copied = |tables: &[(TableId, u64)]| {
+            let rows = tables.iter().map(|(table, rows)| Rows {
+                table: table_name(recipe, *table),
+                rows: *rows,
+                read: None,
+                joined: None,
+                removed: None,
+                set_aside: None,
+            });
+            rows.collect()
+        };
         let end = match ended {
             Ended::Saved(tables) => End::Saved {
                 tables: counted(tables),
@@ -246,19 +269,12 @@ impl PartEnd {
                 tables: counted(tables),
             },
             Ended::NothingNew => End::NothingNew,
-            Ended::Copied(tables) => {
-                let rows = tables.iter().map(|(table, rows)| Rows {
-                    table: table_name(recipe, *table),
-                    rows: *rows,
-                    read: None,
-                    joined: None,
-                    removed: None,
-                    set_aside: None,
-                });
-                End::Saved {
-                    tables: rows.collect(),
-                }
-            }
+            Ended::Copied(tables) => End::Saved {
+                tables: copied(tables),
+            },
+            Ended::WouldCopy(tables) => End::Ready {
+                tables: copied(tables),
+            },
             Ended::Waits(decision) => waits(Notice::of(recipe, decision), language),
             Ended::Refused(refused) => End::Refused {
                 reason: reason(*refused),
@@ -273,7 +289,7 @@ impl PartEnd {
                 }
             }
             Ended::Folder(error) => End::Folder {
-                text: text::folder_problem(error, language),
+                text: text::folder_problem_in(pipeline, error, language),
             },
             Ended::Stopped => End::Stopped {
                 text: text::line(Line::Stopped, language).to_owned(),
@@ -329,7 +345,8 @@ impl Report {
                     End::NothingNew => Line::NothingNew,
                     End::Waits { .. } => Line::Waits,
                     End::Refused { .. } => Line::Refused,
-                    End::Failed { .. } | End::Folder { .. } => Line::Failed,
+                    End::Failed { .. } => Line::Failed,
+                    End::Folder { .. } => Line::CannotStart,
                     End::Stopped { .. } => Line::StoppedShort,
                 },
                 language,
@@ -361,9 +378,14 @@ impl Report {
                     for answer in answers {
                         let _ = writeln!(
                             text,
-                            "    datasmith answer {:<9} {}",
-                            answer.word, answer.text
+                            "    {} answer {:<9} {}",
+                            text::PROGRAM,
+                            answer.word,
+                            answer.text
                         );
+                    }
+                    if !answers.is_empty() {
+                        let _ = writeln!(text, "  {}", text::line(Line::NoneRight, language));
                     }
                 }
                 End::Refused { text: sentence, .. }

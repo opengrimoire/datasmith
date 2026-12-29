@@ -646,6 +646,19 @@ kept: number,
 total: number, };
 
 /**
+ * An answer that a question can get.
+ */
+export type ChoiceView = { 
+/**
+ * The word for the command.
+ */
+word: string, 
+/**
+ * What it does.
+ */
+text: string, };
+
+/**
  * A table that enters the project.
  */
 export type ChosenTable = { 
@@ -2180,6 +2193,23 @@ language: Language, };
 export type ExcelLimit = "name" | "sameName" | "rows" | "columns" | "cell";
 
 /**
+ * An export.
+ */
+export type ExportPipelineInput = { 
+/**
+ * The folder. Without it, the folder of the last export.
+ */
+path: string | null, 
+/**
+ * The language of the person. A new folder speaks it.
+ */
+language: Language, 
+/**
+ * Which recipe stays, when both changed.
+ */
+keep: PipelineSide | null, };
+
+/**
  * Something that some values of a column have.
  */
 export type Feature = "negative" | "timed" | "afternoon" | "accented";
@@ -2876,6 +2906,75 @@ columns: Array<PeopleColumn>, };
 export type PeriodName = "month" | "quarter" | "year" | "fiveYears" | "tenYears";
 
 /**
+ * An answer to the open question of the folder.
+ */
+export type PipelineAnswerInput = { 
+/**
+ * The word of the answer, one of the list of the question.
+ */
+word: string, 
+/**
+ * The language of the person.
+ */
+language: Language, };
+
+/**
+ * The language of the sentences.
+ */
+export type PipelineInput = { 
+/**
+ * The language of the person.
+ */
+language: Language, };
+
+/**
+ * Which recipe stays, when the folder has an answer and the project changed too.
+ */
+export type PipelineSide = "folder" | "app";
+
+/**
+ * How the folder and the project stand to each other.
+ */
+export type PipelineState = "none" | "gone" | "problem" | "current" | "behind" | "answered" | "both";
+
+/**
+ * The folder that runs the project without the app.
+ */
+export type PipelineView = { 
+/**
+ * The folder, as a person writes it.
+ */
+folder: string | null, 
+/**
+ * How it stands to the project.
+ */
+state: PipelineState, 
+/**
+ * Why the folder cannot be used, or why the last action did not work.
+ */
+problem: string | null, 
+/**
+ * What the last answer did.
+ */
+said: string | null, 
+/**
+ * The passwords and keys that the settings name.
+ */
+secrets: Array<SecretView>, 
+/**
+ * The open question.
+ */
+question: QuestionView | null, 
+/**
+ * The answers of the terminal that the project does not have yet.
+ */
+taken: Array<TakenView>, 
+/**
+ * The name of the page of instructions in the folder.
+ */
+page: string | null, };
+
+/**
  * A new place for a file.
  */
 export type PlaceInput = { 
@@ -3223,6 +3322,23 @@ saves: boolean,
  * The last saves of the copy, the newest first.
  */
 runs: Array<RunView>, };
+
+/**
+ * The open question of the folder. It has names and counts, never a value.
+ */
+export type QuestionView = { 
+/**
+ * The protected copy that asked, or nothing for the database.
+ */
+copy: string | null, 
+/**
+ * The question.
+ */
+text: string, 
+/**
+ * Its answers. A question without them needs a change of the project, and a new export.
+ */
+answers: Array<ChoiceView>, };
 
 /**
  * A row of a file as it is.
@@ -3779,6 +3895,49 @@ runs: Array<RunView>, };
  * What a person says to a decision.
  */
 export type Say = "accept" | "without" | "yes" | "no";
+
+/**
+ * Whose secret it is.
+ */
+export type SecretOf = "source" | "destination" | "copy";
+
+/**
+ * What a run finds where the settings name a secret.
+ */
+export type SecretState = "ready" | "missing" | "readable" | "wrong" | "other";
+
+/**
+ * A password or a key that the folder needs.
+ */
+export type SecretView = { 
+/**
+ * Whose secret it is.
+ */
+of: SecretOf, 
+/**
+ * The name of the source or of the copy.
+ */
+name: string | null, 
+/**
+ * True for the key of a copy, false for a password.
+ */
+isKey: boolean, 
+/**
+ * Its file, as the settings name it.
+ */
+file: string | null, 
+/**
+ * Its variable of the environment, when the settings name one.
+ */
+variable: string | null, 
+/**
+ * What a run finds.
+ */
+state: SecretState, 
+/**
+ * True when the app has the secret, and can write it into the file.
+ */
+canWrite: boolean, };
 
 /**
  * What stands between two parts of a text.
@@ -4742,6 +4901,19 @@ column: string,
 name: string, };
 
 /**
+ * An answer of the terminal that changed the recipe of the folder.
+ */
+export type TakenView = { 
+/**
+ * The question.
+ */
+text: string, 
+/**
+ * What the person said.
+ */
+answer: string, };
+
+/**
  * Who took a row out of the result.
  */
 export type Taker = { "type": "reading", 
@@ -5272,4 +5444,12 @@ export interface Commands {
   spellings: { input: SpellingsInput; output: SpellingsView };
   /** Says everything about a column. */
   column: { input: ColumnInput; output: ColumnDetail };
+  /** Shows the folder that runs the project without the app. */
+  pipeline: { input: PipelineInput; output: PipelineView };
+  /** Writes the folder that runs the project without the app, or renews it. */
+  export_pipeline: { input: ExportPipelineInput; output: PipelineView };
+  /** Writes the passwords and keys that the app has into the folder. */
+  put_pipeline_secrets: { input: PipelineInput; output: PipelineView };
+  /** Answers the open question of the folder. */
+  answer_pipeline: { input: PipelineAnswerInput; output: PipelineView };
 }

@@ -196,7 +196,8 @@ fn written(path: Option<&Path>) -> Option<Option<&str>> {
 }
 
 fn secret_file(name: &str, ending: &str) -> PathBuf {
-    Path::new(SECRETS).join(format!("{name}.{ending}"))
+    // A slash works on every system, and the settings stay the same text everywhere.
+    PathBuf::from(format!("{SECRETS}/{name}.{ending}"))
 }
 
 fn line(text: &mut String, name: &str, value: Option<impl Display>) {

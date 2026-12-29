@@ -10,6 +10,7 @@ use crate::words::plain;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Formatter};
+use std::path::PathBuf;
 
 /// The private part of a recipe.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +39,9 @@ pub struct Private {
     /// Where each protected copy goes.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub copies: BTreeMap<CopyId, Place>,
+    /// The folder that runs the project without the app, when the person made one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pipeline: Option<PathBuf>,
 }
 
 /// It says how much there is, and never what.
@@ -53,6 +57,7 @@ impl Debug for Private {
             .field("looks", &self.looks.len())
             .field("destination", &self.destination.is_some())
             .field("copies", &self.copies.len())
+            .field("pipeline", &self.pipeline.is_some())
             .finish()
     }
 }

@@ -28,7 +28,7 @@ fn patients() -> String {
 }
 
 /// A project with the patients.
-fn clinic(app: &App, home: &Path) -> PathBuf {
+pub(crate) fn clinic(app: &App, home: &Path) -> PathBuf {
     let file = write(home, "patients.csv", &patients());
     call(app, "create_project", json!({ "name": "Clinic" }));
     call(app, "read_files", json!({ "paths": [&file] }));
@@ -47,7 +47,7 @@ fn looked(app: &App) -> Value {
     view
 }
 
-fn add(app: &App, name: &str, receiver: &str) -> Value {
+pub(crate) fn add(app: &App, name: &str, receiver: &str) -> Value {
     let revision = looked(app)["revision"].clone();
     let input = json!({
         "revision": revision, "name": name, "receiver": receiver, "language": "en",
@@ -65,7 +65,7 @@ fn change(app: &App, change: &Value) -> Result<Value, Problem> {
 }
 
 /// Accepts all that the rows seem to say. A table without a sign of a person is about nobody.
-fn confirm(app: &App) -> Value {
+pub(crate) fn confirm(app: &App) -> Value {
     let view = looked(app);
     let tables = view["tables"].as_array().unwrap().iter();
     let people = tables.map(|table| {
@@ -127,7 +127,7 @@ fn method(app: &App, column: &str, method: &Value) -> Result<Value, Problem> {
 }
 
 /// Starts to save and waits for the end.
-fn save(app: &App) -> Value {
+pub(crate) fn save(app: &App) -> Value {
     let view = looked(app);
     let input = json!({
         "revision": view["revision"], "copy": view["copy"]["id"], "language": "en",
@@ -609,7 +609,7 @@ fn a_list_of_products_is_not_taken_for_people() {
 }
 
 /// All files below a folder that have something in them.
-fn below(folder: &Path) -> Vec<PathBuf> {
+pub(crate) fn below(folder: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for entry in fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();

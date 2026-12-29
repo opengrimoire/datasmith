@@ -18,6 +18,7 @@ mod months;
 mod next;
 mod orders;
 mod path;
+mod pipeline;
 mod proposals;
 mod protecting;
 mod relations;

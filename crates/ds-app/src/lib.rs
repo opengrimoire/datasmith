@@ -11,6 +11,7 @@ mod drafts;
 mod example;
 mod formula;
 mod overview;
+mod pipeline;
 mod problem;
 mod projects;
 mod proposals;
@@ -60,7 +61,16 @@ pub struct App {
     folders: Folders,
     store: Store,
     resources: Resources,
+    /// The program `datasmith`, which a folder gets to run without the app.
+    runner: Option<PathBuf>,
     open: RwLock<Option<Session>>,
+}
+
+/// The program `datasmith`, when it is beside this program.
+fn beside_app() -> Option<PathBuf> {
+    let app = std::env::current_exe().ok()?;
+    let program = app.parent()?.join(ds_cli::guide::PROGRAM);
+    program.is_file().then_some(program)
 }
 
 impl App {
@@ -71,8 +81,16 @@ impl App {
             store: Store::new(folders.data.clone(), folders.cache.clone()),
             folders,
             resources: RESOURCES,
+            runner: beside_app(),
             open: RwLock::new(None),
         }
+    }
+
+    /// Takes the program `datasmith` from this place, and not from the folder of the app.
+    #[must_use]
+    pub fn with_runner(mut self, runner: PathBuf) -> Self {
+        self.runner = Some(runner);
+        self
     }
 
     /// Runs something with the open project.

@@ -16,6 +16,7 @@ use ds_protect::key::{BYTES, Key};
 use ds_recipe::copies::{CopyKey, Language};
 use ds_recipe::file::{self, OpenError};
 use ds_recipe::ids::{AreaId, CopyId, KeyId, ProjectId, SourceId, TableId};
+use ds_recipe::place::Place;
 use ds_recipe::private::{FolderFile, Looks, Private, Shape, Share};
 use ds_recipe::recipe::{Destination, Recipe};
 use jiff::Timestamp;
@@ -117,6 +118,12 @@ pub enum PipelineError {
     /// Other users of the computer can read the file of a password or a key.
     #[error("other users can read a password or a key")]
     Readable(Thing),
+    /// The key is not the one that the app used for this copy.
+    #[error("a key is not the one of the copy")]
+    OtherKey(Thing),
+    /// The folder where a file must be written does not exist.
+    #[error("the folder of a place does not exist")]
+    NoFolder(Thing),
     /// Another run uses the folder.
     #[error("another run uses the folder")]
     InUse,
@@ -153,6 +160,10 @@ pub struct Manifest {
     /// The copies that each kept key had at the export.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub keys: BTreeMap<KeyId, u64>,
+    /// The mark of the kept key of each copy. A run refuses a key with another mark, because its tokens would
+    /// not be the ones of the copies before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub marks: BTreeMap<CopyId, String>,
 }
 
 #[derive(Deserialize)]
@@ -501,7 +512,39 @@ impl Pipeline {
         let mut bytes = bytes.ok_or(PipelineError::NoSecret(thing))?;
         let key = read_key(&bytes);
         bytes.fill(0);
-        key.ok_or(PipelineError::NotASecret(thing))
+        let key = key.ok_or(PipelineError::NotASecret(thing))?;
+        let mark = self.manifest.marks.get(&copy);
+        if mark.is_some_and(|mark| *mark != key.mark()) {
+            return Err(PipelineError::OtherKey(thing));
+        }
+        Ok(key)
+    }
+
+    /// The secret that a problem is about: its file or its variable, to say it to a person.
+    #[must_use]
+    pub fn secret_of(&self, problem: &PipelineError) -> Option<Secret> {
+        let mut secrets = self.secrets().into_iter();
+        secrets.find(|secret| secret.problem.as_ref() == Some(problem))
+    }
+
+    /// Checks that the folder of a place that is a file exists. A run does not make folders for a person, because
+    /// a path with a mistake would then be a new folder with a new database.
+    ///
+    /// # Errors
+    ///
+    /// When the folder is not there.
+    pub fn has_folder_of(thing: Thing, place: &Place) -> Result<(), PipelineError> {
+        let Place::File(file) = place else {
+            return Ok(());
+        };
+        let folder = file
+            .parent()
+            .filter(|folder| !folder.as_os_str().is_empty());
+        if folder.is_none_or(Path::is_dir) {
+            Ok(())
+        } else {
+            Err(PipelineError::NoFolder(thing))
+        }
     }
 
     /// The bytes of a secret: first the variable of the environment, then the file.
@@ -607,6 +650,111 @@ impl Pipeline {
             Err(error) if error.kind() != ErrorKind::NotFound => Err(storage(error)),
             _ => Ok(()),
         }
+    }
+}
+
+/// A secret that the settings of a folder name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Secret {
+    /// Whose secret it is.
+    pub thing: Thing,
+    /// True for the key of a copy, false for the password of a server.
+    pub is_key: bool,
+    /// Its file, when the settings name one. A path that does not start at the root starts at the folder.
+    pub file: Option<PathBuf>,
+    /// Its variable of the environment, when the settings name one.
+    pub variable: Option<String>,
+    /// Why a run cannot use it at this moment.
+    pub problem: Option<PipelineError>,
+}
+
+impl Pipeline {
+    /// True when this recipe is the one that the last export wrote.
+    #[must_use]
+    pub fn has_export_of(&self, recipe: &Recipe) -> bool {
+        file::write(recipe).is_ok_and(|text| hash(text.as_bytes()) == self.manifest.exported)
+    }
+
+    /// The secrets that the settings name, and whether a run can use each one.
+    #[must_use]
+    pub fn secrets(&self) -> Vec<Secret> {
+        let settings = &self.settings;
+        let sources = settings.sources.iter();
+        let sources = sources.map(|(id, entry)| (Thing::Source(*id), entry));
+        let destination = settings.destination.iter();
+        let destination = destination.map(|entry| (Thing::Destination, entry));
+        let copies = settings.copies.iter();
+        let copies = copies.map(|(id, entry)| (Thing::Copy(*id), entry));
+        let mut secrets = Vec::new();
+        for (thing, entry) in sources.chain(destination).chain(copies) {
+            if entry.password_file.is_some() || entry.password_env.is_some() {
+                secrets.push(Secret {
+                    thing,
+                    is_key: false,
+                    file: entry.password_file.clone(),
+                    variable: entry.password_env.clone(),
+                    problem: self.password(thing).err(),
+                });
+            }
+            let Thing::Copy(copy) = thing else {
+                continue;
+            };
+            if entry.key_file.is_some() || entry.key_env.is_some() {
+                secrets.push(Secret {
+                    thing,
+                    is_key: true,
+                    file: entry.key_file.clone(),
+                    variable: entry.key_env.clone(),
+                    problem: self.key(copy).err(),
+                });
+            }
+        }
+        secrets
+    }
+
+    /// Writes the password of a server into the file that the settings name. Only the owner can read the file.
+    ///
+    /// # Errors
+    ///
+    /// When the settings name no file for it, or the system does not allow it.
+    pub fn put_password(&self, thing: Thing, password: &str) -> Result<(), PipelineError> {
+        let entry = self.entry(thing);
+        let file = entry.and_then(|entry| entry.password_file.as_deref());
+        let file = file.ok_or(PipelineError::NoSecret(thing))?;
+        self.put_secret(file, password.as_bytes())
+    }
+
+    /// Writes the kept key of a copy into the file that the settings name. Only the owner can read the file.
+    ///
+    /// # Errors
+    ///
+    /// When the settings name no file for it, or the system does not allow it.
+    pub fn put_key(&self, copy: CopyId, key: &Key) -> Result<(), PipelineError> {
+        let thing = Thing::Copy(copy);
+        let entry = self.entry(thing);
+        let file = entry.and_then(|entry| entry.key_file.as_deref());
+        let file = file.ok_or(PipelineError::NoSecret(thing))?;
+        let mut text = key_text(key).into_bytes();
+        let done = self.put_secret(file, &text);
+        text.fill(0);
+        done
+    }
+
+    fn put_secret(&self, file: &Path, content: &[u8]) -> Result<(), PipelineError> {
+        let place = self.folder.join(file);
+        if let Some(parent) = place.parent() {
+            private_folder(parent).map_err(storage)?;
+        }
+        files::replace(&place, content, Readers::Owner).map_err(storage)
+    }
+
+    /// Writes one more file of the folder, or a new version of it.
+    ///
+    /// # Errors
+    ///
+    /// When the name leaves the folder or is a file of the pipeline, or the system does not allow it.
+    pub fn add(&self, extra: &Extra<'_>) -> Result<(), PipelineError> {
+        write_extra(&self.folder, extra)
     }
 }
 
@@ -727,8 +875,13 @@ pub struct Export<'a> {
     pub version: &'a str,
     /// The copies that each kept key has.
     pub keys: &'a BTreeMap<KeyId, u64>,
+    /// The mark of the kept key of each copy.
+    pub marks: &'a BTreeMap<CopyId, String>,
     /// When the app saved the last time. What it learned then counts, unless the folder saved after that.
     pub saved: Option<Timestamp>,
+    /// The runs of the app: of the database, and of each copy. The folder takes the last one that saved in each
+    /// place, so that its runs know who made what is there, and do not ask.
+    pub runs: &'a [(Option<CopyId>, Runs)],
     /// True when the person saw the answer of the folder, and the recipe of the app is the one that stays.
     pub replaces_answer: bool,
     /// The other files.
@@ -800,6 +953,7 @@ pub fn export(folder: &Path, export: &Export<'_>) -> Result<Pipeline, PipelineEr
         exported: hash(text.as_bytes()),
         version: export.version.to_owned(),
         keys: export.keys.clone(),
+        marks: export.marks.clone(),
     };
     write_manifest(&folder, &manifest)?;
     let pipeline = Pipeline::open(&folder)?;
@@ -814,6 +968,10 @@ pub fn export(folder: &Path, export: &Export<'_>) -> Result<Pipeline, PipelineEr
         _ => ours,
     };
     pipeline.write_state(LEARNED, &learned)?;
+    for (copy, runs) in export.runs {
+        let own = copy.map_or_else(|| pipeline.runs(), |copy| pipeline.runs_of(copy));
+        own.take_saved(runs).map_err(|_| PipelineError::Storage)?;
+    }
     // The app counted these copies now.
     pipeline.remove_state(KEYS)?;
     Ok(pipeline)
@@ -834,6 +992,45 @@ impl Pipeline {
             (Some(_), None) => true,
             (None, _) => false,
         }
+    }
+
+    /// Gives the app what the runs of the folder know: what they learned goes into this private part, and the last
+    /// run that saved in each place goes into these runs. After it, the app does not take the work of its own folder
+    /// for the work of somebody else.
+    ///
+    /// What the runs learned is only taken when the folder saves in the place of the app, and saved there after
+    /// `saved`, the moment of the last save of the app. Says whether the private part changed.
+    ///
+    /// # Errors
+    ///
+    /// When the state of the folder cannot be read, or the runs of the app cannot be written.
+    pub fn teach(
+        &self,
+        private: &mut Private,
+        saved: Option<Timestamp>,
+        runs: &[(Option<CopyId>, Runs)],
+    ) -> Result<bool, PipelineError> {
+        for (copy, theirs) in runs {
+            let own = copy.map_or_else(|| self.runs(), |copy| self.runs_of(copy));
+            theirs
+                .take_saved(&own)
+                .map_err(|_| PipelineError::Storage)?;
+        }
+        let entry = self.settings.destination.as_ref();
+        let place = entry.and_then(|entry| entry.place(&self.folder));
+        let is_same = match (&place, &private.destination) {
+            (Some(theirs), Some(ours)) => theirs.is_same(ours),
+            _ => false,
+        };
+        if !is_same || !self.saved_after(saved) {
+            return Ok(false);
+        }
+        let Some(mut learned) = self.read_state::<Learned>(LEARNED)? else {
+            return Ok(false);
+        };
+        learned.fill(Learned::of(private));
+        learned.put(private);
+        Ok(true)
     }
 }
 

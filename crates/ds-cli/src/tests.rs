@@ -1,5 +1,6 @@
 //! The command on a folder: what it writes, what it leaves, and its exit codes.
 
+use crate::answer::{TAKEN, Taken};
 use crate::job::{QUESTION, Question, Stop};
 use crate::start;
 use crate::told::{Answer, Kind};
@@ -43,7 +44,9 @@ impl Folder {
             language,
             version: "0.1.0",
             keys: &BTreeMap::new(),
+            marks: &BTreeMap::new(),
             saved: None,
+            runs: &[],
             replaces_answer: false,
             extras: &[],
         };
@@ -206,7 +209,7 @@ fn a_file_without_a_needed_column_stops_with_code_2_and_only_the_app_can_answer(
     let (code, shown) = folder.datasmith(&["answer"]);
     assert_eq!(code, 2, "{shown}");
     assert!(shown.contains("Importe"), "{shown}");
-    assert!(shown.contains("Open the project in the app"), "{shown}");
+    assert!(shown.contains("open the project in the app"), "{shown}");
 
     let (code, wrong) = folder.datasmith(&["answer", "accept"]);
     assert_eq!(code, 1, "{wrong}");
@@ -270,6 +273,11 @@ fn a_column_with_another_name_is_asked_and_yes_changes_the_recipe_of_the_folder(
     assert_eq!(code, 0, "{taken}");
     assert!(folder.pipeline().is_answered().unwrap());
     assert!(folder.pipeline().manifest().revision > revision);
+    // The app reads this, to show the answer before it takes the recipe in.
+    let kept: Vec<Taken> = folder.pipeline().read_state(TAKEN).unwrap().unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].answer, Answer::Yes);
+    assert_eq!(kept[0].notice.kind, Kind::SameColumn);
 
     let (code, saved) = folder.json(&["run"]);
     assert_eq!(code, 0, "{saved}");
@@ -378,4 +386,62 @@ fn a_file_that_breaks_a_rule_of_the_database_stops_with_code_3() {
     assert_eq!(std::fs::read(folder.database()).unwrap(), before);
     let (code, checked) = folder.json(&["check"]);
     assert_eq!(code, 3, "{checked}");
+}
+
+#[test]
+fn a_database_for_a_folder_that_is_not_there_stops_with_code_2_and_makes_no_folder() {
+    let folder = Folder::new(Language::En);
+    let settings = folder.folder().join("settings.toml");
+    let text = std::fs::read_to_string(&settings).unwrap();
+    let from = text.find("[destination]").unwrap();
+    let elsewhere = "[destination]\npath = \"not there/ventas.sqlite\"\n";
+    std::fs::write(&settings, format!("{}{elsewhere}", &text[..from])).unwrap();
+
+    for command in ["check", "run"] {
+        let (code, said) = folder.datasmith(&[command]);
+        assert_eq!(code, 2, "{said}");
+        assert!(said.contains("settings.toml"), "{said}");
+        assert!(!folder.folder().join("not there").exists());
+        assert!(folder.question().is_none());
+    }
+}
+
+#[test]
+fn an_answer_that_no_run_needed_is_forgotten_when_a_run_ends_well() {
+    let folder = Folder::new(Language::En);
+    assert_eq!(folder.datasmith(&["run"]).0, 0);
+    let short = "Folio;Cliente;Importe\nA-1;Ana;1,50\n";
+    folder.write(short);
+    assert_eq!(folder.datasmith(&["run"]).0, 2);
+    assert_eq!(folder.datasmith(&["answer", "accept"]).0, 0);
+
+    // The person sees the mistake, and puts the right file back. The run has nothing to save.
+    folder.write(SALES);
+    let before = std::fs::read(folder.database()).unwrap();
+    let (code, said) = folder.json(&["run"]);
+    assert_eq!(code, 0, "{said}");
+
+    // The short file comes again another day. The old answer does not let it through.
+    folder.write(short);
+    let (code, said) = folder.json(&["run"]);
+    assert_eq!(code, 2, "{said}");
+    assert_eq!(said["parts"][0]["question"]["kind"], "fewRows");
+    assert_eq!(std::fs::read(folder.database()).unwrap(), before);
+}
+
+#[test]
+fn the_list_of_answers_says_how_the_program_starts_and_what_to_do_when_none_is_right() {
+    let folder = Folder::new(Language::En);
+    assert_eq!(folder.datasmith(&["run"]).0, 0);
+    folder.write("Folio;Cliente;Importe\nA-1;Ana;1,50\n");
+    let (code, said) = folder.datasmith(&["run"]);
+    assert_eq!(code, 2, "{said}");
+    let start = format!("{} answer accept", crate::text::PROGRAM);
+    assert!(said.contains(&start), "{said}");
+    assert!(said.contains("do not answer"), "{said}");
+    assert!(said.contains("can leave the database"), "{said}");
+
+    let (code, taken) = folder.datasmith(&["answer", "accept"]);
+    assert_eq!(code, 0, "{taken}");
+    assert!(taken.contains("Start the run again"), "{taken}");
 }

@@ -19,7 +19,9 @@ use ds_run::run::Run;
 use ds_run::save::{self, Decision, Learned, Target, Trial};
 use ds_run::tables::Count;
 use ds_run::{Password, RunError};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,6 +30,8 @@ use std::sync::{Arc, Mutex};
 pub const ANSWERS: &str = "answers";
 /// The state file with the open question.
 pub const QUESTION: &str = "question";
+/// The state file with what each copy was made from.
+const MADE: &str = "made";
 /// The file of the working data.
 const WORK_FILE: &str = "work.duckdb";
 /// The folder for the pages about a destination that is a server.
@@ -57,6 +61,18 @@ pub struct Question {
     pub part: Part,
     /// What it asks.
     pub notice: Notice,
+}
+
+/// What a copy was made from. While nothing of it changes, a run does not write the copy again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Made {
+    /// The revision of the folder.
+    revision: u64,
+    /// When the destination was saved the last time.
+    saved: Timestamp,
+    /// Where the copy is.
+    place: Place,
 }
 
 /// How far a command goes.
@@ -92,8 +108,10 @@ pub enum Ended {
     Ready(Vec<(TableId, Count)>),
     /// The destination has these files already.
     NothingNew,
-    /// The place of the copy has it, or a run would write it.
+    /// The place of the copy has it now.
     Copied(Vec<(TableId, u64)>),
+    /// A run would write the copy.
+    WouldCopy(Vec<(TableId, u64)>),
     /// A person must decide.
     Waits(Box<Decision>),
     /// The copy must not be written like this.
@@ -128,7 +146,11 @@ impl Ended {
     pub const fn is_good(&self) -> bool {
         matches!(
             self,
-            Self::Saved(_) | Self::Ready(_) | Self::NothingNew | Self::Copied(_)
+            Self::Saved(_)
+                | Self::Ready(_)
+                | Self::NothingNew
+                | Self::Copied(_)
+                | Self::WouldCopy(_)
         )
     }
 }
@@ -177,6 +199,8 @@ pub struct Job<'a> {
     context: Context,
     /// What a person accepted in the terminal.
     pub accepted: Accepted,
+    /// The database changed in this job, or a check found that it would. Its copies are made again.
+    is_fresh: bool,
 }
 
 /// Opens the working data. It only has what the files give, so a damaged one starts again.
@@ -253,6 +277,7 @@ impl<'a> Job<'a> {
             },
             context: context(),
             accepted: accepted.unwrap_or_default(),
+            is_fresh: false,
         })
     }
 
@@ -276,8 +301,12 @@ impl<'a> Job<'a> {
     /// Does all parts, and stops at the first one that does not end well. The open question of the folder is the one
     /// of this work, or none.
     pub fn all(&mut self, depth: Depth) -> Vec<(Part, Ended)> {
+        let parts = self.parts();
+        if let Some((part, error)) = self.unready() {
+            return vec![(part, Ended::Folder(error))];
+        }
         let mut ends = Vec::new();
-        for part in self.parts() {
+        for part in parts {
             let ended = self.part(part, depth);
             let is_good = ended.is_good();
             ends.push((part, ended));
@@ -288,7 +317,87 @@ impl<'a> Job<'a> {
         if let Err(error) = self.keep_question(ends.last()) {
             ends.push((Part::Destination, Ended::Folder(error)));
         }
+        let is_done = depth == Depth::Run && ends.iter().all(|(_, ended)| ended.is_good());
+        if is_done && let Err(error) = self.forget_accepted() {
+            ends.push((Part::Destination, Ended::Folder(error)));
+        }
         ends
+    }
+
+    /// The first part that the folder does not let work, and why. A missing key of a copy must not stop the run
+    /// after the database changed, so no part starts then.
+    #[must_use]
+    pub fn unready(&self) -> Option<(Part, PipelineError)> {
+        let parts = self.parts().into_iter();
+        let mut unready = parts.filter_map(|part| Some((part, self.ready(part).err()?)));
+        unready.next()
+    }
+
+    /// What a person accepted counts until a run ends well. An answer that no run needed must not wait for the
+    /// day when the same content comes again.
+    fn forget_accepted(&mut self) -> Result<(), PipelineError> {
+        self.accepted = Accepted::default();
+        self.pipeline.remove_state(ANSWERS)
+    }
+
+    /// Checks what a part needs from the folder: its place, the folder of its file, its password and its key.
+    fn ready(&self, part: Part) -> Result<(), PipelineError> {
+        let private = &self.snapshot.private;
+        let (thing, place) = match part {
+            Part::Destination => (Thing::Destination, private.destination.as_ref()),
+            Part::Copy(id) => (Thing::Copy(id), private.copies.get(&id)),
+        };
+        let place = place.ok_or(PipelineError::NoPlace(thing))?;
+        Pipeline::has_folder_of(thing, place)?;
+        self.password(thing, place)?;
+        if let Part::Copy(id) = part {
+            let mut copies = self.snapshot.recipe.copies.iter();
+            let protected = copies.find(|copy| copy.id == id);
+            if protected.and_then(|copy| kept_key(copy.key)).is_some() {
+                self.pipeline.key(id)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// What a copy would be made from now. `None` when the project has no saved database to compare with.
+    fn made_from(&self, place: &Place) -> Result<Option<Made>, PipelineError> {
+        let Some(destination) = self.snapshot.private.destination.as_ref() else {
+            return Ok(None);
+        };
+        let saved = self.pipeline.runs().last_saved_in(destination);
+        let saved = saved.map_err(|_| PipelineError::Storage)?;
+        Ok(saved.and_then(|run| run.ended).map(|saved| Made {
+            revision: self.pipeline.manifest().revision,
+            saved,
+            place: place.clone(),
+        }))
+    }
+
+    /// True when the copy of the place was made from what the folder has now.
+    fn is_made(
+        &self,
+        id: CopyId,
+        place: &Place,
+        from: Option<&Made>,
+    ) -> Result<bool, PipelineError> {
+        // A file that somebody removed is written again.
+        if self.is_fresh || matches!(place, Place::File(file) if !file.exists()) {
+            return Ok(false);
+        }
+        let made: Option<BTreeMap<CopyId, Made>> = self.pipeline.read_state(MADE)?;
+        let made = made.unwrap_or_default();
+        Ok(from.is_some() && made.get(&id) == from)
+    }
+
+    fn keep_made(&self, id: CopyId, from: Option<Made>) -> Result<(), PipelineError> {
+        let made: Option<BTreeMap<CopyId, Made>> = self.pipeline.read_state(MADE)?;
+        let mut made = made.unwrap_or_default();
+        match from {
+            Some(from) => made.insert(id, from),
+            None => made.remove(&id),
+        };
+        self.pipeline.write_state(MADE, &made)
     }
 
     /// Writes the question of a part that waits, and removes the question of an earlier run when nothing waits.
@@ -321,7 +430,11 @@ impl<'a> Job<'a> {
             Part::Destination => self.destination(depth),
             Part::Copy(id) => self.copy(id, depth),
         };
-        ended.unwrap_or_else(|ended| ended)
+        let ended = ended.unwrap_or_else(|ended| ended);
+        if part == Part::Destination && matches!(ended, Ended::Saved(_) | Ended::Ready(_)) {
+            self.is_fresh = true;
+        }
+        ended
     }
 
     /// The password of a place that is a server.
@@ -407,6 +520,10 @@ impl<'a> Job<'a> {
         let place = place.ok_or(PipelineError::NoPlace(thing))?;
         let password = self.password(thing, place)?;
         let beside = self.beside(place, &id.to_string())?;
+        let from = self.made_from(place)?;
+        if self.is_made(id, place, from.as_ref())? {
+            return Ok(Ended::NothingNew);
+        }
         let runs = self.pipeline.runs_of(id);
         let kept = kept_key(protected.key);
         let (key, before) = match kept {
@@ -435,10 +552,14 @@ impl<'a> Job<'a> {
             }
         };
         match end {
+            copy::End::Saved { tables, .. } if depth == Depth::Check => {
+                Ok(Ended::WouldCopy(tables))
+            }
             copy::End::Saved { tables, .. } => {
-                if let (Depth::Run, Some(key)) = (depth, kept) {
+                if let Some(key) = kept {
                     self.pipeline.count_copy(key)?;
                 }
+                self.keep_made(id, from)?;
                 Ok(Ended::Copied(tables))
             }
             copy::End::Waits(decision) => Ok(Ended::Waits(Box::new(decision))),

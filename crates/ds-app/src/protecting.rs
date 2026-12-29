@@ -893,7 +893,10 @@ impl App {
     }
 
     pub(crate) fn save_copy(&self, input: SaveCopyInput) -> Result<ProtectionView, Problem> {
-        self.protecting(|state| start(state, &self.folders, input))
+        self.protecting(|state| {
+            crate::pipeline::follow(state);
+            start(state, &self.folders, input)
+        })
     }
 
     /// Looks again after a problem.

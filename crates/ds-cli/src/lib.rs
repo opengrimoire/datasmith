@@ -3,6 +3,7 @@
 
 pub mod answer;
 pub mod args;
+pub mod guide;
 pub mod job;
 pub mod output;
 pub mod signals;
@@ -15,7 +16,7 @@ mod tests;
 use args::{Args, Command};
 use ds_project::pipeline::{MANIFEST, Pipeline, PipelineError};
 use ds_recipe::copies::Language;
-use job::{Depth, Job, Stop};
+use job::{Depth, Ended, Job, Stop};
 use output::{Exit, PartEnd, Report};
 use std::ffi::OsString;
 use std::io::Write;
@@ -64,10 +65,14 @@ fn word(command: &Command) -> &'static str {
 }
 
 fn unusable(command: &'static str, error: &PipelineError, language: Language) -> Report {
+    said(command, error, text::folder_problem(error, language))
+}
+
+fn said(command: &'static str, error: &PipelineError, message: String) -> Report {
     Report {
         command,
         exit: Exit::of_folder(error).code(),
-        message: Some(text::folder_problem(error, language)),
+        message: Some(message),
         parts: Vec::new(),
     }
 }
@@ -77,8 +82,20 @@ fn work(pipeline: &Pipeline, stop: &Stop, command: &'static str, depth: Depth) -
     let language = pipeline.language();
     let mut job = match Job::open(pipeline, stop) {
         Ok(job) => job,
-        Err(error) => return unusable(command, &error, language),
+        Err(error) => {
+            let message = text::folder_problem_in(pipeline, &error, language);
+            return said(command, &error, message);
+        }
     };
+    if let Some((part, error)) = job.unready() {
+        let ended = Ended::Folder(error);
+        return Report {
+            command,
+            exit: Exit::of(&ended).code(),
+            message: Some(text::line(Line::NotStarted, language).to_owned()),
+            parts: vec![PartEnd::of(pipeline, job.recipe(), part, &ended, language)],
+        };
+    }
     let ends = job.all(depth);
     let Some((_, last)) = ends.last() else {
         return Report {
@@ -95,7 +112,7 @@ fn work(pipeline: &Pipeline, stop: &Stop, command: &'static str, depth: Depth) -
         exit: Exit::of(last).code(),
         message: None,
         parts: parts
-            .map(|(part, ended)| PartEnd::of(recipe, *part, ended, language))
+            .map(|(part, ended)| PartEnd::of(pipeline, recipe, *part, ended, language))
             .collect(),
     }
 }
@@ -110,7 +127,7 @@ fn on_folder(args: &Args, stop: &Stop) -> (Report, Language) {
     };
     let language = pipeline.language();
     if matches!(args.command, Command::Answer(None)) {
-        let shown = answer::show(&pipeline);
+        let shown = answer::show(&pipeline, language);
         let report = shown.unwrap_or_else(|error| unusable(command, &error, language));
         return (report, language);
     }
@@ -120,7 +137,7 @@ fn on_folder(args: &Args, stop: &Stop) -> (Report, Language) {
         Err(error) => return (unusable(command, &error, language), language),
     };
     let report = match &args.command {
-        Command::Answer(Some(word)) => answer::take(&mut pipeline, stop, word),
+        Command::Answer(Some(word)) => answer::take(&mut pipeline, stop, word, language),
         Command::Check => work(&pipeline, stop, command, Depth::Check),
         _ => work(&pipeline, stop, command, Depth::Run),
     };

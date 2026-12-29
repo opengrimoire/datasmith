@@ -1,0 +1,487 @@
+//! The page of instructions of a pipeline folder, and its start files.
+//!
+//! The page is one file without scripts and without anything from a network. Names of the project are text of a
+//! person, so they are escaped.
+
+use ds_recipe::copies::Language;
+use std::fmt::Write as _;
+
+/// The name of the page in a language.
+#[must_use]
+pub const fn page_name(language: Language) -> &'static str {
+    match language {
+        Language::En => "README.html",
+        Language::Es => "LEEME.html",
+    }
+}
+
+/// The start file for Linux.
+pub const RUN_SH: &str = "run.sh";
+/// The start file for Windows.
+pub const RUN_CMD: &str = "run.cmd";
+
+/// The name of the program in a pipeline folder on this system.
+pub const PROGRAM: &str = if cfg!(windows) {
+    "datasmith.exe"
+} else {
+    "datasmith"
+};
+
+/// Starts a run from any folder, and gives its exit code to the one who started it.
+pub const RUN_SH_TEXT: &str = "#!/bin/sh\n\
+# Starts one run of this pipeline folder. The exit code says how it ended:\n\
+# 0 saved or nothing new, 1 a failure, 2 a person must decide, 3 a rule stopped it.\n\
+cd \"$(dirname \"$0\")\" || exit 1\n\
+exec ./datasmith run \"$@\"\n";
+
+/// The same for Windows.
+pub const RUN_CMD_TEXT: &str = "@echo off\r\n\
+rem Starts one run of this pipeline folder. The exit code says how it ended:\r\n\
+rem 0 saved or nothing new, 1 a failure, 2 a person must decide, 3 a rule stopped it.\r\n\
+cd /d \"%~dp0\"\r\n\
+datasmith.exe run %*\r\n\
+exit /b %ERRORLEVEL%\r\n";
+
+/// A secret that the folder needs before it can run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Secret {
+    /// The name of the source, the destination or the copy, as the person wrote it.
+    pub of: String,
+    /// The file of the folder that has it, as the settings name it.
+    pub file: String,
+    /// True for the key of a protected copy, false for a password.
+    pub is_key: bool,
+}
+
+/// What the page says about one folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Facts {
+    /// The name of the project.
+    pub project: String,
+    /// The secrets that the settings name.
+    pub secrets: Vec<Secret>,
+}
+
+/// Writes a text of a person into a page.
+fn escaped(text: &str) -> String {
+    let mut safe = String::with_capacity(text.len());
+    for letter in text.chars() {
+        match letter {
+            '&' => safe.push_str("&amp;"),
+            '<' => safe.push_str("&lt;"),
+            '>' => safe.push_str("&gt;"),
+            '"' => safe.push_str("&quot;"),
+            '\'' => safe.push_str("&#39;"),
+            letter if letter.is_control() => safe.push(' '),
+            letter => safe.push(letter),
+        }
+    }
+    safe
+}
+
+const STYLE: &str = "body{font:16px/1.55 system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;\
+color:CanvasText;background:Canvas;color-scheme:light dark}\
+h1{font-size:1.5rem}h2{font-size:1.15rem;margin-top:2rem}\
+code,pre{font:0.92em ui-monospace,monospace}\
+pre{padding:.7rem .9rem;border:1px solid GrayText;border-radius:6px;overflow-x:auto}\
+table{border-collapse:collapse}td,th{text-align:left;padding:.3rem .9rem .3rem 0;vertical-align:top}\
+th{font-weight:600}";
+
+/// One part of the page: a title and its paragraphs. A paragraph that starts with `$ ` is a command.
+type Part = (&'static str, &'static [&'static str]);
+
+const EN: &[Part] = &[
+    (
+        "Start a run",
+        &[
+            "On Linux, open a terminal in this folder and write:",
+            "$ ./run.sh",
+            "On Windows, open this folder, write <code>cmd</code> in the address bar, press Enter, and write:",
+            "$ run.cmd",
+            "On Windows, write <code>datasmith</code> in place of <code>./datasmith</code> in the other commands \
+             of this page.",
+            "A run reads the files that <code>settings.toml</code> names. It never changes, moves or deletes \
+             them. First it checks that every place, password and key of the settings is there. When one is \
+             missing or not right, no part starts. Then it works on the database, and after it on each \
+             protected copy. Each of them changes only when all its checks passed.",
+            "Beside the database, a run writes a dictionary that describes its tables. Beside a protected copy, \
+             it writes the dictionary and the report of the copy.",
+        ],
+    ),
+    (
+        "Look first, without any change",
+        &[
+            "$ ./datasmith check",
+            "A check reads the files and says what a run would do. It writes nothing in the database. Some \
+             questions appear only in a run, because only the writing finds them, for example rows that somebody \
+             changed in the database by hand.",
+        ],
+    ),
+    (
+        "How a run ends",
+        &[
+            "<table><tr><th>Code</th><th>What it means</th></tr>\
+             <tr><td>0</td><td>The run saved, or nothing was new.</td></tr>\
+             <tr><td>1</td><td>Something failed: a disk, a server, a mistake in <code>settings.toml</code>, or \
+             another run that uses this folder at the same moment.</td></tr>\
+             <tr><td>2</td><td>A person must decide or correct something. A file changed its shape, a file, a \
+             folder, a password or a key is missing or not right, or the database is different.</td></tr>\
+             <tr><td>3</td><td>A rule stopped the run: values that do not fit, a key that repeats, or a protected \
+             copy that would tell more than the accepted limit.</td></tr></table>",
+            "The lines of a run name each part and say how it ended. The database is the part with the name \
+             <q>Destination</q>. The part that stopped did not change, and its last good result is still there. \
+             A part before it that says <q>saved</q> is saved: for example, the database can be new while a rule \
+             stopped a protected copy.",
+            "Add <code>--json</code> to any command to get the same result for another program.",
+        ],
+    ),
+    (
+        "When a person must decide",
+        &[
+            "A run that has a question writes it, without any value of your data, and stops. Read it again with:",
+            "$ ./datasmith answer",
+            "The question can have a list of answers. When one of them is right, write its word after the \
+             command, for example <code>./datasmith answer yes</code>. Then start the run again.",
+            "When no answer is right, do not answer. A file that is too short, or that is not there, is a mistake \
+             that you correct: put the right file in its place and start the run again. An answer that no run \
+             needed is forgotten when a run ends well.",
+            "When the question has no list of answers, or you need another choice, open the project in the app, \
+             read the new file there, decide, and make this folder again from the screen Run. The settings, the \
+             state and the answers of this folder stay.",
+            "When a run stopped and no question is open, the last lines of the run say what is missing or not \
+             right, for example a key or a folder.",
+        ],
+    ),
+    (
+        "Where things are",
+        &[
+            "<code>settings.toml</code> names every file, folder and server. Change it with a text editor when \
+             something moves. A path that does not start at the root starts at this folder.",
+            "Passwords and keys are never in <code>settings.toml</code>. Each one is in its own small file, or in \
+             a variable of the environment (<code>password_env</code>, <code>key_env</code>). On Linux, only your \
+             user must be able to read such a file:",
+            "$ chmod 600 secrets/*",
+        ],
+    ),
+    (
+        "On another computer",
+        &[
+            "Copy the complete folder, with <code>secrets</code> and <code>state</code>. Then correct every path \
+             in <code>settings.toml</code>: each source, the database and each protected copy has its own. A path \
+             that you do not correct still names the old place. The folders where the database and the copies go \
+             must be there, because a run does not create folders. The first run in the new places writes the \
+             complete database and the complete copies there.",
+            "The program <code>datasmith</code> of this folder works on one system only: the one of the app that \
+             made the folder. The folder needs no app, no account and no network, except the servers that \
+             <code>settings.toml</code> names.",
+            "The folder <code>state</code> remembers which files were loaded. Without it, the first run reads \
+             every file again.",
+        ],
+    ),
+    (
+        "The files of this folder",
+        &["<table>\
+             <tr><td><code>datasmith</code></td><td>The program</td></tr>\
+             <tr><td><code>run.sh</code>, <code>run.cmd</code></td><td>Start a run</td></tr>\
+             <tr><td><code>settings.toml</code></td><td>Where things are. Yours to change.</td></tr>\
+             <tr><td><code>recipe.datasmith.json</code>, <code>private.json</code>, <code>pipeline.json</code></td>\
+             <td>The project. The app writes them. <code>private.json</code> can have values of your data, so \
+             share it only with people who can see the data.</td></tr>\
+             <tr><td><code>secrets</code></td><td>Passwords and keys. Never share them.</td></tr>\
+             <tr><td><code>state</code></td><td>What the runs learned, their records, and an open question</td></tr>\
+             </table>"],
+    ),
+];
+
+const ES: &[Part] = &[
+    (
+        "Iniciar una ejecución",
+        &[
+            "En Linux, abre una terminal en esta carpeta y escribe:",
+            "$ ./run.sh",
+            "En Windows, abre esta carpeta, escribe <code>cmd</code> en la barra de direcciones, presiona Enter y \
+             escribe:",
+            "$ run.cmd",
+            "En Windows, escribe <code>datasmith</code> en lugar de <code>./datasmith</code> en los otros comandos \
+             de esta página.",
+            "Una ejecución lee los archivos que <code>settings.toml</code> nombra. Nunca los cambia, mueve ni \
+             borra. Primero revisa que cada lugar, contraseña y clave de la configuración esté ahí. Cuando algo \
+             falta o no es correcto, ninguna parte empieza. Después trabaja en la base de datos, y luego en cada \
+             copia protegida. Cada una cambia solo cuando todas sus revisiones pasaron.",
+            "Junto a la base de datos, una ejecución escribe un diccionario que describe sus tablas. Junto a una \
+             copia protegida, escribe el diccionario y el informe de la copia.",
+        ],
+    ),
+    (
+        "Revisar primero, sin ningún cambio",
+        &[
+            "$ ./datasmith check",
+            "Una revisión lee los archivos y dice qué haría una ejecución. No escribe nada en la base de datos. \
+             Algunas preguntas aparecen solo en una ejecución, porque solo la escritura las encuentra, por ejemplo \
+             filas que alguien cambió a mano en la base de datos.",
+        ],
+    ),
+    (
+        "Cómo termina una ejecución",
+        &[
+            "<table><tr><th>Código</th><th>Qué significa</th></tr>\
+             <tr><td>0</td><td>La ejecución guardó, o no había nada nuevo.</td></tr>\
+             <tr><td>1</td><td>Algo falló: un disco, un servidor, un error en <code>settings.toml</code>, u otra \
+             ejecución que usa esta carpeta en el mismo momento.</td></tr>\
+             <tr><td>2</td><td>Una persona debe decidir o corregir algo. Un archivo cambió de forma, un archivo, \
+             una carpeta, una contraseña o una clave falta o no es correcto, o la base de datos es \
+             diferente.</td></tr>\
+             <tr><td>3</td><td>Una regla detuvo la ejecución: valores que no encajan, una clave que se repite, o \
+             una copia protegida que diría más que el límite aceptado.</td></tr></table>",
+            "Las líneas de una ejecución nombran cada parte y dicen cómo terminó. La base de datos es la parte \
+             con el nombre <q>Destino</q>. La parte que se detuvo no cambió, y su último resultado bueno sigue \
+             ahí. Una parte anterior que dice <q>guardado</q> está guardada: por ejemplo, la base de datos puede \
+             ser nueva mientras una regla detuvo una copia protegida.",
+            "Agrega <code>--json</code> a cualquier comando para obtener el mismo resultado para otro programa.",
+        ],
+    ),
+    (
+        "Cuando una persona debe decidir",
+        &[
+            "Una ejecución que tiene una pregunta la escribe, sin ningún valor de tus datos, y se detiene. Léela \
+             otra vez con:",
+            "$ ./datasmith answer",
+            "La pregunta puede tener una lista de respuestas. Cuando una de ellas es correcta, escribe su palabra \
+             después del comando, por ejemplo <code>./datasmith answer yes</code>. Después inicia la ejecución \
+             otra vez.",
+            "Cuando ninguna respuesta es correcta, no respondas. Un archivo demasiado corto, o que no está, es un \
+             error que tú corriges: pon el archivo correcto en su lugar e inicia la ejecución otra vez. Una \
+             respuesta que ninguna ejecución necesitó se olvida cuando una ejecución termina bien.",
+            "Cuando la pregunta no tiene lista de respuestas, o necesitas otra opción, abre el proyecto en la \
+             aplicación, lee ahí el archivo nuevo, decide, y crea esta carpeta otra vez desde la pantalla \
+             Ejecutar. La configuración, el estado y las respuestas de esta carpeta se conservan.",
+            "Cuando una ejecución se detuvo y no hay ninguna pregunta abierta, las últimas líneas de la ejecución \
+             dicen qué falta o qué no es correcto, por ejemplo una clave o una carpeta.",
+        ],
+    ),
+    (
+        "Dónde están las cosas",
+        &[
+            "<code>settings.toml</code> nombra cada archivo, carpeta y servidor. Cámbialo con un editor de texto \
+             cuando algo se mueva. Una ruta que no empieza en la raíz empieza en esta carpeta.",
+            "Las contraseñas y las claves nunca están en <code>settings.toml</code>. Cada una está en su propio \
+             archivo pequeño, o en una variable de entorno (<code>password_env</code>, <code>key_env</code>). En \
+             Linux, solo tu usuario debe poder leer un archivo así:",
+            "$ chmod 600 secrets/*",
+        ],
+    ),
+    (
+        "En otra computadora",
+        &[
+            "Copia la carpeta completa, con <code>secrets</code> y <code>state</code>. Después corrige cada ruta \
+             en <code>settings.toml</code>: cada fuente, la base de datos y cada copia protegida tiene la suya. \
+             Una ruta que no corriges sigue nombrando el lugar anterior. Las carpetas donde van la base de datos \
+             y las copias deben existir, porque una ejecución no crea carpetas. La primera ejecución en los \
+             lugares nuevos escribe ahí la base de datos completa y las copias completas.",
+            "El programa <code>datasmith</code> de esta carpeta funciona en un solo sistema: el de la aplicación \
+             que creó la carpeta. La carpeta no necesita la aplicación, una cuenta ni una red, excepto los \
+             servidores que <code>settings.toml</code> nombra.",
+            "La carpeta <code>state</code> recuerda qué archivos se cargaron. Sin ella, la primera ejecución lee \
+             todos los archivos otra vez.",
+        ],
+    ),
+    (
+        "Los archivos de esta carpeta",
+        &["<table>\
+             <tr><td><code>datasmith</code></td><td>El programa</td></tr>\
+             <tr><td><code>run.sh</code>, <code>run.cmd</code></td><td>Inician una ejecución</td></tr>\
+             <tr><td><code>settings.toml</code></td><td>Dónde están las cosas. Tú lo cambias.</td></tr>\
+             <tr><td><code>recipe.datasmith.json</code>, <code>private.json</code>, <code>pipeline.json</code></td>\
+             <td>El proyecto. La aplicación los escribe. <code>private.json</code> puede tener valores de tus \
+             datos, así que compártelo solo con personas que pueden ver los datos.</td></tr>\
+             <tr><td><code>secrets</code></td><td>Contraseñas y claves. Nunca las compartas.</td></tr>\
+             <tr><td><code>state</code></td><td>Lo que las ejecuciones aprendieron, sus registros y una pregunta \
+             abierta</td></tr>\
+             </table>"],
+    ),
+];
+
+/// The sentences that have a name of the project or of a secret in them.
+struct Words {
+    title: &'static str,
+    lead: &'static str,
+    secrets: &'static str,
+    needs: &'static str,
+    password: &'static str,
+    key: &'static str,
+    key_note: &'static str,
+}
+
+const WORDS_EN: Words = Words {
+    title: "Run without the app",
+    lead: "This folder does the work of the project without the app. It reads new files, and it updates the \
+           database and the protected copies.",
+    secrets: "Before the first run",
+    needs: "This folder needs these files. The app can write them from the screen Run. When somebody gave you \
+            such a file, copy it to the place of this list and give the copy exactly this name. You can also \
+            write one with a text editor: the file has only the password or the key, and nothing else. On Linux, \
+            only your user must be able to read these files, so close them with <code>chmod 600</code> and the \
+            name of the file.",
+    password: "the password of",
+    key: "the key of the protected copy",
+    key_note: "A key must be the one of the app. With another key, the same person gets other tokens, and the \
+               copies do not fit together anymore. A run refuses a key that is not the one of the app, so keep \
+               the file of a key that worked.",
+};
+
+const WORDS_ES: Words = Words {
+    title: "Ejecutar sin la aplicación",
+    lead: "Esta carpeta hace el trabajo del proyecto sin la aplicación. Lee archivos nuevos, y actualiza la base \
+           de datos y las copias protegidas.",
+    secrets: "Antes de la primera ejecución",
+    needs: "Esta carpeta necesita estos archivos. La aplicación puede escribirlos desde la pantalla Ejecutar. \
+            Cuando alguien te dio un archivo así, cópialo al lugar de esta lista y da a la copia este nombre \
+            exacto. También \
+            puedes escribir uno con un editor de texto: el archivo tiene solo la contraseña o la clave, y nada \
+            más. En Linux, solo tu usuario debe poder leer estos archivos, así que ciérralos con \
+            <code>chmod 600</code> y el nombre del archivo.",
+    password: "la contraseña de",
+    key: "la clave de la copia protegida",
+    key_note: "Una clave debe ser la de la aplicación. Con otra clave, la misma persona recibe otros códigos, y \
+               las copias ya no encajan entre sí. Una ejecución rechaza una clave que no es la de la aplicación, \
+               así que conserva el archivo de una clave que funcionó.",
+};
+
+/// The page of instructions of a folder.
+#[must_use]
+pub fn page(language: Language, facts: &Facts) -> String {
+    let (code, parts, words) = match language {
+        Language::En => ("en", EN, &WORDS_EN),
+        Language::Es => ("es", ES, &WORDS_ES),
+    };
+    let project = escaped(&facts.project);
+    let mut page = format!(
+        "<!doctype html>\n<html lang=\"{code}\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <title>{project}: {title}</title>\n<style>{STYLE}</style>\n</head>\n<body>\n\
+         <h1>{project}: {title}</h1>\n<p>{lead}</p>\n",
+        title = words.title,
+        lead = words.lead,
+    );
+    if !facts.secrets.is_empty() {
+        let _ = writeln!(
+            page,
+            "<h2>{}</h2>\n<p>{}</p>\n<table>",
+            words.secrets, words.needs
+        );
+        for secret in &facts.secrets {
+            let what = if secret.is_key {
+                words.key
+            } else {
+                words.password
+            };
+            let _ = writeln!(
+                page,
+                "<tr><td><code>{}</code></td><td>{what} {}</td></tr>",
+                escaped(&secret.file),
+                escaped(&secret.of),
+            );
+        }
+        page.push_str("</table>\n");
+        if facts.secrets.iter().any(|secret| secret.is_key) {
+            let _ = writeln!(page, "<p>{}</p>", words.key_note);
+        }
+    }
+    for (title, paragraphs) in parts {
+        let _ = writeln!(page, "<h2>{title}</h2>");
+        for paragraph in *paragraphs {
+            match paragraph.strip_prefix("$ ") {
+                Some(command) => {
+                    let _ = writeln!(page, "<pre>{command}</pre>");
+                }
+                None if paragraph.starts_with("<table>") => {
+                    let _ = writeln!(page, "{paragraph}");
+                }
+                None => {
+                    let _ = writeln!(page, "<p>{paragraph}</p>");
+                }
+            }
+        }
+    }
+    page.push_str("</body>\n</html>\n");
+    page
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts() -> Facts {
+        Facts {
+            project: "Ventas <script>alert(1)</script> & \"más\"".to_owned(),
+            secrets: vec![
+                Secret {
+                    of: "Almacén <b>".to_owned(),
+                    file: "secrets/destination.password".to_owned(),
+                    is_key: false,
+                },
+                Secret {
+                    of: "Para la universidad".to_owned(),
+                    file: "secrets/k51.key".to_owned(),
+                    is_key: true,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn a_name_of_a_person_is_only_text_in_the_page() {
+        for language in [Language::En, Language::Es] {
+            let page = page(language, &facts());
+            assert!(!page.contains("<script"), "{page}");
+            assert!(!page.contains("<b>"), "{page}");
+            assert!(
+                page.contains("Ventas &lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;más&quot;")
+            );
+            assert!(page.contains("secrets/k51.key"));
+        }
+    }
+
+    #[test]
+    fn the_page_needs_nothing_from_a_network_and_runs_nothing() {
+        for language in [Language::En, Language::Es] {
+            let page = page(language, &Facts::default());
+            for refused in [
+                "http:", "https:", "src=", "href=", "<script", "onload", "@import", "url(",
+            ] {
+                assert!(!page.contains(refused), "{refused}");
+            }
+        }
+    }
+
+    #[test]
+    fn both_languages_say_the_same_commands_and_codes() {
+        let english = page(Language::En, &facts());
+        let spanish = page(Language::Es, &facts());
+        assert_ne!(english, spanish);
+        let commands = |page: &str| {
+            let lines = page.lines().filter(|line| line.starts_with("<pre>"));
+            lines.map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert_eq!(commands(&english), commands(&spanish));
+        assert_eq!(commands(&english).len(), 5);
+        for code in ["<td>0</td>", "<td>1</td>", "<td>2</td>", "<td>3</td>"] {
+            assert!(english.contains(code) && spanish.contains(code), "{code}");
+        }
+        assert_eq!(EN.len(), ES.len());
+    }
+
+    #[test]
+    fn a_folder_without_secrets_has_no_part_about_them() {
+        let page = page(Language::En, &Facts::default());
+        assert!(!page.contains(WORDS_EN.secrets));
+    }
+
+    #[test]
+    fn the_start_files_give_the_exit_code_of_the_run() {
+        assert!(RUN_SH_TEXT.starts_with("#!/bin/sh\n"));
+        assert!(RUN_SH_TEXT.contains("exec ./datasmith run \"$@\""));
+        assert!(RUN_CMD_TEXT.contains("exit /b %ERRORLEVEL%"));
+        assert!(RUN_CMD_TEXT.lines().all(|line| !line.contains('\n')));
+    }
+}

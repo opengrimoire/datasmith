@@ -8,6 +8,7 @@ use crate::drafts::{
     AddDraftInput, DraftChangeInput, DraftId, DraftView, FilePaths, RawRowView, RawRowsInput,
     ReadAgainInput,
 };
+use crate::pipeline::{ExportPipelineInput, PipelineAnswerInput, PipelineInput, PipelineView};
 use crate::projects::{
     CopyInput, Done, ExampleInput, FilePath, Nothing, ProjectCard, ProjectKey, ProjectName,
 };
@@ -178,6 +179,14 @@ commands! {
     spellings(SpellingsInput) -> SpellingsView;
     /// Says everything about a column.
     column(ColumnInput) -> ColumnDetail;
+    /// Shows the folder that runs the project without the app.
+    pipeline(PipelineInput) -> PipelineView;
+    /// Writes the folder that runs the project without the app, or renews it.
+    export_pipeline(ExportPipelineInput) -> PipelineView;
+    /// Writes the passwords and keys that the app has into the folder.
+    put_pipeline_secrets(PipelineInput) -> PipelineView;
+    /// Answers the open question of the folder.
+    answer_pipeline(PipelineAnswerInput) -> PipelineView;
 }
 
 #[cfg(test)]

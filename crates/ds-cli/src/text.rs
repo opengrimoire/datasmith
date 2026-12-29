@@ -2,9 +2,10 @@
 
 use crate::job::Refused;
 use crate::told::{Answer, Kind, Notice, Part};
-use ds_project::pipeline::{PipelineError, Thing};
+use ds_project::pipeline::{Pipeline, PipelineError, Thing};
 use ds_project::runs::Cause;
 use ds_recipe::copies::Language;
+use std::path::Path;
 
 /// What `datasmith help` shows.
 #[must_use]
@@ -28,8 +29,10 @@ Options:
 Exit codes:
   0   Saved, or nothing was new.
   1   Something failed, or the run was stopped.
-  2   A person must decide. Nothing changed.
-  3   A rule of the project stopped the run. Nothing changed.
+  2   A person must decide. The part that stopped did not change.
+  3   A rule of the project stopped the run. The part that stopped did not change.
+
+In a terminal in the pipeline folder on Linux, write `./datasmith` in place of `datasmith`.
 "
         }
         Language::Es => {
@@ -50,8 +53,10 @@ Opciones:
 Códigos de salida:
   0   Se guardó, o no había nada nuevo.
   1   Algo falló, o la ejecución se detuvo.
-  2   Una persona debe decidir. Nada cambió.
-  3   Una regla del proyecto detuvo la ejecución. Nada cambió.
+  2   Una persona debe decidir. La parte que se detuvo no cambió.
+  3   Una regla del proyecto detuvo la ejecución. La parte que se detuvo no cambió.
+
+En una terminal en la carpeta de proceso en Linux, escribe `./datasmith` en lugar de `datasmith`.
 "
         }
     }
@@ -96,6 +101,36 @@ fn thing(thing: Thing, language: Language) -> String {
         (Thing::Copy(id), Language::En) => format!("the protected copy [copies.{id}]"),
         (Thing::Copy(id), Language::Es) => format!("la copia protegida [copies.{id}]"),
     }
+}
+
+/// How a person starts the program in a terminal that is in the folder.
+pub const PROGRAM: &str = if cfg!(windows) {
+    "datasmith"
+} else {
+    "./datasmith"
+};
+
+/// A sentence for a problem of the folder, with the file or the variable of the secret that it is about.
+#[must_use]
+pub fn folder_problem_in(pipeline: &Pipeline, error: &PipelineError, language: Language) -> String {
+    let sentence = folder_problem(error, language);
+    let Some(secret) = pipeline.secret_of(error) else {
+        return sentence;
+    };
+    let es = language == Language::Es;
+    let file = secret.file.as_deref().map(Path::display);
+    let more = match (error, file, secret.variable) {
+        (PipelineError::Readable(_), Some(file), _) if es => {
+            format!("Ciérralo con `chmod 600 {file}`.")
+        }
+        (PipelineError::Readable(_), Some(file), _) => format!("Close it with `chmod 600 {file}`."),
+        (_, Some(file), _) if es => format!("Es el archivo `{file}` de esta carpeta."),
+        (_, Some(file), _) => format!("It is the file `{file}` of this folder."),
+        (_, None, Some(variable)) if es => format!("Es la variable de entorno `{variable}`."),
+        (_, None, Some(variable)) => format!("It is the variable `{variable}` of the environment."),
+        (_, None, None) => return sentence,
+    };
+    format!("{sentence} {more}")
 }
 
 /// A sentence for a problem of the folder.
@@ -181,11 +216,27 @@ pub fn folder_problem(error: &PipelineError, language: Language) -> String {
             named(*one)
         ),
         PipelineError::Readable(one) if es => format!(
-            "Otras personas de esta computadora pueden leer el archivo secreto de {}. Ciérralo con `chmod 600 <archivo>`.",
+            "Otras personas de esta computadora pueden leer el archivo secreto de {}. Solo tu usuario debe poder leerlo.",
             named(*one)
         ),
         PipelineError::Readable(one) => format!(
-            "Other people of this computer can read the secret file of {}. Close it with `chmod 600 <file>`.",
+            "Other people of this computer can read the secret file of {}. Only your user must be able to read it.",
+            named(*one)
+        ),
+        PipelineError::OtherKey(one) if es => format!(
+            "La clave de {} no es la clave que hizo sus copias hasta ahora. Con ella, la misma persona recibiría otros códigos. Pon ahí otra vez la clave anterior. La aplicación del proyecto la tiene.",
+            named(*one)
+        ),
+        PipelineError::OtherKey(one) => format!(
+            "The key of {} is not the key that made its copies until now. With it, the same person would get other tokens. Put the key from before back there. The app of the project has it.",
+            named(*one)
+        ),
+        PipelineError::NoFolder(one) if es => format!(
+            "La carpeta donde va el archivo de {} no existe. Crea la carpeta, o corrige la ruta en `settings.toml`.",
+            named(*one)
+        ),
+        PipelineError::NoFolder(one) => format!(
+            "The folder where the file of {} goes is not there. Create the folder, or correct the path in `settings.toml`.",
             named(*one)
         ),
         PipelineError::InUse if es => "Otra ejecución usa esta carpeta en este momento.".to_owned(),
@@ -270,6 +321,12 @@ pub enum Line {
     NeedsApp,
     /// The title of the list of answers.
     Answers,
+    /// A part that the folder does not let work.
+    CannotStart,
+    /// No part of the work started.
+    NotStarted,
+    /// What a person does when no answer of the list is right.
+    NoneRight,
     /// The destination of the project.
     Destination,
     /// Nothing was new.
@@ -290,6 +347,10 @@ pub enum Line {
     StoppedShort,
     /// The word is not an answer of the question.
     NotAnAnswer,
+    /// The app does not find the program that a folder needs.
+    NoProgram,
+    /// The app does not have a password or a key that the folder needs.
+    NotKept,
 }
 
 /// A short sentence of the command.
@@ -301,18 +362,35 @@ pub const fn line(line: Line, language: Language) -> &'static str {
         Line::Stopped => "The run was stopped. The destination is as it was.",
         Line::Work if es => "Los datos de trabajo en `state/work` no se pueden abrir.",
         Line::Work => "The working data in `state/work` cannot be opened.",
-        Line::NoQuestion if es => "No hay ninguna pregunta abierta.",
-        Line::NoQuestion => "No question is open.",
-        Line::Answered if es => "Respuesta guardada. Ejecuta `datasmith run`.",
-        Line::Answered => "The answer is saved. Start `datasmith run`.",
+        Line::NoQuestion if es => {
+            "No hay ninguna pregunta abierta. Cuando una ejecución se detuvo por otra razón, sus últimas líneas \
+             dicen qué falta o qué no es correcto."
+        }
+        Line::NoQuestion => {
+            "No question is open. When a run stopped for another reason, its last lines say what is missing or not right."
+        }
+        Line::Answered if es => "Respuesta guardada. Inicia la ejecución otra vez.",
+        Line::Answered => "The answer is saved. Start the run again.",
         Line::OtherQuestion if es => "La pregunta cambió, así que la respuesta no se usó.",
         Line::OtherQuestion => "The question changed, so the answer was not used.",
         Line::NeedsApp if es => {
-            "Esta pregunta no se puede responder aquí. Abre el proyecto en la app."
+            "Esta pregunta no tiene respuesta aquí. Corrige lo que nombra e inicia la ejecución otra vez, o abre \
+             el proyecto en la app."
         }
-        Line::NeedsApp => "This question cannot be answered here. Open the project in the app.",
+        Line::NeedsApp => {
+            "This question has no answer here. Correct what it names and start the run again, or open the project \
+             in the app."
+        }
         Line::Answers if es => "Respuestas:",
         Line::Answers => "Answers:",
+        Line::NoneRight if es => {
+            "Cuando ninguna respuesta es correcta, no respondas. Corrige el archivo e inicia la ejecución otra \
+             vez, o abre el proyecto en la app."
+        }
+        Line::NoneRight => {
+            "When no answer is right, do not answer. Correct the file and start the run again, or open the project \
+             in the app."
+        }
         Line::Destination if es => "Destino",
         Line::Destination => "Destination",
         Line::NothingNew if es => "nada nuevo",
@@ -327,12 +405,33 @@ pub const fn line(line: Line, language: Language) -> &'static str {
         Line::Waits => "a person must decide",
         Line::Refused if es => "no se escribió",
         Line::Refused => "not written",
+        Line::NotStarted if es => {
+            "Ninguna parte empezó. La base de datos y las copias protegidas están como estaban."
+        }
+        Line::NotStarted => {
+            "No part started. The database and the protected copies are as they were."
+        }
+        Line::CannotStart if es => "no puede empezar",
+        Line::CannotStart => "cannot start",
         Line::Failed if es => "falló",
         Line::Failed => "failed",
         Line::StoppedShort if es => "detenido",
         Line::StoppedShort => "stopped",
         Line::NotAnAnswer if es => "Esa palabra no es una respuesta de esta pregunta.",
         Line::NotAnAnswer => "That word is not an answer of this question.",
+        Line::NoProgram if es => {
+            "El programa `datasmith` no está junto a la aplicación, así que la carpeta no se puede crear. \
+             Instala la aplicación de nuevo."
+        }
+        Line::NoProgram => {
+            "The program `datasmith` is not beside the app, so the folder cannot be made. Install the app again."
+        }
+        Line::NotKept if es => {
+            "La aplicación no tiene todas las contraseñas y claves. Escribe en la carpeta las que faltan."
+        }
+        Line::NotKept => {
+            "The app does not have all passwords and keys. Write the missing ones into the folder."
+        }
     }
 }
 
@@ -686,6 +785,13 @@ pub const fn answer(
         (Answer::Accept, Kind::RowsThere) => "Add all rows",
         (Answer::Accept, Kind::NoColumns) if es => "Seguir sin estas columnas",
         (Answer::Accept, Kind::NoColumns) => "Go on without these columns",
+        (Answer::Accept, Kind::FewRows) if es => {
+            "Guardar de todos modos, solo para este contenido. Las filas que el archivo no tiene pueden salir \
+             de la base de datos"
+        }
+        (Answer::Accept, Kind::FewRows) => {
+            "Save anyway, only for this content. Rows that the file does not have can leave the database"
+        }
         (Answer::Accept, _) if es => "Guardar de todos modos, solo para este contenido",
         (Answer::Accept, _) => "Save anyway, only for this content",
         (Answer::Without, Kind::RowsThere) if !in_folder && es => {

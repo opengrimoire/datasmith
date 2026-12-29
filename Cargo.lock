@@ -1105,6 +1105,7 @@ name = "ds-app"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "ds-cli",
  "ds-engine",
  "ds-import",
  "ds-lab",

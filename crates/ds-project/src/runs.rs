@@ -394,8 +394,9 @@ impl Runs {
             .collect())
     }
 
-    /// The last run that saved in each place. Without it, nobody knows whose database is there.
-    fn last_saved(&self) -> Result<BTreeSet<RunId>, ProjectError> {
+    /// The last run that saved in each place, with the newest first. Without it, nobody knows whose database is
+    /// there.
+    fn saved(&self) -> Result<Vec<(RunId, Record)>, ProjectError> {
         let mut places: Vec<Place> = Vec::new();
         let mut runs = self.last(usize::MAX)?;
         runs.retain(|(_, run)| {
@@ -406,7 +407,43 @@ impl Runs {
             places.push(run.destination.clone());
             true
         });
-        Ok(runs.into_iter().map(|(id, _)| id).collect())
+        Ok(runs)
+    }
+
+    /// The last run that saved in a place.
+    ///
+    /// # Errors
+    ///
+    /// When the folder cannot be read.
+    pub fn last_saved_in(&self, place: &Place) -> Result<Option<Record>, ProjectError> {
+        let mut saved = self.saved()?.into_iter();
+        Ok(saved
+            .find(|(_, run)| run.destination.is_same(place))
+            .map(|(_, run)| run))
+    }
+
+    fn last_saved(&self) -> Result<BTreeSet<RunId>, ProjectError> {
+        Ok(self.saved()?.into_iter().map(|(id, _)| id).collect())
+    }
+
+    /// Takes in the last run that saved in each place from the runs of another program for the same project, when
+    /// this list does not have a newer one for the place. After it, a run here knows who made what is in the place.
+    ///
+    /// # Errors
+    ///
+    /// When a folder cannot be read, or the disk cannot be written.
+    pub fn take_saved(&self, other: &Self) -> Result<(), ProjectError> {
+        let ours = self.saved()?;
+        let theirs = other.saved()?;
+        for (_, record) in theirs.into_iter().rev() {
+            let is_known = |(_, own): &(RunId, Record)| {
+                own.destination.is_same(&record.destination) && own.ended >= record.ended
+            };
+            if !ours.iter().any(is_known) {
+                self.start(&record)?;
+            }
+        }
+        Ok(())
     }
 
     /// Writes the record of a new run, and forgets the oldest ones.
@@ -452,6 +489,7 @@ impl Runs {
 #[cfg(test)]
 mod tests {
     use super::{KEPT, Outcome, Record, Runs};
+    use ds_recipe::place::Place;
     use jiff::Timestamp;
     use std::path::PathBuf;
 
@@ -472,6 +510,47 @@ mod tests {
         record.outcome = Outcome::Saved;
         runs.write(&id, &record).unwrap();
         assert_eq!(runs.last(1).unwrap(), [(id, record)]);
+    }
+
+    #[test]
+    fn the_last_saved_run_of_each_place_comes_in_from_another_list_one_time() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = Runs::new(folder.path().join("app"));
+        let own = Runs::new(folder.path().join("own"));
+        let saved = |runs: &Runs, second: i64, place: &str| {
+            let started = Timestamp::from_second(second).unwrap();
+            let mut record = Record::new(started, PathBuf::from(place).into());
+            record.outcome = Outcome::Saved;
+            record.ended = Some(started);
+            runs.start(&record).unwrap();
+        };
+        saved(&app, 100, "/a.sqlite");
+        saved(&app, 200, "/a.sqlite");
+        saved(&app, 150, "/b.sqlite");
+        // This one did not save, so it says nothing about the place.
+        let asked = Timestamp::from_second(300).unwrap();
+        app.start(&Record::new(asked, PathBuf::from("/c.sqlite").into()))
+            .unwrap();
+        // The folder saved in the first place after the app, and in the second one before.
+        saved(&own, 250, "/a.sqlite");
+        saved(&own, 120, "/b.sqlite");
+
+        own.take_saved(&app).unwrap();
+        let last = own.last(10).unwrap();
+        let said = last
+            .iter()
+            .map(|(_, run)| (run.started.as_second(), run.destination.clone()));
+        let (a, b): (Place, Place) = (
+            PathBuf::from("/a.sqlite").into(),
+            PathBuf::from("/b.sqlite").into(),
+        );
+        assert_eq!(
+            said.collect::<Vec<_>>(),
+            [(150, b.clone()), (120, b), (250, a)]
+        );
+        // The same list again brings nothing new.
+        own.take_saved(&app).unwrap();
+        assert_eq!(own.last(10).unwrap().len(), 3);
     }
 
     #[test]

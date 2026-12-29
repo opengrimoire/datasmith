@@ -26,6 +26,8 @@ pub enum Purpose {
     Order,
     /// The number of a person while a copy is made.
     Person,
+    /// The mark that says which key this is.
+    Mark,
 }
 
 impl Purpose {
@@ -37,6 +39,7 @@ impl Purpose {
             Self::Factor => b"factor",
             Self::Order => b"order",
             Self::Person => b"person",
+            Self::Mark => b"mark",
         }
     }
 }
@@ -87,6 +90,13 @@ impl Key {
             code.update(part.as_bytes());
         }
         code.finalize().into_bytes().into()
+    }
+
+    /// A mark that only this key gives. Somebody who has the mark can see whether a key is this one, and learns
+    /// nothing about the key or about a token, because the mark has its own purpose.
+    #[must_use]
+    pub fn mark(&self) -> String {
+        signs(&self.number(Purpose::Mark, &[]), TOKEN)
     }
 
     /// The first 64 bits of the number.
@@ -145,6 +155,15 @@ mod tests {
         assert_ne!(one, key(2).number(Purpose::Token, &["ab", "c"]));
         assert_ne!(one, key(1).number(Purpose::Days, &["ab", "c"]));
         assert_ne!(one, key(1).number(Purpose::Token, &["a", "bc"]));
+    }
+
+    #[test]
+    fn a_mark_tells_one_key_from_another_and_is_no_token() {
+        assert_eq!(key(1).mark(), key(1).mark());
+        assert_ne!(key(1).mark(), key(2).mark());
+        assert_eq!(key(1).mark().len(), TOKEN);
+        let token = signs(&key(1).number(Purpose::Token, &[]), TOKEN);
+        assert_ne!(key(1).mark(), token);
     }
 
     #[test]

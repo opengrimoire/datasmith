@@ -46,6 +46,7 @@ A column that identifies a person leaves as a secret code or as an invented valu
 - A person can choose a key that is never saved.
 - A project that comes from another computer has no key. The app says so and offers a new one. The codes then do not match the ones of earlier copies. (`a_copy_without_its_key_says_so_and_gets_a_new_one`)
 - Removing a copy from a project does not delete its key, because the step can be undone.
+- A pipeline folder gets the key of a copy only when a person asks for it. Until then it has a mark of the key: a short code that HMAC makes for this purpose only. The mark does not give the key or any code of a copy. A run refuses a key that has another mark, before it changes the database. (`the_key_of_a_copy_only_goes_into_the_folder_when_a_person_asks`, `a_mark_tells_one_key_from_another_and_is_no_token`, `a_key_that_is_not_the_one_of_the_export_is_refused`, `a_run_with_a_copy_changes_nothing_until_the_key_of_the_app_is_there`)
 - Deleting a key does not make the data anonymous. The original still exists.
 
 ## What the app measures

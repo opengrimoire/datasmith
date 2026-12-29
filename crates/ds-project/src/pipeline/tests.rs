@@ -59,13 +59,16 @@ fn project(home: &Path) -> (Recipe, Private) {
 
 fn export_of<'a>(recipe: &'a Recipe, private: &'a Private) -> Export<'a> {
     const NONE: &BTreeMap<KeyId, u64> = &BTreeMap::new();
+    const MARKS: &BTreeMap<CopyId, String> = &BTreeMap::new();
     Export {
         recipe,
         private,
         language: Language::Es,
         version: "0.1.0",
         keys: NONE,
+        marks: MARKS,
         saved: None,
+        runs: &[],
         replaces_answer: false,
         extras: &[],
     }
@@ -313,6 +316,52 @@ fn what_the_last_saved_run_learned_stays() {
 }
 
 #[test]
+fn the_app_learns_from_the_runs_of_its_folder_when_both_save_in_the_same_place() {
+    let (home, pipeline, recipe, mut private) = exported();
+    let place = private.destination.clone().unwrap();
+    let mut learned = pipeline.private(&recipe).unwrap();
+    learned
+        .contents
+        .insert(SourceId(1), "from the folder".to_owned());
+    pipeline.learn(&learned).unwrap();
+    let of_app = [(None, Runs::new(home.path().join("app/runs")))];
+    private
+        .contents
+        .insert(SourceId(2), "only the app".to_owned());
+
+    // No run of the folder saved, so the app knows more.
+    let mut ours = private.clone();
+    assert!(!pipeline.teach(&mut ours, None, &of_app).unwrap());
+    assert_eq!(ours.contents[&SourceId(1)], "from the app");
+    assert!(of_app[0].1.last(5).unwrap().is_empty());
+
+    let mut record = Record::new(Timestamp::now(), place);
+    let id = pipeline.runs().start(&record).unwrap();
+    record.outcome = Outcome::Saved;
+    record.ended = Some(Timestamp::now());
+    pipeline.runs().write(&id, &record).unwrap();
+
+    // The app saved after that run.
+    let later = Timestamp::now() + jiff::SignedDuration::from_hours(1);
+    assert!(!pipeline.teach(&mut ours, Some(later), &of_app).unwrap());
+    assert_eq!(ours.contents[&SourceId(1)], "from the app");
+    // The run is in the list of the app from the first time on, and only one time.
+    assert_eq!(of_app[0].1.last(5).unwrap().len(), 1);
+
+    let before = Timestamp::now() - jiff::SignedDuration::from_hours(1);
+    assert!(pipeline.teach(&mut ours, Some(before), &of_app).unwrap());
+    assert_eq!(ours.contents[&SourceId(1)], "from the folder");
+    assert_eq!(ours.contents[&SourceId(2)], "only the app");
+    assert_eq!(of_app[0].1.last(5).unwrap().len(), 1);
+
+    // The app saves in another place, so the folder says nothing about it.
+    let mut other = private.clone();
+    other.destination = Some(Place::File(home.path().join("other.sqlite")));
+    assert!(!pipeline.teach(&mut other, Some(before), &of_app).unwrap());
+    assert_eq!(other.contents[&SourceId(1)], "from the app");
+}
+
+#[test]
 fn a_password_comes_from_its_file_or_from_the_environment() {
     let (_home, pipeline, _, _) = exported();
     let thing = Thing::Copy(CopyId(5));
@@ -501,4 +550,132 @@ fn the_other_files_of_an_export_stay_inside_the_folder() {
         assert_eq!(refused, Err(PipelineError::Storage), "{name}");
     }
     assert!(!home.path().join("outside").exists());
+}
+
+#[test]
+fn the_secrets_of_the_settings_are_listed_and_written_for_the_owner_only() {
+    let (_home, pipeline, _, _) = exported();
+    let thing = Thing::Copy(CopyId(5));
+    let secrets = pipeline.secrets();
+    let kinds: Vec<(Thing, bool)> = secrets.iter().map(|one| (one.thing, one.is_key)).collect();
+    assert_eq!(kinds, [(thing, false), (thing, true)]);
+    for secret in &secrets {
+        assert_eq!(secret.problem, Some(PipelineError::NoSecret(thing)));
+        assert_eq!(secret.variable, None);
+    }
+    let password = Path::new(SECRETS).join("y5.password");
+    assert_eq!(secrets[0].file.as_deref(), Some(password.as_path()));
+
+    let bytes: Vec<u8> = (0..32_u8).map(|place| place * 7 + 1).collect();
+    let key = Key::new(&bytes).unwrap();
+    pipeline.put_password(thing, "planted-password").unwrap();
+    pipeline.put_key(CopyId(5), &key).unwrap();
+    assert!(pipeline.secrets().iter().all(|one| one.problem.is_none()));
+    assert_eq!(
+        pipeline.password(thing).unwrap().as_deref(),
+        Some("planted-password")
+    );
+    assert_eq!(pipeline.key(CopyId(5)).unwrap().reveal(), key.reveal());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = pipeline.folder().join(SECRETS);
+        for entry in fs::read_dir(&folder).unwrap() {
+            let mode = entry.unwrap().metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0);
+        }
+        assert_eq!(
+            fs::metadata(&folder).unwrap().permissions().mode() & 0o077,
+            0
+        );
+    }
+
+    // A thing without a file in the settings gets no file with a name that somebody guessed.
+    let none = pipeline.put_password(Thing::Destination, "planted-password");
+    assert_eq!(none, Err(PipelineError::NoSecret(Thing::Destination)));
+}
+
+#[test]
+fn a_folder_knows_the_recipe_of_its_export() {
+    let (_home, mut pipeline, recipe, _) = exported();
+    assert!(pipeline.has_export_of(&recipe));
+    let mut other = recipe.clone();
+    other.name = "Sales of the north".to_owned();
+    assert!(!pipeline.has_export_of(&other));
+
+    // An answer in the folder does not change what the export wrote.
+    pipeline.change_recipe(&other).unwrap();
+    assert!(pipeline.has_export_of(&recipe));
+    assert!(pipeline.is_answered().unwrap());
+}
+
+#[test]
+fn one_more_file_is_written_after_the_export_and_never_over_the_pipeline() {
+    let (_home, pipeline, _, _) = exported();
+    let page = Extra {
+        name: "README.html",
+        content: Content::Text("<p>planted</p>"),
+        starts: false,
+    };
+    pipeline.add(&page).unwrap();
+    let written = fs::read_to_string(pipeline.folder().join("README.html")).unwrap();
+    assert_eq!(written, "<p>planted</p>");
+    let wrong = Extra {
+        name: SETTINGS,
+        ..page
+    };
+    assert_eq!(pipeline.add(&wrong), Err(PipelineError::Storage));
+}
+
+#[test]
+fn a_key_that_is_not_the_one_of_the_export_is_refused() {
+    let home = tempfile::tempdir().unwrap();
+    let (recipe, private) = project(home.path());
+    let bytes: Vec<u8> = (0..32_u8).map(|place| place * 7 + 1).collect();
+    let key = Key::new(&bytes).unwrap();
+    let marks = BTreeMap::from([(CopyId(5), key.mark())]);
+    let with = Export {
+        marks: &marks,
+        ..export_of(&recipe, &private)
+    };
+    let pipeline = export(&home.path().join("pipeline"), &with).unwrap();
+    let thing = Thing::Copy(CopyId(5));
+    let name = format!("{KEY}.key");
+
+    secret(&pipeline, &name, &key_text(&key));
+    assert_eq!(pipeline.key(CopyId(5)).unwrap().reveal(), key.reveal());
+
+    let other: Vec<u8> = (0..32_u8).map(|place| place * 3 + 2).collect();
+    let other = Key::new(&other).unwrap();
+    secret(&pipeline, &name, &key_text(&other));
+    let read = pipeline.key(CopyId(5)).map(|_| ());
+    assert_eq!(read, Err(PipelineError::OtherKey(thing)));
+
+    // A person hears which file it is.
+    let found = pipeline.secret_of(&PipelineError::OtherKey(thing)).unwrap();
+    assert!(found.is_key);
+    let file = found.file.unwrap();
+    assert_eq!(file.to_string_lossy(), format!("{SECRETS}/{name}"));
+
+    // The folder has the mark, and the mark is no part of the key.
+    let manifest = fs::read_to_string(pipeline.folder().join(MANIFEST)).unwrap();
+    assert!(manifest.contains(&key.mark()));
+    assert!(!key_text(&key).contains(&key.mark()));
+}
+
+#[test]
+fn a_file_goes_only_into_a_folder_that_is_there() {
+    let home = tempfile::tempdir().unwrap();
+    let thing = Thing::Destination;
+    let inside = Place::File(home.path().join("sales.sqlite"));
+    assert_eq!(Pipeline::has_folder_of(thing, &inside), Ok(()));
+    let alone = Place::File(PathBuf::from("sales.sqlite"));
+    assert_eq!(Pipeline::has_folder_of(thing, &alone), Ok(()));
+    let on_server = Place::Server(server());
+    assert_eq!(Pipeline::has_folder_of(thing, &on_server), Ok(()));
+
+    let nowhere = Place::File(home.path().join("not there").join("sales.sqlite"));
+    let refused = Pipeline::has_folder_of(thing, &nowhere);
+    assert_eq!(refused, Err(PipelineError::NoFolder(thing)));
+    assert!(!home.path().join("not there").exists());
 }

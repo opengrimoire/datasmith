@@ -1595,6 +1595,7 @@ impl App {
     pub(crate) fn save(&self, input: SaveInput) -> Result<SavingView, Problem> {
         self.with(|session| {
             let mut state = session.state();
+            crate::pipeline::follow(&mut state);
             start(&mut state, &self.folders, &input)?;
             session.shared.wake(&state);
             saving(&state, &self.folders)
