@@ -6,7 +6,7 @@ use super::Test;
 use crate::prepare::Snapshot;
 use crate::protect::about::{Guessed, guesses};
 use crate::protect::improve::{Choice, Improved, improve};
-use crate::protect::measure::{Block, LeftOut, is_worse, limit};
+use crate::protect::measure::{Block, LeftOut, Remains, is_worse, limit};
 use crate::protect::{Finished, Made, make, try_copy};
 use crate::tables::Areas;
 use ds_engine::export::texts;
@@ -593,12 +593,44 @@ fn a_value_that_each_person_has_only_one_time_describes_them() {
 #[test]
 fn an_accepted_result_is_the_limit_of_the_next_copy() {
     let clinic = Clinic::new(quiet);
-    let risk = clinic.make(&key(1)).remains.risk;
-    assert!(risk.few > 0, "{risk:?}");
-    assert!(!is_worse(&risk, &limit(&risk)));
-    let mut better = risk.clone();
-    better.few = 0;
-    assert!(is_worse(&risk, &limit(&better)));
+    let seen = clinic.make(&key(1)).remains;
+    assert!(seen.risk.few > 0, "{:?}", seen.risk);
+    assert!(!is_worse(&seen, &limit(&seen)));
+    let mut better = seen.clone();
+    better.risk.few = 0;
+    assert!(is_worse(&seen, &limit(&better)));
+    // A copy that leaves more people out than the accepted one is worse too.
+    let mut emptier = seen.clone();
+    emptier.left_out.people = seen.risk.people;
+    assert!(is_worse(&emptier, &limit(&seen)));
+    assert!(!is_worse(&emptier, &limit(&emptier)));
+}
+
+#[test]
+fn a_small_accepted_share_does_not_let_a_large_one_pass() {
+    let clinic = Clinic::new(quiet);
+    let mut seen = clinic.make(&key(1)).remains;
+    let shares = |seen: &Remains| limit(seen).alone;
+    (seen.risk.people, seen.risk.few) = (100_000, 0);
+    assert_eq!(shares(&seen), 0);
+    seen.risk.few = 1;
+    assert_eq!(shares(&seen), 1);
+    let accepted = limit(&seen);
+    seen.risk.few = 10;
+    assert!(!is_worse(&seen, &accepted));
+    seen.risk.few = 11;
+    assert!(is_worse(&seen, &accepted));
+    // Under one percent the step has the size of the first digit, and from there it is a whole percent.
+    for (few, limit) in [
+        (120, 20),
+        (910, 100),
+        (1_000, 100),
+        (1_001, 200),
+        (99_999, 10_000),
+    ] {
+        seen.risk.few = few;
+        assert_eq!(shares(&seen), limit, "{few}");
+    }
 }
 
 #[test]
@@ -612,6 +644,62 @@ fn nothing_of_a_copy_stays_in_the_working_data() {
         .filter(|name| name.starts_with("c_") || name.starts_with("w_"))
         .collect();
     assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn the_people_of_the_rows_leave_the_working_data_after_a_problem() {
+    let clinic = Clinic::new(quiet);
+    let (work, snapshot) = (&clinic.test.work, clinic.snapshot());
+    let finished = clinic.finished(&snapshot);
+    let mut originals = finished.originals();
+    let guesses = guesses(work, &snapshot, &originals).unwrap();
+    // The table of the visits does not have the rows that it should have, so its copy stops in the middle.
+    originals.get_mut(&clinic.visits).unwrap().rows += 1;
+    let copy = (&clinic.copy, &key(1));
+    assert!(try_copy(work, &snapshot, copy, &originals, &guesses).is_err());
+    let left = work.tables().unwrap();
+    let left: Vec<&String> = left
+        .iter()
+        .filter(|name| name.starts_with("c_") || name.starts_with("w_"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn an_identifier_that_would_leave_open_or_in_parts_stops_the_copy() {
+    let mut clinic = Clinic::new(quiet);
+    let (patients, name) = (clinic.patients, clinic.column(clinic.patients, 1));
+    let open = Block::Open {
+        table: patients,
+        column: name,
+    };
+    // The screen does not offer these ways for a name, but a recipe of another person can have them.
+    let ways = [
+        Method::Keep {},
+        Method::Exchange {},
+        Method::Start { letters: 2 },
+        Method::Common {},
+    ];
+    for way in ways {
+        clinic.change(patients, 1, way.clone());
+        let blocks = clinic.make(&key(1)).remains.blocks;
+        assert!(blocks.contains(&open), "{way:?} {blocks:?}");
+    }
+    for way in [Method::Token {}, Method::Invented {}] {
+        clinic.change(patients, 1, way);
+        assert_eq!(clinic.make(&key(1)).remains.blocks, []);
+    }
+    // Also in a table about nobody, where no person has an identifier to look for.
+    clinic.change(patients, 1, Method::Exchange {});
+    for table in [clinic.patients, clinic.visits] {
+        clinic
+            .test
+            .recipe
+            .set_who(table, Some(Who::Nobody {}))
+            .unwrap();
+    }
+    let blocks = clinic.make(&key(1)).remains.blocks;
+    assert!(blocks.contains(&open), "{blocks:?}");
 }
 
 #[test]

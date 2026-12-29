@@ -11,7 +11,7 @@ use crate::view::{
 use ds_engine::risk::Site;
 use ds_protect::guess::{Guess, Reason};
 use ds_protect::method::{fitting, proposed, way};
-use ds_recipe::about::{About, How, Linked, Who};
+use ds_recipe::about::{About, Class, How, Linked, Who};
 use ds_recipe::check::Column;
 use ds_recipe::copies::{Method, ProtectedCopy};
 use ds_recipe::ids::{ColumnId, CopyId, RelationId, TableId};
@@ -500,6 +500,11 @@ pub enum BlockView {
         /// The people.
         people: u64,
     },
+    /// A column that identifies a person would leave open, as a part or with the value of another person.
+    Open {
+        /// The column.
+        column: ColumnName,
+    },
     /// The name of a table or a column has something of a person.
     Name {
         /// The name of the table.
@@ -704,6 +709,9 @@ impl<'a> Names<'a> {
                 column: self.column(table, column),
                 people,
             },
+            Block::Open { table, column } => BlockView::Open {
+                column: self.column(table, column),
+            },
             Block::Name { table, column } => BlockView::Name {
                 table: table.map(|table| self.table(table)),
                 column: table
@@ -791,7 +799,7 @@ impl<'a> Names<'a> {
             blocks: self.blocks(&remains.blocks),
             worse: copy
                 .accepted
-                .is_some_and(|accepted| is_worse(risk, &accepted)),
+                .is_some_and(|accepted| is_worse(remains, &accepted)),
             still: still
                 .filter_map(|still| {
                     Some(StillView {
@@ -920,6 +928,9 @@ fn people_column(
         || guess.and_then(|guess| guess.identifier),
         |known| known.identifier,
     );
+    // A column that nobody knows yet gets the careful list.
+    let class = known.map_or_else(|| guess.map(|guess| guess.class), |known| Some(known.class));
+    let class = class.unwrap_or(Class::Identifies);
     let mut copied = copy.iter().flat_map(|copy| &copy.columns);
     let copied = copied.find(|copied| copied.table == table && copied.column == column.id);
     PeopleColumn {
@@ -937,7 +948,7 @@ fn people_column(
             method: (&proposed(guess.class, column.kind, is_fixed)).into(),
         }),
         method: copied.map(|copied| (&copied.method).into()),
-        ways: fitting(identifier, column.kind)
+        ways: fitting(class, identifier, column.kind)
             .into_iter()
             .map(Into::into)
             .collect(),
@@ -956,8 +967,9 @@ fn short(text: &str) -> String {
 
 /// True when this way fits the column.
 pub(super) fn fits(method: &Method, about: &About, column: &Column) -> bool {
-    let identifier = about.of(column.id).and_then(|about| about.identifier);
-    fitting(identifier, column.kind).contains(&way(method))
+    about.of(column.id).is_some_and(|about| {
+        fitting(about.class, about.identifier, column.kind).contains(&way(method))
+    })
 }
 
 /// The place of a copy as a person writes it.

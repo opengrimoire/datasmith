@@ -1128,7 +1128,7 @@ export const es: Catalog = {
     leftOut: (people: number, count: number) =>
       `${some(people, "persona", "personas")} con ${rows(count)} ${people === 1 ? "queda" : "quedan"} fuera de la copia, porque su grupo es muy pequeño.`,
     worse:
-      "Se puede encontrar a más personas que en la copia que aceptaste. Al guardar aceptas los números nuevos.",
+      "Se puede encontrar a más personas, o se dejan fuera más personas, que en la copia que aceptaste. Al guardar aceptas los números nuevos.",
     see: "Ver",
     improve: "Mejorar",
     searching: "Buscando la pérdida más pequeña",
@@ -1150,6 +1150,8 @@ export const es: Catalog = {
       noColumns: () => "La copia todavía no tiene columnas.",
       leftover: (it) =>
         `${it.column.name} de ${it.column.tableName} todavía tiene identificadores de ${some(it.people, "persona", "personas")}.`,
+      open: (it) =>
+        `${it.column.name} de ${it.column.tableName} identifica a una persona. Solo puede salir como un código secreto o como un valor inventado. Elige uno de ellos, o quita la columna.`,
       name: (it) => `El nombre ${it.column ?? it.table ?? ""} tiene algo de una persona. Ponle otro nombre.`,
       pattern: (it) =>
         `Todos los valores de ${it.column.name} se movieron igual, así que un valor conocido revela todos.`,
@@ -1217,7 +1219,7 @@ export const es: Catalog = {
       waits: "No se guardó. Los archivos necesitan antes una respuesta, en la pestaña Guardar.",
       blocked: "No se guardó. Las filas que se leyeron ahora no dejan salir la copia:",
       worse:
-        "No se guardó. Con las filas que se leyeron ahora se puede encontrar a más personas de las que aceptaste. Mira los números y guarda otra vez.",
+        "No se guardó. Con las filas que se leyeron ahora se puede encontrar o se dejan fuera a más personas de las que aceptaste. Mira los números y guarda otra vez.",
       original: "No se guardó. En ese lugar está el original, un archivo de origen u otra copia.",
       shared: "No se guardó. Esa base de datos tiene tablas que esta copia no creó. Elige una vacía.",
     },

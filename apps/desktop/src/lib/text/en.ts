@@ -1143,7 +1143,8 @@ export const en = {
         : `Somebody who has the original finds ${n(count)} of ${some(people, "person", "people")} by comparing both files.`,
     leftOut: (people: number, count: number) =>
       `${some(people, "person", "people")} with ${rows(count)} ${people === 1 ? "is" : "are"} not in the copy, because their group is too small.`,
-    worse: "More people can be found than in the copy that you accepted. Saving accepts the new numbers.",
+    worse:
+      "More people can be found, or more people are left out, than in the copy that you accepted. Saving accepts the new numbers.",
     see: "See",
     improve: "Improve",
     searching: "Looking for the smallest loss",
@@ -1164,6 +1165,8 @@ export const en = {
       noColumns: () => "The copy has no column yet.",
       leftover: (it) =>
         `${it.column.name} of ${it.column.tableName} still has identifiers of ${some(it.people, "person", "people")}.`,
+      open: (it) =>
+        `${it.column.name} of ${it.column.tableName} identifies a person. It can only leave as a secret code or as an invented value. Choose one of them, or remove the column.`,
       name: (it) =>
         `The name ${it.column ?? it.table ?? ""} has something of a person in it. Give it another name.`,
       pattern: (it) =>
@@ -1232,7 +1235,7 @@ export const en = {
       waits: "Not saved. The files need an answer first, in Run.",
       blocked: "Not saved. The rows that were read now do not let the copy leave:",
       worse:
-        "Not saved. With the rows that were read now, more people can be found than you accepted. Look at the numbers and save again.",
+        "Not saved. With the rows that were read now, more people can be found or are left out than you accepted. Look at the numbers and save again.",
       original: "Not saved. That place has the original, a source file or another copy.",
       shared: "Not saved. That database has tables that this copy did not make. Choose an empty one.",
     },

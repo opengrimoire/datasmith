@@ -581,7 +581,7 @@ fn start(state: &mut State, folders: &Folders, input: SaveCopyInput) -> Result<(
     if !remains.blocks.is_empty() {
         return Err(Problem::Request);
     }
-    let accepted = Some(limit(&remains.risk));
+    let accepted = Some(limit(remains));
     let known = copy_of(&state.snapshot, input.copy).ok_or(Problem::NotThere)?;
     let known = known.clone();
     let on_server = DestinationKind::of_destination(known.destination) == DestinationKind::Postgres;

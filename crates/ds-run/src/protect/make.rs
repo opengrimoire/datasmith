@@ -109,49 +109,55 @@ pub fn make(
             )?),
             None => None,
         };
-        let promises = Promise::of_table(known, &states.found, &snapshot.private);
-        let mut rows = Rows::new((copy, key), table, promises);
-        for column in &table.columns {
-            if column.method == (Method::Common {}) {
-                let (name, place) = (original.name, column.place);
-                let found = who::common(work, name, people.as_deref(), place, copy.group)?;
-                rows.common.insert(place, found);
+        let copy_rows = || {
+            let promises = Promise::of_table(known, &states.found, &snapshot.private);
+            let mut rows = Rows::new((copy, key), table, promises);
+            for column in &table.columns {
+                if column.method == (Method::Common {}) {
+                    let (name, place) = (original.name, column.place);
+                    let found = who::common(work, name, people.as_deref(), place, copy.group)?;
+                    rows.common.insert(place, found);
+                }
             }
-        }
-        let kinds: Vec<ColumnType> = states.last.iter().map(|column| column.kind).collect();
-        let after: Vec<ColumnType> = table.columns.iter().map(|column| column.kind).collect();
-        let name = name(table.id);
-        // The rows come from one connection while they go out through the other.
-        let beside = work.helper()?;
-        let mut writer = CopyWriter::new(&beside, &name, &after)?;
-        let mut see = |cells: &[Option<&str>], person: Option<&str>| {
-            let (row, cells) = rows.next(cells, person)?;
-            writer.add(row, &cells).map_err(RunError::from)
+            let kinds: Vec<ColumnType> = states.last.iter().map(|column| column.kind).collect();
+            let after: Vec<ColumnType> = table.columns.iter().map(|column| column.kind).collect();
+            let name = name(table.id);
+            // The rows come from one connection while they go out through the other.
+            let beside = work.helper()?;
+            let mut writer = CopyWriter::new(&beside, &name, &after)?;
+            let mut see = |cells: &[Option<&str>], person: Option<&str>| {
+                let (row, cells) = rows.next(cells, person)?;
+                writer.add(row, &cells).map_err(RunError::from)
+            };
+            match &people {
+                Some(people) => with_people(work, (original.name, people), &kinds, see)?,
+                None => texts(work, original.name, &kinds, |cells| see(cells, None))?,
+            }
+            if writer.finish()? != original.rows {
+                return Err(RunError::Unknown);
+            }
+            let Rows {
+                faults, examples, ..
+            } = rows;
+            let mut copied = Copied {
+                name,
+                rows: original.rows,
+                faults,
+                examples: examples
+                    .into_iter()
+                    .map(|(place, (_, example))| (place, example))
+                    .collect(),
+            };
+            finish(work, copy, table, &mut copied)?;
+            Ok(copied)
         };
-        match &people {
-            Some(people) => with_people(work, (original.name, people), &kinds, see)?,
-            None => texts(work, original.name, &kinds, |cells| see(cells, None))?,
-        }
-        if writer.finish()? != original.rows {
-            return Err(RunError::Unknown);
-        }
-        let Rows {
-            faults, examples, ..
-        } = rows;
-        let mut copied = Copied {
-            name,
-            rows: original.rows,
-            faults,
-            examples: examples
-                .into_iter()
-                .map(|(place, (_, example))| (place, example))
-                .collect(),
-        };
-        finish(work, copy, table, &mut copied)?;
-        if let Some(people) = people {
-            work.remove(&people)?;
-        }
-        made.insert(table.id, copied);
+        let copied: Result<Copied, RunError> = copy_rows();
+        // The table of the people has original identifiers, so it also leaves after a problem or a stop.
+        let removed = people
+            .as_deref()
+            .map_or(Ok(()), |people| work.remove(people));
+        made.insert(table.id, copied?);
+        removed?;
     }
     Ok(made)
 }

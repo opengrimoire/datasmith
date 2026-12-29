@@ -6,6 +6,7 @@ use crate::protect::make::{Copied, Originals};
 use crate::protect::plan::{CopiedKey, Plan, Planned};
 use ds_engine::Work;
 use ds_engine::risk::{Change, Compared, Pair, Risk, Tie, say_an_identifier};
+use ds_protect::method::{is_whole, way};
 use ds_recipe::about::Class;
 use ds_recipe::check::ColumnType;
 use ds_recipe::copies::{Accepted, Method, ProtectedCopy};
@@ -31,6 +32,13 @@ pub enum Block {
         column: ColumnId,
         /// The people that it belongs to.
         people: u64,
+    },
+    /// A column that identifies a person would leave open, as a part or with the value of another person.
+    Open {
+        /// The table.
+        table: TableId,
+        /// The column.
+        column: ColumnId,
     },
     /// The name of a table, a column, the copy or its file has an identifier inside.
     Name {
@@ -289,6 +297,13 @@ pub fn measure(
     }
     for planned in &plan.tables {
         let table = planned.id;
+        // The screen does not offer such a way, but a recipe of another person can have it.
+        let open = planned.columns.iter();
+        let open = open.filter(|column| !is_whole(column.class, way(&column.method)));
+        blocks.extend(open.map(|column| Block::Open {
+            table,
+            column: column.id,
+        }));
         let faults = &made.get(&table).ok_or(RunError::Unknown)?.faults;
         if faults.key > 0 {
             let rows = faults.key;
@@ -365,33 +380,49 @@ const fn change(method: &Method, from: ColumnType) -> Change {
     }
 }
 
+/// A share of the people as a limit, in people of 10,000: the next step above it. A step is a whole percent, and
+/// under one percent it has the size of the first digit, so that one person of 100,000 does not let 1,000 pass. Zero
+/// stays zero.
+fn step_above(count: u64, of: u64) -> u32 {
+    let all = u128::from(Accepted::ALL);
+    let points = (u128::from(count) * all).div_ceil(u128::from(of.max(1)));
+    let step = match points {
+        0..10 => 1,
+        10..100 => 10,
+        _ => 100,
+    };
+    let limit = (points.div_ceil(step) * step).min(all);
+    u32::try_from(limit).unwrap_or(Accepted::ALL)
+}
+
 /// The result as a limit for later copies: shares of the people, a little above what the person saw, so that one more
 /// row does not stop the next run.
 #[must_use]
-pub fn limit(risk: &Risk) -> Accepted {
-    let share = |count: u64, of: u64| {
-        // A whole percent, and zero stays zero.
-        let percent = (count.saturating_mul(100)).div_ceil(of.max(1)).min(100);
-        u32::try_from(percent * 100).unwrap_or(Accepted::ALL)
-    };
+pub fn limit(remains: &Remains) -> Accepted {
+    let risk = &remains.risk;
+    let out = remains.left_out.people;
     Accepted {
-        alone: share(risk.few, risk.people),
-        events: risk.found.map(|found| share(found, risk.tried)),
-        same_secret: share(risk.same_secret, risk.people),
-        attack: share(risk.matched, risk.people),
+        alone: step_above(risk.few, risk.people),
+        events: risk.found.map(|found| step_above(found, risk.tried)),
+        same_secret: step_above(risk.same_secret, risk.people),
+        attack: step_above(risk.matched, risk.people),
+        left_out: step_above(out, risk.people.saturating_add(out)),
     }
 }
 
-/// True when a copy shows more than what the person accepted.
+/// True when a copy shows more than what the person accepted, or leaves more people out.
 #[must_use]
-pub fn is_worse(risk: &Risk, accepted: &Accepted) -> bool {
+pub fn is_worse(remains: &Remains, accepted: &Accepted) -> bool {
     let is_over = |count: u64, of: u64, limit: u32| {
         let share = u128::from(count) * u128::from(Accepted::ALL);
         share > u128::from(limit) * u128::from(of.max(1))
     };
+    let risk = &remains.risk;
+    let out = remains.left_out.people;
     let mut events = risk.found.iter().zip(&accepted.events);
     is_over(risk.few, risk.people, accepted.alone)
         || events.any(|(&found, &limit)| is_over(found, risk.tried, limit))
         || is_over(risk.same_secret, risk.people, accepted.same_secret)
         || is_over(risk.matched, risk.people, accepted.attack)
+        || is_over(out, risk.people.saturating_add(out), accepted.left_out)
 }

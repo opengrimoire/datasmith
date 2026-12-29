@@ -104,6 +104,20 @@ fn confirm(app: &App) -> Value {
     looked(app)
 }
 
+/// Says what a column of the first table is.
+fn classify(app: &App, column: &str, class: &str) {
+    let view = looked(app);
+    let table = &view["tables"][0];
+    let column = &named(&table["columns"], column)["id"];
+    let columns =
+        json!([{ "table": table["id"], "column": column, "class": class, "identifier": null }]);
+    let input = json!({
+        "revision": view["revision"], "copy": view["copy"]["id"],
+        "people": [], "columns": columns, "links": [],
+    });
+    call(app, "confirm", input);
+}
+
 fn method(app: &App, column: &str, method: &Value) -> Result<Value, Problem> {
     let view = looked(app);
     let table = &view["tables"][0];
@@ -237,8 +251,17 @@ fn a_copy_only_takes_what_fits() {
     let everybody = json!({ "type": "receiver", "receiver": "everybody" });
     change(&app, &everybody).unwrap();
     assert_eq!(looked(&app)["copy"]["group"], 20);
-    // A kept identifier stops the save.
-    method(&app, "Email", &keep).unwrap();
+    // An identifier only leaves as a whole secret value.
+    let start = json!({ "type": "start", "letters": 2 });
+    for way in [&keep, &json!({ "type": "exchange" }), &start] {
+        assert_eq!(method(&app, "Email", way), Err(Problem::Request), "{way}");
+    }
+    let view = looked(&app);
+    let ways = &named(&view["tables"][0]["columns"], "Email")["ways"];
+    assert_eq!(*ways, json!(["token", "invented", "remove"]));
+    // A column that is called a description stops the save when it has a part of an identifier inside.
+    classify(&app, "Name", "describes");
+    method(&app, "Name", &keep).unwrap();
     let view = looked(&app);
     assert_eq!(view["remains"]["blocks"][0]["type"], "leftover", "{view}");
     let input = json!({
@@ -380,7 +403,8 @@ fn an_original_value_only_stands_beside_its_copy_on_the_screen() {
     clinic(&app, home.path());
     add(&app, "For the university", "organization");
     confirm(&app);
-    // A name that stays is a problem, and the problem does not repeat it.
+    // A name that stays has a part of the mail inside. That is a problem, and the problem does not repeat it.
+    classify(&app, "Name", "describes");
     method(&app, "Name", &json!({ "type": "keep" })).unwrap();
     let blocked = looked(&app);
     assert_eq!(blocked["remains"]["blocks"][0]["type"], "leftover");

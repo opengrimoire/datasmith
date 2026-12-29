@@ -181,7 +181,7 @@ fn job(
     let made = try_copy(work, snapshot, (copy, key), &originals, &guesses)?;
     let result = if !made.remains.blocks.is_empty() {
         Ok(End::Refused(Refusal::Blocks(made.remains.blocks.clone())))
-    } else if is_worse(&made.remains.risk, accepted) {
+    } else if is_worse(&made.remains, accepted) {
         let risk = Box::new(made.remains.risk.clone());
         Ok(End::Refused(Refusal::Worse(risk)))
     } else {

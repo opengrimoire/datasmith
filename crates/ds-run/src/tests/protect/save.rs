@@ -56,7 +56,7 @@ impl Copying {
         fs::create_dir(&folder).unwrap();
         clinic.copy.destination = destination;
         let seen = clinic.make(&key(1));
-        clinic.copy.accepted = Some(limit(&seen.remains.risk));
+        clinic.copy.accepted = Some(limit(&seen.remains));
         seen.remove(&clinic.test.work).unwrap();
         let mut copying = Self {
             runs: Runs::new(folder.join("runs")),

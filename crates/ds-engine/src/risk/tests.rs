@@ -102,8 +102,20 @@ fn a_group_with_one_secret_says_it_about_everybody() {
     let illness = kept(1, Class::Sensitive, Text, Change::Open);
     let risk = shop.measure(&[CITY, illness]);
     assert_eq!((risk.few, risk.same_secret), (0, 6));
-    let changed = kept(1, Class::Sensitive, Text, Change::Exchanged);
-    assert_eq!(shop.measure(&[CITY, changed]).same_secret, 0);
+}
+
+#[test]
+fn an_exchanged_secret_that_a_whole_group_still_shows_is_counted() {
+    // The exchange gave the six people of Toluca values of each other, so the copy still says the same about all.
+    let shop = Shop::new(&same(
+        "SELECT r AS p, 'Toluca' AS c0, 'diabetes' AS c1, 500 AS c2 FROM range(6) AS s(r) UNION ALL \
+         SELECT r + 10, 'Colima', CASE WHEN r < 3 THEN 'diabetes' ELSE 'asthma' END, 500 FROM range(6) AS s(r)",
+    ));
+    let exchanged = kept(1, Class::Sensitive, Text, Change::Exchanged);
+    assert_eq!(shop.measure(&[CITY, exchanged]).same_secret, 6);
+    // An amount that the factor of its person changed says nothing true.
+    let scaled = kept(2, Class::Sensitive, Integer, Change::Scaled);
+    assert_eq!(shop.measure(&[CITY, scaled]).same_secret, 0);
 }
 
 /// Eight people with three visits. Nobody has one of their own days for themselves, but each pair of days is of one

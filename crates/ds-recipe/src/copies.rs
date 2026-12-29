@@ -160,6 +160,9 @@ pub struct Accepted {
     pub events: [u32; 3],
     /// People in groups that share their sensitive value.
     pub same_secret: u32,
+    /// People that are not in the copy, because their group was too small.
+    #[serde(default)]
+    pub left_out: u32,
     /// People that the attack connects.
     pub attack: u32,
 }
@@ -170,8 +173,16 @@ impl Accepted {
 
     /// All shares.
     #[must_use]
-    pub fn shares(&self) -> [u32; 6] {
+    pub fn shares(&self) -> [u32; 7] {
         let [one, two, three] = self.events;
-        [self.alone, one, two, three, self.same_secret, self.attack]
+        [
+            self.alone,
+            one,
+            two,
+            three,
+            self.same_secret,
+            self.attack,
+            self.left_out,
+        ]
     }
 }

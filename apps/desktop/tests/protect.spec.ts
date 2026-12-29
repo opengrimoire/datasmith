@@ -92,14 +92,23 @@ test("a class that a person changes also changes what happens to the column", as
   await page.getByRole("button", { name: t.confirm(8) }).click();
   await expect(page.getByRole("button", { name: t.save, exact: true })).toBeEnabled();
 
-  // The original name of a person must not leave, and the button says why it cannot be used.
+  // The name of a person only leaves as a whole secret value.
   const happens = page.getByRole("combobox", { name: `Full name: ${t.happens}` });
   await expect(happens).toContainText(t.ways.token);
+  await happens.click();
+  await expect(page.getByRole("option", { name: t.ways.token })).toBeVisible();
+  await expect(page.getByRole("option", { name: t.ways.keep })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // A name that is called a description still has a part of the mail inside, and the button says why it cannot be
+  // used.
+  const is = page.getByRole("combobox", { name: `Full name: ${t.is}` });
+  await is.click();
+  await page.getByRole("option", { name: t.classes.describes }).click();
   await happens.click();
   await page.getByRole("option", { name: t.ways.keep }).click();
   await expect(page.getByRole("button", { name: t.why.leftovers(1) })).toBeDisabled();
 
-  const is = page.getByRole("combobox", { name: `Full name: ${t.is}` });
   await is.click();
   await page.getByRole("option", { name: t.classes.freeText }).click();
   await expect(happens).toContainText(t.ways.remove);

@@ -67,10 +67,16 @@ pub const fn way(method: &Method) -> Way {
     }
 }
 
-/// The ways that do something useful with a column of this type. The class does not limit them, because the
-/// measurement finds an identifier that stays open.
+/// True when a column of this class can leave in this way. An identifier leaves as a whole secret value or not at
+/// all: a part of it, the same value or the value of another person still finds somebody.
 #[must_use]
-pub fn fitting(identifier: Option<Identifier>, kind: ColumnType) -> Vec<Way> {
+pub const fn is_whole(class: Class, way: Way) -> bool {
+    !matches!(class, Class::Identifies) || matches!(way, Way::Token | Way::Invented | Way::Remove)
+}
+
+/// The ways that do something useful with a column of this class and type.
+#[must_use]
+pub fn fitting(class: Class, identifier: Option<Identifier>, kind: ColumnType) -> Vec<Way> {
     let mut ways = vec![Way::Token];
     if identifier.is_some_and(can_invent) {
         ways.push(Way::Invented);
@@ -84,6 +90,7 @@ pub fn fitting(identifier: Option<Identifier>, kind: ColumnType) -> Vec<Way> {
         ColumnType::Time | ColumnType::Boolean => {}
     }
     ways.extend([Way::Exchange, Way::Keep, Way::Remove]);
+    ways.retain(|way| is_whole(class, *way));
     ways
 }
 
@@ -120,6 +127,7 @@ mod tests {
 
     #[test]
     fn a_column_has_only_the_ways_that_fit_its_type_and_its_kind() {
+        let fitting = |identifier, kind| fitting(Class::Describes, identifier, kind);
         let name = fitting(Some(Identifier::Name), ColumnType::Text);
         assert!(name.contains(&Way::Invented) && name.contains(&Way::Start));
         assert!(!name.contains(&Way::MoveDates) && !name.contains(&Way::Range));
@@ -132,6 +140,25 @@ mod tests {
         assert!(amount.contains(&Way::Range) && amount.contains(&Way::ChangeAmounts));
         let answer = fitting(None, ColumnType::Boolean);
         assert_eq!(answer, [Way::Token, Way::Exchange, Way::Keep, Way::Remove]);
+    }
+
+    #[test]
+    fn an_identifier_only_leaves_as_a_whole_secret_value() {
+        let kinds = [
+            ColumnType::Text,
+            ColumnType::Integer,
+            ColumnType::Date,
+            ColumnType::Boolean,
+        ];
+        for kind in kinds {
+            let name = fitting(Class::Identifies, Some(Identifier::Name), kind);
+            assert_eq!(name, [Way::Token, Way::Invented, Way::Remove], "{kind:?}");
+            let code = fitting(Class::Identifies, None, kind);
+            assert_eq!(code, [Way::Token, Way::Remove], "{kind:?}");
+        }
+        for class in [Class::Describes, Class::Sensitive, Class::Other] {
+            assert!(fitting(class, None, ColumnType::Text).contains(&Way::Keep));
+        }
     }
 
     #[test]
@@ -153,7 +180,10 @@ mod tests {
             for kind in kinds {
                 for is_fixed in [true, false] {
                     let own = way(&proposed(class, kind, is_fixed));
-                    assert!(fitting(None, kind).contains(&own), "{class:?} {kind:?}");
+                    assert!(
+                        fitting(class, None, kind).contains(&own),
+                        "{class:?} {kind:?}"
+                    );
                 }
             }
         }

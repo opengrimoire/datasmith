@@ -58,8 +58,10 @@ impl Look<'_> {
                 .iter()
                 .filter(|one| one.class == Class::Sensitive)
             {
-                // A value of another person, or one that the factor changed, says nothing true.
-                let Some((place, _, Change::Open | Change::Secret)) = one.after else {
+                // A value that the factor changed says nothing true. An exchanged value counts as the copy shows it:
+                // when a whole group still has one value, the reader believes it, and most of the time it is true.
+                let Some((place, _, Change::Open | Change::Secret | Change::Exchanged)) = one.after
+                else {
                     continue;
                 };
                 risk.secrets.push((pair, one.id));

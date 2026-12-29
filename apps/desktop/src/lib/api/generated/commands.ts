@@ -233,7 +233,11 @@ column: ColumnName,
 /**
  * The people.
  */
-people: number, } | { "type": "name", 
+people: number, } | { "type": "open", 
+/**
+ * The column.
+ */
+column: ColumnName, } | { "type": "name", 
 /**
  * The name of the table.
  */

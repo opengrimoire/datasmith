@@ -143,7 +143,7 @@ pub fn improve(
         rows.push((own.ok_or(RunError::Unknown)?, *count));
     }
     let people: u64 = rows.iter().map(|(_, count)| count).sum();
-    let can_leave = (people.saturating_mul(LEAVE)).div_ceil(100);
+    let can_leave = people.saturating_mul(LEAVE) / 100;
     work.check()?;
     let found = search(&ladders, &rows, group, can_leave);
     Ok(Some(said(columns, &found)))
