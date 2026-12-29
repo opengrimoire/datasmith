@@ -766,7 +766,9 @@ impl Decision {
     }
 }
 
-pub(crate) const fn cause(error: RunError) -> Cause {
+/// The group of an error of a run, as the record of the run has it.
+#[must_use]
+pub const fn cause(error: RunError) -> Cause {
     match error {
         RunError::Read(_) => Cause::File,
         RunError::NeedsValues(_)
@@ -791,10 +793,20 @@ pub(crate) const fn cause(error: RunError) -> Cause {
     }
 }
 
+/// How far a run goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Depth {
+    /// It reads and compares, and stops before anything of the destination or of the records changes.
+    Check,
+    /// It saves.
+    Save,
+}
+
 /// The record of the present run.
 pub(crate) struct Book<'a> {
     runs: &'a Runs,
-    id: RunId,
+    /// `None` for a check, which leaves no record.
+    id: Option<RunId>,
     pub(crate) record: Record,
 }
 
@@ -802,11 +814,21 @@ impl<'a> Book<'a> {
     /// Writes the record of a run that starts. Nothing else happens before that.
     pub(crate) fn start(runs: &'a Runs, record: Record) -> Result<Self, RunError> {
         let id = runs.start(&record).map_err(|_| RunError::Record)?;
+        let id = Some(id);
         Ok(Self { runs, id, record })
     }
 
+    /// The record of a check. Nobody writes it.
+    pub(crate) const fn quiet(runs: &'a Runs, record: Record) -> Self {
+        let id = None;
+        Self { runs, id, record }
+    }
+
     pub(crate) fn write(&self) -> Result<(), RunError> {
-        let written = self.runs.write(&self.id, &self.record);
+        let Some(id) = &self.id else {
+            return Ok(());
+        };
+        let written = self.runs.write(id, &self.record);
         written.map_err(|_| RunError::Record)
     }
 
@@ -848,7 +870,6 @@ pub fn save(
 ) -> Result<End, RunError> {
     // The copy of a server is from the last look, and new rows can be there now.
     run.read_servers_again();
-    // This run is the only one, so an open record is of a run that a crash ended.
     let (path, reach);
     let (site, place) = match target.place {
         Place::File(place) => {
@@ -866,12 +887,21 @@ pub fn save(
             (Ok(Site::Server(&reach)), target.place.clone())
         }
     };
+    // This run is the only one, so an open record is of a run that a crash ended.
     tidy_with(target.runs, site.ok())?;
     let record = Record::new(Timestamp::now(), place);
     let mut book = Book::start(target.runs, record)?;
-    let result = site
-        .map_err(RunError::from)
-        .and_then(|site| job(run, work, snapshot, context, (site, target), &mut book));
+    let result = site.map_err(RunError::from).and_then(|site| {
+        let place = (site, target);
+        job(
+            run,
+            work,
+            (snapshot, context),
+            place,
+            &mut book,
+            Depth::Save,
+        )
+    });
     match (&result, site) {
         (Ok(End::Waits(_)), _) => run.wait(),
         (Ok(End::Saved(_)), _) => {
@@ -889,13 +919,64 @@ pub fn save(
     result
 }
 
-fn job(
+/// What a run would do now.
+#[derive(Clone, Debug)]
+pub enum Trial {
+    /// It would save these rows. Some questions only appear while the destination is written.
+    Ready(Vec<(TableId, Count)>),
+    /// The destination has these files already.
+    NothingNew,
+    /// A person must decide first.
+    Waits(Decision),
+}
+
+/// Reads the files and prepares all tables as [`save`] does, and stops before the destination changes. It writes no
+/// record, and it learns nothing for the next run.
+///
+/// # Errors
+///
+/// When something is wrong or a person stopped it.
+pub fn check(
     run: &Run,
     work: &Work,
     snapshot: &Snapshot,
     context: Context,
+    target: Target<'_>,
+) -> Result<Trial, RunError> {
+    run.read_servers_again();
+    let (path, reach);
+    let (site, place) = match target.place {
+        Place::File(place) => {
+            path = resolve(place)?;
+            (Site::File(&path), path.clone().into())
+        }
+        Place::Server(server) => {
+            reach = Reach::new(
+                server,
+                target.password,
+                snapshot.recipe.id.to_string(),
+                Some(work),
+            );
+            (Site::Server(&reach), target.place.clone())
+        }
+    };
+    let mut book = Book::quiet(target.runs, Record::new(Timestamp::now(), place));
+    let project = (snapshot, context);
+    let end = job(run, work, project, (site, target), &mut book, Depth::Check)?;
+    Ok(match end {
+        End::Saved(saved) => Trial::Ready(saved.tables),
+        End::NothingNew(_) => Trial::NothingNew,
+        End::Waits(decision) => Trial::Waits(decision),
+    })
+}
+
+fn job(
+    run: &Run,
+    work: &Work,
+    (snapshot, context): (&Snapshot, Context),
     (site, target): (Site<'_>, Target<'_>),
     book: &mut Book<'_>,
+    depth: Depth,
 ) -> Result<End, RunError> {
     if site.file().is_none() != snapshot.recipe.is_on_server() {
         return Err(RunError::Unknown);
@@ -1039,6 +1120,12 @@ fn job(
             asks_about_numbers(&described, last.as_ref(), (site, target, &content))
     {
         return Ok(End::Waits(decision));
+    }
+    if depth == Depth::Check {
+        return Ok(End::Saved(Saved {
+            tables: counts(&finished),
+            learned: read.learned(&finished, looks),
+        }));
     }
     let names = finished.values().map(|table| table.name.clone());
     // The screen can still show rows of the tables between the steps.

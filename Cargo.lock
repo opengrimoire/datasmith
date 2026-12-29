@@ -1126,6 +1126,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ds-cli"
+version = "0.1.0"
+dependencies = [
+ "ds-engine",
+ "ds-import",
+ "ds-project",
+ "ds-protect",
+ "ds-recipe",
+ "ds-run",
+ "jiff",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "ds-engine"
 version = "0.1.0"
 dependencies = [
@@ -1227,6 +1244,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror 2.0.24",
+ "toml",
 ]
 
 [[package]]
@@ -3892,6 +3910,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "signal-hook-registry"
+version = "1.4.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34"
+dependencies = [
+ "errno",
+ "libc",
+]
+
+[[package]]
 name = "simd-adler32"
 version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4742,6 +4770,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-link 0.101.0",

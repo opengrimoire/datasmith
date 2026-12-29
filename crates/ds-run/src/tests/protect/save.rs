@@ -4,7 +4,7 @@ use super::{Clinic, PEOPLE, VISITS, key, quiet};
 use crate::RunError;
 use crate::compare::Accepted;
 use crate::protect::measure::{Block, limit};
-use crate::protect::save::{End, Refusal, save};
+use crate::protect::save::{End, Refusal, check, save};
 use crate::run::{Run, State};
 use crate::save::{Decision, Target};
 use crate::tests::save::rows_of;
@@ -503,4 +503,33 @@ fn a_key_is_never_in_the_working_data_or_in_a_file_of_the_copy() {
             "{file:?}"
         );
     }
+}
+
+#[test]
+fn a_check_of_a_copy_measures_it_and_writes_nothing() {
+    let copying = Copying::sqlite();
+    let work = copying.clinic.test.work.another().unwrap();
+    let run = Run::new(&work);
+    let beside = copying.folder.join("copia");
+    let target = Target {
+        place: &copying.place,
+        password: &copying.password,
+        beside: &beside,
+        runs: &copying.runs,
+        accepted: &Accepted::default(),
+        language: Language::Spanish,
+    };
+    let project = (&copying.clinic.snapshot(), context());
+    let copy = (&copying.clinic.copy, &key(1));
+    let end = run.work(|run| check(run, &work, project, copy, target));
+    let Ok(End::Saved { tables, .. }) = end else {
+        panic!("{end:?}")
+    };
+    let rows: Vec<String> = tables.iter().map(|(_, rows)| rows.to_string()).collect();
+    assert_eq!(rows, [PEOPLE.to_string(), (PEOPLE * VISITS).to_string()]);
+    assert!(!copying.place.file().unwrap().exists());
+    assert!(copying.runs.last(1).unwrap().is_empty());
+    let mut left = work.tables().unwrap();
+    left.retain(|name| name.starts_with("c_"));
+    assert!(left.is_empty(), "{left:?}");
 }

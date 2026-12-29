@@ -1,0 +1,195 @@
+//! What a person wrote after `datasmith`. The command is small, so it reads its own words: a password or a key is
+//! never one of them, because other users of the computer can see the words of a running program.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+/// What to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Read and compare, and change nothing.
+    Check,
+    /// Read, compare and write.
+    Run,
+    /// Show the open question, or answer it with this word.
+    Answer(Option<String>),
+    /// Say how to use the command.
+    Help,
+    /// Say the version.
+    Version,
+}
+
+/// The words of one call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Args {
+    /// What to do.
+    pub command: Command,
+    /// The pipeline folder, when it is not the folder where the person is or the one of the program.
+    pub folder: Option<PathBuf>,
+    /// True when a program reads the result.
+    pub json: bool,
+}
+
+/// Why the words cannot be used. A word of the person is not repeated with signs that change the terminal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wrong {
+    /// No command.
+    Nothing,
+    /// A word that is no command and no option.
+    Unknown(String),
+    /// An option that needs a value after it.
+    NoValue(&'static str),
+    /// More words than the command takes.
+    TooMany,
+}
+
+const FOLDER: &str = "--folder";
+const JSON: &str = "--json";
+
+/// Reads the words after the name of the program.
+///
+/// # Errors
+///
+/// When the words are not a call of the command.
+pub fn read(words: impl IntoIterator<Item = OsString>) -> Result<Args, Wrong> {
+    let mut words = words.into_iter();
+    let mut folder = None;
+    let mut json = false;
+    let mut plain: Vec<String> = Vec::new();
+    while let Some(word) = words.next() {
+        let Some(text) = word.to_str() else {
+            return Err(Wrong::Unknown(shown(&word.to_string_lossy())));
+        };
+        match text {
+            JSON => json = true,
+            FOLDER => folder = Some(PathBuf::from(words.next().ok_or(Wrong::NoValue(FOLDER))?)),
+            "-h" | "--help" => plain.insert(0, "help".to_owned()),
+            "-V" | "--version" => plain.insert(0, "version".to_owned()),
+            text => match text.strip_prefix("--folder=") {
+                Some(path) if !path.is_empty() => folder = Some(PathBuf::from(path)),
+                Some(_) => return Err(Wrong::NoValue(FOLDER)),
+                None if text.starts_with('-') => return Err(Wrong::Unknown(shown(text))),
+                None => plain.push(text.to_owned()),
+            },
+        }
+    }
+    let mut plain = plain.into_iter();
+    let command = match plain.next().as_deref() {
+        None => return Err(Wrong::Nothing),
+        Some("help") => {
+            return Ok(Args {
+                command: Command::Help,
+                folder,
+                json,
+            });
+        }
+        Some("version") => {
+            return Ok(Args {
+                command: Command::Version,
+                folder,
+                json,
+            });
+        }
+        Some("check") => Command::Check,
+        Some("run") => Command::Run,
+        Some("answer") => Command::Answer(plain.next()),
+        Some(other) => return Err(Wrong::Unknown(shown(other))),
+    };
+    if plain.next().is_some() {
+        return Err(Wrong::TooMany);
+    }
+    Ok(Args {
+        command,
+        folder,
+        json,
+    })
+}
+
+/// A word of the person for a message: short, and without signs that change the terminal.
+fn shown(word: &str) -> String {
+    const MOST: usize = 40;
+    let clean = word.chars().filter(|sign| !sign.is_control());
+    clean.take(MOST).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(words: &[&str]) -> Result<Args, Wrong> {
+        read(words.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn a_command_can_have_its_options_before_or_after_it() {
+        let expected = Args {
+            command: Command::Run,
+            folder: Some(PathBuf::from("/data/pipeline")),
+            json: true,
+        };
+        let ways: [&[&str]; 3] = [
+            &["run", "--json", "--folder", "/data/pipeline"],
+            &["--folder=/data/pipeline", "run", "--json"],
+            &["--json", "--folder", "/data/pipeline", "run"],
+        ];
+        for way in ways {
+            assert_eq!(args(way).as_ref(), Ok(&expected), "{way:?}");
+        }
+        let check = args(&["check"]).unwrap();
+        assert_eq!(
+            (check.command, check.folder, check.json),
+            (Command::Check, None, false)
+        );
+    }
+
+    #[test]
+    fn an_answer_can_have_one_word() {
+        assert_eq!(args(&["answer"]).unwrap().command, Command::Answer(None));
+        let accept = Command::Answer(Some("accept".to_owned()));
+        assert_eq!(args(&["answer", "accept"]).unwrap().command, accept);
+        assert_eq!(args(&["answer", "accept", "more"]), Err(Wrong::TooMany));
+        assert_eq!(args(&["run", "now"]), Err(Wrong::TooMany));
+    }
+
+    #[test]
+    fn help_and_version_count_before_everything_else() {
+        for way in [
+            &["help"][..],
+            &["--help"],
+            &["run", "-h"],
+            &["-h", "nothing", "x"],
+        ] {
+            assert_eq!(args(way).unwrap().command, Command::Help, "{way:?}");
+        }
+        for way in [&["version"][..], &["--version"], &["-V"]] {
+            assert_eq!(args(way).unwrap().command, Command::Version, "{way:?}");
+        }
+    }
+
+    #[test]
+    fn words_that_are_no_call_say_why() {
+        assert_eq!(args(&[]), Err(Wrong::Nothing));
+        assert_eq!(args(&["--json"]), Err(Wrong::Nothing));
+        assert_eq!(args(&["start"]), Err(Wrong::Unknown("start".to_owned())));
+        assert_eq!(
+            args(&["run", "--fast"]),
+            Err(Wrong::Unknown("--fast".to_owned()))
+        );
+        assert_eq!(args(&["run", "--folder"]), Err(Wrong::NoValue("--folder")));
+        assert_eq!(args(&["run", "--folder="]), Err(Wrong::NoValue("--folder")));
+        // A password is never a word of the command.
+        assert_eq!(
+            args(&["run", "--password", "x"]),
+            Err(Wrong::Unknown("--password".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_strange_word_does_not_change_the_terminal() {
+        let word = format!("\u{1b}[31m{}", "x".repeat(100));
+        let Err(Wrong::Unknown(shown)) = args(&[&word]) else {
+            panic!()
+        };
+        assert_eq!(shown, format!("[31m{}", "x".repeat(36)));
+    }
+}

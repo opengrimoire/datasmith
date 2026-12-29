@@ -19,10 +19,12 @@ use ds_recipe::reading::date::month_number;
 use ds_recipe::reading::text::Encoding;
 use ds_recipe::recipe::{Action, AreaDoubt, Input, Recipe, Step, TypeChoice};
 use ds_recipe::words::{joined, plain, words};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 /// What a person can accept about a file that changed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Asked {
     /// Its letters.
     Letters(SourceId),
@@ -61,7 +63,8 @@ pub enum Asked {
 }
 
 /// Answers of a person that are only good for what they saw.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Accepted {
     /// What can be different, with the hash of the content of the file.
     pub files: BTreeSet<(Asked, String)>,

@@ -1,0 +1,158 @@
+//! The `datasmith` command. It runs a pipeline folder without the app: it reads the files, asks when something
+//! changed, and saves the tables and the protected copies. The work itself is the one of the app, from `ds-run`.
+
+pub mod answer;
+pub mod args;
+pub mod job;
+pub mod output;
+pub mod signals;
+pub mod text;
+pub mod told;
+
+#[cfg(test)]
+mod tests;
+
+use args::{Args, Command};
+use ds_project::pipeline::{MANIFEST, Pipeline, PipelineError};
+use ds_recipe::copies::Language;
+use job::{Depth, Job, Stop};
+use output::{Exit, PartEnd, Report};
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::PathBuf;
+use text::Line;
+
+/// The variables that say the language of a person on Linux, the first one that is set counts.
+const LANGUAGE_VARIABLES: [&str; 3] = ["LC_ALL", "LC_MESSAGES", "LANG"];
+
+/// The language of the system, for what the program says before it knows the folder.
+fn system_language() -> Language {
+    let mut values = LANGUAGE_VARIABLES.iter().filter_map(std::env::var_os);
+    let value = values.find(|value| !value.is_empty());
+    let is_spanish = value.is_some_and(|value| value.to_string_lossy().starts_with("es"));
+    if is_spanish {
+        Language::Es
+    } else {
+        Language::En
+    }
+}
+
+/// The pipeline folder: the one of the command, else this folder when it is one, else the folder of the program.
+fn folder(args: &Args) -> PathBuf {
+    if let Some(folder) = &args.folder {
+        return folder.clone();
+    }
+    let here = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    if here.join(MANIFEST).is_file() {
+        return here;
+    }
+    let program = std::env::current_exe().ok();
+    let beside = program.and_then(|program| Some(program.parent()?.to_path_buf()));
+    beside
+        .filter(|folder| folder.join(MANIFEST).is_file())
+        .unwrap_or(here)
+}
+
+fn word(command: &Command) -> &'static str {
+    match command {
+        Command::Check => "check",
+        Command::Run => "run",
+        Command::Answer(_) => "answer",
+        Command::Help => "help",
+        Command::Version => "version",
+    }
+}
+
+fn unusable(command: &'static str, error: &PipelineError, language: Language) -> Report {
+    Report {
+        command,
+        exit: Exit::of_folder(error).code(),
+        message: Some(text::folder_problem(error, language)),
+        parts: Vec::new(),
+    }
+}
+
+/// Reads the files of the folder and does all its parts.
+fn work(pipeline: &Pipeline, stop: &Stop, command: &'static str, depth: Depth) -> Report {
+    let language = pipeline.language();
+    let mut job = match Job::open(pipeline, stop) {
+        Ok(job) => job,
+        Err(error) => return unusable(command, &error, language),
+    };
+    let ends = job.all(depth);
+    let Some((_, last)) = ends.last() else {
+        return Report {
+            command,
+            exit: Exit::Decide.code(),
+            message: Some(text::line(Line::Nothing, language).to_owned()),
+            parts: Vec::new(),
+        };
+    };
+    let recipe = job.recipe();
+    let parts = ends.iter();
+    Report {
+        command,
+        exit: Exit::of(last).code(),
+        message: None,
+        parts: parts
+            .map(|(part, ended)| PartEnd::of(recipe, *part, ended, language))
+            .collect(),
+    }
+}
+
+/// Does a command on its folder. The language is the one of the folder, when it can be read.
+fn on_folder(args: &Args, stop: &Stop) -> (Report, Language) {
+    let command = word(&args.command);
+    let system = system_language();
+    let mut pipeline = match Pipeline::open(&folder(args)) {
+        Ok(pipeline) => pipeline,
+        Err(error) => return (unusable(command, &error, system), system),
+    };
+    let language = pipeline.language();
+    if matches!(args.command, Command::Answer(None)) {
+        let shown = answer::show(&pipeline);
+        let report = shown.unwrap_or_else(|error| unusable(command, &error, language));
+        return (report, language);
+    }
+    // Only one command works on a folder at the same time.
+    let _lock = match pipeline.lock() {
+        Ok(lock) => lock,
+        Err(error) => return (unusable(command, &error, language), language),
+    };
+    let report = match &args.command {
+        Command::Answer(Some(word)) => answer::take(&mut pipeline, stop, word),
+        Command::Check => work(&pipeline, stop, command, Depth::Check),
+        _ => work(&pipeline, stop, command, Depth::Run),
+    };
+    (report, language)
+}
+
+/// Does what the words of a command ask, writes the result to `out`, and gives the exit code.
+pub fn start(words: impl IntoIterator<Item = OsString>, stop: &Stop, out: &mut dyn Write) -> u8 {
+    let args = match args::read(words) {
+        Ok(args) => args,
+        Err(wrong) => {
+            let _ = writeln!(out, "{}", text::wrong(&wrong, system_language()));
+            return Exit::Failed.code();
+        }
+    };
+    let (code, text) = match args.command {
+        Command::Help => (Exit::Done.code(), text::help(system_language()).to_owned()),
+        Command::Version => {
+            let version = format!("datasmith {}\n", env!("CARGO_PKG_VERSION"));
+            (Exit::Done.code(), version)
+        }
+        Command::Check | Command::Run | Command::Answer(_) => {
+            let (report, language) = on_folder(&args, stop);
+            let text = if args.json {
+                format!("{}\n", report.json())
+            } else {
+                report.text(language)
+            };
+            (report.exit, text)
+        }
+    };
+    // A closed pipe is not a problem of the run.
+    let _ = out.write_all(text.as_bytes());
+    code
+}

@@ -1,0 +1,381 @@
+//! The command on a folder: what it writes, what it leaves, and its exit codes.
+
+use crate::job::{QUESTION, Question, Stop};
+use crate::start;
+use crate::told::{Answer, Kind};
+use ds_engine::{Resources, Work};
+use ds_import::Limits;
+use ds_project::pipeline::{Export, Pipeline, export};
+use ds_recipe::copies::Language;
+use ds_recipe::ids::{ProjectId, ValueId};
+use ds_recipe::place::Place;
+use ds_recipe::private::Private;
+use ds_recipe::recipe::{Destination, Input, Key, Recipe, Way};
+use ds_run::files::Opened;
+use ds_run::join::Target;
+use ds_run::propose::Draft;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tempfile::TempDir;
+
+const SALES: &str =
+    "Folio;Cliente;Importe\nA-1;Ana;1,50\nA-2;Luis;2,00\nA-3;Eva;3,25\nA-4;Ana;4,00\n";
+
+/// A home with a file of sales, and a pipeline folder that reads it into a database in SQLite.
+struct Folder {
+    home: TempDir,
+    stop: Stop,
+}
+
+impl Folder {
+    fn new(language: Language) -> Self {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("ventas.csv");
+        std::fs::write(&file, SALES).unwrap();
+        let (mut recipe, mut private) = project(&home, &file);
+        recipe.destination = Some(Destination::Sqlite { way: Way::Replace });
+        private.destination = Some(Place::File(home.path().join("ventas.sqlite")));
+        let exported = Export {
+            recipe: &recipe,
+            private: &private,
+            language,
+            version: "0.1.0",
+            keys: &BTreeMap::new(),
+            saved: None,
+            replaces_answer: false,
+            extras: &[],
+        };
+        export(&home.path().join("pipeline"), &exported).unwrap();
+        Self {
+            home,
+            stop: Stop::default(),
+        }
+    }
+
+    fn folder(&self) -> PathBuf {
+        self.home.path().join("pipeline")
+    }
+
+    fn database(&self) -> PathBuf {
+        self.home.path().join("ventas.sqlite")
+    }
+
+    fn write(&self, text: &str) {
+        std::fs::write(self.home.path().join("ventas.csv"), text).unwrap();
+    }
+
+    fn pipeline(&self) -> Pipeline {
+        Pipeline::open(&self.folder()).unwrap()
+    }
+
+    fn question(&self) -> Option<Question> {
+        self.pipeline().read_state(QUESTION).unwrap()
+    }
+
+    /// Does a command on the folder, and gives its exit code and what it wrote.
+    fn datasmith(&self, words: &[&str]) -> (u8, String) {
+        let folder = [OsString::from("--folder"), self.folder().into()];
+        let words = words.iter().map(OsString::from).chain(folder);
+        let mut out = Vec::new();
+        let code = start(words, &self.stop, &mut out);
+        (code, String::from_utf8(out).unwrap())
+    }
+
+    fn json(&self, words: &[&str]) -> (u8, serde_json::Value) {
+        let (code, text) = self.datasmith(&[words, &["--json"]].concat());
+        (code, serde_json::from_str(&text).unwrap())
+    }
+}
+
+/// The recipe that the app makes for a file, with no open question.
+fn project(home: &TempDir, file: &std::path::Path) -> (Recipe, Private) {
+    let resources = Resources {
+        memory_mb: 256,
+        threads: 2,
+        disk_mb: 256,
+    };
+    let app = home.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    let work = Work::open(&app, "work.duckdb", resources).unwrap();
+    let mut recipe = Recipe::new(ProjectId(1), "Ventas".to_owned());
+    let mut private = Private::default();
+    let mut opened = Opened::new(file, None, Limits::default(), Arc::default()).unwrap();
+    let tables = opened.tables(&work).unwrap();
+    let draft = Draft::new(&work, tables.clone(), 2026).unwrap();
+    let before = private.values.clone();
+    let values = &mut private.values;
+    let mut keep = |value| {
+        let id = ValueId(values.len() as u64 + 1);
+        values.insert(id, value);
+        Ok(id)
+    };
+    let mut target = Target {
+        recipe: &mut recipe,
+        keep: &mut keep,
+        values: &before,
+    };
+    let chosen = draft.proposed("ventas.csv");
+    let added = draft
+        .add(&work, &mut target, "ventas.csv", &chosen, None)
+        .unwrap();
+    private
+        .places
+        .insert(added.source, file.to_path_buf().into());
+    for (_, area, found) in &added.tables {
+        private.shapes.insert(*area, found.remembered(&tables.hash));
+    }
+    private.contents.insert(added.source, tables.hash.clone());
+    for area in recipe.sources.iter_mut().flat_map(|one| &mut one.areas) {
+        area.open.clear();
+    }
+    for step in recipe.tables.iter_mut().flat_map(|one| &mut one.steps) {
+        step.open = false;
+    }
+    // The number of the sale names each row.
+    let table = &recipe.tables[0];
+    let Input::Areas { columns, .. } = &table.input else {
+        panic!("the table reads a file")
+    };
+    let key = Key::Columns {
+        columns: vec![columns[0].id],
+    };
+    recipe.set_key(table.id, Some(key)).unwrap();
+    (recipe, private)
+}
+
+#[test]
+fn a_check_changes_nothing_and_a_run_saves_the_tables() {
+    let folder = Folder::new(Language::En);
+    let (code, checked) = folder.json(&["check"]);
+    assert_eq!(code, 0, "{checked}");
+    assert_eq!(checked["parts"][0]["state"], "ready");
+    assert_eq!(checked["parts"][0]["tables"][0]["rows"], 4);
+    assert!(!folder.database().exists());
+
+    let (code, said) = folder.datasmith(&["run"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.starts_with("Destination: saved\n"), "{said}");
+    assert!(said.contains(": 4 rows\n"), "{said}");
+    assert!(folder.database().exists());
+
+    let (code, again) = folder.json(&["run"]);
+    assert_eq!(code, 0, "{again}");
+    assert_eq!(again["parts"][0]["state"], "nothingNew");
+    assert_eq!(again["exit"], 0);
+    assert_eq!(again["command"], "run");
+}
+
+#[test]
+fn a_new_row_of_the_file_is_saved_by_the_next_run() {
+    let folder = Folder::new(Language::En);
+    assert_eq!(folder.datasmith(&["run"]).0, 0);
+    folder.write(&format!("{SALES}A-5;Luz;9,00\n"));
+    let (code, saved) = folder.json(&["run"]);
+    assert_eq!(code, 0, "{saved}");
+    assert_eq!(saved["parts"][0]["state"], "saved");
+    assert_eq!(saved["parts"][0]["tables"][0]["rows"], 5);
+}
+
+#[test]
+fn the_folder_speaks_the_language_of_its_settings() {
+    let folder = Folder::new(Language::Es);
+    let (code, said) = folder.datasmith(&["run"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.starts_with("Destino: guardado\n"), "{said}");
+    assert!(said.contains(": 4 filas\n"), "{said}");
+}
+
+#[test]
+fn a_file_without_a_needed_column_stops_with_code_2_and_only_the_app_can_answer() {
+    let folder = Folder::new(Language::En);
+    assert_eq!(folder.datasmith(&["run"]).0, 0);
+    let before = std::fs::read(folder.database()).unwrap();
+    folder.write("Folio;Cliente\nA-1;Ana\nA-2;Luis\nA-3;Eva\nA-4;Ana\n");
+
+    let (code, said) = folder.json(&["run"]);
+    assert_eq!(code, 2, "{said}");
+    assert_eq!(said["parts"][0]["state"], "waits");
+    assert_eq!(said["parts"][0]["question"]["kind"], "noColumns");
+    assert_eq!(said["parts"][0]["question"]["columns"][0], "Importe");
+    assert_eq!(said["parts"][0]["answers"].as_array().unwrap().len(), 0);
+    let question = folder.question().unwrap();
+    assert_eq!(question.notice.kind, Kind::NoColumns);
+
+    let (code, shown) = folder.datasmith(&["answer"]);
+    assert_eq!(code, 2, "{shown}");
+    assert!(shown.contains("Importe"), "{shown}");
+    assert!(shown.contains("Open the project in the app"), "{shown}");
+
+    let (code, wrong) = folder.datasmith(&["answer", "accept"]);
+    assert_eq!(code, 1, "{wrong}");
+    assert!(folder.question().is_some());
+    assert_eq!(std::fs::read(folder.database()).unwrap(), before);
+}
+
+#[test]
+fn a_file_with_far_fewer_rows_stops_with_code_2_and_its_answer_lets_the_run_save() {
+    let folder = Folder::new(Language::En);
+    assert_eq!(folder.datasmith(&["run"]).0, 0);
+    let before = std::fs::read(folder.database()).unwrap();
+    folder.write("Folio;Cliente;Importe\nA-1;Ana;1,50\n");
+
+    let (code, said) = folder.json(&["run"]);
+    assert_eq!(code, 2, "{said}");
+    assert_eq!(said["parts"][0]["state"], "waits");
+    assert_eq!(said["parts"][0]["question"]["kind"], "fewRows");
+    assert_eq!(said["parts"][0]["question"]["before"]["count"], 4);
+    assert_eq!(said["parts"][0]["question"]["now"]["count"], 1);
+    assert_eq!(said["parts"][0]["answers"][0]["word"], "accept");
+    assert_eq!(std::fs::read(folder.database()).unwrap(), before);
+    let question = folder.question().unwrap();
+    assert_eq!(question.notice.kind, Kind::FewRows);
+    assert_eq!(question.notice.answers, [Answer::Accept]);
+
+    let (code, shown) = folder.datasmith(&["answer"]);
+    assert_eq!(code, 2, "{shown}");
+    assert!(shown.contains("datasmith answer accept"), "{shown}");
+
+    let (code, wrong) = folder.datasmith(&["answer", "yes"]);
+    assert_eq!(code, 1, "{wrong}");
+    assert!(folder.question().is_some());
+    assert_eq!(std::fs::read(folder.database()).unwrap(), before);
+
+    let (code, taken) = folder.datasmith(&["answer", "accept"]);
+    assert_eq!(code, 0, "{taken}");
+    assert!(folder.question().is_none());
+    assert_eq!(std::fs::read(folder.database()).unwrap(), before);
+
+    let (code, saved) = folder.json(&["run"]);
+    assert_eq!(code, 0, "{saved}");
+    assert_eq!(saved["parts"][0]["state"], "saved");
+    assert_eq!(saved["parts"][0]["tables"][0]["rows"], 1);
+}
+
+#[test]
+fn a_column_with_another_name_is_asked_and_yes_changes_the_recipe_of_the_folder() {
+    let folder = Folder::new(Language::En);
+    assert_eq!(folder.datasmith(&["run"]).0, 0);
+    let revision = folder.pipeline().manifest().revision;
+    folder.write(&SALES.replace("Importe", "Monto"));
+
+    let (code, said) = folder.json(&["check"]);
+    assert_eq!(code, 2, "{said}");
+    assert_eq!(said["parts"][0]["question"]["kind"], "sameColumn");
+    assert_eq!(said["parts"][0]["question"]["other"], "Monto");
+    assert!(!folder.pipeline().is_answered().unwrap());
+
+    let (code, taken) = folder.datasmith(&["answer", "yes"]);
+    assert_eq!(code, 0, "{taken}");
+    assert!(folder.pipeline().is_answered().unwrap());
+    assert!(folder.pipeline().manifest().revision > revision);
+
+    let (code, saved) = folder.json(&["run"]);
+    assert_eq!(code, 0, "{saved}");
+    assert_eq!(saved["parts"][0]["tables"][0]["rows"], 4);
+    // The old name still works, because the recipe knows both.
+    folder.write(&format!("{SALES}A-5;Luz;9,00\n"));
+    assert_eq!(folder.datasmith(&["run"]).0, 0);
+}
+
+#[test]
+fn an_answer_for_a_question_that_changed_is_not_used() {
+    let folder = Folder::new(Language::En);
+    assert_eq!(folder.datasmith(&["run"]).0, 0);
+    folder.write("Folio;Cliente;Importe\nA-1;Ana;1,50\n");
+    assert_eq!(folder.datasmith(&["run"]).0, 2);
+    // The file is right again before the person answers.
+    folder.write(SALES);
+    let (code, said) = folder.datasmith(&["answer", "accept"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("The question changed"), "{said}");
+    assert!(folder.question().is_none());
+    let answers: Option<serde_json::Value> = folder.pipeline().read_state("answers").unwrap();
+    assert!(answers.is_none());
+}
+
+#[test]
+fn a_file_that_is_gone_stops_with_code_2_and_the_database_stays() {
+    let folder = Folder::new(Language::En);
+    assert_eq!(folder.datasmith(&["run"]).0, 0);
+    let before = std::fs::read(folder.database()).unwrap();
+    std::fs::remove_file(folder.home.path().join("ventas.csv")).unwrap();
+    let (code, said) = folder.json(&["run"]);
+    assert_eq!(code, 2, "{said}");
+    assert_eq!(said["parts"][0]["question"]["kind"], "file");
+    assert_eq!(said["parts"][0]["question"]["details"][0], "gone");
+    assert_eq!(said["parts"][0]["answers"].as_array().unwrap().len(), 0);
+    assert_eq!(std::fs::read(folder.database()).unwrap(), before);
+}
+
+#[test]
+fn only_one_command_works_on_a_folder_at_the_same_time() {
+    let folder = Folder::new(Language::En);
+    let pipeline = folder.pipeline();
+    let lock = pipeline.lock().unwrap();
+    let (code, said) = folder.datasmith(&["run"]);
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("Another run uses this folder"), "{said}");
+    assert!(!folder.database().exists());
+    drop(lock);
+    assert_eq!(folder.datasmith(&["run"]).0, 0);
+}
+
+#[test]
+fn a_stop_ends_with_code_1_and_leaves_no_database() {
+    let folder = Folder::new(Language::En);
+    assert!(!folder.stop.now());
+    let (code, said) = folder.json(&["run"]);
+    assert_eq!(code, 1, "{said}");
+    assert_eq!(said["parts"][0]["state"], "stopped");
+    assert!(!folder.database().exists());
+    assert!(folder.stop.now());
+}
+
+#[test]
+fn a_folder_that_is_no_pipeline_and_wrong_words_end_with_code_1() {
+    let home = tempfile::tempdir().unwrap();
+    let stop = Stop::default();
+    let mut out = Vec::new();
+    let words = ["run", "--folder"].map(OsString::from);
+    let words = words.into_iter().chain([home.path().into()]);
+    assert_eq!(start(words, &stop, &mut out), 1);
+    let said = String::from_utf8(out).unwrap();
+    assert!(said.contains("pipeline.json"), "{said}");
+
+    let mut out = Vec::new();
+    assert_eq!(start([OsString::from("launch")], &stop, &mut out), 1);
+    let mut out = Vec::new();
+    assert_eq!(start([OsString::from("help")], &stop, &mut out), 0);
+    assert!(String::from_utf8(out).unwrap().contains("datasmith answer"));
+}
+
+#[test]
+fn settings_without_the_place_of_the_file_end_with_code_2() {
+    let folder = Folder::new(Language::En);
+    let settings = folder.folder().join("settings.toml");
+    let text = std::fs::read_to_string(&settings).unwrap();
+    let from = text.find("[sources.").unwrap();
+    let to = text.find("[destination]").unwrap();
+    std::fs::write(&settings, format!("{}{}", &text[..from], &text[to..])).unwrap();
+    let (code, said) = folder.datasmith(&["check"]);
+    assert_eq!(code, 2, "{said}");
+    assert!(said.contains("settings.toml"), "{said}");
+}
+
+#[test]
+fn a_file_that_breaks_a_rule_of_the_database_stops_with_code_3() {
+    let folder = Folder::new(Language::En);
+    assert_eq!(folder.datasmith(&["run"]).0, 0);
+    let before = std::fs::read(folder.database()).unwrap();
+    folder.write(&format!("{SALES}A-1;Luz;9,00\nA-2;Luz;9,00\n"));
+    let (code, said) = folder.json(&["run"]);
+    assert_eq!(code, 3, "{said}");
+    assert_eq!(said["parts"][0]["state"], "waits");
+    assert_eq!(said["parts"][0]["question"]["kind"], "key");
+    assert_eq!(said["parts"][0]["question"]["rows"], 2);
+    assert_eq!(std::fs::read(folder.database()).unwrap(), before);
+    let (code, checked) = folder.json(&["check"]);
+    assert_eq!(code, 3, "{checked}");
+}

@@ -148,7 +148,8 @@ pub enum Unlike {
 }
 
 /// What an [`Unlike`] is about, without the values. An answer about one of them says nothing about the others.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Reason {
     /// The form of codes.
     Written,

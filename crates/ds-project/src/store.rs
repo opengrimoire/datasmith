@@ -24,7 +24,7 @@ const RECIPE: &str = "recipe.datasmith.json";
 /// An empty file. The program that has the project open holds a lock of the system on it.
 const LOCK: &str = "open";
 /// Bytes of a private part. It can have long lists of replacements.
-const LARGEST_PRIVATE: usize = 64 * 1024 * 1024;
+pub(crate) const LARGEST_PRIVATE: usize = 64 * 1024 * 1024;
 const LARGEST_CARD: usize = 64 * 1024;
 /// How long a deleted project can come back.
 const KEPT: SignedDuration = SignedDuration::from_hours(24 * 30);
@@ -184,15 +184,7 @@ impl Store {
     }
 
     pub(crate) fn save_private(&self, key: &Key, private: &Private) -> Result<(), ProjectError> {
-        let file = PrivateFile {
-            format: FORMAT,
-            private,
-        };
-        let content = serde_json::to_vec(&file).map_err(|_| ProjectError::Storage)?;
-        // A file that nobody can read again must not take the place of a good one.
-        if content.len() > LARGEST_PRIVATE {
-            return Err(ProjectError::TooLarge);
-        }
+        let content = private_text(private)?;
         files::replace(&self.folder(key).join(PRIVATE), &content, Readers::Owner).map_err(storage)
     }
 
@@ -435,7 +427,22 @@ pub(crate) fn storage(error: io::Error) -> ProjectError {
     }
 }
 
-fn read_private(content: &[u8]) -> Result<Private, ProjectError> {
+/// The content of the file of a private part.
+pub(crate) fn private_text(private: &Private) -> Result<Vec<u8>, ProjectError> {
+    let file = PrivateFile {
+        format: FORMAT,
+        private,
+    };
+    let content = serde_json::to_vec(&file).map_err(|_| ProjectError::Storage)?;
+    // A file that nobody can read again must not take the place of a good one.
+    if content.len() > LARGEST_PRIVATE {
+        return Err(ProjectError::TooLarge);
+    }
+    Ok(content)
+}
+
+/// Reads the file of a private part.
+pub(crate) fn read_private(content: &[u8]) -> Result<Private, ProjectError> {
     let Format { format } = serde_json::from_slice(content).map_err(|_| ProjectError::Damaged)?;
     if format > FORMAT {
         return Err(ProjectError::Newer);

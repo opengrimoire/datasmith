@@ -11,7 +11,7 @@ use crate::destination::{asks_to_replace, last_saved, structure};
 use crate::loads::Loads;
 use crate::prepare::{Context, Snapshot};
 use crate::run::{Run, State};
-use crate::save::{self, Book, Decision, Target, cause, is_source, tidy_with};
+use crate::save::{self, Book, Decision, Depth, Target, cause, is_source, tidy_with};
 use crate::shares::Measured;
 use crate::site::{Reach, Site};
 use crate::tables::Count;
@@ -99,14 +99,9 @@ pub fn save(
     let mut book = Book::start(target.runs, record)?;
     let result = site.map_err(RunError::from).and_then(|site| {
         let project = (snapshot, context);
-        job(
-            run,
-            work,
-            project,
-            (copy, key, copies),
-            (site, target),
-            &mut book,
-        )
+        let copy = (copy, key, copies);
+        let book = (&mut book, Depth::Save);
+        job(run, work, project, copy, (site, target), book)
     });
     let (outcome, cause) = match &result {
         Ok(End::Saved { .. }) => (Outcome::Saved, None),
@@ -122,13 +117,45 @@ pub fn save(
     result
 }
 
+/// Reads the files, makes the copy and measures it as [`save`] does, and stops before the destination changes. It
+/// writes no record. [`End::Saved`] means here that the copy can be written.
+///
+/// # Errors
+///
+/// When something is wrong or a person stopped it.
+pub fn check(
+    run: &Run,
+    work: &Work,
+    (snapshot, context): (&Snapshot, Context),
+    (copy, key): (&ProtectedCopy, &Key),
+    target: Target<'_>,
+) -> Result<End, RunError> {
+    run.read_servers_again();
+    let (path, reach);
+    let (site, place) = match target.place {
+        Place::File(place) => {
+            path = resolve(place)?;
+            (Site::File(&path), path.clone().into())
+        }
+        Place::Server(server) => {
+            let owner = copy.id.to_string();
+            reach = Reach::new(server, target.password, owner, Some(work));
+            (Site::Server(&reach), target.place.clone())
+        }
+    };
+    let mut book = Book::quiet(target.runs, Record::new(Timestamp::now(), place));
+    let project = (snapshot, context);
+    let book = (&mut book, Depth::Check);
+    job(run, work, project, (copy, key, 0), (site, target), book)
+}
+
 fn job(
     run: &Run,
     work: &Work,
     (snapshot, context): (&Snapshot, Context),
     (copy, key, copies): (&ProtectedCopy, &Key, u64),
     (site, target): (Site<'_>, Target<'_>),
-    book: &mut Book<'_>,
+    (book, depth): (&mut Book<'_>, Depth),
 ) -> Result<End, RunError> {
     let on_server = matches!(copy.destination, recipe::Destination::Postgres { .. });
     if site.file().is_none() != on_server {
@@ -186,6 +213,13 @@ fn job(
         Ok(End::Refused(Refusal::Worse(risk)))
     } else {
         still(work, snapshot, &made, &originals, &guesses).and_then(|used| {
+            if depth == Depth::Check {
+                let tables = made.tables.iter();
+                return Ok(End::Saved {
+                    tables: tables.map(|(id, table)| (*id, table.rows)).collect(),
+                    risk: Box::new(made.remains.risk.clone()),
+                });
+            }
             let made = (&made, &used, copies);
             write(run, work, (snapshot, copy), made, (site, target), book)
         })

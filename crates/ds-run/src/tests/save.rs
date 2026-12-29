@@ -33,6 +33,7 @@ mod server;
 mod shape;
 mod source;
 mod split;
+mod trial;
 mod written;
 
 const PLAIN: &str =
