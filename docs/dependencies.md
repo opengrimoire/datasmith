@@ -25,6 +25,8 @@ Every direct dependency that ships in the app has a line here. Licenses are perm
 | `sqlx`                  | Reads and writes databases of SQLite and Postgres. Its own SQLite is inside the app, so the computer needs none.                                                                                                                                       | MIT or Apache 2.0                    |
 | `tempfile`              | Writes a file completely before it gets its name                                                                                                                                                                                                       | MIT or Apache 2.0                    |
 | `unicode-normalization` | Compares texts with and without accents                                                                                                                                                                                                                | MIT or Apache 2.0                    |
+| `axum`                  | The local API of the command `datasmith`: it reads HTTP requests. Only HTTP/1, JSON and the `tokio` part are on, so it has no TLS, no HTTP/2 and no compression. Version 0.8.9, MIT, from the `tokio` project.                                         |
+| `subtle`                | Compares the hash of a token of the local API in constant time, so that the time of an answer says nothing about a token. Version 2.6.1, BSD 3-Clause, from the `dalek` project.                                                                       |
 | `zeroize`               | Removes a key from the memory after its use                                                                                                                                                                                                            | Apache 2.0 or MIT                    |
 | `zip`                   | Reads the parts of XLSX and ODS files that `calamine` does not show, such as hidden rows and the text of a cell                                                                                                                                        | MIT                                  |
 
@@ -49,12 +51,12 @@ Every direct dependency that ships in the app has a line here. Licenses are perm
 
 ## Development only
 
-| Package                                                                                          | Why                                                                                                   |
-| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| `vite`, `@sveltejs/vite-plugin-svelte`, `@tailwindcss/vite`, `@tauri-apps/cli`                   | Build                                                                                                 |
-| `typescript`, `svelte-check`, `eslint`, `typescript-eslint`, `prettier` and their Svelte plugins | Types, rules and format                                                                               |
-| `vitest`, `@playwright/test`, `@axe-core/playwright`                                             | Tests and pictures of the interface                                                                   |
-| `cargo-deny`, `cargo-audit`                                                                      | Licenses and known problems                                                                           |
-| `ts-rs`                                                                                          | Writes the TypeScript types of the commands from the Rust types                                       |
-| `axum`, `tokio`                                                                                  | The example `bridge`, which gives the commands of the app to a browser for the tests of the interface |
-| The official `postgres` image, with `podman` or `docker`                                         | A database server for the tests, only on this computer. The version is fixed by its digest.           |
+| Package                                                                                          | Why                                                                                                        |
+| ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `vite`, `@sveltejs/vite-plugin-svelte`, `@tailwindcss/vite`, `@tauri-apps/cli`                   | Build                                                                                                      |
+| `typescript`, `svelte-check`, `eslint`, `typescript-eslint`, `prettier` and their Svelte plugins | Types, rules and format                                                                                    |
+| `vitest`, `@playwright/test`, `@axe-core/playwright`                                             | Tests and pictures of the interface                                                                        |
+| `cargo-deny`, `cargo-audit`                                                                      | Licenses and known problems                                                                                |
+| `ts-rs`                                                                                          | Writes the TypeScript types of the commands from the Rust types                                            |
+| `axum`, `tokio`                                                                                  | Also the example `bridge`, which gives the commands of the app to a browser for the tests of the interface |
+| The official `postgres` image, with `podman` or `docker`                                         | A database server for the tests, only on this computer. The version is fixed by its digest.                |

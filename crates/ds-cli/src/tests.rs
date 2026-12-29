@@ -25,23 +25,32 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-const SALES: &str =
+pub(crate) const SALES: &str =
     "Folio;Cliente;Importe\nA-1;Ana;1,50\nA-2;Luis;2,00\nA-3;Eva;3,25\nA-4;Ana;4,00\n";
 
 /// A home with a file of sales, and a pipeline folder that reads it into a database in SQLite.
-struct Folder {
-    home: TempDir,
-    stop: Stop,
+pub(crate) struct Folder {
+    pub(crate) home: TempDir,
+    pub(crate) stop: Stop,
 }
 
 impl Folder {
-    fn new(language: Language) -> Self {
+    pub(crate) fn new(language: Language) -> Self {
+        Self::with(language, |_, _, _| {})
+    }
+
+    /// The same, after a change to the project that the app would export.
+    pub(crate) fn with(
+        language: Language,
+        change: impl FnOnce(&TempDir, &mut Recipe, &mut Private),
+    ) -> Self {
         let home = tempfile::tempdir().unwrap();
         let file = home.path().join("ventas.csv");
         std::fs::write(&file, SALES).unwrap();
         let (mut recipe, mut private) = project(&home, &file);
         recipe.destination = Some(Destination::Sqlite { way: Way::Replace });
         private.destination = Some(Place::File(home.path().join("ventas.sqlite")));
+        change(&home, &mut recipe, &mut private);
         let exported = Export {
             recipe: &recipe,
             private: &private,
@@ -61,11 +70,11 @@ impl Folder {
         }
     }
 
-    fn folder(&self) -> PathBuf {
+    pub(crate) fn folder(&self) -> PathBuf {
         self.home.path().join("pipeline")
     }
 
-    fn database(&self) -> PathBuf {
+    pub(crate) fn database(&self) -> PathBuf {
         self.home.path().join("ventas.sqlite")
     }
 
@@ -73,7 +82,7 @@ impl Folder {
         std::fs::write(self.home.path().join("ventas.csv"), text).unwrap();
     }
 
-    fn pipeline(&self) -> Pipeline {
+    pub(crate) fn pipeline(&self) -> Pipeline {
         Pipeline::open(&self.folder()).unwrap()
     }
 
@@ -82,7 +91,7 @@ impl Folder {
     }
 
     /// Does a command on the folder, and gives its exit code and what it wrote.
-    fn datasmith(&self, words: &[&str]) -> (u8, String) {
+    pub(crate) fn datasmith(&self, words: &[&str]) -> (u8, String) {
         let folder = [OsString::from("--folder"), self.folder().into()];
         let words = words.iter().map(OsString::from).chain(folder);
         let mut out = Vec::new();
@@ -102,7 +111,7 @@ impl Folder {
         (code, told.into_inner())
     }
 
-    fn json(&self, words: &[&str]) -> (u8, serde_json::Value) {
+    pub(crate) fn json(&self, words: &[&str]) -> (u8, serde_json::Value) {
         let (code, text) = self.datasmith(&[words, &["--json"]].concat());
         (code, serde_json::from_str(&text).unwrap())
     }

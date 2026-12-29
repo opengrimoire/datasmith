@@ -13,6 +13,7 @@ mod place;
 mod prints;
 mod rows;
 mod schema;
+mod shown;
 mod writer;
 
 pub use inside::{Inside, Staged, Staging, has_tables};
@@ -23,6 +24,7 @@ pub use place::{Found, Mark, Sign, look, remove_temporary, resolve, sign, unfini
 pub use prints::{Before, Prints};
 pub use rows::TableWriter;
 pub use schema::stored;
+pub use shown::{answer, is_text_number};
 pub use writer::{Ready, Writer};
 
 use crate::OutputError;

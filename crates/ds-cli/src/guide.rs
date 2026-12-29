@@ -375,6 +375,28 @@ const EN: &[Part] = &[
         ],
     ),
     (
+        "For other programs",
+        &[
+            "A program on this computer can read the tables and start a run through a local API. First make a \
+             token. It is shown one time, and the folder keeps only its hash:",
+            "$ ./datasmith token read",
+            "$ ./datasmith serve",
+            "The program sends the token with each request:",
+            "$ curl -H \"Authorization: Bearer ds_...\" 127.0.0.1:8737/tables",
+            "<code>/openapi.json</code> describes every address. Data can only be read: no address takes SQL, a \
+             path or a recipe. A token made with <code>token run</code> can also start a run, and send a new file \
+             into the folder of a source. <code>token remove</code> removes all tokens.",
+            "The API serves one thing: the database, or one protected copy. When the project has protected \
+             copies, say which one in <code>settings.toml</code>. The same part can change the port and the \
+             largest file that a program can send, in megabytes:",
+            "$ [api]\nserves = \"original\"\nport = 8737\nupload_mb = 100",
+            "Only programs of this computer can ask. For other computers, write <code>listen</code> with an \
+             address of this computer and <code>hosts</code> with the names that they use. The API has no TLS, \
+             so put a proxy with TLS in front of it. Everybody who has a token can read everything that is \
+             served.",
+        ],
+    ),
+    (
         "The files of this folder",
         &["<table>\
              <tr><td><code>datasmith</code></td><td>The program</td></tr>\
@@ -480,6 +502,29 @@ const ES: &[Part] = &[
              servidores que <code>settings.toml</code> nombra.",
             "La carpeta <code>state</code> recuerda qué archivos se cargaron. Sin ella, la primera ejecución lee \
              todos los archivos otra vez.",
+        ],
+    ),
+    (
+        "Para otros programas",
+        &[
+            "Un programa de esta computadora puede leer las tablas e iniciar una ejecución con una API local. \
+             Primero crea un token. Se muestra una sola vez, y la carpeta solo guarda su hash:",
+            "$ ./datasmith token read",
+            "$ ./datasmith serve",
+            "El programa envía el token con cada solicitud:",
+            "$ curl -H \"Authorization: Bearer ds_...\" 127.0.0.1:8737/tables",
+            "<code>/openapi.json</code> describe cada dirección. Los datos solo se pueden leer: ninguna dirección \
+             acepta SQL, una ruta o una receta. Un token creado con <code>token run</code> también puede iniciar \
+             una ejecución, y enviar un archivo nuevo a la carpeta de una fuente. <code>token remove</code> \
+             elimina todos los tokens.",
+            "La API sirve una sola cosa: la base de datos, o una copia protegida. Cuando el proyecto tiene copias \
+             protegidas, di cuál en <code>settings.toml</code>. La misma parte puede cambiar el puerto y el \
+             archivo más grande que un programa puede enviar, en megabytes:",
+            "$ [api]\nserves = \"original\"\nport = 8737\nupload_mb = 100",
+            "Solo los programas de esta computadora pueden preguntar. Para otras computadoras, escribe \
+             <code>listen</code> con una dirección de esta computadora y <code>hosts</code> con los nombres que \
+             usan. La API no tiene TLS, así que pon delante un proxy con TLS. Quien tiene un token puede leer \
+             todo lo que se sirve.",
         ],
     ),
     (
@@ -729,7 +774,7 @@ mod tests {
             lines.map(str::to_owned).collect::<Vec<_>>()
         };
         assert_eq!(commands(&english), commands(&spanish));
-        assert_eq!(commands(&english).len(), 5);
+        assert_eq!(commands(&english).len(), 9);
         for code in ["<td>0</td>", "<td>1</td>", "<td>2</td>", "<td>3</td>"] {
             assert!(english.contains(code) && spanish.contains(code), "{code}");
         }

@@ -20,6 +20,10 @@ Commands:
   datasmith watch           Wait for new files, and run each time that one is complete.
   datasmith answer          Show the open question.
   datasmith answer <word>   Answer the open question with one of its words.
+  datasmith serve           Answer other programs of this computer: the tables, and new runs.
+  datasmith token read      Make a token that can read the tables. It is shown one time.
+  datasmith token run       Make a token that can read the tables and start runs.
+  datasmith token remove    Remove all tokens.
   datasmith help            Show this text.
   datasmith version         Show the version.
 
@@ -47,6 +51,10 @@ Comandos:
   datasmith watch           Espera archivos nuevos, y ejecuta cada vez que uno está completo.
   datasmith answer          Muestra la pregunta abierta.
   datasmith answer <word>   Responde la pregunta abierta con una de sus palabras.
+  datasmith serve           Responde a otros programas de esta computadora: las tablas, y ejecuciones nuevas.
+  datasmith token read      Crea un token que puede leer las tablas. Se muestra una sola vez.
+  datasmith token run       Crea un token que puede leer las tablas e iniciar ejecuciones.
+  datasmith token remove    Elimina todos los tokens.
   datasmith help            Muestra este texto.
   datasmith version         Muestra la versión.
 

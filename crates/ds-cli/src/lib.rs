@@ -7,6 +7,7 @@ pub mod guide;
 pub mod job;
 pub mod notice;
 pub mod output;
+pub mod serve;
 pub mod signals;
 pub mod text;
 pub mod told;
@@ -63,6 +64,8 @@ fn word(command: &Command) -> &'static str {
         Command::Run => "run",
         Command::Watch => "watch",
         Command::Answer(_) => "answer",
+        Command::Serve => "serve",
+        Command::Token(_) => "token",
         Command::Help => "help",
         Command::Version => "version",
     }
@@ -265,6 +268,10 @@ pub fn start_with(
         Command::Watch => {
             let pace = Pace::of_seconds(args.wait.unwrap_or(args::USUAL_WAIT));
             return watched(&args, pace, stop, out, notify);
+        }
+        Command::Serve => return serve::serve(&folder(&args), None, stop, out, &|_| {}),
+        Command::Token(ref word) => {
+            return serve::token(&folder(&args), word.as_deref(), args.json, out);
         }
         Command::Check | Command::Run | Command::Answer(_) => {
             let (report, language) = on_folder(&args, stop);

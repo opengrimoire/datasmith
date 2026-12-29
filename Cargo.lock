@@ -1130,15 +1130,21 @@ dependencies = [
 name = "ds-cli"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "ds-engine",
  "ds-import",
+ "ds-output",
+ "ds-postgres",
  "ds-project",
  "ds-protect",
  "ds-recipe",
  "ds-run",
+ "getrandom 0.4.4",
  "jiff",
  "serde",
  "serde_json",
+ "sha2",
+ "subtle",
  "tempfile",
  "tokio",
 ]

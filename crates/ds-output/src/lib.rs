@@ -8,6 +8,7 @@ pub mod dictionary;
 pub mod files;
 pub mod names;
 pub mod report;
+pub mod served;
 pub mod sqlite;
 pub mod table;
 

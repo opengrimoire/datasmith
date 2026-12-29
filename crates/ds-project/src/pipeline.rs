@@ -6,7 +6,7 @@
 
 mod settings;
 
-pub use settings::{Entry, Settings, Tls};
+pub use settings::{Api, Entry, Settings, Tls};
 
 use crate::files::{self, Readers, private_folder};
 use crate::project::ProjectError;

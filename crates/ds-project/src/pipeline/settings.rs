@@ -11,6 +11,7 @@ use ds_recipe::recipe::{Destination, Recipe};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fmt::{Display, Write};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 /// The port of Postgres, when the settings name no other one.
@@ -37,6 +38,31 @@ pub struct Settings {
     /// The protected copies.
     #[serde(default)]
     pub copies: BTreeMap<CopyId, Entry>,
+    /// The local API.
+    #[serde(default)]
+    pub api: Api,
+}
+
+/// What `datasmith serve` does. A person writes this part by hand.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Api {
+    /// What it serves: `original`, or the name or the identifier of a protected copy. Without it, the original is
+    /// served only when the project has no protected copy, so the two cannot be confused.
+    #[serde(default)]
+    pub serves: Option<String>,
+    /// The port, when it is not the usual one.
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// The address to listen on, when other computers can ask. Without it, only this computer can.
+    #[serde(default)]
+    pub listen: Option<IpAddr>,
+    /// More names that a request can use for this computer, for example the one that a proxy sends.
+    #[serde(default)]
+    pub hosts: Vec<String>,
+    /// The largest file that a program can send, in megabytes.
+    #[serde(default)]
+    pub upload_mb: Option<u32>,
 }
 
 const fn english() -> Language {
@@ -260,6 +286,7 @@ impl Settings {
             sources: BTreeMap::new(),
             destination: None,
             copies: BTreeMap::new(),
+            api: Api::default(),
         };
         for source in &recipe.sources {
             let entry = private.places.get(&source.id);
@@ -309,6 +336,7 @@ impl Settings {
             sources: BTreeMap::new(),
             destination: None,
             copies: BTreeMap::new(),
+            api: Api::default(),
         };
         text.push_str(&self.missing_in(&all, recipe)?);
         Ok(text)

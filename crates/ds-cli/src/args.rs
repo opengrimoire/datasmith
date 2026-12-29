@@ -13,6 +13,10 @@ pub enum Command {
     Run,
     /// Wait for new files, and run each time that one is complete.
     Watch,
+    /// Answer programs on this computer that ask for the tables or start a run.
+    Serve,
+    /// Make a token of the local API with the right of this word, or remove all tokens.
+    Token(Option<String>),
     /// Show the open question, or answer it with this word.
     Answer(Option<String>),
     /// Say how to use the command.
@@ -113,6 +117,8 @@ pub fn read(words: impl IntoIterator<Item = OsString>) -> Result<Args, Wrong> {
         Some("run") => Command::Run,
         Some("watch") => Command::Watch,
         Some("answer") => Command::Answer(plain.next()),
+        Some("serve") => Command::Serve,
+        Some("token") => Command::Token(plain.next()),
         Some(other) => return Err(Wrong::Unknown(shown(other))),
     };
     // Help and the version do not look at the other words.
@@ -187,6 +193,16 @@ mod tests {
             let wrong = Err(Wrong::BadValue("--wait"));
             assert_eq!(args(&["watch", "--wait", word]), wrong, "{word}");
         }
+    }
+
+    #[test]
+    fn the_api_has_a_command_to_serve_and_one_for_its_tokens() {
+        assert_eq!(args(&["serve"]).unwrap().command, Command::Serve);
+        assert_eq!(args(&["serve", "now"]), Err(Wrong::TooMany));
+        assert_eq!(args(&["token"]).unwrap().command, Command::Token(None));
+        let read = Command::Token(Some("read".to_owned()));
+        assert_eq!(args(&["token", "read", "--json"]).unwrap().command, read);
+        assert_eq!(args(&["token", "read", "more"]), Err(Wrong::TooMany));
     }
 
     #[test]

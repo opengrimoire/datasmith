@@ -177,6 +177,39 @@ fn settings_with_a_mistake_say_the_line_and_a_missing_place_says_the_thing() {
 }
 
 #[test]
+fn the_settings_of_the_api_are_read_and_a_word_that_is_not_known_is_a_mistake() {
+    let (_home, pipeline, _, _) = exported();
+    assert_eq!(pipeline.settings().api, Api::default());
+    let path = pipeline.folder().join(SETTINGS);
+    let before = fs::read_to_string(&path).unwrap();
+    let write = |more: &str| fs::write(&path, format!("{before}\n{more}")).unwrap();
+    write(
+        "[api]\nserves = \"For the bank\"\nport = 9001\nlisten = \"192.168.1.20\"\nhosts = [\"data.example\"]\nupload_mb = 5\n",
+    );
+    let api = Pipeline::open(pipeline.folder())
+        .unwrap()
+        .settings()
+        .api
+        .clone();
+    assert_eq!(api.serves.as_deref(), Some("For the bank"));
+    assert_eq!((api.port, api.upload_mb), (Some(9001), Some(5)));
+    assert_eq!(api.listen, Some("192.168.1.20".parse().unwrap()));
+    assert_eq!(api.hosts, ["data.example"]);
+    for wrong in [
+        "[api]\ntoken = \"x\"\n",
+        "[api]\nport = 70000\n",
+        "[api]\nlisten = \"everybody\"\n",
+    ] {
+        write(wrong);
+        let opened = Pipeline::open(pipeline.folder()).map(|_| ());
+        assert!(
+            matches!(opened, Err(PipelineError::Settings(Some(_)))),
+            "{wrong}"
+        );
+    }
+}
+
+#[test]
 fn a_name_never_writes_a_setting() {
     let home = tempfile::tempdir().unwrap();
     let (mut recipe, mut private) = project(home.path());
