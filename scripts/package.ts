@@ -15,16 +15,15 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { BUILD_PROGRAMS, PROGRAMS, release } from "./release.ts";
 
 const IS_WINDOWS = process.platform === "win32";
 const ROOT = resolve(import.meta.dirname, "..");
 const DESKTOP = join(ROOT, "apps", "desktop");
 /** The packages of the workspace whose programs ship. */
 const SHIPPED = ["datasmith-desktop", "ds-cli"];
-/** The programs that ship, as cargo names them. */
-const PROGRAMS = ["datasmith-app", "datasmith"];
+
 /** A package of the interface that ships although it is only needed to build. */
 const COMPILED_IN = ["svelte"];
 /** Names of files that carry a license or a notice. */
@@ -206,34 +205,13 @@ function licenses(target: string, host: string): string {
   return file;
 }
 
-const home = homedir();
-const target = resolve(ROOT, process.env["CARGO_TARGET_DIR"] ?? "target");
+const { env, target, home } = release(ROOT);
 const host = /^host: (.+)$/m.exec(output("rustc", ["-vV"]))?.[1]?.trim();
 if (host === undefined) throw new Error("rustc did not say the system");
 
-// The place of a panic and the texts of other packages have the path of their source file. The folders of the build
-// computer, with the name of its user, are replaced. The last rule that fits a path wins.
-const remaps = [`${home}=~`, `${target}=target`, `${ROOT}=.`].map((rule) => `--remap-path-prefix=${rule}`);
-const before = process.env["CARGO_ENCODED_RUSTFLAGS"];
-const env: NodeJS.ProcessEnv = {
-  ...process.env,
-  CARGO_ENCODED_RUSTFLAGS: [...(before === undefined ? [] : [before]), ...remaps].join("\u{1f}"),
-};
-if (!IS_WINDOWS) {
-  const map = `-ffile-prefix-map=${home}=~`;
-  env["CFLAGS"] = [process.env["CFLAGS"], map].filter(Boolean).join(" ");
-  env["CXXFLAGS"] = [process.env["CXXFLAGS"], map].filter(Boolean).join(" ");
-}
-
 run("pnpm", ["run", "build:web"], env);
 // One build for both programs, so that the engine compiles one time with the same features.
-run(
-  "cargo",
-  ["build", "--release", "--locked", "--workspace", "--features", "datasmith-desktop/custom-protocol"].concat(
-    PROGRAMS.flatMap((program) => ["--bin", program]),
-  ),
-  env,
-);
+run("cargo", [...BUILD_PROGRAMS], env);
 
 const built = (program: string): string => join(target, "release", IS_WINDOWS ? `${program}.exe` : program);
 for (const program of PROGRAMS) {

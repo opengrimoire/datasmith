@@ -84,7 +84,7 @@ The bridge listens only on this computer, needs a token, and accepts only the pa
 
 `ds-app` has at most one open project. One worker thread does its long work, one piece after the other. The code that chooses the next piece is in `crates/ds-app/src/worker.rs`. New files and runs go first, and proposals that nobody waits for go last. While there is work, the interface asks for `status` again and again, and reads the project when something changed.
 
-Each decision raises the revision of the project. A result of the worker for an older revision is dropped. A command that changes something sends the revision that the person saw.
+Each decision raises the revision of the project. A result of the worker for an older revision is dropped. A command that changes the recipe sends the revision that the person saw. Undo, redo and the choice of a place do not send it.
 
 ## Where SQL is built
 
@@ -152,7 +152,7 @@ A run writes its record before it changes the destination. So the next run can p
 
 ### Without the app
 
-The app can export a pipeline folder with the program `datasmith`, the recipe and the settings. `crates/ds-project/src/pipeline.rs` owns this folder. A run of the folder first saves the database and then each protected copy. It stops at the first part that does not end well.
+The app can export a pipeline folder with the program `datasmith`, the recipe, the private values of the steps (`private.json`) and the settings. When the person asks for it, the app also writes the passwords and the keys of the copies into the folder. `crates/ds-project/src/pipeline.rs` owns this folder. A run of the folder first saves the database and then each protected copy. It stops at the first part that does not end well.
 
 A question goes into the state of the folder, and the run changes nothing for that part. [Pipelines](pipelines.md) describes the files, the commands, the exit codes, the schedule and the local API.
 
@@ -169,7 +169,7 @@ read = saved + joined + set aside + removed
 - **Set aside:** the row waits for a person, for example because a value does not fit its type.
 - **Removed:** a step or a decision removed the row, for example a filter.
 
-The number of rows in the database is a separate number, because one source row can become several rows.
+The number of rows in the database is a separate number, because one source row can become several rows, and a row can be added for a partner that is missing.
 
 `ds-engine` gives each row the first reason that takes it, in `crates/ds-engine/src/rows.rs`. It then compares the sum of all reasons with the number of source rows. `ds-run` checks the sum again after the last step. When a sum does not balance, the run fails and saves nothing.
 
@@ -224,6 +224,6 @@ The gate is 0 results that are wrong in silence. `ds-lab check` fails with one. 
 
 ### CI
 
-`.github/workflows/check.yml` runs for each push to a branch, on Linux and on Windows. Both build the interface first, because the app contains it. Then both run `validate` and `scenario`.
+`.github/workflows/check.yml` runs for each push to a branch, on Linux and on Windows. Both build the interface first, because the app contains it. Then both run `validate` and `scenario`. A third job builds the `.deb` and the Windows installer and keeps them for 14 days. Nothing installs them.
 
 Windows leaves out the steps `rules`, `licenses` and `audit`, because they do not depend on the system. It has no Postgres server and keeps its network during the scenario.

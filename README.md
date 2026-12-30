@@ -4,6 +4,12 @@ DataSmith is a desktop app that turns messy files into a sound database. It also
 
 It is free and open source, and it works on your own computer. It needs no account and no network.
 
+![The table of the example with invented data: the questions of the app at the left, and the count of every row](docs/images/clean.png)
+
+![The proposed database of the example: a relation with its evidence, the tables with their keys, and the place of the result](docs/images/database.png)
+
+The images show the example of the app, which has invented data.
+
 ## What works today
 
 - **Read** text files (CSV, TSV and others), Excel (`.xlsx` and `.xls`), OpenDocument spreadsheets, JSON (also one record in each line), SQLite databases and the tables of a Postgres server. Lists inside a JSON file become related tables. The app finds the tables, the header, the letters and the separator, also when a file has titles, notes, total rows or several tables in one sheet.
@@ -17,12 +23,11 @@ It is free and open source, and it works on your own computer. It needs no accou
 - **Explain** the saved tables with a page beside them, and the same as JSON: what each table and column means, its type, its relations and the file it comes from. It has no values of the data.
 - **Protect** a copy for somebody who must not know who the people are. The app proposes what is about a person and what happens to it, and says with numbers what somebody can still find out. It never calls a copy anonymous. [What it does, measures and cannot know](docs/protection.md) has the name of a test for each claim.
 - **Repeat** the work without the app. The screen Run makes a folder with a small program that reads the new files on a schedule or when a file arrives, and that can serve the result to other programs on the same computer. When a file has another shape, it stops, changes nothing and asks. [What a pipeline folder does and cannot do](docs/pipelines.md) has the name of a test for each claim.
-
 - **Ask** in your own words for steps, when you want. This help from a language model is off until you choose a way: copy and paste by hand, a service with your key, or a model on your computer. The model gets the names and the shapes of the columns and never a value of a cell. It only proposes steps, and you see each result before you accept it. [What the help sends and cannot do](docs/helper.md).
 
 The interface is in English and Spanish.
 
-The app only reads from a server that is a source. The connection to a Postgres server is encrypted and its certificate is checked, unless you choose otherwise. The password is not in the project or its recipe. It is in a file in the data folder of the app that only your user can open, and it is not encrypted.
+The app only reads from a server that is a source. The connection to a Postgres server is encrypted and its certificate is checked, unless you choose otherwise. The password is not in the project or its recipe. It is in a file in the data folder of the app, and it is not encrypted.
 
 ## Build
 
@@ -46,10 +51,10 @@ This is a first prototype. Nobody outside the project has used it yet.
 - The app proposes and asks, and it can still be wrong. The checks measure 0 results that are wrong in silence on the generated messy files of the project, which are not your files. Look at the counts and at the rows that were set aside.
 - These changes inside the values are not noticed: a number such as 0 or 9999 that means "missing", another unit in the same column, and codes that change their letters but keep their shape.
 - A protected copy lowers the risk and does not remove it. The page of each copy says what somebody can still find out. Somebody who already knows some events of a person can often find that person when the event columns stay.
-- Passwords of saved connections, keys of protected copies and the key of a language model service are files that only your user can open. They are not encrypted and not in the keyring of the system.
-- With 1 million rows and 20 columns the app needs about 600 MB of memory and about half a minute to read the file. Larger files work, more slowly.
+- Passwords of saved connections, keys of protected copies and the key of a language model service are files that only your user can open on Linux. On Windows they have the permissions of their folder. They are not encrypted and not in the keyring of the system.
+- With 1 million rows and 20 columns the app needs about 1 GB of memory and about half a minute to read the file. Larger files work, more slowly.
 - Parquet files and other database servers than Postgres are not sources. Relations of a table with itself are not supported.
-- The packages are not signed, and the app does not update itself. The Windows package is built and tested by the automatic checks only, not tried by a person.
+- The packages are not signed, and the app does not update itself. The automatic checks build the Windows package, and nobody installed or tried it.
 - The help from a language model was never measured with a real model.
 
 ## More to read

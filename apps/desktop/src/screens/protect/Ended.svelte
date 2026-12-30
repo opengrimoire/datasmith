@@ -8,7 +8,14 @@
   import Trouble from "../../lib/ui/Trouble.svelte";
   import { textOf } from "./words.ts";
 
-  const { end, onretry }: { end: CopyEnd; onretry: () => void } = $props();
+  interface Props {
+    end: CopyEnd;
+    /** Where the copy went, when the screen knows it. */
+    place: string | null;
+    onretry: () => void;
+  }
+
+  const { end, place, onretry }: Props = $props();
   const t = $derived(preferences.t);
 </script>
 
@@ -21,6 +28,8 @@
       {#each end.blocks as block, index (index)}<li>{textOf(t.protect.blocks, block)}</li>{/each}
     </ul>
   </div>
+{:else if end.type === "saved"}
+  <p role="status" class="break-all">{t.protect.ends.saved(place)}</p>
 {:else}
-  <p role="status" class={end.type === "saved" ? "" : "text-problem"}>{t.protect.ends[end.type]}</p>
+  <p role="status" class="text-problem">{t.protect.ends[end.type]}</p>
 {/if}

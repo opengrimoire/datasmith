@@ -151,8 +151,9 @@ const asks: Texts<ColumnAsk> = {
   percentages: () => "Some values have a percent sign. 5% becomes 0.05. Is this right?",
   serialDates: () => "These numbers can be dates of a spreadsheet. Are they dates?",
   century: () => "The years have two digits. Is the century right?",
-  yesNo: () => "Do these two words mean yes and no?",
-  identifier: () => "Is this a number to calculate with, or a code?",
+  yesNo: () => "The app reads the two words of this column as yes and no. Is this right?",
+  identifier: () =>
+    "This can be a number to calculate with, or a code. Choose the right type, then confirm it.",
   misfits: (it) => `${some(it.rows, "value does", "values do")} not fit. Is this the right type?`,
   currencies: () => "There are several currencies in this column. Is this right?",
 };
@@ -219,7 +220,7 @@ export const en = {
       contacts: {
         off: "The app contacts only the database servers that you add.",
         paste:
-          "The app contacts only the database servers that you add. You carry the text to a program of your choice.",
+          "The app contacts only the database servers that you add. You copy the text and paste it into a program of your choice.",
         sends: (host: string) =>
           `The app contacts only the database servers that you add, and ${host} when you press \u201cSend\u201d on a text that you can read first.`,
       },
@@ -876,8 +877,8 @@ export const en = {
     value: (place: number) => `Value ${n(place)}`,
     writeLike: (example: string) => `Write it as ${example}`,
     or: "or",
-    goes: (count: number) => `${rows(count)} ${count === 1 ? "goes" : "go"}.`,
-    nothingGoes: "No row goes.",
+    goes: (count: number) => `${rows(count)} ${count === 1 ? "leaves" : "leave"} the table.`,
+    nothingGoes: "No row leaves the table.",
     onlyGoing: "Show only the rows that go",
     ties: (count: number) =>
       `${rows(count)} ${count === 1 ? "is" : "are"} set aside, because it is not clear which one stays.`,
@@ -957,7 +958,7 @@ export const en = {
       empty: "Leave the value out",
       stop: "Stop, and ask me",
     },
-    words: "Words for a missing value",
+    words: "Words that mean empty",
     wordsNote: "Write one and press Enter.",
     dropWord: (word: string) => `Remove ${word}`,
     noWord: "It is a value",
@@ -974,7 +975,7 @@ export const en = {
     tables: "Tables",
     looking: "Looking for what belongs together",
     acceptAll: (count: number, all: number): string =>
-      count === all ? `Accept all ${n(count)}` : `Accept the ${n(count)} without a doubt`,
+      count === all ? `Accept all ${n(count)}` : `Accept the ${n(count)} that fit completely`,
     accept: "Accept",
     refuse: "Keep as it is",
     spaces: (table: string, count: number) =>
@@ -1029,7 +1030,7 @@ export const en = {
     broken: "It does nothing, because one of its columns or the key of the other table changed.",
     remove: "Remove",
     removeRelation: (table: string, to: string) => `Remove the connection of ${table} with ${to}`,
-    where: "Where it is saved",
+    where: "Where it will be saved",
     kind: "Save as:",
     kinds: {
       sqlite: { label: "SQLite database", note: "One file for apps and developers." },
@@ -1071,7 +1072,7 @@ export const en = {
     },
     how: "When the database is already there:",
     ways: {
-      replace: { label: "Make its tables again", note: "They only have what the files have now." },
+      replace: { label: "Replace its tables", note: "They only have what the files have now." },
       add: { label: "Add the new rows", note: "What the database has does not change." },
       update: {
         label: "Add the new rows and update the others",
@@ -1105,7 +1106,7 @@ export const en = {
     looking: "Looking at what the columns say about people",
     measuring: "Measuring again",
     about: "Each row is about:",
-    whoColumn: (column: string) => `the person of ${column}`,
+    whoColumn: (column: string) => `the person that ${column} names`,
     whoThrough: (table: string) => `the person of its row in ${table}`,
     whoNobody: "no person",
     whoOpen: "Choose",
@@ -1215,6 +1216,7 @@ export const en = {
         ? `Every group has at least ${n(group)} people.`
         : `${some(few, "person is", "people are")} in a group of fewer than ${n(group)}.`,
     noDescriptions: "No column of the copy describes a person.",
+    nothingYet: "Nothing is measured yet, because the copy waits for your answers above.",
     secret: (count: number, columns: string) =>
       count === 0
         ? `Nobody's group gives away their ${columns}.`
@@ -1275,7 +1277,7 @@ export const en = {
         ? `${column} keeps its ${some(before, "different value", "different values")}.`
         : `${column} goes from ${some(before, "different value", "different values")} to ${n(after)}.`,
     related: (one: string, other: string, before: string, after: string) =>
-      `${one} and ${other} move together ${after}, and ${before} in the original (from −1 to 1).`,
+      `The relation between ${one} and ${other} is ${after}, and ${before} in the original (from −1 to 1, and 0 is no relation).`,
     settings: "Groups and codes",
     group: "Smallest group",
     groupNote: (offered: number) =>
@@ -1301,21 +1303,21 @@ export const en = {
       missing:
         "The secret of this copy is on another computer. With a new one, the codes do not match the ones of earlier copies.",
     },
-    where: "Where it is saved",
+    where: "Where it will be saved",
     kind: "Save as",
     choosePlace: "Choose another place",
     save: "Save the copy",
     saving: "Saving the copy",
     accepts: "Saving means that you accept what remains.",
     why: {
-      blocks: (count: number) => `${some(count, "problem does", "problems do")} not let the copy leave`,
+      blocks: (count: number) => `${some(count, "thing", "things")} to solve before the copy can be saved`,
       leftovers: (count: number) =>
         `${some(count, "column still contains", "columns still contain")} original values`,
       place: "Choose the server first",
       questions: "The project has open questions",
     },
     ends: {
-      saved: "Saved.",
+      saved: (place: string | null) => (place === null ? "Saved." : `Saved in ${place}`),
       waits: "Not saved. The files need an answer first, in Run.",
       blocked: "Not saved. The rows that were read now do not let the copy leave:",
       worse:
@@ -1666,7 +1668,7 @@ export const en = {
         lost: "The system does not have this schedule anymore.",
         again: "Install it again",
         unavailable:
-          "No scheduler answers on this computer. The page in the folder says other ways to start a run.",
+          "This computer has no program that starts a run at a fixed time. The page in the folder says other ways to start a run.",
         unknown: "The system has a schedule for this folder that the project does not know.",
         remove: "Remove it",
       },
@@ -1710,7 +1712,7 @@ export const en = {
             other: "It is not the secret that the app has, so the same person would get other codes",
           } satisfies Record<SecretState, string>,
           write: "Write them into the folder",
-          warning: "Who has the folder also has them.",
+          warning: "Anybody who has the folder can read them.",
         },
         runs: "Last runs without the app",
         runOf: (copy: string) => `Protected copy ${copy}`,

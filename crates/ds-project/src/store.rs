@@ -321,6 +321,9 @@ impl Store {
             // Two projects that write to the same place would remove the tables of each other.
             private.destination = None;
             private.copies.clear();
+            // The folder and the schedule are the ones of the first project.
+            private.pipeline = None;
+            private.schedule = None;
         }
         self.add(recipe, private, Some(path), now)
     }

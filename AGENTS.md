@@ -99,7 +99,7 @@ A person who only knows spreadsheets must be able to finish the complete path. A
 
 - `pnpm install`, then `pnpm run setup` one time for the commit hook.
 - `pnpm run validate` runs every check. `--skip name,name` leaves out steps.
-- `pnpm run scenario` goes the complete path of a small company, to SQLite and Postgres without a network, and measures all messy files. It takes several minutes.
+- `pnpm run scenario` goes the complete path of a small company, to SQLite and Postgres without a network, and measures all messy files. It takes several minutes. `--packaged` does it with the programs of the package, in release mode.
 - `pnpm run format` writes the format. `pnpm run check:windows` checks the Rust code for Windows from Linux.
 - `pnpm run app` starts the app for development.
 - `pnpm run package` makes the `.deb` or the Windows installer, with the command `datasmith` and the licenses inside. It builds in release mode, which compiles DuckDB again.

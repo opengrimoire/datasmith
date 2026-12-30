@@ -73,7 +73,7 @@ for (const [language, theme] of [
     await expect(save).toBeEnabled();
 
     await save.click();
-    await expect(page.getByText(t.ends.saved, { exact: true })).toBeVisible();
+    await expect(page.getByText(t.ends.saved("").trim())).toBeVisible();
     await expect(page.getByRole("heading", { name: t.last })).toBeVisible();
     await see("saved");
     expect(problems).toEqual([]);

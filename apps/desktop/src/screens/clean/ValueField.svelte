@@ -23,8 +23,8 @@
   const EXAMPLES: Partial<Record<ColumnKind["type"], string>> = {
     integer: "12500",
     decimal: "1234.5",
-    date: "2026-03-01",
-    dateTime: "2026-03-01T08:30:00",
+    date: "2026-12-31",
+    dateTime: "2026-12-31T08:30:00",
     time: "08:30:00",
   };
 

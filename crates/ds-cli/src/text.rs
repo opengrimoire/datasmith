@@ -44,7 +44,7 @@ In a terminal in the pipeline folder on Linux, write `./datasmith` in place of `
 "
         }
         Language::Es => {
-            "datasmith ejecuta una carpeta de proceso sin la app.
+            "datasmith ejecuta una carpeta de proceso sin la aplicación.
 
 Comandos:
   datasmith check           Lee los archivos y dice qué haría una ejecución. Nada cambia.
@@ -174,7 +174,7 @@ pub fn folder_problem(error: &PipelineError, language: Language) -> String {
                 .to_owned()
         }
         PipelineError::Damaged(_) if es => {
-            "Un archivo de la carpeta está dañado. Exporta la carpeta otra vez desde la app."
+            "Un archivo de la carpeta está dañado. Exporta la carpeta otra vez desde la aplicación."
                 .to_owned()
         }
         PipelineError::Damaged(_) => {
@@ -197,7 +197,7 @@ pub fn folder_problem(error: &PipelineError, language: Language) -> String {
                 .to_owned()
         }
         PipelineError::Faults if es => {
-            "La receta de la carpeta no es válida. Exporta la carpeta otra vez desde la app."
+            "La receta de la carpeta no es válida. Exporta la carpeta otra vez desde la aplicación."
                 .to_owned()
         }
         PipelineError::Faults => {
@@ -314,7 +314,7 @@ pub const fn failure(cause: Cause, language: Language) -> &'static str {
         | Cause::Step
             if es =>
         {
-            "La receta y los archivos no coinciden. Abre el proyecto en la app."
+            "La receta y los archivos no coinciden. Abre el proyecto en la aplicación."
         }
         Cause::Questions
         | Cause::Shape
@@ -419,7 +419,7 @@ pub const fn line(line: Line, language: Language) -> &'static str {
         Line::OtherQuestion => "The question changed, so the answer was not used.",
         Line::NeedsApp if es => {
             "Esta pregunta no tiene respuesta aquí. Corrige lo que nombra e inicia la ejecución otra vez, o abre \
-             el proyecto en la app."
+             el proyecto en la aplicación."
         }
         Line::NeedsApp => {
             "This question has no answer here. Correct what it names and start the run again, or open the project \
@@ -429,7 +429,7 @@ pub const fn line(line: Line, language: Language) -> &'static str {
         Line::Answers => "Answers:",
         Line::NoneRight if es => {
             "Cuando ninguna respuesta es correcta, no respondas. Corrige el archivo e inicia la ejecución otra \
-             vez, o abre el proyecto en la app."
+             vez, o abre el proyecto en la aplicación."
         }
         Line::NoneRight => {
             "When no answer is right, do not answer. Correct the file and start the run again, or open the project \
@@ -553,19 +553,19 @@ pub fn refused(refused: Refused, language: Language) -> String {
     let es = language == Language::Es;
     match refused {
         Refused::Blocks(count) if es => format!(
-            "La copia no se escribió: {count} cosas la detienen, por ejemplo una columna nueva o sin confirmar. Abre el proyecto en la app."
+            "La copia no se escribió: {count} cosas la detienen, por ejemplo una columna nueva o sin confirmar. Abre el proyecto en la aplicación."
         ),
         Refused::Blocks(count) => format!(
             "The copy was not written: {count} things stop it, for example a new column or one that nobody confirmed. Open the project in the app."
         ),
         Refused::NotAccepted if es => {
-            "La copia no se escribió: nadie aceptó todavía en la app lo que queda de riesgo.".to_owned()
+            "La copia no se escribió: nadie aceptó todavía en la aplicación lo que queda de riesgo.".to_owned()
         }
         Refused::NotAccepted => {
             "The copy was not written: nobody accepted in the app the risk that remains.".to_owned()
         }
         Refused::Worse if es => {
-            "La copia no se escribió: con estos datos quedaría más riesgo que el límite aceptado. La copia anterior sigue ahí. Abre el proyecto en la app.".to_owned()
+            "La copia no se escribió: con estos datos quedaría más riesgo que el límite aceptado. La copia anterior sigue ahí. Abre el proyecto en la aplicación.".to_owned()
         }
         Refused::Worse => {
             "The copy was not written: with these data more risk would remain than the accepted limit. The old copy is still there. Open the project in the app.".to_owned()
@@ -783,13 +783,13 @@ fn question_es(notice: &Notice) -> String {
     let (before, now) = (part(notice.before), part(notice.now));
     let has = |word: &str| notice.details.iter().any(|detail| detail == word);
     match notice.kind {
-        Kind::Questions => format!("El proyecto tiene {rows} preguntas abiertas. Respóndelas en la app y exporta la carpeta otra vez."),
+        Kind::Questions => format!("El proyecto tiene {rows} preguntas abiertas. Respóndelas en la aplicación y exporta la carpeta otra vez."),
         Kind::File => format!("{src} no se puede leer: {}.", detail(notice, language)),
         Kind::Server => format!("El servidor de {src} no dio sus tablas: {}.", detail(notice, language)),
         Kind::Letters if has("damaged") => format!("Algunas letras de {src} están dañadas, así que los nombres pueden estar mal."),
         Kind::Letters => format!("{src} usa otras letras que la última vez, así que los nombres con acentos pueden estar mal."),
         Kind::NoTable => format!("La tabla ya no está en {src}."),
-        Kind::Unclear => format!("{src} tiene más de una tabla que puede ser la de este proyecto. Abre el proyecto en la app para elegir una."),
+        Kind::Unclear => format!("{src} tiene más de una tabla que puede ser la de este proyecto. Abre el proyecto en la aplicación para elegir una."),
         Kind::NoColumns => format!("Estas columnas ya no están en {src}: {columns}."),
         Kind::SameColumn => format!("La columna {columns} no está en {src}. La columna {other} tiene el mismo tipo de valores. ¿Es la misma columna?"),
         Kind::NewColumns => format!("Estas columnas son nuevas en {src}: {columns}. Un paso convierte {other} y otras parecidas en filas. ¿Las nuevas van con ellas?"),
@@ -829,12 +829,12 @@ fn question_es(notice: &Notice) -> String {
         Kind::TooLarge => format!("Un paso de {table}{step} haría demasiadas filas."),
         Kind::LongNumbers => format!("Algunos números de {columns} en {table} tienen ahora más de 15 dígitos. La base de datos solo puede guardarlos exactos como texto, así que un programa que lee la base de datos puede notarlo."),
         Kind::Structure => "Las tablas o las columnas del destino ya no son las de este proyecto. Guardar las hace otra vez, y las filas que solo tiene el destino se pierden.".to_owned(),
-        Kind::OtherValues => format!("En {table}, {rows} filas tienen otros valores en los archivos que en la base de datos. Abre el proyecto en la app para elegir."),
-        Kind::BlankValues => format!("En {table}, {rows} filas tienen una celda vacía en los archivos donde la base de datos tiene un valor. Abre el proyecto en la app para elegir."),
+        Kind::OtherValues => format!("En {table}, {rows} filas tienen otros valores en los archivos que en la base de datos. Abre el proyecto en la aplicación para elegir."),
+        Kind::BlankValues => format!("En {table}, {rows} filas tienen una celda vacía en los archivos donde la base de datos tiene un valor. Abre el proyecto en la aplicación para elegir."),
         Kind::Overwrites => format!("Alguien cambió la base de datos después de la última vez. Guardar da otros valores a {rows} filas de {table}."),
         Kind::RowsThere if has("loadedBefore") => format!("{src} da otras filas que la última vez. {table} ya tiene {now} de las {rows}, y las anteriores se quedan ahí."),
         Kind::RowsThere => format!("{table} ya tiene {now} de las {rows} filas de {src}. Nada dice si son las mismas, u otras con valores iguales."),
-        Kind::NeedsKey => format!("Un paso de {table} junta filas de varios archivos. Para agregar a la base de datos, el proyecto debe decir qué columnas nombran cada fila. Elígelas en la app."),
+        Kind::NeedsKey => format!("Un paso de {table} junta filas de varios archivos. Para agregar a la base de datos, el proyecto debe decir qué columnas nombran cada fila. Elígelas en la aplicación."),
         Kind::Others => {
             let stays = if names.is_empty() { String::new() } else { format!(" Esto se queda, pero no funciona como antes: {names}.") };
             let lost = if notice.lost.is_empty() { String::new() } else { format!(" Esto se quita: {}.", notice.lost.join(", ")) };
@@ -843,8 +843,8 @@ fn question_es(notice: &Notice) -> String {
         Kind::NameTaken => format!("Este proyecto necesita el nombre {names} en la base de datos, y otras personas ya lo usan ahí para otra cosa."),
         Kind::InTheWay => format!("Las columnas cambiaron, así que las tablas se deben hacer otra vez. Otras personas hicieron algo que depende de ellas: {names}. Quítalo ahí primero, o elige otro esquema."),
         Kind::RowsInUse => format!("La tabla {names}, que este proyecto no hizo, necesita filas que los archivos ya no tienen. No se quitó nada."),
-        Kind::ZeroByte => format!("{columns} en {table} tiene un carácter oculto que Postgres no puede guardar. Limpia los caracteres ocultos de esta columna en la app."),
-        Kind::NotInExcel => format!("{table} no puede ser una hoja de Excel. Abre el proyecto en la app para ver por qué."),
+        Kind::ZeroByte => format!("{columns} en {table} tiene un carácter oculto que Postgres no puede guardar. Limpia los caracteres ocultos de esta columna en la aplicación."),
+        Kind::NotInExcel => format!("{table} no puede ser una hoja de Excel. Abre el proyecto en la aplicación para ver por qué."),
         Kind::StrangeFile => format!("La carpeta del destino tiene {names}, que este proyecto no hizo. El programa no lo quita. Elige otra carpeta, o muévelo a otro lugar."),
         Kind::Destination if has("changed") && has("othersStay") => "Alguien cambió el destino después de la última vez. Guardar hace otra vez las tablas de este proyecto, sin esos cambios. Todo lo demás se queda.".to_owned(),
         Kind::Destination if has("changed") => "Alguien cambió el destino después de la última vez. Guardar reemplaza esos cambios.".to_owned(),

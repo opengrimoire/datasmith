@@ -56,9 +56,9 @@ A source has `id`, `name`, `format`, `folder` and `areas`. When `folder` is true
 
 | `format.type` | What it reads      | More fields in `read`                                            |
 | ------------- | ------------------ | ---------------------------------------------------------------- |
-| `text`        | CSV and similar    | `encoding`, and `separator` with one character                   |
+| `text`        | CSV and similar    | `encoding`, and `separator`: one character or null               |
 | `book`        | Excel, LibreOffice | None                                                             |
-| `database`    | SQLite             | None                                                             |
+| `database`    | SQLite, Postgres   | None                                                             |
 | `json`        | JSON               | `tables`: the lists inside the file, each with `path` and `name` |
 
 An area is one table inside a source. These are its main fields:
@@ -135,7 +135,7 @@ The destination has a `type`. For `sqlite` and `postgres`, `way` is `replace`, `
 
 | Field                    | What it has                                                                        |
 | ------------------------ | ---------------------------------------------------------------------------------- |
-| `id`, `name`, `language` | The id, the name, and the language of its texts                                    |
+| `id`, `name`, `language` | The id, the name, and the language of invented values                              |
 | `receiver`               | `team`, `organization` or `everybody`                                              |
 | `group`                  | The smallest group of people, from 2 to 1,000,000                                  |
 | `key`                    | `kept` with a `k` id, or `once`. The secret is not here.                           |
@@ -178,7 +178,7 @@ There are two results. A **fault** refuses the complete file. A **broken part** 
 - It is too large, it is not a recipe, or a newer version wrote it.
 - It has an unknown field, an unknown kind of step or an id with a wrong form. (`a_step_that_does_not_exist_is_refused`)
 - Two parts have the same id, or an id is not less than `nextId`.
-- A name is empty, too long or repeated, or it has control or invisible characters.
+- A name is empty or too long, it has control or invisible characters, or two tables, two copies or two columns that a file gives have the same name.
 - A table, a step or a relation refers to a part that is nowhere in the recipe, or tables make a circle.
 - A list that needs something is empty, or a formula or a condition is too deep.
 - It asks for more than a limit below. The app checks the size first, so a very large recipe does not cost time. (`a_recipe_that_asks_for_too_much_work_is_refused_at_once`)
@@ -203,15 +203,16 @@ There are two results. A **fault** refuses the complete file. A **broken part** 
 ### The file opens, but a part waits
 
 - A step lost its column, or the column has another type now. (`a_step_that_lost_its_column_does_nothing_and_waits`)
+- A step gives a column a name that the table already has, fills a column that is already filled, or removes all columns.
 - The private values of a step are not on this computer. (`a_step_without_its_values_is_found`)
 - A private value does not fit the type of its column. (`a_limit_that_is_not_of_the_type_breaks_only_its_step`)
 - The columns of a key are gone, or a relation does not match the key of the other table.
 
-A step that is off asks nothing. (`a_step_that_is_off_asks_nothing`) The app checks the inside of its action only when somebody turns it on.
+A step that is off asks nothing. (`a_step_that_is_off_asks_nothing`) The app checks the inside of its action only when somebody turns it on. The ids and the names of its new columns are checked at once, and the step counts for the limits of size.
 
 ### A recipe of another person
 
-A recipe of another person arrives without its private values and places. The app asks where your files are, and each step that needs a value says so. If you copy a recipe on the same computer, the copy starts with the values and the places of the sources that this computer knows. It does not get the destination or the places of the copies. (`a_moved_file_and_a_copied_file_find_their_values`)
+A recipe of another person arrives without its private values and places. The app asks where your files are, and each step that needs a value says so. If you copy a recipe on the same computer, the copy starts with the values and the places of the sources that this computer knows. It does not get the destination, the places of the copies, the pipeline folder or the schedule. (`a_moved_file_and_a_copied_file_find_their_values`)
 
 The answers of the other person are in the file. This includes confirmed guesses, the class of each column and the accepted risk of a copy. Check them, because your data can be different.
 

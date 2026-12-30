@@ -45,6 +45,10 @@
   const sentences = $derived.by(() => {
     const { people, descriptions, alone, few, secrets, sameSecret, events, tried, found, matched } = remains;
     const all: { text: string; columns: readonly ColumnName[]; isWarning: boolean }[] = [];
+    // A copy that still waits for answers has nothing to measure. "Nobody is found" would read as a result.
+    if (remains.blocks.length > 0 && descriptions.length + secrets.length + events.length === 0) {
+      return [{ text: t.protect.nothingYet, columns: [], isWarning: false }];
+    }
     if (descriptions.length === 0) {
       all.push({ text: t.protect.noDescriptions, columns: [], isWarning: false });
     } else {

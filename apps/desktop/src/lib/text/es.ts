@@ -124,8 +124,9 @@ const asks: Texts<ColumnAsk> = {
   percentages: () => "Algunos valores tienen signo de porcentaje. 5% se vuelve 0.05. ¿Es correcto?",
   serialDates: () => "Estos números pueden ser fechas de una hoja de cálculo. ¿Son fechas?",
   century: () => "Los años tienen dos cifras. ¿Es correcto el siglo?",
-  yesNo: () => "¿Estas dos palabras significan sí y no?",
-  identifier: () => "¿Es un número para hacer cuentas o una clave?",
+  yesNo: () => "La aplicación lee las dos palabras de esta columna como sí y no. ¿Es correcto?",
+  identifier: () =>
+    "Puede ser un número para hacer cuentas o una clave. Elige el tipo correcto y confírmalo.",
   misfits: (it) => `${some(it.rows, "valor no coincide", "valores no coinciden")}. ¿Es el tipo correcto?`,
   currencies: () => "Hay varias monedas en esta columna. ¿Es correcto?",
 };
@@ -193,7 +194,7 @@ export const es: Catalog = {
       contacts: {
         off: "La aplicación solo contacta los servidores de bases de datos que tú agregas.",
         paste:
-          "La aplicación solo contacta los servidores de bases de datos que tú agregas. Tú llevas el texto al programa que elijas.",
+          "La aplicación solo contacta los servidores de bases de datos que tú agregas. Tú copias el texto y lo pegas en el programa que elijas.",
         sends: (host) =>
           `La aplicación solo contacta los servidores de bases de datos que tú agregas, y ${host} cuando presionas \u201cEnviar\u201d en un texto que puedes leer antes.`,
       },
@@ -844,8 +845,8 @@ export const es: Catalog = {
     value: (place) => `Valor ${n(place)}`,
     writeLike: (example) => `Escríbelo como ${example}`,
     or: "o",
-    goes: (count) => `${count === 1 ? "Se va" : "Se van"} ${rows(count)}.`,
-    nothingGoes: "No se va ninguna fila.",
+    goes: (count) => `${count === 1 ? "Sale" : "Salen"} ${rows(count)} de la tabla.`,
+    nothingGoes: "Ninguna fila sale de la tabla.",
     onlyGoing: "Mostrar solo las filas que se van",
     ties: (count) =>
       `${count === 1 ? "Se aparta" : "Se apartan"} ${rows(count)}, porque no está claro cuál se queda.`,
@@ -922,7 +923,7 @@ export const es: Catalog = {
       empty: "Dejar el valor vacío",
       stop: "Detenerse y preguntarme",
     },
-    words: "Palabras para un valor que falta",
+    words: "Palabras que significan vacío",
     wordsNote: "Escribe una y presiona Enter.",
     dropWord: (word) => `Quitar ${word}`,
     noWord: "Es un valor",
@@ -939,7 +940,7 @@ export const es: Catalog = {
     tables: "Tablas",
     looking: "Buscando qué datos van juntos",
     acceptAll: (count, all) =>
-      count === all ? `Aceptar los ${n(count)}` : `Aceptar los ${n(count)} sin dudas`,
+      count === all ? `Aceptar los ${n(count)}` : `Aceptar los ${n(count)} que coinciden por completo`,
     accept: "Aceptar",
     refuse: "Dejar como está",
     spaces: (table, count) =>
@@ -996,7 +997,7 @@ export const es: Catalog = {
       "No hace nada, porque cambió una de sus columnas o lo que distingue a las filas de la otra tabla.",
     remove: "Quitar",
     removeRelation: (table, to) => `Quitar la conexión de ${table} con ${to}`,
-    where: "Dónde se guarda",
+    where: "Dónde se guardará",
     kind: "Guardar como:",
     kinds: {
       sqlite: { label: "Base de datos SQLite", note: "Un archivo para aplicaciones y desarrolladores." },
@@ -1044,7 +1045,7 @@ export const es: Catalog = {
     },
     how: "Cuando la base de datos ya existe:",
     ways: {
-      replace: { label: "Hacer sus tablas de nuevo", note: "Solo tienen lo que hay ahora en los archivos." },
+      replace: { label: "Reemplazar sus tablas", note: "Solo tienen lo que hay ahora en los archivos." },
       add: { label: "Agregar las filas nuevas", note: "Lo que la base de datos ya tiene no cambia." },
       update: {
         label: "Agregar las filas nuevas y actualizar las demás",
@@ -1060,7 +1061,7 @@ export const es: Catalog = {
   protect: {
     firstTitle: "Haz una copia que puedas compartir",
     first:
-      "La copia quita o cambia lo que dice quién es una persona. Después la app mide qué podría averiguar alguien todavía.",
+      "La copia quita o cambia lo que dice quién es una persona. Después la aplicación mide qué podría averiguar alguien todavía.",
     name: "Nombre de la copia",
     receives: "¿Quién la recibe?",
     receivers: {
@@ -1080,7 +1081,7 @@ export const es: Catalog = {
     looking: "Viendo qué dicen las columnas sobre personas",
     measuring: "Midiendo otra vez",
     about: "Cada fila es sobre:",
-    whoColumn: (column: string) => `la persona de ${column}`,
+    whoColumn: (column: string) => `la persona que ${column} nombra`,
     whoThrough: (table: string) => `la persona de su fila en ${table}`,
     whoNobody: "ninguna persona",
     whoOpen: "Elige",
@@ -1191,6 +1192,7 @@ export const es: Catalog = {
         ? `Cada grupo tiene al menos ${n(group)} personas.`
         : `${some(few, "persona está", "personas están")} en un grupo de menos de ${n(group)}.`,
     noDescriptions: "Ninguna columna de la copia describe a una persona.",
+    nothingYet: "Todavía no se mide nada, porque la copia espera tus respuestas de arriba.",
     secret: (count: number, columns: string) =>
       count === 0
         ? `El grupo de una persona no revela su ${columns}.`
@@ -1251,11 +1253,11 @@ export const es: Catalog = {
         ? `${column} conserva ${some(before, "valor diferente", "valores diferentes")}.`
         : `${column} pasa de ${some(before, "valor diferente", "valores diferentes")} a ${n(after)}.`,
     related: (one: string, other: string, before: string, after: string) =>
-      `${one} y ${other} se mueven juntos ${after}, y ${before} en el original (de −1 a 1).`,
+      `La relación entre ${one} y ${other} es ${after}, y ${before} en el original (de −1 a 1, y 0 es sin relación).`,
     settings: "Grupos y códigos",
     group: "Grupo más pequeño",
     groupNote: (offered: number) =>
-      `Personas. Aquí la app ofrece ${n(offered)}. El número es nuestro, no de una ley.`,
+      `Personas. Aquí la aplicación ofrece ${n(offered)}. El número es nuestro, no de una ley.`,
     badGroup: "Un número entero desde 2.",
     leaveOut: "Dejar fuera a las personas con un grupo más pequeño",
     language: "Valores inventados en",
@@ -1277,21 +1279,21 @@ export const es: Catalog = {
       missing:
         "El secreto de esta copia está en otra computadora. Con uno nuevo, los códigos no coincidirán con los de copias anteriores.",
     },
-    where: "Dónde se guarda",
+    where: "Dónde se guardará",
     kind: "Guardar como",
     choosePlace: "Elegir otro lugar",
     save: "Guardar la copia",
     saving: "Guardando la copia",
     accepts: "Guardar significa que aceptas lo que queda.",
     why: {
-      blocks: (count: number) => `${some(count, "problema no deja", "problemas no dejan")} salir la copia`,
+      blocks: (count: number) => `${some(count, "cosa", "cosas")} por resolver antes de guardar la copia`,
       leftovers: (count: number) =>
         `${some(count, "columna todavía contiene", "columnas todavía contienen")} valores originales`,
       place: "Primero elige el servidor",
       questions: "El proyecto tiene preguntas abiertas",
     },
     ends: {
-      saved: "Guardada.",
+      saved: (place: string | null) => (place === null ? "Guardada." : `Guardada en ${place}`),
       waits: "No se guardó. Los archivos necesitan antes una respuesta, en la pestaña Guardar.",
       blocked: "No se guardó. Las filas que se leyeron ahora no dejan salir la copia:",
       worse:
@@ -1434,7 +1436,7 @@ export const es: Catalog = {
     },
     addAll: (count) => (count === 1 ? "Agregarla" : `Agregar las ${n(count)}`),
     needsKey: (name, table) =>
-      `Un paso de ${table} une filas de varios archivos. Para agregar a ${name}, la app debe saber qué columnas identifican cada fila.`,
+      `Un paso de ${table} une filas de varios archivos. Para agregar a ${name}, la aplicación debe saber qué columnas identifican cada fila.`,
     chooseKey: "Elegir las columnas",
     overwrite: "Guardar los valores de los archivos",
     useFiles: "Usar los valores de los archivos",
@@ -1640,7 +1642,7 @@ export const es: Catalog = {
         lost: "El sistema ya no tiene este horario.",
         again: "Instalarlo otra vez",
         unavailable:
-          "Ningún programador de tareas responde en esta computadora. La página de la carpeta dice otras formas de iniciar una ejecución.",
+          "Esta computadora no tiene un programa que inicie una ejecución a una hora fija. La página de la carpeta dice otras formas de iniciar una ejecución.",
         unknown: "El sistema tiene un horario para esta carpeta que el proyecto no conoce.",
         remove: "Quitarlo",
       },
@@ -1684,7 +1686,7 @@ export const es: Catalog = {
             other: "No es el secreto que tiene la aplicación, así que la misma persona tendría otros códigos",
           },
           write: "Escribirlos en la carpeta",
-          warning: "Quien tiene la carpeta también los tiene.",
+          warning: "Cualquiera que tenga la carpeta puede leerlos.",
         },
         runs: "Últimos intentos sin la aplicación",
         runOf: (copy) => `Copia protegida ${copy}`,

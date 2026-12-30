@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { BUILD_PROGRAMS, RELEASE_BUILD, release } from "./release.ts";
 
 /**
  * Runs the complete path without a window: `pnpm run scenario`.
@@ -10,22 +11,23 @@ import { join } from "node:path";
  * the next month without the app, and the local API serves the result. Then the lab makes all its messy files
  * and counts the ones that are wrong without a warning. Both programs run without a network and without a key of a
  * service. Postgres is there through a socket in the file system.
+ *
+ * `pnpm run scenario --packaged` does the same with the build of the packages: release mode, and the program
+ * `datasmith` built with the same words as for the package. The parts of the test are built after it, in a second
+ * call, because their test dependencies would change the program.
  */
 interface Metadata {
   readonly target_directory: string;
 }
 
-const BUILD = [
-  "build",
-  "--workspace",
-  "--locked",
-  "--example",
-  "scenario",
-  "--bin",
-  "ds-lab",
-  "--bin",
-  "datasmith",
-];
+/** The build of the packages is used in place of the build for development. */
+const PACKAGED = process.argv.includes("--packaged");
+/** The parts that only the test needs. */
+const TEST_PARTS = ["--example", "scenario", "--bin", "ds-lab"];
+/** The calls of cargo, in their order. */
+const BUILDS: readonly (readonly string[])[] = PACKAGED
+  ? [BUILD_PROGRAMS, [...RELEASE_BUILD, ...TEST_PARTS]]
+  : [["build", "--workspace", "--locked", ...TEST_PARTS, "--bin", "datasmith"]];
 /** Only the own computer can be reached. */
 const OWN = "ip link set lo up && exec";
 /** Names of variables that give access to a service. */
@@ -44,7 +46,7 @@ function programs(): string {
   const result = spawnSync("cargo", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (result.status !== 0) throw new Error(`cargo metadata failed:\n${result.stderr}`);
   const metadata = JSON.parse(result.stdout) as Metadata;
-  return join(metadata.target_directory, "debug");
+  return join(metadata.target_directory, PACKAGED ? "release" : "debug");
 }
 
 /** The words before a command that take the network away, or nothing when this system has no way. */
@@ -82,8 +84,11 @@ function withoutNetwork(): readonly string[] {
 
 /** Runs the scenario, and gives the first code that is not 0. */
 function run(): number {
-  const built = code("cargo", BUILD);
-  if (built !== 0) return built;
+  const buildEnv = PACKAGED ? release(resolve(import.meta.dirname, "..")).env : process.env;
+  for (const build of BUILDS) {
+    const built = code("cargo", [...build], buildEnv);
+    if (built !== 0) return built;
+  }
   const folder = programs();
   const end = process.platform === "win32" ? ".exe" : "";
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !KEY.test(name)));

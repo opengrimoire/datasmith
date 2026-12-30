@@ -520,6 +520,9 @@ mod tests {
         let key = project.key().clone();
         let place = |name: &str| home.folder.path().join(format!("{name}{ENDING}"));
         project.move_recipe(&place("one")).unwrap();
+        project
+            .change_private(|private| private.pipeline = Some(home.folder.path().join("folder")))
+            .unwrap();
         drop(project);
         fs::rename(place("one"), place("two")).unwrap();
         assert_eq!(
@@ -532,6 +535,9 @@ mod tests {
         let copy = home.store.open_file(&place("three"), NOW).unwrap();
         assert_ne!(*copy.key(), key);
         assert!(copy.private().values.contains_key(&words));
+        // The folder of the first project stays with the first project.
+        assert!(project.private().pipeline.is_some());
+        assert_eq!(copy.private().pipeline, None);
         assert_eq!(home.store.list().unwrap().len(), 2);
         // Both have the same number inside, and each one finds its own project after a move.
         let keys = [project.key().clone(), copy.key().clone()];

@@ -13,6 +13,7 @@
   import Select from "../../lib/ui/Select.svelte";
   import Trouble from "../../lib/ui/Trouble.svelte";
   import CopySettings from "./CopySettings.svelte";
+  import { placeName } from "../run/words.ts";
   import Ended from "./Ended.svelte";
   import LastCopies from "./LastCopies.svelte";
   import NewCopy from "./NewCopy.svelte";
@@ -114,7 +115,15 @@
           {#if view.problem !== null}
             <Trouble problem={view.problem} onretry={() => void protection.again()} />
           {/if}
-          {#if view.end !== null}<Ended end={view.end} onretry={() => void protection.save()} />{/if}
+          {#if view.end !== null}<Ended
+              end={view.end}
+              place={copy.place === null
+                ? null
+                : copy.kind === "postgres"
+                  ? placeName(copy.kind, copy.place)
+                  : copy.place}
+              onretry={() => void protection.save()}
+            />{/if}
           {#if protection.remains !== null}
             <Remains {view} {copy} remains={protection.remains} {protection} onsee={see} />
           {/if}
