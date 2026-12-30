@@ -1,6 +1,6 @@
 # The recipe file
 
-A recipe says how DataSmith makes a database from your files. It names the sources, the tables, the steps and the destination. It is one text file, so you can read it, compare two versions and give it to another person.
+A recipe says how Datasmith makes a database from your files. It names the sources, the tables, the steps and the destination. It is one text file, so you can read it, compare two versions and give it to another person.
 
 This page describes format 1, the only format that exists now. A claim with the name of a test is shown by that test. The other claims come from reading the code.
 

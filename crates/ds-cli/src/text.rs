@@ -189,11 +189,11 @@ pub fn folder_problem(error: &PipelineError, language: Language) -> String {
         PipelineError::Settings(None) if es => "`settings.toml` no se puede leer.".to_owned(),
         PipelineError::Settings(None) => "`settings.toml` cannot be read.".to_owned(),
         PipelineError::Newer if es => {
-            "Una versión más nueva de DataSmith hizo esta carpeta. Usa el programa de esa versión."
+            "Una versión más nueva de Datasmith hizo esta carpeta. Usa el programa de esa versión."
                 .to_owned()
         }
         PipelineError::Newer => {
-            "A newer version of DataSmith made this folder. Use the program of that version."
+            "A newer version of Datasmith made this folder. Use the program of that version."
                 .to_owned()
         }
         PipelineError::Faults if es => {
@@ -485,23 +485,23 @@ pub const fn line(line: Line, language: Language) -> &'static str {
             "No source of this pipeline is a file or a folder, so there is nothing to wait for."
         }
         Line::NeedsPerson if es => {
-            "Una ejecución se detuvo y te necesita. Abre el proyecto en DataSmith para ver qué pregunta."
+            "Una ejecución se detuvo y te necesita. Abre el proyecto en Datasmith para ver qué pregunta."
         }
         Line::NeedsPerson => {
-            "A run stopped and needs you. Open the project in DataSmith to see what it asks."
+            "A run stopped and needs you. Open the project in Datasmith to see what it asks."
         }
         Line::StoppedByRule if es => {
-            "Una regla del proyecto detuvo una ejecución. Abre el proyecto en DataSmith para ver cuál."
+            "Una regla del proyecto detuvo una ejecución. Abre el proyecto en Datasmith para ver cuál."
         }
         Line::StoppedByRule => {
-            "A rule of the project stopped a run. Open the project in DataSmith to see which one."
+            "A rule of the project stopped a run. Open the project in Datasmith to see which one."
         }
         Line::KeepsFailing if es => {
             "Las ejecuciones fallan una y otra vez. Se intentan de nuevo, cada vez más tarde. Abre el proyecto en \
-             DataSmith para ver por qué."
+             Datasmith para ver por qué."
         }
         Line::KeepsFailing => {
-            "The runs fail again and again. They are tried again, each time later. Open the project in DataSmith \
+            "The runs fail again and again. They are tried again, each time later. Open the project in Datasmith \
              to see why."
         }
         Line::NoScheduler if es => {

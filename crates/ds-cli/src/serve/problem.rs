@@ -194,7 +194,7 @@ impl Problem {
             Self::NoRow => "No row has this key.",
             Self::TooLarge => "The file is larger than the limit of this API.",
             Self::BadName => {
-                "Say the name of the file with ?name=. It must be only a name, with an ending that DataSmith reads."
+                "Say the name of the file with ?name=. It must be only a name, with an ending that Datasmith reads."
             }
             Self::Exists => "A file with this name is already in the folder.",
             Self::NoSource => {
@@ -245,7 +245,7 @@ impl Problem {
             Self::NoRow => "Ninguna fila tiene esta clave.",
             Self::TooLarge => "El archivo es más grande que el límite de esta API.",
             Self::BadName => {
-                "Di el nombre del archivo con ?name=. Debe ser solo un nombre, con una terminación que DataSmith lee."
+                "Di el nombre del archivo con ?name=. Debe ser solo un nombre, con una terminación que Datasmith lee."
             }
             Self::Exists => "Ya hay un archivo con este nombre en la carpeta.",
             Self::NoSource => {

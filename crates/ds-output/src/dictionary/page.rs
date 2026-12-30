@@ -55,7 +55,7 @@ struct Words {
 const ENGLISH: Words = Words {
     code: "en",
     title: "Dictionary of",
-    made: "DataSmith writes this page again with each change, so do not edit it.",
+    made: "Datasmith writes this page again with each change, so do not edit it.",
     heads: [
         "Column",
         "Meaning",
@@ -84,7 +84,7 @@ const ENGLISH: Words = Words {
 const SPANISH: Words = Words {
     code: "es",
     title: "Diccionario de",
-    made: "DataSmith escribe esta página de nuevo con cada cambio, así que no la edites.",
+    made: "Datasmith escribe esta página de nuevo con cada cambio, así que no la edites.",
     heads: [
         "Columna",
         "Significado",
@@ -439,8 +439,8 @@ fn write_origins(out: &mut String, origins: &[Origin], language: Language) -> Re
             }
             Origin::Step { step } => out.write_str(made(*step, language))?,
             Origin::Numbered {} => out.write_str(say(
-                "DataSmith gives a number to each row",
-                "DataSmith le da un número a cada fila",
+                "Datasmith gives a number to each row",
+                "Datasmith le da un número a cada fila",
             ))?,
         }
     }

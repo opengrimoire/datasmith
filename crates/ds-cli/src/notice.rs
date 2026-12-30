@@ -4,7 +4,7 @@
 //! The text never becomes a part of a script or of a command line that a shell reads.
 
 /// The name that the system shows as the sender, and the title of a project without a name.
-const APP: &str = "DataSmith";
+const APP: &str = "Datasmith";
 
 /// The longest title, in letters.
 const LONGEST: usize = 60;
@@ -128,8 +128,8 @@ mod tests {
     #[test]
     fn a_title_is_short_and_has_no_sign_that_changes_a_screen() {
         assert_eq!(title("Ventas 2026"), "Ventas 2026");
-        assert_eq!(title(""), "DataSmith");
-        assert_eq!(title(" \u{1b}\n "), "DataSmith");
+        assert_eq!(title(""), "Datasmith");
+        assert_eq!(title(" \u{1b}\n "), "Datasmith");
         assert_eq!(title("a\u{1b}[31mb\nc"), "a[31mbc");
         assert_eq!(title(&"ñ".repeat(200)).chars().count(), 60);
     }

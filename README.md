@@ -1,6 +1,6 @@
-# DataSmith
+# Datasmith
 
-DataSmith is a desktop app that turns messy files into a sound database. It also makes protected copies that can be shared, and it repeats the work when new files arrive. It is for people who know their data but not data engineering.
+Datasmith is a desktop app that turns messy files into a sound database. It also makes protected copies that can be shared, and it repeats the work when new files arrive. It is for people who know their data but not data engineering.
 
 It is free and open source, and it works on your own computer. It needs no account and no network.
 

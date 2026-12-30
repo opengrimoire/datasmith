@@ -184,7 +184,7 @@ pub fn document() -> Value {
     json!({
         "openapi": "3.1.0",
         "info": {
-            "title": "DataSmith local API",
+            "title": "Datasmith local API",
             "version": env!("CARGO_PKG_VERSION"),
             "description": "Reads the tables of one destination of a pipeline folder and starts its runs. Data can only be read, and there is no SQL. The API has no TLS: for other computers, put a proxy with TLS in front of it.",
         },

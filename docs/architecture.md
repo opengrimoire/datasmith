@@ -4,7 +4,7 @@ This page describes the code as it is now, for a developer who is new to the rep
 
 ## Overview
 
-DataSmith has two programs. The desktop app, `datasmith-app`, has a window. The command `datasmith` runs a project without a window. Both use the same Rust crates to read, change and save data.
+Datasmith has two programs. The desktop app, `datasmith-app`, has a window. The command `datasmith` runs a project without a window. Both use the same Rust crates to read, change and save data.
 
 ```
 apps/desktop/src          Svelte 5 interface

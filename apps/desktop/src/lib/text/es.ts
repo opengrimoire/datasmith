@@ -144,7 +144,7 @@ const notices: Texts<ColumnNotice> = {
 /** Every text of the interface in Spanish, for a reader in Mexico. */
 export const es: Catalog = {
   common: {
-    app: "DataSmith",
+    app: "Datasmith",
     cancel: "Cancelar",
     close: "Cerrar",
     back: "Volver",

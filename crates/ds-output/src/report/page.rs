@@ -118,8 +118,8 @@ impl Page<'_> {
         )?;
         writeln!(self.out, "<h1>{title} {name}</h1>")?;
         self.say(
-            "DataSmith made this page with the copy. It has counts and names of columns, and never a value of a row.",
-            "DataSmith hizo esta página junto con la copia. Tiene conteos y nombres de columnas, y nunca un valor de \
+            "Datasmith made this page with the copy. It has counts and names of columns, and never a value of a row.",
+            "Datasmith hizo esta página junto con la copia. Tiene conteos y nombres de columnas, y nunca un valor de \
              una fila.",
         )?;
         let receiver = match self.report.receiver {

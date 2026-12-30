@@ -170,7 +170,7 @@ const notices: Texts<ColumnNotice> = {
 /** Every text of the interface in English. The other catalogs must have the same parts. */
 export const en = {
   common: {
-    app: "DataSmith",
+    app: "Datasmith",
     cancel: "Cancel",
     close: "Close",
     back: "Back",

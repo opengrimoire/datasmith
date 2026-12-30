@@ -12,7 +12,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-/// The number that says that DataSmith made a database. It is `DtSm` in letters.
+/// The number that says that Datasmith made a database. It is `DtSm` in letters.
 pub(super) const MAKER: i32 = 0x4474_536D;
 
 /// Bytes at the start of a database, with a counter that every change raises.
@@ -55,7 +55,7 @@ impl Mark {
         &self.0
     }
 
-    /// True when DataSmith wrote the database, for any project.
+    /// True when Datasmith wrote the database, for any project.
     #[must_use]
     pub fn is_ours(&self) -> bool {
         self.0.get(136..144) == Some(format!("{MAKER:08x}").as_str())
@@ -121,7 +121,7 @@ pub(super) fn shared(place: &Path) -> SqliteConnectOptions {
 /// What a database says about itself. A program that keeps it open does not hide it, unlike the [`Mark`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sign {
-    /// True when DataSmith wrote the database, for any project.
+    /// True when Datasmith wrote the database, for any project.
     pub is_ours: bool,
     /// The number that the last run gave to it.
     pub number: u32,

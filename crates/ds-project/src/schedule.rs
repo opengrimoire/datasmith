@@ -167,7 +167,7 @@ impl Plan {
             ),
         };
         format!(
-            "[Unit]\nDescription=DataSmith {command} ({name})\n\n[Service]\n{kind}\
+            "[Unit]\nDescription=Datasmith {command} ({name})\n\n[Service]\n{kind}\
              WorkingDirectory={place}\nExecStart={ENV} ./{file} {command} --folder {folder} --notify\n{end}",
             command = self.command(),
             name = self.name.0,
@@ -184,7 +184,7 @@ impl Plan {
             return None;
         };
         Some(format!(
-            "[Unit]\nDescription=DataSmith schedule ({name})\n\n[Timer]\nOnCalendar={calendar}\n\
+            "[Unit]\nDescription=Datasmith schedule ({name})\n\n[Timer]\nOnCalendar={calendar}\n\
              Persistent=true\n\n[Install]\nWantedBy=timers.target\n",
             name = self.name.0,
             calendar = calendar(when)
@@ -245,7 +245,7 @@ impl Plan {
         format!(
             "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n\
              <Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n\
-             <RegistrationInfo><Description>DataSmith run ({name})</Description></RegistrationInfo>\n\
+             <RegistrationInfo><Description>Datasmith run ({name})</Description></RegistrationInfo>\n\
              <Triggers><CalendarTrigger><StartBoundary>{first}T{hour:02}:{minute:02}:00</StartBoundary>\
              <Enabled>true</Enabled>{days}</CalendarTrigger></Triggers>\n\
              <Principals><Principal id=\"Author\"><LogonType>InteractiveToken</LogonType>\
@@ -272,7 +272,7 @@ impl Plan {
         format!(
             "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n\
              <Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n\
-             <RegistrationInfo><Description>DataSmith watch ({name})</Description></RegistrationInfo>\n\
+             <RegistrationInfo><Description>Datasmith watch ({name})</Description></RegistrationInfo>\n\
              <Triggers><TimeTrigger><Repetition><Interval>{LOOK_AGAIN}</Interval>\
              <StopAtDurationEnd>false</StopAtDurationEnd></Repetition>\
              <StartBoundary>{first}T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger></Triggers>\n\

@@ -14,7 +14,7 @@ use std::path::Path;
 /// The name of the report in a folder of the copy.
 pub const NAME: &str = "report.html";
 /// How the report starts, to know it again. The app never writes over a file that starts in another way.
-pub(crate) const START: &str = "<!doctype html>\n<!-- DataSmith report -->\n";
+pub(crate) const START: &str = "<!doctype html>\n<!-- Datasmith report -->\n";
 
 /// A column of the copy, by the names that the copy has.
 #[derive(Clone, Debug, PartialEq, Eq)]

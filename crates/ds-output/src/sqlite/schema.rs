@@ -131,7 +131,7 @@ pub(super) fn index_on<'a>(
 pub(super) fn create(table: &Table) -> String {
     let mut lines: Vec<(String, Option<String>)> = Vec::with_capacity(table.columns.len() + 2);
     if let Some(name) = &table.generated {
-        let note = "a number that DataSmith gave to each row".to_owned();
+        let note = "a number that Datasmith gave to each row".to_owned();
         lines.push((format!("{} INTEGER NOT NULL", quoted(name)), Some(note)));
     }
     for (place, column) in table.columns.iter().enumerate() {

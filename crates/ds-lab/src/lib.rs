@@ -1,4 +1,4 @@
-//! Messy files with known answers, for the measurements and tests of DataSmith.
+//! Messy files with known answers, for the measurements and tests of Datasmith.
 //!
 //! Every person, place and number here is invented by code from a seed. The same seed gives the same bytes on every
 //! system. This crate is a tool for development and never ships.

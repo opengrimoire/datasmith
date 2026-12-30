@@ -22,8 +22,8 @@ use std::path::{Path, PathBuf};
 pub const NAMES: [&str; 2] = ["dictionary.html", "dictionary.json"];
 /// How the files start, to know them again. The app never writes over a file that starts in another way.
 const STARTS: [&str; 2] = [
-    "<!doctype html>\n<!-- DataSmith dictionary -->\n",
-    "{\n  \"maker\": \"DataSmith dictionary\",\n",
+    "<!doctype html>\n<!-- Datasmith dictionary -->\n",
+    "{\n  \"maker\": \"Datasmith dictionary\",\n",
 ];
 
 /// What the tables of a destination are.
@@ -163,7 +163,7 @@ impl Dictionary {
             Some(entry(recipe, own, table, written))
         });
         Self {
-            maker: "DataSmith dictionary",
+            maker: "Datasmith dictionary",
             format: 1,
             name: recipe.name.clone(),
             protected: false,

@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 pub(crate) const RECORDS: &str = "datasmith_tables";
 /// The text that shows that this program made the table of records.
 const MARKER: &str =
-    "DataSmith knows from this table which tables it made. Please do not change it.";
+    "Datasmith knows from this table which tables it made. Please do not change it.";
 /// The columns of the table of records. `made` is the number of the table in the catalogs, `run` the one of the last
 /// run that changed it, and `structure` what the server said about it then.
 const COLUMNS: &[(&str, &str)] = &[

@@ -152,7 +152,7 @@ pub(crate) fn connect(schema: &str, table: &Table) -> Vec<String> {
 pub(crate) fn notes(table: &Table) -> Vec<(Option<String>, Option<String>)> {
     let own = [(None, table.comment.clone())];
     let number = table.generated.as_ref().map(|name| {
-        let text = "a number that DataSmith gave to each row".to_owned();
+        let text = "a number that Datasmith gave to each row".to_owned();
         (Some(name.clone()), Some(text))
     });
     let columns = table.columns.iter();

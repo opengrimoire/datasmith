@@ -182,8 +182,8 @@ function licenses(target: string, host: string): string {
   }
   const line = "=".repeat(78);
   const parts = [
-    `DataSmith\n\n${readFileSync(join(ROOT, "LICENSE"), "utf8").trim()}`,
-    `DataSmith includes ${included.length} packages of other people. Their licenses follow.`,
+    `Datasmith\n\n${readFileSync(join(ROOT, "LICENSE"), "utf8").trim()}`,
+    `Datasmith includes ${included.length} packages of other people. Their licenses follow.`,
     ...[...byText.values()].map((entry) => `${entry.users.join("\n")}\n\n${entry.text}`),
   ];
   if (without.length > 0) {

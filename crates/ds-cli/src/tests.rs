@@ -432,7 +432,7 @@ fn a_run_that_needs_a_person_shows_a_notification_without_values_when_it_is_aske
     let (code, told) = folder.told(&["run", "--notify"]);
     assert_eq!(code, 2);
     let name = folder.pipeline().recipe().unwrap().name;
-    let text = "Una ejecución se detuvo y te necesita. Abre el proyecto en DataSmith para ver qué pregunta.";
+    let text = "Una ejecución se detuvo y te necesita. Abre el proyecto en Datasmith para ver qué pregunta.";
     assert_eq!(told, [(name, text.to_owned())]);
 
     folder.write(&format!("{SALES}A-1;Luz;9,00\nA-2;Luz;9,00\n"));
