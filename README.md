@@ -1,258 +1,68 @@
-# DataRecycler
+# Datasmith
 
-> "Information is the oil of the 21st century, and analytics is the combustion engine."  
-> — Peter Sondergaard (Gartner IT Symposium/Xpo, October 2011).
+Datasmith is a desktop app that turns messy files into a sound database. It also makes protected copies that can be shared, and it repeats the work when new files arrive. It is for people who know their data but not data engineering.
 
-The intelligent collection, cleaning, processing and visualization of data is an indispensable process for the efficient, precise, productive and sharp **self-criticism** of any project.
+It is free and open source, and it works on your own computer. It needs no account and no network.
 
-This project seeks to be a tool to reuse a database without compromising its sensitive data, maintaining magnitudes, data types and mathematical relationships between columns in order to have better control over the degree of randomization.
+![The table of the example with invented data: the questions of the app at the left, and the count of every row](docs/images/clean.png)
 
-## Current options
+![The proposed database of the example: a relation with its evidence, the tables with their keys, and the place of the result](docs/images/database.png)
 
-### POSIXct
-```R
-# ! Use POSIXct to manipulate date and time in seconds like 2023-12-31 23:59:59
+The images show the example of the app, which has invented data.
 
-# ! The code is adapted in case you will use more than one time zone
+## What works today
 
-# * Verify if the class is POSIXct
+- **Read** text files (CSV, TSV and others), Excel (`.xlsx` and `.xls`), OpenDocument spreadsheets, JSON (also one record in each line), SQLite databases and the tables of a Postgres server. Lists inside a JSON file become related tables. The app finds the tables, the header, the letters and the separator, also when a file has titles, notes, total rows or several tables in one sheet.
+- **Understand** each column. The app proposes a type with its reason and shows the values that do not fit. When the file does not have the answer, for example if the day or the month comes first, it asks.
+- **Correct** a cell, a type, a name, or the words that mean "missing". Each change has undo.
+- **Change** the table with steps: filters, formulas, similar spellings, months that become rows, groups, values of another table, and rules. The app shows the result before you accept a step.
+- **Repeat** the work with the next file, or with a folder of files. The app says what changed and asks only about that.
+- **Count** every row. A row is saved, removed for a reason that you can see, or set aside. The numbers open the rows.
+- **Connect** the tables. The app proposes the keys, the relations and the tables that hide inside another one, with its evidence. You decide.
+- **Save** into a SQLite or Postgres database with exact types and keys, or as an Excel workbook, CSV files or Parquet files. What was there before stays as it was until the new result is complete.
+- **Explain** the saved tables with a page beside them, and the same as JSON: what each table and column means, its type, its relations and the file it comes from. It has no values of the data.
+- **Protect** a copy for somebody who must not know who the people are. The app proposes what is about a person and what happens to it, and says with numbers what somebody can still find out. It never calls a copy anonymous. [What it does, measures and cannot know](docs/protection.md) has the name of a test for each claim.
+- **Repeat** the work without the app. The screen Run makes a folder with a small program that reads the new files on a schedule or when a file arrives, and that can serve the result to other programs on the same computer. When a file has another shape, it stops, changes nothing and asks. [What a pipeline folder does and cannot do](docs/pipelines.md) has the name of a test for each claim.
+- **Ask** in your own words for steps, when you want. This help from a language model is off until you choose a way: copy and paste by hand, a program that you already use with your account (Claude Code, Codex, Antigravity or another agent that speaks ACP), a service with your key, or a model on your computer. The model gets the names and the shapes of the columns and never a value of a cell. It only proposes steps, and you see each result before you accept it. [What the help sends and cannot do](docs/helper.md).
 
-DateTimeColumns <- c('DateTimeUTC', 'DateTimeLocal') # Replace column names
+The interface is in English and Spanish.
 
-VerifyPOSIXct <- lapply(dataset[DateTimeColumns], class)
+The app only reads from a server that is a source. The connection to a Postgres server is encrypted and its certificate is checked, unless you choose otherwise. The password is not in the project or its recipe. It is in a file in the data folder of the app, and it is not encrypted.
 
-VerifyPOSIXct # The result should be "POSIXct" "POSIXt" for 2023-12-31 23:59:59
+## Build
 
-# * Transform them to POSIXct
+You need [Node.js](https://nodejs.org) 24, [pnpm](https://pnpm.io) 12, [Rust](https://rustup.rs), a C++ compiler, and the [system packages of Tauri](https://tauri.app/start/prerequisites/).
 
-convertToPOSIXct <- function(dataframe, columns) {
-  for (col in columns) {
-    if (!inherits(dataframe[[col]], "POSIXct")) {
-      dataframe[[col]] <- as.POSIXct(dataframe[[col]],
-                                     format = "%Y-%m-%d %H:%M:%S")
-    }
-  }
-  return(dataframe)
-}
-
-dataset <- convertToPOSIXct(dataset, c('DateTimeUTC', 'DateTimeLocal'))
+```sh
+pnpm install
+pnpm run app
 ```
 
+The first build compiles a database engine, so it can take an hour on a small computer. The next ones are fast. The app has an example with invented data, so you can try it without a file of your own.
 
-### Dates
-```R
-# * Randomize the entire date, specify some values
-# * and randomize the rest, or specify everything
+`pnpm run package` makes the package for the system that you build on: a `.deb` for Linux or an installer for Windows. The package has the app, the command `datasmith` and the licenses of the included packages. The packages are not signed.
 
-# The function allows us to randomize without losing the sequence of the data
-randomizeDateTime <- function(dataset, randomize = TRUE, 
-                              preferred_year = NULL,
-                              preferred_month = NULL,
-                              preferred_day = NULL, 
-                              preferred_hour = NULL,
-                              preferred_minute = NULL,
-                              preferred_second = NULL) {
-  
-  # Sort by dates to maintain the sequence
-  dataset <- dataset[order(dataset$DateTimeUTC), ]
-  
-  if (randomize) {
-    # ! Define your preferred range
-    preferred_years <- seq(2014, 2016)  # ! Example
-    preferred_months <- seq(1, 12)
-    preferred_days <- seq(1, 31) # ! make_datetime (lubridate) prevents errors
-    preferred_hours <- seq(0, 23)
-    preferred_minutes <- seq(0, 59)
-    preferred_seconds <- seq(0, 59)
-    
-    # Randomly select values from the preferred ranges if not specified
-    random_year <- ifelse(is.null(preferred_year),
-                          sample(preferred_years, 1), preferred_year)
-    
-    random_month <- ifelse(is.null(preferred_month),
-                           sample(preferred_months, 1), preferred_month)
-    
-    random_day <- ifelse(is.null(preferred_day),
-                         sample(preferred_days, 1), preferred_day)
-    
-    random_hour <- ifelse(is.null(preferred_hour),
-                          sample(preferred_hours, 1), preferred_hour)
-    random_minute <- ifelse(is.null(preferred_minute),
-                            sample(preferred_minutes, 1), preferred_minute)
-    
-    random_second <- ifelse(is.null(preferred_second),
-                            sample(preferred_seconds, 1), preferred_second)
-  } else {
-    # Use the specified values if randomization is not required
-    random_year <- ifelse(is.null(preferred_year),
-                          sample(preferred_years, 1), preferred_year)
-    
-    random_month <- ifelse(is.null(preferred_month),
-                           sample(preferred_months, 1), preferred_month)
-    
-    random_day <- ifelse(is.null(preferred_day),
-                         sample(preferred_days, 1), preferred_day)
-    
-    random_hour <- ifelse(is.null(preferred_hour),
-                          sample(preferred_hours, 1), preferred_hour)
-    
-    random_minute <- ifelse(is.null(preferred_minute),
-                            sample(preferred_minutes, 1), preferred_minute)
-    
-    random_second <- ifelse(is.null(preferred_second),
-                            sample(preferred_seconds, 1), preferred_second)
-  }
-  
-  # Calculate the differences
-  year_difference <- random_year - year(dataset$DateTimeUTC[1])
-  month_difference <- random_month - month(dataset$DateTimeUTC[1])
-  day_difference <- random_day - day(dataset$DateTimeUTC[1])
-  hour_difference <- random_hour - hour(dataset$DateTimeUTC[1])
-  minute_difference <- random_minute - minute(dataset$DateTimeUTC[1])
-  second_difference <- random_second - second(dataset$DateTimeUTC[1])
-  
-  # Apply the differences uniformly across all rows using make_datetime
-  dataset <- dataset %>% mutate(DateTimeUTC =
-                                  make_datetime(year(DateTimeUTC),
-                                                month(DateTimeUTC),
-                                                day(DateTimeUTC),
-                                                hour(DateTimeUTC),
-                                                minute(DateTimeUTC),
-                                                second(DateTimeUTC))
-                                  + years(year_difference)
-                                  + months(month_difference)
-                                  + days(day_difference)
-                                  + hours(hour_difference)
-                                  + minutes(minute_difference)
-                                  + seconds(second_difference))
+`pnpm run validate` runs every check. `pnpm run scenario` goes the complete path of a small company with invented files, without a network.
 
-  return(dataset)
-}
-```
+## Known limits
 
-```R
-# * Example usage
+This is a first prototype. Nobody outside the project has used it yet.
 
-# Randomize everything
-dataset_randomized <- randomizeDateTime(dataset, randomize = TRUE)
+- The app proposes and asks, and it can still be wrong. The checks measure 0 results that are wrong in silence on the generated messy files of the project, which are not your files. Look at the counts and at the rows that were set aside.
+- These changes inside the values are not noticed: a number such as 0 or 9999 that means "missing", another unit in the same column, and codes that change their letters but keep their shape.
+- A protected copy lowers the risk and does not remove it. The page of each copy says what somebody can still find out. Somebody who already knows some events of a person can often find that person when the event columns stay.
+- Passwords of saved connections, keys of protected copies and the key of a language model service are files that only your user can open on Linux. On Windows they have the permissions of their folder. They are not encrypted and not in the keyring of the system.
+- With 1 million rows and 20 columns the app needs about 1 GB of memory and about half a minute to read the file. Larger files work, more slowly.
+- Parquet files and other database servers than Postgres are not sources. Relations of a table with itself are not supported.
+- The packages are not signed, and the app does not update itself. The automatic checks build the Windows package, and nobody installed or tried it.
+- The help from a language model was never measured with a real model, and nobody sent a real request through a program of a service.
 
-# Specify some components, randomize others
-dataset_mixed <- randomizeDateTime(dataset, randomize = TRUE,
-                                   preferred_year = 2021,
-                                   preferred_hour = 12,
-                                   preferred_minute = 30)
+## More to read
 
-# Specify everything
-dataset_specified <- randomizeDateTime(dataset, randomize = FALSE,
-                                       preferred_year = 2022,
-                                       preferred_month = 6,
-                                       preferred_day = 15,
-                                       preferred_hour = 18,
-                                       preferred_minute = 45,
-                                       preferred_second = 30)
+- [Architecture](docs/architecture.md) and the [format of a recipe](docs/recipe.md).
+- [Protection](docs/protection.md), [pipeline folders](docs/pipelines.md) and [help from a language model](docs/helper.md).
+- [Interface](docs/ui.md) and [dependencies](docs/dependencies.md).
 
-# Continue with your preferred dataframe
-dataset <- dataset_randomized
-dataset <- dataset_mixed
-dataset <- dataset_specified
-```
+## License
 
-```R
-# * Redo the timezones of the other columns if necessary
-
-# In this example the difference between UTC and Monterrey MX
-# is -5 hours, equal to -18000 seconds
-dataset$DateTimeLocal <- dataset$DateTimeUTC - 18000
-
-```
-
-
-### Alphanumeric
-```R
-# ! Use this to before and after in order to confirm the expected changes
-head(dataset$IDUser, 10)
-
-# * Randomize the first 19 characters (example)
-
-head(dataset$IDUser, 10)
-
-dataset$IDUser <- ave(dataset$IDUser, dataset$IDUser, FUN = function(x) {
-  new_id <- paste0(sample(c(0:9, letters, LETTERS),
-                          19, replace = TRUE),collapse = "")
-  sub("^.{19}", new_id, x)
-})
-
-head(dataset$IDUser, 10)
-```
-
-```R
-# * Randomize the last 19 characters (example)
-
-head(dataset$IDUser, 10)
-
-dataset$IDUser <- ave(dataset$IDUser, dataset$IDUser, FUN = function(x) {
-  new_id <- paste0(sample(c(0:9, letters, LETTERS),
-                          19, replace = TRUE), collapse = "")
-  sub(".{19}$", new_id, x)
-})
-
-head(dataset$IDUser, 10)
-```
-
-```R
-# * Randomize a specific range of characters
-# ! This segment requires a lot of time for large dataframes (+1M obs.)
-
-head(dataset$IDUser, 10)
-
-# set.seed(123) # Setting seed for reproducibility
-range_start <- 20
-range_end <- 30
-dataset$IDUser <- ave(dataset$IDUser, dataset$IDUser, FUN = function(x) {
-  new_id <- paste0(sample(c(0:9, letters, LETTERS),
-                          length(x), replace = TRUE), collapse = "")
-  substr(x, range_start, range_end) <- new_id
-  x
-})
-
-head(dataset$IDUser, 10)
-```
-
-
-### Remove characters
-```R
-# * Delete range of characters counting from the beginning
-
-unique(dataset$Version)
-dataset$Version <- paste0(substr(dataset$Version, 1, 12),     # First
-                          substr(dataset$Version, 15,         # Last
-                                 nchar(dataset$Version)))
-unique(dataset$Version)
-```
-
-```R
-# * Delete range of characters counting from the end
-
-unique(dataset$Version)
-dataset$Version <- paste0(substr(dataset$Version, 1,
-                                 nchar(dataset$Version) - 8), # Last
-                          substr(dataset$Version,
-                                 nchar(dataset$Version) - 3,  # First
-                                 nchar(dataset$Version)))
-unique(dataset$Version)
-
-```
-
-
-## Future work
-
-- Local UX/UI.
-- Connection with SQL Databases.
-- Connection to GPT API key to randomize qualitative data.
-
-
-## Contact
-
-Feel free to reach out if you have any questions or feedback.
-
-- **The subject must start with:**  [DataRecycler]
+[Apache License 2.0](LICENSE).

@@ -1,0 +1,29 @@
+[package]
+name = "datasmith-desktop"
+description = "The desktop app: windows, dialogs and the bridge to the commands. No rules of the domain."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "datasmith-app"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+tauri.workspace = true
+tauri-plugin-dialog.workspace = true
+ds-app.workspace = true
+serde_json.workspace = true
+
+[features]
+# The app shows its own built interface, and not the address of the development server.
+custom-protocol = ["tauri/custom-protocol"]

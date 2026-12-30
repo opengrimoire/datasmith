@@ -1,0 +1,8 @@
+# Notices that `cargo audit` does not report. Only for an indirect dependency that is unmaintained, has no known
+# vulnerability, and that no newer version of its parent avoids. Each line needs a reason. `docs/dependencies.md` has
+# the same list.
+[advisories]
+ignore = [
+  # `chrono` is unmaintained. `duckdb` needs `arrow`, and `arrow` needs `chrono`.
+  "RUSTSEC-2026-0543",
+]

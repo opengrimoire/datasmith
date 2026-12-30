@@ -1,0 +1,2 @@
+#!/bin/sh
+exec node scripts/checks/commit-messages.ts "$1"

@@ -1,0 +1,28 @@
+[package]
+name = "ds-import"
+description = "Reads files into text cells, with guesses about their shape"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+calamine.workspace = true
+chardetng.workspace = true
+ds-recipe.workspace = true
+encoding_rs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx = { workspace = true, features = ["sqlite-bundled"] }
+thiserror.workspace = true
+tokio.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

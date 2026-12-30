@@ -1,0 +1,34 @@
+[package]
+name = "ds-run"
+description = "Reads the files of a project, prepares its tables and saves them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ds-engine.workspace = true
+ds-import.workspace = true
+ds-model.workspace = true
+ds-output.workspace = true
+ds-postgres.workspace = true
+ds-project.workspace = true
+ds-protect.workspace = true
+ds-recipe.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+ds-postgres = { workspace = true, features = ["testing"] }
+sqlx = { workspace = true, features = ["sqlite-bundled"] }
+tempfile.workspace = true
+tokio.workspace = true
+zip.workspace = true

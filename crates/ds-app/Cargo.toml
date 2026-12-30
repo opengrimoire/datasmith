@@ -1,0 +1,38 @@
+[package]
+name = "ds-app"
+description = "The commands of the app, without a window. The interface and its tests use the same ones."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ds-ask.workspace = true
+ds-cli.workspace = true
+ds-engine.workspace = true
+ds-import.workspace = true
+ds-model.workspace = true
+ds-output.workspace = true
+ds-postgres.workspace = true
+ds-project.workspace = true
+ds-protect.workspace = true
+ds-recipe.workspace = true
+ds-run.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+ds-postgres = { workspace = true, features = ["testing"] }
+ds-lab.workspace = true
+axum.workspace = true
+sqlx = { workspace = true, features = ["sqlite-bundled"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+ts-rs.workspace = true

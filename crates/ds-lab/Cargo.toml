@@ -1,0 +1,29 @@
+[package]
+name = "ds-lab"
+description = "Generates messy files with known answers, and measures the app with them. Never shipped."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+encoding_rs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zip.workspace = true
+ds-import.workspace = true
+ds-model.workspace = true
+ds-engine.workspace = true
+ds-project.workspace = true
+ds-protect.workspace = true
+ds-run.workspace = true
+ds-recipe.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true

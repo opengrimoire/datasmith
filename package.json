@@ -1,0 +1,47 @@
+{
+  "name": "datasmith",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@12.10.1",
+  "engines": {
+    "node": "^24.2.0",
+    "pnpm": ">=12 <13"
+  },
+  "scripts": {
+    "setup": "git config core.hooksPath scripts/hooks",
+    "dev": "pnpm --dir apps/desktop dev",
+    "app": "pnpm --dir apps/desktop tauri dev",
+    "format": "cargo fmt && prettier --write . --log-level warn",
+    "check:format": "cargo fmt --check && prettier --check . --log-level warn",
+    "check:rules": "node scripts/checks/repository-rules.ts && node scripts/checks/commit-messages.ts",
+    "check:types": "tsc && pnpm --dir apps/desktop check",
+    "check:lint": "eslint . --max-warnings 0",
+    "check:clippy": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+    "check:windows": "scripts/check-windows.sh",
+    "check:licenses": "cargo deny --log-level error check licenses bans sources && node scripts/checks/licenses.ts",
+    "check:audit": "cargo audit --deny warnings && pnpm audit",
+    "build:web": "pnpm --dir apps/desktop build",
+    "shots:app": "pnpm --dir apps/desktop shots:app",
+    "types": "UPDATE_TYPES=1 cargo test --workspace --lib types_of_the_interface",
+    "scenario": "node scripts/scenario.ts",
+    "package": "node scripts/package.ts",
+    "test:rust": "node scripts/postgres.ts cargo test --workspace --locked --no-fail-fast",
+    "test:web": "vitest run",
+    "validate": "node scripts/validate.ts"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.5",
+    "eslint": "^10.17.0",
+    "eslint-plugin-svelte": "^3.24.1",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.3",
+    "prettier-plugin-svelte": "^4.2.0",
+    "svelte": "^5.63.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
+  }
+}
