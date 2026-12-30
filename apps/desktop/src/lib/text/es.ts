@@ -184,7 +184,26 @@ export const es: Catalog = {
         paste: "Copiar y pegar",
         service: "Un servicio con clave",
         local: "Un servidor en esta computadora",
+        program: "Un programa en esta computadora, con tu cuenta",
       },
+      agent: "Programa",
+      agents: {
+        claude: "Claude Code, de Anthropic",
+        codex: "Codex, de OpenAI",
+        antigravity: "Antigravity, de Google",
+        other: "Otro agente (ACP)",
+      },
+      command: "Dónde está el programa",
+      commandNote: (name) =>
+        `Déjalo vacío, y la aplicación busca \u201c${name}\u201d en las carpetas habituales.`,
+      otherCommand: "Nombre o lugar del programa",
+      arguments: "Qué lo inicia como agente",
+      argumentsNote: "Las palabras después del nombre, separadas por espacios. Por ejemplo: acp",
+      modelNote: "Déjalo vacío para el modelo que elige el programa.",
+      signIn: (command) =>
+        `El programa usa la cuenta que tienes ahí, y la aplicación no tiene ninguna clave. Para iniciar sesión, escribe \u201c${command}\u201d en una terminal.`,
+      absent: (name) =>
+        `Esta computadora no tiene un programa \u201c${name}\u201d en las carpetas habituales.`,
       form: "Tipo de servicio",
       forms: {
         anthropic: "Anthropic",
@@ -201,6 +220,8 @@ export const es: Catalog = {
           "La aplicación solo contacta los servidores de bases de datos que tú agregas. Tú copias el texto y lo pegas en el programa que elijas.",
         sends: (host) =>
           `La aplicación solo contacta los servidores de bases de datos que tú agregas, y ${host} cuando presionas \u201cEnviar\u201d en un texto que puedes leer antes.`,
+        program: (name) =>
+          `La aplicación solo contacta los servidores de bases de datos que tú agregas. Cuando presionas \u201cEnviar\u201d en un texto que puedes leer antes, inicia ${name}, y ese programa envía el texto a su servicio.`,
       },
     },
   },
@@ -217,6 +238,8 @@ export const es: Catalog = {
       "No tiene ningún valor de tus datos. El nombre de una columna también puede decir algo privado, así que lee el texto antes.",
     pasteNote:
       "No tiene ningún valor de tus datos. Cópialo en el programa que elijas y pega la respuesta abajo.",
+    programNote:
+      "No tiene ningún valor de tus datos. El nombre de una columna también puede decir algo privado, así que lee el texto antes. El programa le agrega instrucciones propias.",
     reading: "La aplicación está leyendo la tabla.",
     send: (host) => `Enviar a ${host}`,
     sending: "Esperando la respuesta. Puede tardar unos minutos.",
@@ -1775,6 +1798,16 @@ export const es: Catalog = {
     answer: "La respuesta del servicio no se puede leer.",
     declined: "El modelo no quiso responder.",
     cutShort: "La respuesta no llegó completa. Pide menos en una sola petición.",
+    command:
+      "Este programa no se puede usar. Escribe su nombre, o su lugar completo desde la primera carpeta, y como máximo 24 palabras después.",
+    noProgram: "Esta computadora no tiene ese programa. Revisa su nombre o su lugar en los ajustes.",
+    script:
+      "Esto es un script del sistema, y la aplicación solo inicia programas. Escribe en los ajustes el lugar del programa mismo.",
+    signedOut:
+      "El programa no tiene una cuenta con sesión iniciada. Inicia sesión con el programa en una terminal e intenta de nuevo.",
+    failed: "El programa terminó sin respuesta. Pruébalo en una terminal para ver qué dice.",
+    tools:
+      "El programa empezó a usar una herramienta, así que la aplicación lo detuvo. No se usó nada de su respuesta.",
   },
   connectionProblems: {
     name: "El servidor, la base de datos, el esquema o el usuario tiene un signo que no se puede usar.",

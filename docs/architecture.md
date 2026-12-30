@@ -39,7 +39,7 @@ Each crate says what it owns at the top of its `lib.rs`. The last column has onl
 | `ds-postgres` | Connections to Postgres, as a source and as a destination.                                    | `ds-output`, `ds-recipe`                                             |
 | `ds-project`  | Projects on the disk, undo, passwords, keys, records of runs, pipeline folders and schedules. | `ds-protect`, `ds-recipe`                                            |
 | `ds-run`      | The path from the files to the saved tables and the protected copies.                         | All of the above                                                     |
-| `ds-ask`      | One request to a language model, at an address that the person chose.                         | None                                                                 |
+| `ds-ask`      | One request to a language model, at an address or through a program that the person chose.    | None                                                                 |
 | `ds-cli`      | The command `datasmith`, with its watch and its local API.                                    | `ds-run` and the crates below it, but not `ds-model`                 |
 | `ds-app`      | The commands of the interface and the state of the open project.                              | `ds-run`, the crates below it, `ds-ask` and `ds-cli`                 |
 | `ds-lab`      | Messy files with known answers, for tests and measurements. It never ships.                   | `ds-run` and the crates below it, but not the two destination crates |
@@ -190,7 +190,7 @@ A column that nobody confirmed does not enter a copy. The app says what risk rem
 
 **Decided:** this help is optional and never decides. It is off at the start.
 
-`crates/ds-app/src/helper.rs` writes the text for the model and checks the answer. `crates/ds-app/src/asking.rs` keeps the way that the person chose, in a file of this computer and not in a project. `ds-ask` sends the request. Only `ds-app` depends on `ds-ask`, so the command `datasmith` cannot contact a model.
+`crates/ds-app/src/helper.rs` writes the text for the model and checks the answer. `crates/ds-app/src/asking.rs` keeps the way that the person chose, in a file of this computer and not in a project. `ds-ask` sends the request, or starts the program of the person that sends it (`crates/ds-ask/src/program.rs`). Only `ds-app` depends on `ds-ask`, so the command `datasmith` cannot contact a model.
 
 An answer only becomes proposed steps. The person opens each one as a normal preview. [Help from a language model](helper.md) describes what is sent and what an answer can do.
 

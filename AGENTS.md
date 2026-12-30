@@ -54,6 +54,7 @@ A person who only knows spreadsheets must be able to finish the complete path. A
 - DuckDB writes Parquet files, so the engine crate builds that SQL and not the output crate.
 - The app also saves Excel, CSV and Parquet files.
 - Passwords and keys are files that only the user can open, not entries of the system keyring.
+- The help from a language model can start a command line program of the person (Claude Code, Codex, Antigravity or another agent that speaks ACP), with the account that the person has there. The app has no key then.
 
 **Open:** signing and distribution of the packages, and automatic updates.
 

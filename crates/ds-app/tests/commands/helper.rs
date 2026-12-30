@@ -678,3 +678,89 @@ fn a_request_sends_only_the_text_that_the_person_saw_and_only_proposes_steps() {
         helper(HelperProblem::Unreachable)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_program_of_the_person_gets_the_same_text_and_only_proposes_steps() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let (app, project) = patients(home.path());
+    let note = id(&project, "Nota");
+    let says = json!({ "steps": [{ "type": "remove", "columns": [note] }] }).to_string();
+    let part = json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": {
+        "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": says },
+    } } });
+    // An agent that keeps what it gets and answers with one step.
+    let programs = tempfile::tempdir().unwrap();
+    let agent = programs.path().join("agent");
+    let lines = [
+        "#!/bin/sh".to_owned(),
+        "env > \"$0.variables\"".to_owned(),
+        "read -r line".to_owned(),
+        r#"printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'"#.to_owned(),
+        "read -r line".to_owned(),
+        r#"printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"one"}}'"#.to_owned(),
+        "read -r line".to_owned(),
+        "printf '%s\\n' \"$line\" > \"$0.prompt\"".to_owned(),
+        format!("printf '%s\\n' '{part}'"),
+        r#"printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'"#.to_owned(),
+    ];
+    std::fs::write(&agent, lines.join("\n") + "\n").unwrap();
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let words = "Quita la nota";
+    let text = sent(&app, &project, words, true);
+    let ask = || {
+        app.call(
+            "ask_helper",
+            json!({
+                "revision": project["status"]["revision"], "table": project["tables"][0]["id"],
+                "words": words, "names": true, "shown": text["text"],
+            }),
+        )
+    };
+    let program = |command: &str| json!({ "type": "program", "agent": "other", "command": command, "arguments": ["acp"], "model": "" });
+    let way = call(&app, "set_helper_way", program(agent.to_str().unwrap()));
+    assert_eq!(way["missing"], Value::Null);
+    assert_eq!(way["hasKey"], false);
+    let found = ask().unwrap();
+    assert_eq!(found["refused"], Value::Null, "{found}");
+    assert_eq!(
+        found["steps"][0]["seen"],
+        json!({ "type": "remove", "columns": [note] })
+    );
+    let prompt = std::fs::read_to_string(programs.path().join("agent.prompt")).unwrap();
+    let prompt: Value = serde_json::from_str(&prompt).unwrap();
+    assert_eq!(prompt["params"]["prompt"][0]["text"], text["text"]);
+    for value in planted() {
+        assert!(!prompt.to_string().contains(&value), "{value}");
+    }
+    // The program gets the variables of a short list, and the working data of the app is not in them.
+    let variables = std::fs::read_to_string(programs.path().join("agent.variables")).unwrap();
+    assert!(!variables.contains(home.path().to_str().unwrap()));
+    // Nothing is a decision.
+    let after = settled(&app);
+    assert_eq!(after["status"]["revision"], project["status"]["revision"]);
+
+    // A program that this computer does not have is said in the settings, and a request starts nothing.
+    let way = call(
+        &app,
+        "set_helper_way",
+        program("no-such-program-of-datasmith"),
+    );
+    assert_eq!(way["missing"], "noProgram");
+    assert_eq!(ask().unwrap_err(), helper(HelperProblem::NoProgram));
+    // A command with a folder that does not start at the root is refused.
+    let refused = app
+        .call("set_helper_way", program("bin/agent"))
+        .unwrap_err();
+    assert_eq!(refused, helper(HelperProblem::Command));
+    // A known program has no arguments of the person.
+    let known = json!({ "type": "program", "agent": "claude", "command": "", "arguments": ["--tools", "all"], "model": " some-model " });
+    let way = call(&app, "set_helper_way", known);
+    assert_eq!(
+        way["way"],
+        json!({ "type": "program", "agent": "claude", "command": "", "arguments": [], "model": "some-model" })
+    );
+}

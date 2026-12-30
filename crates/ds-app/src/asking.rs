@@ -7,7 +7,7 @@ use crate::helper::{
     HelperAnswerInput, HelperAnswerView, HelperTextInput, HelperTextView, read, text_of,
 };
 use crate::{App, Problem};
-use ds_ask::{Form, Refusal, Service, target};
+use ds_ask::{Agent, Form, Program, Refusal, Service, target};
 use ds_project::files::{Readers, private_folder, read as read_file, replace};
 use ds_project::secrets::Secrets;
 use ds_recipe::ids::TableId;
@@ -46,6 +46,37 @@ impl From<HelperForm> for Form {
     }
 }
 
+/// A program of the person that talks to a language model with the account of the person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum HelperAgent {
+    /// Claude Code, of Anthropic.
+    Claude,
+    /// Codex, of `OpenAI`.
+    Codex,
+    /// Antigravity, of Google.
+    Antigravity,
+    /// Another program that speaks the Agent Client Protocol.
+    Other,
+}
+
+impl HelperAgent {
+    /// The programs that the app knows how to start.
+    const KNOWN: [Self; 3] = [Self::Claude, Self::Codex, Self::Antigravity];
+}
+
+impl From<HelperAgent> for Agent {
+    fn from(agent: HelperAgent) -> Self {
+        match agent {
+            HelperAgent::Claude => Self::Claude,
+            HelperAgent::Codex => Self::Codex,
+            HelperAgent::Antigravity => Self::Antigravity,
+            HelperAgent::Other => Self::Other,
+        }
+    }
+}
+
 /// How the app reaches a language model.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -72,6 +103,17 @@ pub enum HelperWay {
         /// The name of the model.
         model: String,
     },
+    /// A program on this computer, with the account that the person has there. The app has no key.
+    Program {
+        /// The program.
+        agent: HelperAgent,
+        /// The name or the complete path of the program. Empty for the usual name of a known program.
+        command: String,
+        /// What starts another program as an agent. The known programs need none.
+        arguments: Vec<String>,
+        /// The name of the model, or empty for the one that the program chooses.
+        model: String,
+    },
 }
 
 /// The way, as the settings show it.
@@ -89,6 +131,10 @@ pub struct HelperWayView {
     pub open_ai: &'static str,
     /// The address where a server on this computer usually listens.
     pub local: &'static str,
+    /// The known programs that this computer has.
+    pub programs: Vec<HelperAgent>,
+    /// Why the program of the way cannot start, when the way is a program.
+    pub missing: Option<HelperProblem>,
 }
 
 /// A key for the service of the way.
@@ -153,6 +199,18 @@ pub enum HelperProblem {
     Declined,
     /// The answer was not complete.
     CutShort,
+    /// The command or its arguments cannot be used.
+    Command,
+    /// This computer has no such program.
+    NoProgram,
+    /// The program is a script of the system, which the app does not start.
+    Script,
+    /// The program has no account that is signed in.
+    SignedOut,
+    /// The program ended without an answer.
+    Failed,
+    /// The program started to use a tool, and the app stopped it.
+    Tools,
 }
 
 impl From<Refusal> for Problem {
@@ -172,6 +230,12 @@ impl From<Refusal> for Problem {
             Refusal::Answer => HelperProblem::Answer,
             Refusal::Declined => HelperProblem::Declined,
             Refusal::CutShort => HelperProblem::CutShort,
+            Refusal::Command => HelperProblem::Command,
+            Refusal::NoProgram => HelperProblem::NoProgram,
+            Refusal::Script => HelperProblem::Script,
+            Refusal::SignedOut => HelperProblem::SignedOut,
+            Refusal::Failed => HelperProblem::Failed,
+            Refusal::Tools => HelperProblem::Tools,
         };
         Self::Helper { why }
     }
@@ -183,17 +247,46 @@ pub fn requests_to_a_model() -> u64 {
     ds_ask::attempts()
 }
 
+/// Where a way sends a text.
+enum Receiver<'a> {
+    /// A server: the form, the address, the model and whether the server must be on this computer.
+    Server(Form, &'a str, &'a str, bool),
+    /// A program of this computer.
+    Program(Program<'a>),
+}
+
 impl HelperWay {
-    /// The form, the address, the model and whether the server must be on this computer, of a way that sends.
+    /// The server of a way that sends there.
     fn sends(&self) -> Option<(Form, &str, &str, bool)> {
+        match self.receiver()? {
+            Receiver::Server(form, address, model, local) => Some((form, address, model, local)),
+            Receiver::Program(_) => None,
+        }
+    }
+
+    /// Where the way sends a text. Nothing when the app sends nothing.
+    fn receiver(&self) -> Option<Receiver<'_>> {
         match self {
             Self::Off | Self::Paste => None,
             Self::Service {
                 form,
                 address,
                 model,
-            } => Some(((*form).into(), address, model, false)),
-            Self::Local { address, model } => Some((Form::OpenAi, address, model, true)),
+            } => Some(Receiver::Server((*form).into(), address, model, false)),
+            Self::Local { address, model } => {
+                Some(Receiver::Server(Form::OpenAi, address, model, true))
+            }
+            Self::Program {
+                agent,
+                command,
+                arguments,
+                model,
+            } => Some(Receiver::Program(Program {
+                agent: (*agent).into(),
+                command,
+                arguments,
+                model,
+            })),
         }
     }
 
@@ -223,18 +316,37 @@ impl HelperWay {
                 address: tidy(address),
                 model: tidy(model),
             },
+            Self::Program {
+                agent,
+                command,
+                arguments,
+                model,
+            } => Self::Program {
+                agent,
+                command: tidy(command),
+                // Only another agent has arguments of the person.
+                arguments: match agent {
+                    HelperAgent::Other => arguments,
+                    _ => Vec::new(),
+                },
+                model: tidy(model),
+            },
             other => other,
         };
-        if let Some((form, address, model, local)) = way.sends() {
-            target(form, address, local)?;
-            let service = Service {
-                form,
-                address,
-                model,
-                key: None,
-                local,
-            };
-            ds_ask::check(&service)?;
+        match way.receiver() {
+            Some(Receiver::Server(form, address, model, local)) => {
+                target(form, address, local)?;
+                let service = Service {
+                    form,
+                    address,
+                    model,
+                    key: None,
+                    local,
+                };
+                ds_ask::check(&service)?;
+            }
+            Some(Receiver::Program(program)) => ds_ask::check_program(&program)?,
+            None => {}
         }
         Ok(way)
     }
@@ -270,12 +382,33 @@ impl App {
             Ok(Some(name)) => secrets.read_key(&name)?.is_some(),
             _ => false,
         };
+        let known = |agent: &HelperAgent| {
+            let program = Program {
+                agent: (*agent).into(),
+                command: "",
+                arguments: &[],
+                model: "",
+            };
+            ds_ask::find(&program).is_ok()
+        };
+        let programs = HelperAgent::KNOWN.into_iter().filter(known).collect();
+        let missing = match way.receiver() {
+            Some(Receiver::Program(program)) => match ds_ask::find(&program) {
+                Ok(_) => None,
+                Err(Refusal::Script) => Some(HelperProblem::Script),
+                Err(Refusal::NoProgram) => Some(HelperProblem::NoProgram),
+                Err(_) => Some(HelperProblem::Command),
+            },
+            _ => None,
+        };
         Ok(HelperWayView {
             way,
             has_key,
             anthropic: ANTHROPIC,
             open_ai: OPEN_AI,
             local: LOCAL,
+            programs,
+            missing,
         })
     }
 
@@ -321,7 +454,7 @@ impl App {
         let off = Problem::Helper {
             why: HelperProblem::Off,
         };
-        let (form, address, model, local) = way.sends().ok_or(off)?;
+        let receiver = way.receiver().ok_or(off)?;
         let key = match way.key_name()? {
             Some(name) => Secrets::new(&self.folders.data).read_key(&name)?,
             None => None,
@@ -342,15 +475,20 @@ impl App {
             }
             Ok(text)
         })?;
-        let service = Service {
-            form,
-            address,
-            model,
-            key: key.as_deref(),
-            local,
-        };
         // A model can take minutes, so nothing of the project waits for it here.
-        let answer = ds_ask::ask(&service, &text)?;
+        let answer = match receiver {
+            Receiver::Server(form, address, model, local) => {
+                let service = Service {
+                    form,
+                    address,
+                    model,
+                    key: key.as_deref(),
+                    local,
+                };
+                ds_ask::ask(&service, &text)?
+            }
+            Receiver::Program(program) => ds_ask::ask_program(&program, &text)?,
+        };
         self.with(|session| {
             let answer = HelperAnswerInput {
                 revision: input.revision,

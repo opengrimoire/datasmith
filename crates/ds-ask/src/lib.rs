@@ -3,7 +3,13 @@
 //! The request has one text and comes back with one text. It goes to the chosen address only: no proxy is used and a
 //! redirect is not followed. An address without encryption is accepted only on this computer. What a service answers
 //! to a refused request can repeat what was sent, so an error keeps the kind of the problem and never a text.
+//!
+//! The same text can also go to a program of the person, such as a command of a service that is signed in on this
+//! computer. See [`ask_program`].
 
+mod program;
+
+pub use program::{Agent, Program, ask_program, ask_program_within, check_program, find};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Response, StatusCode, Url};
@@ -20,7 +26,7 @@ const MOST_TOKENS: u32 = 16_000;
 /// The longest address.
 const LONGEST_ADDRESS: usize = 300;
 /// The longest name of a model.
-const LONGEST_MODEL: usize = 120;
+pub(crate) const LONGEST_MODEL: usize = 120;
 
 /// How many requests this program tried to send.
 static ATTEMPTS: AtomicU64 = AtomicU64::new(0);
@@ -29,6 +35,11 @@ static ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 #[must_use]
 pub fn attempts() -> u64 {
     ATTEMPTS.load(Ordering::SeqCst)
+}
+
+/// Counts one try to send a text.
+pub(crate) fn count() {
+    ATTEMPTS.fetch_add(1, Ordering::SeqCst);
 }
 
 /// The form of the request that a server understands.
@@ -121,6 +132,25 @@ pub enum Refusal {
     /// The answer ended before it was complete.
     #[error("the answer is not complete")]
     CutShort,
+    /// The command of a program or its arguments cannot be used.
+    #[error("the command cannot be used")]
+    Command,
+    /// This computer has no such program.
+    #[error("the program was not found")]
+    NoProgram,
+    /// The program is a script of the system. The app starts only programs, because a script reads its arguments
+    /// in another way.
+    #[error("the program is a script")]
+    Script,
+    /// The program has no account that is signed in.
+    #[error("the program is not signed in")]
+    SignedOut,
+    /// The program ended without an answer.
+    #[error("the program gave no answer")]
+    Failed,
+    /// The program started to use a tool or asked for a permission, and it was stopped.
+    #[error("the program started to use a tool")]
+    Tools,
 }
 
 /// Whether a host is this computer.
@@ -372,7 +402,7 @@ pub fn ask_within(service: &Service, text: &str, limits: Limits) -> Result<Strin
         .enable_all()
         .build();
     let runtime = runtime.map_err(|_| Refusal::Unreachable)?;
-    ATTEMPTS.fetch_add(1, Ordering::SeqCst);
+    count();
     runtime.block_on(async {
         let request = client.post(url).headers(headers).body(body);
         let response = request.send().await.map_err(|error| failed(&error))?;

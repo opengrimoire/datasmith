@@ -23,7 +23,7 @@ The images show the example of the app, which has invented data.
 - **Explain** the saved tables with a page beside them, and the same as JSON: what each table and column means, its type, its relations and the file it comes from. It has no values of the data.
 - **Protect** a copy for somebody who must not know who the people are. The app proposes what is about a person and what happens to it, and says with numbers what somebody can still find out. It never calls a copy anonymous. [What it does, measures and cannot know](docs/protection.md) has the name of a test for each claim.
 - **Repeat** the work without the app. The screen Run makes a folder with a small program that reads the new files on a schedule or when a file arrives, and that can serve the result to other programs on the same computer. When a file has another shape, it stops, changes nothing and asks. [What a pipeline folder does and cannot do](docs/pipelines.md) has the name of a test for each claim.
-- **Ask** in your own words for steps, when you want. This help from a language model is off until you choose a way: copy and paste by hand, a service with your key, or a model on your computer. The model gets the names and the shapes of the columns and never a value of a cell. It only proposes steps, and you see each result before you accept it. [What the help sends and cannot do](docs/helper.md).
+- **Ask** in your own words for steps, when you want. This help from a language model is off until you choose a way: copy and paste by hand, a program that you already use with your account (Claude Code, Codex, Antigravity or another agent that speaks ACP), a service with your key, or a model on your computer. The model gets the names and the shapes of the columns and never a value of a cell. It only proposes steps, and you see each result before you accept it. [What the help sends and cannot do](docs/helper.md).
 
 The interface is in English and Spanish.
 
@@ -55,7 +55,7 @@ This is a first prototype. Nobody outside the project has used it yet.
 - With 1 million rows and 20 columns the app needs about 1 GB of memory and about half a minute to read the file. Larger files work, more slowly.
 - Parquet files and other database servers than Postgres are not sources. Relations of a table with itself are not supported.
 - The packages are not signed, and the app does not update itself. The automatic checks build the Windows package, and nobody installed or tried it.
-- The help from a language model was never measured with a real model.
+- The help from a language model was never measured with a real model, and nobody sent a real request through a program of a service.
 
 ## More to read
 

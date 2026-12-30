@@ -1,5 +1,8 @@
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type Page, expect, test } from "@playwright/test";
 import { en } from "../src/lib/text/en.ts";
 import { es } from "../src/lib/text/es.ts";
@@ -32,6 +35,26 @@ async function chooseWay(page: Page, t: Catalog, way: string, model?: { address:
     await expect(settings.getByRole("button", { name: t.settings.save, exact: true })).toBeDisabled();
   }
 }
+
+/**
+ * An agent that speaks the Agent Client Protocol. It keeps the text that it gets beside itself, and answers with the
+ * text of another file there.
+ */
+const AGENT = `
+const { readFileSync, writeFileSync } = require("node:fs");
+const lines = require("node:readline").createInterface({ input: process.stdin });
+const say = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
+lines.on("line", (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (method === "initialize") say({ id, result: { protocolVersion: 1 } });
+  if (method === "session/new") say({ id, result: { sessionId: "one" } });
+  if (method !== "session/prompt") return;
+  writeFileSync(__filename + ".prompt", params.prompt[0].text);
+  const content = { type: "text", text: readFileSync(__filename + ".answer", "utf8") };
+  say({ method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content } } });
+  say({ id, result: { stopReason: "end_turn" } });
+});
+`;
 
 /** The steps that a model could answer for the request of the test, with the ids that the text gave. */
 function answerFor(text: string): string {
@@ -171,6 +194,44 @@ for (const [language, theme] of [
     await expect(dialog.getByText(t.helper.proposed(2))).toBeVisible();
     expect(got).toEqual([read]);
     await dialog.getByRole("button", { name: t.common.cancel, exact: true }).click();
+
+    // A program of the person gets the same text. The app starts it, and has no key for it.
+    if (process.platform !== "win32") {
+      const agent = join(mkdtempSync(join(tmpdir(), "datasmith-agent-")), "agent");
+      writeFileSync(agent, `#!${process.execPath}\n${AGENT}`, { mode: 0o700 });
+      const ways = t.settings.helper;
+      await page.getByRole("button", { name: t.settings.title }).click();
+      const settings = page.getByRole("dialog", { name: t.settings.title });
+      const save = settings.getByRole("button", { name: t.settings.save, exact: true });
+      await settings.getByRole("combobox", { name: ways.way }).click();
+      await page.getByRole("option", { name: ways.ways.program, exact: true }).click();
+      await settings.getByRole("combobox", { name: new RegExp(`^${ways.agent} `) }).click();
+      await page.getByRole("option", { name: ways.agents.codex, exact: true }).click();
+      await expect(settings.getByText(ways.signIn("codex login"))).toBeVisible();
+      await see(name("program"));
+      await settings.getByRole("combobox", { name: new RegExp(`^${ways.agent} `) }).click();
+      await page.getByRole("option", { name: ways.agents.other, exact: true }).click();
+      await settings.getByRole("textbox", { name: ways.otherCommand }).fill("no-such-program-of-datasmith");
+      await save.click();
+      await expect(settings.getByText(t.helperProblems.noProgram)).toBeVisible();
+      await settings.getByRole("textbox", { name: ways.otherCommand }).fill(agent);
+      await settings.getByRole("textbox", { name: ways.arguments }).fill("acp");
+      await save.click();
+      await expect(save).toBeDisabled();
+      await expect(settings.getByText(t.helperProblems.noProgram)).toHaveCount(0);
+      await expect(page.getByText(ways.contacts.program("agent"))).toBeVisible();
+      await page.keyboard.press("Escape");
+      await ask.click();
+      await dialog.getByRole("textbox", { name: t.helper.words }).fill(words);
+      await expect(shown).toHaveValue(new RegExp(words));
+      const given = await shown.inputValue();
+      await expect(dialog.getByText(t.helper.programNote)).toBeVisible();
+      writeFileSync(`${agent}.answer`, answerFor(given));
+      await dialog.getByRole("button", { name: t.helper.send("agent"), exact: true }).click();
+      await expect(dialog.getByText(t.helper.proposed(2))).toBeVisible();
+      expect(readFileSync(`${agent}.prompt`, "utf8")).toBe(given);
+      await dialog.getByRole("button", { name: t.common.cancel, exact: true }).click();
+    }
 
     // Off again: the next test starts as a new computer does.
     await chooseWay(page, t, t.settings.helper.ways.off);

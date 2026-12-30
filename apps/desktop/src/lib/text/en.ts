@@ -13,6 +13,7 @@ import type {
   Language,
   MethodName,
   ExcelLimit,
+  HelperAgent,
   HelperForm,
   HelperProblem,
   HelperRefusal,
@@ -210,7 +211,25 @@ export const en = {
         paste: "Copy and paste",
         service: "A service with a key",
         local: "A server on this computer",
+        program: "A program on this computer, with your account",
       } satisfies Record<HelperWay["type"], string>,
+      agent: "Program",
+      agents: {
+        claude: "Claude Code, of Anthropic",
+        codex: "Codex, of OpenAI",
+        antigravity: "Antigravity, of Google",
+        other: "Another agent (ACP)",
+      } satisfies Record<HelperAgent, string>,
+      command: "Where the program is",
+      commandNote: (name: string) =>
+        `Leave it empty, and the app looks for \u201c${name}\u201d in the usual folders.`,
+      otherCommand: "Name or place of the program",
+      arguments: "What starts it as an agent",
+      argumentsNote: "The words after the name, with spaces between them. For example: acp",
+      modelNote: "Leave it empty for the model that the program chooses.",
+      signIn: (command: string) =>
+        `The program uses the account that you have there, and the app has no key. To sign in, write \u201c${command}\u201d in a terminal.`,
+      absent: (name: string) => `This computer has no program \u201c${name}\u201d in the usual folders.`,
       form: "Kind of service",
       forms: {
         anthropic: "Anthropic",
@@ -227,6 +246,8 @@ export const en = {
           "The app contacts only the database servers that you add. You copy the text and paste it into a program of your choice.",
         sends: (host: string) =>
           `The app contacts only the database servers that you add, and ${host} when you press \u201cSend\u201d on a text that you can read first.`,
+        program: (name: string) =>
+          `The app contacts only the database servers that you add. When you press \u201cSend\u201d on a text that you can read first, it starts ${name}, and that program sends the text to its service.`,
       },
     },
   },
@@ -243,6 +264,8 @@ export const en = {
       "It has no value of your data. The name of a column can say something private too, so read the text first.",
     pasteNote:
       "It has no value of your data. Copy it into a program of your choice, and paste the answer below.",
+    programNote:
+      "It has no value of your data. The name of a column can say something private too, so read the text first. The program adds instructions of its own to it.",
     reading: "The app is reading the table.",
     send: (host: string) => `Send to ${host}`,
     sending: "Waiting for the answer. It can take some minutes.",
@@ -1799,6 +1822,15 @@ export const en = {
     answer: "The answer of the service cannot be read.",
     declined: "The model declined to answer.",
     cutShort: "The answer was not complete. Ask for less in one request.",
+    command:
+      "This program cannot be used. Write its name, or its complete place from the first folder, and at most 24 words after it.",
+    noProgram: "This computer has no such program. Check its name or its place in the settings.",
+    script:
+      "This is a script of the system, and the app starts only programs. Write the place of the program itself in the settings.",
+    signedOut:
+      "The program has no account that is signed in. Sign in with the program in a terminal, then try again.",
+    failed: "The program ended without an answer. Try it in a terminal to see what it says.",
+    tools: "The program started to use a tool, so the app stopped it. Nothing of its answer was used.",
   } satisfies Record<HelperProblem, string>,
   connectionProblems: {
     name: "The server, the database, the schema or the user has a sign that cannot be used.",

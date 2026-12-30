@@ -2448,6 +2448,11 @@ right: number,
 of: number, };
 
 /**
+ * A program of the person that talks to a language model with the account of the person.
+ */
+export type HelperAgent = "claude" | "codex" | "antigravity" | "other";
+
+/**
  * An answer of a model about a table.
  */
 export type HelperAnswerInput = { 
@@ -2527,7 +2532,7 @@ key: string | null, };
 /**
  * Why a model gave no answer. It never has a text of the service.
  */
-export type HelperProblem = "off" | "address" | "notLocal" | "model" | "noKey" | "unreachable" | "slow" | "key" | "notFound" | "limit" | "busy" | "refused" | "answer" | "declined" | "cutShort";
+export type HelperProblem = "off" | "address" | "notLocal" | "model" | "noKey" | "unreachable" | "slow" | "key" | "notFound" | "limit" | "busy" | "refused" | "answer" | "declined" | "cutShort" | "command" | "noProgram" | "script" | "signedOut" | "failed" | "tools";
 
 /**
  * Why an answer is not used. No part of the answer is in it.
@@ -2643,6 +2648,22 @@ address: string,
 /**
  * The name of the model.
  */
+model: string, } | { "type": "program", 
+/**
+ * The program.
+ */
+agent: HelperAgent, 
+/**
+ * The name or the complete path of the program. Empty for the usual name of a known program.
+ */
+command: string, 
+/**
+ * What starts another program as an agent. The known programs need none.
+ */
+arguments: Array<string>, 
+/**
+ * The name of the model, or empty for the one that the program chooses.
+ */
 model: string, };
 
 /**
@@ -2668,7 +2689,15 @@ openAi: string,
 /**
  * The address where a server on this computer usually listens.
  */
-local: string, };
+local: string, 
+/**
+ * The known programs that this computer has.
+ */
+programs: Array<HelperAgent>, 
+/**
+ * Why the program of the way cannot start, when the way is a program.
+ */
+missing: HelperProblem | null, };
 
 /**
  * The kind of an identifier.
