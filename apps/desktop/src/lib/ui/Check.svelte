@@ -17,7 +17,7 @@
 
 <label
   class={[
-    "flex min-h-7 min-w-0 items-center gap-2 rounded px-1",
+    "flex min-h-7 min-w-0 items-center gap-2 rounded-md px-1",
     disabled ? "text-text-3" : "cursor-pointer hover:bg-hover",
   ]}
 >

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { System } from "./system.ts";
 
 /** The window of the app. */
@@ -18,4 +19,10 @@ export const appWindow: System = {
     }),
   onLeave: (listener) => listen("leave", listener),
   leave: () => invoke("leave"),
+  frame: {
+    minimize: () => getCurrentWindow().minimize(),
+    toggle: () => getCurrentWindow().toggleMaximize(),
+    close: () => getCurrentWindow().close(),
+    isMaximized: () => getCurrentWindow().isMaximized(),
+  },
 };

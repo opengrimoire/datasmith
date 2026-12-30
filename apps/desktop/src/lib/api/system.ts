@@ -16,6 +16,20 @@ export interface System {
   onLeave: (listener: () => void) => Promise<() => void>;
   /** Closes the window, also during a run. */
   leave: () => Promise<void>;
+  /** The frame of the window. The system draws none, so the app has its own buttons. */
+  frame: Frame;
+}
+
+/** What the buttons of the title bar do to the window. */
+export interface Frame {
+  /** Hides the window in the task bar. */
+  minimize: () => Promise<void>;
+  /** Fills the screen, or goes back to the size before. */
+  toggle: () => Promise<void>;
+  /** Asks to close the window, as the button of a system does. A run that saves can ask first. */
+  close: () => Promise<void>;
+  /** Whether the window fills the screen. */
+  isMaximized: () => Promise<boolean>;
 }
 
 /** Hears about dragged files. */

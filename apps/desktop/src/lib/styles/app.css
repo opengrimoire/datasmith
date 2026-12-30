@@ -6,6 +6,10 @@
 @theme inline {
   --color-*: initial;
   --color-frame: var(--frame);
+  --color-frame-hover: var(--frame-hover);
+  --color-close: var(--close);
+  --color-on-close: var(--on-close);
+  --color-scrim: var(--scrim);
   --color-surface: var(--surface);
   --color-raised: var(--raised);
   --color-hover: var(--hover);
@@ -40,9 +44,14 @@
     height: 100%;
   }
 
+  /* A control on the frame of the window darkens against the frame, not against a page. */
+  .on-frame {
+    --hover: var(--frame-hover);
+  }
+
   body {
     margin: 0;
-    background: var(--surface);
+    background: var(--frame);
     color: var(--text);
     font-family: var(--font-sans);
     font-size: 0.875rem;

@@ -27,7 +27,7 @@
   {...rest}
   bind:this={element}
   class={[
-    "inline-flex h-8 shrink-0 items-center gap-1.5 rounded border px-3 whitespace-nowrap transition-colors duration-120",
+    "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-3 whitespace-nowrap transition-colors duration-120",
     "disabled:bg-transparent disabled:text-text-3 disabled:brightness-100",
     looks[kind],
   ]}

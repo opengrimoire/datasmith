@@ -73,7 +73,7 @@
             type="button"
             title={t.run.choosePlace}
             onclick={() => (kind === "postgres" ? (isConnecting = true) : saving.choosePlace())}
-            class="rounded text-left font-semibold break-all text-accent underline decoration-dotted underline-offset-4 hover:decoration-solid"
+            class="rounded-md text-left font-semibold break-all text-accent underline decoration-dotted underline-offset-4 hover:decoration-solid"
           >
             {placeName(kind, saved)}
           </button>

@@ -53,7 +53,7 @@
 <div
   bind:this={surface}
   {@attach floating(anchor, "bottom-start")}
-  class="fixed m-0 flex w-80 flex-col overflow-hidden rounded-md border border-rule bg-raised text-text shadow-float"
+  class="fixed m-0 flex w-80 flex-col overflow-hidden rounded-lg border border-rule bg-raised text-text shadow-float"
 >
   <input
     {@attach holdFocus}

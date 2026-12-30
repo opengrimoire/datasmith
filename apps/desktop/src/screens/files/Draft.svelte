@@ -330,7 +330,7 @@
                 from = null;
               }}
               class={[
-                "max-w-48 truncate rounded",
+                "max-w-48 truncate rounded-md",
                 part === one ? "font-semibold" : "text-text-2 hover:text-text",
               ]}
             >

@@ -136,7 +136,7 @@
           readonly
           rows="9"
           aria-labelledby="{id}-text"
-          class="w-full resize-none rounded border border-rule bg-surface p-2 font-mono text-[0.8125rem] leading-5 text-text"
+          class="w-full resize-none rounded-md border border-rule bg-surface p-2 font-mono text-[0.8125rem] leading-5 text-text"
           value={view.text}></textarea>
         <p class="text-text-2">{way.type === "paste" ? texts.pasteNote : texts.textNote}</p>
         {#if view.hidden > 0}<p class="text-text-2">{texts.hidden(view.hidden)}</p>{/if}

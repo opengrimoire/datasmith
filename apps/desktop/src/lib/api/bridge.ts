@@ -106,4 +106,11 @@ export const bridge: System = {
   // A browser closes its own tabs.
   onLeave: () => Promise.resolve(() => undefined),
   leave: () => Promise.resolve(),
+  // A browser has its own frame, so the buttons of the app do nothing.
+  frame: {
+    minimize: () => Promise.resolve(),
+    toggle: () => Promise.resolve(),
+    close: () => Promise.resolve(),
+    isMaximized: () => Promise.resolve(false),
+  },
 };

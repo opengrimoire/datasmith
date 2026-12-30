@@ -70,7 +70,7 @@
     disabled={busy}
     onclick={() => void take(ask())}
     class={[
-      "rounded font-semibold text-accent underline decoration-dotted underline-offset-4 hover:decoration-solid disabled:text-text-3",
+      "rounded-md font-semibold text-accent underline decoration-dotted underline-offset-4 hover:decoration-solid disabled:text-text-3",
       !small && "text-[0.9375rem]",
     ]}
   >
@@ -80,7 +80,7 @@
 
 <div
   class={[
-    "flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 rounded border border-dashed px-4 transition-colors duration-120",
+    "flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 rounded-md border border-dashed px-4 transition-colors duration-120",
     small ? "min-h-16 py-3" : "min-h-52 content-center py-8",
     over ? "border-accent bg-hover" : "border-rule-strong",
   ]}

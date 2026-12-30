@@ -113,7 +113,7 @@
   aria-label={t.clean.edit}
   tabindex="-1"
   onkeydown={pressed}
-  class="fixed m-0 flex w-80 flex-col gap-2 overflow-y-auto rounded-md border border-rule bg-raised p-3 text-text shadow-float focus-visible:outline-none"
+  class="fixed m-0 flex w-80 flex-col gap-2 overflow-y-auto rounded-lg border border-rule bg-raised p-3 text-text shadow-float focus-visible:outline-none"
 >
   <TextArea
     label="{t.editor.label}, {column.name}"

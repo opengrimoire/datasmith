@@ -33,7 +33,7 @@
     <!-- The area scrolls, so the keyboard must be able to reach it. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div
-      class="max-h-64 overflow-auto rounded border border-rule p-3"
+      class="max-h-64 overflow-auto rounded-md border border-rule p-3"
       role="region"
       aria-label={texts.title}
       tabindex="0"

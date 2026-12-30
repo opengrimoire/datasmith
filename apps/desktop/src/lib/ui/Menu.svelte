@@ -67,7 +67,7 @@
   aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined}
   tabindex="-1"
   onkeydown={pressed}
-  class="fixed m-0 min-w-48 max-w-96 overflow-y-auto rounded-md border border-rule bg-raised py-1 text-text shadow-float focus-visible:outline-none"
+  class="fixed m-0 min-w-48 max-w-96 overflow-y-auto rounded-lg border border-rule bg-raised py-1 text-text shadow-float focus-visible:outline-none"
 >
   {#each actions as action, index (action.label)}
     {#if action.apart === true}<div role="separator" class="my-1 border-t border-rule"></div>{/if}

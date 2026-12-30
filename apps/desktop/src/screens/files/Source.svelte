@@ -120,7 +120,7 @@
             <button
               type="button"
               onclick={() => place.open(table.id)}
-              class="rounded font-semibold text-accent underline decoration-dotted underline-offset-4 hover:decoration-solid"
+              class="rounded-md font-semibold text-accent underline decoration-dotted underline-offset-4 hover:decoration-solid"
             >
               {table.name}
             </button>

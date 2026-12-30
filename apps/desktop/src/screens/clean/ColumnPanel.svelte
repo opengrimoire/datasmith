@@ -317,7 +317,7 @@
                   aria-label={t.table[kind](strip[kind])}
                   onclick={() => onfilter(column, kind)}
                   class={[
-                    "rounded underline decoration-dotted underline-offset-4 hover:decoration-solid disabled:no-underline",
+                    "rounded-md underline decoration-dotted underline-offset-4 hover:decoration-solid disabled:no-underline",
                     kind === "doesNotFit" && "text-problem",
                   ]}
                 >

@@ -46,24 +46,30 @@ Two themes, and no other choice: light, dark, or follow the system. Components u
 
 | Token         | Light     | Dark      | Use                                                  |
 | ------------- | --------- | --------- | ---------------------------------------------------- |
-| `frame`       | `#E9EAEB` | `#111315` | Steps, navigation, area around the table             |
-| `surface`     | `#FBFBFA` | `#181B1E` | The table and pages                                  |
-| `raised`      | `#FFFFFF` | `#212529` | Menus, popovers, dialogs                             |
-| `hover`       | `#EFEFED` | `#272C30` | Pointer or keyboard row, never the selected state    |
+| `frame`       | `#EEEEF1` | `#151518` | The window: title bar, steps, room around the page   |
+| `frame-hover` | `#E0E0E5` | `#2A2B2F` | Pointer or keyboard row on the frame                 |
+| `surface`     | `#FFFFFF` | `#1F2023` | The page, which holds the table                      |
+| `raised`      | `#FFFFFF` | `#353638` | Fields, menus, popovers, dialogs                     |
+| `hover`       | `#E8E8ED` | `#3B3B3F` | Pointer or keyboard row, never the selected state    |
 | `touched`     | `#F7E9DC` | `#3A2A1E` | Cells that the selected step changed                 |
 | `guard-bg`    | `#DDEDE9` | `#16322E` | Header band of a protected copy                      |
-| `rule`        | `#D3D6D8` | `#30363B` | Thin lines                                           |
-| `rule-strong` | `#747B82` | `#7D858D` | Field borders, the line above the sum                |
-| `text`        | `#1B1E21` | `#E6E8EA` | Values and main text                                 |
-| `text-2`      | `#4A5056` | `#B2B8BE` | Labels, headers, units                               |
-| `text-3`      | `#5F666D` | `#949BA2` | Notes, missing values, planned parts                 |
-| `accent`      | `#8F3D14` | `#EE9F6E` | Links, focus outline, selected step, main button     |
-| `on-accent`   | `#FFFFFF` | `#201005` | Text on the main button                              |
+| `rule`        | 10% black | 10% white | Thin lines                                           |
+| `rule-strong` | `#82828E` | `#868692` | Field borders, the line above the sum                |
+| `text`        | `#17171F` | `#ECECF2` | Values and main text                                 |
+| `text-2`      | `#52525C` | `#C2C2CC` | Labels, headers, units                               |
+| `text-3`      | `#676772` | `#A8A8B4` | Notes, missing values, planned parts                 |
+| `accent`      | `#404048` | `#ECECF2` | Links, focus outline, selected step, main button     |
+| `on-accent`   | `#F4F4F7` | `#27282A` | Text on the main button                              |
 | `guard`       | `#0B5F55` | `#6FC9B9` | Only for protected data                              |
 | `problem`     | `#7A4F00` | `#DDB158` | Values that do not fit, open questions               |
 | `danger`      | `#A12A20` | `#F09184` | Only for something that was lost or cannot be undone |
+| `close`       | `#D93B3B` | `#E54545` | The button that closes the window, under the pointer |
+| `on-close`    | `#FFFFFF` | `#FFFFFF` | The cross on that button                             |
+| `scrim`       | 35% dark  | 55% black | What a dialog puts over the window                   |
 
-All text colors have a contrast of at least 4.5 on all six backgrounds, and `rule-strong` has at least 3.5. Color is never the only sign: a changed cell also has a small corner mark, and a value that does not fit has a dotted underline.
+The neutral colors are the ones of the other apps of the same maintainer, so the apps look like one family. The accent is neutral too. The colors that carry a meaning (`touched`, `guard`, `problem`, `danger`) belong to Datasmith.
+
+All text colors have a contrast of at least 4.5 on every background, with one exception: `text-3` on `frame-hover` in the light theme has 4.25, so a row on the frame uses `text` or `text-2`. `rule-strong` has at least 3 where a field stands. Color is never the only sign: a changed cell also has a small corner mark, and a value that does not fit has a dotted underline.
 
 ## Type
 
@@ -83,7 +89,7 @@ Prose is at most 68 characters wide. Use `rem`. Numbers are aligned right, with 
 
 - Steps of 4 px: 4, 8, 12, 16, 24, 32, 48.
 - Table rows are 28 px high, and controls are 32 px.
-- Corners are 4 px on controls and 6 px on floating surfaces. The table has square corners.
+- Corners are 6 px on controls and 8 px on the page and on floating surfaces. The table has square corners.
 - Floating surfaces have one thin `rule` border and one soft shadow. Nothing else has a shadow.
 - Motion: 120 ms for color, 160 ms for panels. None when the system asks for reduced motion.
 
@@ -91,11 +97,16 @@ Prose is at most 68 characters wide. Use `rem`. Numbers are aligned right, with 
 
 The smallest window is 900 by 600. The layout depends on the space of its container.
 
+The system draws no title bar. The app has its own bar, 36 px high, on `frame`. It holds the way back, the name of the project, the five tabs, the progress of long work, undo, redo, the settings, and at the right the three buttons of the window on every system. A drag on its free room moves the window, and a double click fills the screen. The buttons of the window are not in the order of the Tab key, because the system has its own keys for them. A dialog covers the bar, so it repeats the free room and the three buttons.
+
+The page is a sheet on the frame: `surface`, one thin `rule` border, 8 px corners, and 6 px of frame at the right and below. The steps stand directly on the frame, without a line between them and the page.
+
 ```
++---------------------------------------------------------------------------------------+
+| < Ventas 2026      |  Files   Clean   Database   Protect   Run          ...  _  []  x |
 +--------------------+---------------------------------------------+--------------------+
-| < Projects         |  Files   Clean   Database   Protect   Run   |                    |
-| Ventas 2026        |---------------------------------------------| Fecha              |
-|                    |  Ventas   Clientes   +                      | Date               |
+|                    |  Ventas   Clientes   +                      | Fecha              |
+|                    |                                             | Date               |
 | ventas_marzo.xlsx  |  Fecha      | Cliente  | Total      | ...   |                    |
 |            10,214  |  ▇▇▇▇▇▇▇▇▁  | ▇▇▇▇▇▇▇▇ | ▇▇▇▇▇▇▇▁▁  |       | 9,983  fit         |
 |                    |  2026-03-01 | C-0012   |   1,250.00 |       |     9  do not fit  |
@@ -117,7 +128,7 @@ The smallest window is 900 by 600. The layout depends on the space of its contai
 
 - **Selected state** is a line or a check mark in `accent`, never only a background.
 - **Focus:** text fields have no outline. Everything else has a 2 px `accent` outline for the keyboard only.
-- **Loading:** show nothing for 200 ms, then thin bars in the shape of the table. A long read shows real progress, and what was read can already be seen. The progress of long work and its "Stop" stand in the row of the tabs, so the page does not move. Everything long can be cancelled.
+- **Loading:** show nothing for 200 ms, then thin bars in the shape of the table. A long read shows real progress, and what was read can already be seen. The progress of long work and its "Stop" stand in the title bar, so the page does not move. Everything long can be cancelled.
 - **Errors:** one plain sentence and an action in the place where it happened. Say what happened and what is still safe: "The database did not answer. Nothing was changed there." No codes on the first level.
 - **Dialogs** are rare. Changes have undo. A question before an action exists only for deleting a key and for replacing a database that has other content.
 - No checkbox to accept a warning, and no disclaimer that must be confirmed.

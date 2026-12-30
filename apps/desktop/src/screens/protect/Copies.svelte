@@ -22,7 +22,7 @@
           type="button"
           aria-current={isShown ? "true" : undefined}
           onclick={() => protection.show(copy.id)}
-          class={["w-full rounded px-2 py-1.5 text-left", isShown ? "bg-guard-bg" : "hover:bg-hover"]}
+          class={["w-full rounded-md px-2 py-1.5 text-left", isShown ? "bg-guard-bg" : "hover:bg-hover"]}
         >
           <span class="block truncate font-semibold" title={copy.name}>{copy.name}</span>
           <span class="block text-[0.78125rem] leading-4 text-text-2">
@@ -47,7 +47,7 @@
             type="button"
             title={table.name}
             onclick={() => document.getElementById(`people-${table.id}`)?.scrollIntoView({ block: "start" })}
-            class="-mx-2 flex min-h-8 w-[calc(100%+1rem)] items-center justify-between gap-2 rounded px-2 text-left hover:bg-hover"
+            class="-mx-2 flex min-h-8 w-[calc(100%+1rem)] items-center justify-between gap-2 rounded-md px-2 text-left hover:bg-hover"
           >
             <span class="min-w-0 truncate">{table.name}</span>
             {#if waiting > 0}<span class="text-problem">{preferences.count(waiting)}</span>{/if}

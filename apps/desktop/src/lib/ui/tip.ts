@@ -16,7 +16,7 @@ export function tip(text: string) {
       if (shown !== undefined) return;
       const surface = document.createElement("div");
       surface.className =
-        "fixed m-0 max-w-80 rounded border border-rule bg-raised px-2 py-1 text-[0.78125rem] leading-4 text-text shadow-float";
+        "fixed m-0 max-w-80 rounded-md border border-rule bg-raised px-2 py-1 text-[0.78125rem] leading-4 text-text shadow-float";
       surface.setAttribute("aria-hidden", "true");
       surface.textContent = text;
       document.body.append(surface);

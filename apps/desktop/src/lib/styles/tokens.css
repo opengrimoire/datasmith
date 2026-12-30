@@ -1,42 +1,50 @@
 /* The only file with color values. Components use the names. */
 :root {
   color-scheme: light;
-  --frame: #e9eaeb;
-  --surface: #fbfbfa;
+  --frame: #eeeef1;
+  --frame-hover: #e0e0e5;
+  --surface: #ffffff;
   --raised: #ffffff;
-  --hover: #efefed;
+  --hover: #e8e8ed;
   --touched: #f7e9dc;
   --guard-bg: #ddede9;
-  --rule: #d3d6d8;
-  --rule-strong: #747b82;
-  --text: #1b1e21;
-  --text-2: #4a5056;
-  --text-3: #5f666d;
-  --accent: #8f3d14;
-  --on-accent: #ffffff;
+  --rule: rgb(0 0 20 / 10%);
+  --rule-strong: #82828e;
+  --text: #17171f;
+  --text-2: #52525c;
+  --text-3: #676772;
+  --accent: #404048;
+  --on-accent: #f4f4f7;
   --guard: #0b5f55;
   --problem: #7a4f00;
   --danger: #a12a20;
-  --shadow: 0 6px 20px rgb(27 30 33 / 14%);
+  --close: #d93b3b;
+  --on-close: #ffffff;
+  --scrim: rgb(23 23 31 / 35%);
+  --shadow: 0 4px 16px rgb(23 23 31 / 10%);
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --frame: #111315;
-  --surface: #181b1e;
-  --raised: #212529;
-  --hover: #272c30;
+  --frame: #151518;
+  --frame-hover: #2a2b2f;
+  --surface: #1f2023;
+  --raised: #353638;
+  --hover: #3b3b3f;
   --touched: #3a2a1e;
   --guard-bg: #16322e;
-  --rule: #30363b;
-  --rule-strong: #7d858d;
-  --text: #e6e8ea;
-  --text-2: #b2b8be;
-  --text-3: #949ba2;
-  --accent: #ee9f6e;
-  --on-accent: #201005;
+  --rule: rgb(255 255 255 / 10%);
+  --rule-strong: #868692;
+  --text: #ececf2;
+  --text-2: #c2c2cc;
+  --text-3: #a8a8b4;
+  --accent: #ececf2;
+  --on-accent: #27282a;
   --guard: #6fc9b9;
   --problem: #ddb158;
   --danger: #f09184;
-  --shadow: 0 6px 20px rgb(0 0 0 / 45%);
+  --close: #e54545;
+  --on-close: #ffffff;
+  --scrim: rgb(0 0 0 / 55%);
+  --shadow: 0 4px 16px rgb(0 0 0 / 40%);
 }

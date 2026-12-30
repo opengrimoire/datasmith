@@ -100,7 +100,7 @@
       <li
         data-table={table.id}
         class={[
-          "relative w-64 min-w-0 rounded border bg-surface",
+          "relative w-64 min-w-0 rounded-md border bg-surface",
           table.id === chosen ? "border-accent" : "border-rule-strong",
         ]}
       >

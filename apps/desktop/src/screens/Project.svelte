@@ -18,6 +18,7 @@
   import Dialog from "../lib/ui/Dialog.svelte";
   import EditableName from "../lib/ui/EditableName.svelte";
   import IconButton from "../lib/ui/IconButton.svelte";
+  import TitleBar from "../lib/app/TitleBar.svelte";
   import Trouble from "../lib/ui/Trouble.svelte";
   import Clean from "./clean/Clean.svelte";
   import Database from "./database/Database.svelte";
@@ -139,113 +140,107 @@
 
 <svelte:window onkeydown={pressed} />
 
-<div class="flex h-full min-h-0">
-  <nav
-    class="flex w-60 max-w-[35vw] shrink-0 flex-col border-r border-rule bg-frame"
-    aria-label={project.name}
-  >
-    <div class="flex flex-col gap-1 px-2 pt-2 pb-3">
-      <div>
-        <Button kind="quiet" onclick={close}>
-          <ArrowLeft size="1rem" strokeWidth={1.75} aria-hidden="true" />
-          {t.projects.title}
-        </Button>
-      </div>
-      <div class="px-3">
+<div class="flex h-full min-h-0 flex-col bg-frame">
+  <TitleBar>
+    <div class="flex w-60 max-w-[35vw] shrink-0 items-center gap-1 pr-2 pl-1.5">
+      <IconButton label={t.projects.title} icon={ArrowLeft} onclick={close} />
+      <div class="min-w-0 flex-1">
         <EditableName
           label={t.project.rename}
           value={project.name}
-          look="text-[0.9375rem] leading-[1.375rem] font-semibold"
+          look="font-semibold"
           onchange={(name: string) => workbench.change({ type: "renameProject", name })}
         />
       </div>
     </div>
-    <div class="min-h-0 flex-1 overflow-y-auto">
-      {#if place.tab === "files"}
-        <FileList {project} {place} />
-      {:else if place.tab === "protect"}
-        <Copies {protection} />
-      {:else if place.tab === "run"}
-        <Sums {project} onchoose={(table: string) => place.open(table)} />
-      {:else if place.tab === "database"}
-        <Sums {project} chosen={place.table?.id ?? null} onchoose={showDetails} />
-      {:else if place.table !== null}
-        <Steps table={place.table} tables={project.tables} {place} />
-      {/if}
+    <div bind:this={tabList} role="tablist" class="flex min-w-0 items-center gap-x-5 overflow-hidden pl-1">
+      {#each tabs as tab (tab)}
+        {const waiting = $derived(questions(tab))}
+        <button
+          type="button"
+          role="tab"
+          data-tab={tab}
+          aria-selected={place.tab === tab}
+          tabindex={place.tab === tab ? 0 : -1}
+          onclick={() => (place.tab = tab)}
+          onkeydown={moveTab}
+          class={[
+            "h-7 border-y-2 border-t-transparent px-0.5 font-semibold whitespace-nowrap",
+            place.tab === tab ? "border-b-accent" : "border-b-transparent text-text-2 hover:text-text",
+          ]}
+        >
+          {t.project[tab]}
+          {#if waiting > 0}<span class="text-problem" title={t.project.questions(waiting)}>
+              {preferences.count(waiting)}
+            </span>{/if}
+        </button>
+      {/each}
     </div>
-  </nav>
+    <div class="ml-auto flex shrink-0 items-center pl-3">
+      <Progress />
+      <IconButton
+        label={t.common.undo}
+        keys="Ctrl+Z"
+        icon={Undo}
+        disabled={!project.canUndo}
+        onclick={() => void workbench.act("undo", {})}
+      />
+      <IconButton
+        label={t.common.redo}
+        keys="Ctrl+Shift+Z"
+        icon={Redo}
+        disabled={!project.canRedo}
+        onclick={() => void workbench.act("redo", {})}
+      />
+      <IconButton label={t.settings.title} icon={SettingsIcon} onclick={() => (settings = true)} />
+    </div>
+  </TitleBar>
+  <div class="flex min-h-0 flex-1">
+    <nav class="on-frame flex w-60 max-w-[35vw] shrink-0 flex-col bg-frame pt-1.5" aria-label={project.name}>
+      <div class="min-h-0 flex-1 overflow-y-auto">
+        {#if place.tab === "files"}
+          <FileList {project} {place} />
+        {:else if place.tab === "protect"}
+          <Copies {protection} />
+        {:else if place.tab === "run"}
+          <Sums {project} onchoose={(table: string) => place.open(table)} />
+        {:else if place.tab === "database"}
+          <Sums {project} chosen={place.table?.id ?? null} onchoose={showDetails} />
+        {:else if place.table !== null}
+          <Steps table={place.table} tables={project.tables} {place} />
+        {/if}
+      </div>
+    </nav>
 
-  <main class="flex min-w-0 flex-1 flex-col">
-    <div
-      class="flex min-h-11 shrink-0 flex-wrap items-stretch justify-between gap-x-4 border-b border-rule pr-3 pl-4"
+    <main
+      class="mr-1.5 mb-1.5 flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-rule bg-surface"
     >
-      <div bind:this={tabList} role="tablist" class="flex flex-wrap gap-x-5">
-        {#each tabs as tab (tab)}
-          {const waiting = $derived(questions(tab))}
-          <button
-            type="button"
-            role="tab"
-            data-tab={tab}
-            aria-selected={place.tab === tab}
-            tabindex={place.tab === tab ? 0 : -1}
-            onclick={() => (place.tab = tab)}
-            onkeydown={moveTab}
-            class={[
-              "-mb-px min-h-11 border-b-2 px-0.5 font-semibold whitespace-nowrap",
-              place.tab === tab ? "border-accent" : "border-transparent text-text-2 hover:text-text",
-            ]}
-          >
-            {t.project[tab]}
-            {#if waiting > 0}<span class="text-problem" title={t.project.questions(waiting)}>
-                {preferences.count(waiting)}
-              </span>{/if}
-          </button>
-        {/each}
-      </div>
-      <div class="ml-auto flex items-center">
-        <Progress />
-        <IconButton
-          label={t.common.undo}
-          keys="Ctrl+Z"
-          icon={Undo}
-          disabled={!project.canUndo}
-          onclick={() => void workbench.act("undo", {})}
-        />
-        <IconButton
-          label={t.common.redo}
-          keys="Ctrl+Shift+Z"
-          icon={Redo}
-          disabled={!project.canRedo}
-          onclick={() => void workbench.act("redo", {})}
-        />
-        <IconButton label={t.settings.title} icon={SettingsIcon} onclick={() => (settings = true)} />
-      </div>
-    </div>
-    <Work {project} />
-    {#if workbench.attempt.problem !== null}
-      <div class="border-b border-rule px-4">
-        <Trouble problem={workbench.attempt.problem} onclose={() => (workbench.attempt.problem = null)} />
-      </div>
-    {/if}
-    {#if workbench.aside !== null}
-      <div class="border-b border-rule px-4">
-        <Trouble problem={workbench.aside} onclose={() => (workbench.aside = null)} />
-      </div>
-    {/if}
-    <div class="min-h-0 flex-1">
-      {#if place.tab === "files"}
-        <Files {project} {place} />
-      {:else if place.tab === "protect"}
-        <Protect {project} {protection} />
-      {:else if place.tab === "run"}
-        <Run {project} {place} />
-      {:else if place.tab === "database"}
-        <Database {project} {place} />
-      {:else if place.table !== null}
-        <Clean {project} table={place.table} {place} />
+      <Work {project} />
+      {#if workbench.attempt.problem !== null}
+        <div class="border-b border-rule px-4">
+          <Trouble problem={workbench.attempt.problem} onclose={() => (workbench.attempt.problem = null)} />
+        </div>
       {/if}
-    </div>
-  </main>
+      {#if workbench.aside !== null}
+        <div class="border-b border-rule px-4">
+          <Trouble problem={workbench.aside} onclose={() => (workbench.aside = null)} />
+        </div>
+      {/if}
+      <div class="min-h-0 flex-1">
+        {#if place.tab === "files"}
+          <Files {project} {place} />
+        {:else if place.tab === "protect"}
+          <Protect {project} {protection} />
+        {:else if place.tab === "run"}
+          <Run {project} {place} />
+        {:else if place.tab === "database"}
+          <Database {project} {place} />
+        {:else if place.table !== null}
+          <Clean {project} table={place.table} {place} />
+        {/if}
+      </div>
+    </main>
+  </div>
 </div>
 
 {#if settings}<Settings onclose={() => (settings = false)} />{/if}

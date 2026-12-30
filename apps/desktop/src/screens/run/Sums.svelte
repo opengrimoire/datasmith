@@ -26,13 +26,13 @@
 
 <ul class="px-5 pb-6">
   {#each project.tables as table (table.id)}
-    <li class="-mx-2 flex min-h-8 items-center justify-between gap-2 rounded px-2 hover:bg-hover">
+    <li class="-mx-2 flex min-h-8 items-center justify-between gap-2 rounded-md px-2 hover:bg-hover">
       <button
         type="button"
         title={table.name}
         aria-current={table.id === chosen ? "true" : undefined}
         onclick={() => onchoose(table.id)}
-        class={["min-w-0 flex-1 truncate rounded text-left", table.id === chosen && "font-semibold"]}
+        class={["min-w-0 flex-1 truncate rounded-md text-left", table.id === chosen && "font-semibold"]}
       >
         {table.name}
       </button>

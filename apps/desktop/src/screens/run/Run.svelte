@@ -26,7 +26,7 @@
   const { project, place }: { project: ProjectView; place: Place } = $props();
 
   const WORD =
-    "rounded font-semibold text-accent underline decoration-dotted underline-offset-4 hover:decoration-solid";
+    "rounded-md font-semibold text-accent underline decoration-dotted underline-offset-4 hover:decoration-solid";
 
   const t = $derived(preferences.t);
   const next = new Saving(() => project);

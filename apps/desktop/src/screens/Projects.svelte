@@ -17,6 +17,7 @@
   import DropField from "../lib/ui/DropField.svelte";
   import IconButton from "../lib/ui/IconButton.svelte";
   import Menu from "../lib/ui/Menu.svelte";
+  import TitleBar from "../lib/app/TitleBar.svelte";
   import Trouble from "../lib/ui/Trouble.svelte";
   import { Attempt } from "../lib/ui/attempt.svelte.ts";
 
@@ -62,106 +63,113 @@
   }
 </script>
 
-<div class="h-full overflow-y-auto bg-surface">
-  <main class="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-8">
-    <header class="flex items-center justify-between gap-4">
+<div class="flex h-full min-h-0 flex-col bg-frame">
+  <TitleBar>
+    {#if present.length > 0}
+      <div class="flex items-center pl-3.5 font-semibold text-text-2">{t.common.app}</div>
+    {/if}
+    <div class="ml-auto flex items-center">
+      <IconButton label={t.settings.title} icon={SettingsIcon} onclick={() => (settings = true)} />
+    </div>
+  </TitleBar>
+  <div class="mx-1.5 mb-1.5 min-h-0 flex-1 overflow-y-auto rounded-lg border border-rule bg-surface">
+    <main class="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-8">
       <h1 class="text-xl leading-[1.625rem] font-semibold">
         {present.length > 0 ? t.projects.title : t.common.app}
       </h1>
-      <IconButton label={t.settings.title} icon={SettingsIcon} onclick={() => (settings = true)} />
-    </header>
 
-    <div class="flex flex-col gap-2">
-      <DropField
-        small={present.length > 0}
-        onfiles={(paths: string[]) => startWith(paths, t.projects.unnamed)}
-      />
-      <div class="-mx-3 flex flex-wrap">
-        <Button
-          kind="quiet"
-          disabled={attempt.busy}
-          onclick={() =>
-            void attempt.run(() => startExample(t.projects.exampleName, preferences.shownLanguage))}
-        >
-          {t.projects.example}
-        </Button>
-        <Button
-          kind="quiet"
-          disabled={attempt.busy}
-          aria-expanded={isConnecting}
-          onclick={() => (isConnecting = !isConnecting)}
-        >
-          {t.files.useServer}
-        </Button>
-        <Button kind="quiet" disabled={attempt.busy} onclick={() => void attempt.run(openRecipe)}>
-          {t.projects.openRecipe}
-        </Button>
+      <div class="flex flex-col gap-2">
+        <DropField
+          small={present.length > 0}
+          onfiles={(paths: string[]) => startWith(paths, t.projects.unnamed)}
+        />
+        <div class="-mx-3 flex flex-wrap">
+          <Button
+            kind="quiet"
+            disabled={attempt.busy}
+            onclick={() =>
+              void attempt.run(() => startExample(t.projects.exampleName, preferences.shownLanguage))}
+          >
+            {t.projects.example}
+          </Button>
+          <Button
+            kind="quiet"
+            disabled={attempt.busy}
+            aria-expanded={isConnecting}
+            onclick={() => (isConnecting = !isConnecting)}
+          >
+            {t.files.useServer}
+          </Button>
+          <Button kind="quiet" disabled={attempt.busy} onclick={() => void attempt.run(openRecipe)}>
+            {t.projects.openRecipe}
+          </Button>
+        </div>
+        {#if isConnecting}
+          <ServerForm server={null} onconnect={startWithServer} oncancel={() => (isConnecting = false)} />
+        {/if}
+        {#if attempt.problem !== null}
+          <Trouble problem={attempt.problem} onclose={() => (attempt.problem = null)} />
+        {/if}
+        {#if workbench.attempt.problem !== null}
+          <Trouble problem={workbench.attempt.problem} onclose={() => (workbench.attempt.problem = null)} />
+        {/if}
+        {#if listProblem !== null}<Trouble problem={listProblem} onretry={() => void list()} />{/if}
       </div>
-      {#if isConnecting}
-        <ServerForm server={null} onconnect={startWithServer} oncancel={() => (isConnecting = false)} />
-      {/if}
-      {#if attempt.problem !== null}
-        <Trouble problem={attempt.problem} onclose={() => (attempt.problem = null)} />
-      {/if}
-      {#if workbench.attempt.problem !== null}
-        <Trouble problem={workbench.attempt.problem} onclose={() => (workbench.attempt.problem = null)} />
-      {/if}
-      {#if listProblem !== null}<Trouble problem={listProblem} onretry={() => void list()} />{/if}
-    </div>
 
-    {#if present.length > 0}
-      <table class="w-full border-collapse">
-        <thead>
-          <tr class="border-b border-rule-strong text-left text-text-2">
-            <th class="h-8 font-semibold">{t.projects.name}</th>
-            <th class="h-8 w-56 font-semibold">{t.projects.opened}</th>
-            <th class="w-10"><span class="sr-only">{t.common.more}</span></th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each present as card (card.key)}
-            <tr class="border-b border-rule hover:bg-hover">
-              <td class="max-w-0">
-                <button
-                  type="button"
-                  disabled={attempt.busy}
-                  onclick={() => open(card)}
-                  class="block h-10 w-full truncate rounded text-left font-semibold"
-                >
-                  {card.name}
-                </button>
-              </td>
-              <td class="text-text-2">{preferences.moment(card.opened)}</td>
-              <td>
-                <IconButton
-                  label={t.projects.actions(card.name)}
-                  icon={Ellipsis}
-                  aria-haspopup="menu"
-                  onclick={(event: MouseEvent) => openMenu(card, event)}
-                />
-              </td>
+      {#if present.length > 0}
+        <table class="w-full border-collapse">
+          <thead>
+            <tr class="border-b border-rule-strong text-left text-text-2">
+              <th class="h-8 font-semibold">{t.projects.name}</th>
+              <th class="h-8 w-56 font-semibold">{t.projects.opened}</th>
+              <th class="w-10"><span class="sr-only">{t.common.more}</span></th>
             </tr>
-          {/each}
-        </tbody>
-      </table>
-    {/if}
+          </thead>
+          <tbody>
+            {#each present as card (card.key)}
+              <tr class="border-b border-rule hover:bg-hover">
+                <td class="max-w-0">
+                  <button
+                    type="button"
+                    disabled={attempt.busy}
+                    onclick={() => open(card)}
+                    class="block h-10 w-full truncate rounded-md text-left font-semibold"
+                  >
+                    {card.name}
+                  </button>
+                </td>
+                <td class="text-text-2">{preferences.moment(card.opened)}</td>
+                <td>
+                  <IconButton
+                    label={t.projects.actions(card.name)}
+                    icon={Ellipsis}
+                    aria-haspopup="menu"
+                    onclick={(event: MouseEvent) => openMenu(card, event)}
+                  />
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
 
-    {#if deleted.length > 0}
-      <section>
-        <h2 class="text-text-2">{t.projects.deleted}</h2>
-        <ul>
-          {#each deleted as card (card.key)}
-            <li class="flex items-center gap-2">
-              <span class="min-w-0 truncate text-text-3">{card.name}</span>
-              <Button kind="quiet" onclick={() => change(() => call("restore_project", { key: card.key }))}>
-                {t.projects.restore}
-              </Button>
-            </li>
-          {/each}
-        </ul>
-      </section>
-    {/if}
-  </main>
+      {#if deleted.length > 0}
+        <section>
+          <h2 class="text-text-2">{t.projects.deleted}</h2>
+          <ul>
+            {#each deleted as card (card.key)}
+              <li class="flex items-center gap-2">
+                <span class="min-w-0 truncate text-text-3">{card.name}</span>
+                <Button kind="quiet" onclick={() => change(() => call("restore_project", { key: card.key }))}>
+                  {t.projects.restore}
+                </Button>
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+    </main>
+  </div>
 </div>
 
 {#if menu !== null}

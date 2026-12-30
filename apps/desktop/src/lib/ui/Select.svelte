@@ -105,8 +105,8 @@
     onclick={() => (open ? (open = false) : show())}
     onkeydown={pressed}
     class={inline
-      ? "inline-flex items-center gap-0.5 rounded font-semibold text-accent underline decoration-dotted underline-offset-4 hover:decoration-solid disabled:text-text-3 disabled:no-underline"
-      : "flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded border border-rule-strong bg-raised px-2 text-left transition-colors duration-120 hover:bg-hover disabled:border-rule disabled:text-text-3"}
+      ? "inline-flex items-center gap-0.5 rounded-md font-semibold text-accent underline decoration-dotted underline-offset-4 hover:decoration-solid disabled:text-text-3 disabled:no-underline"
+      : "flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-rule-strong bg-raised px-2 text-left transition-colors duration-120 hover:bg-hover disabled:border-rule disabled:text-text-3"}
   >
     <span id="{id}-value" class="truncate">{chosen?.label ?? "–"}</span>
     {#if !inline}<ChevronDown
@@ -124,7 +124,7 @@
       id="{id}-list"
       role="listbox"
       aria-labelledby="{id}-label"
-      class="fixed m-0 max-w-96 overflow-y-auto rounded-md border border-rule bg-raised py-1 text-text shadow-float"
+      class="fixed m-0 max-w-96 overflow-y-auto rounded-lg border border-rule bg-raised py-1 text-text shadow-float"
     >
       {#each options as option, index (option.value)}
         <!-- The keyboard is handled by the button, which keeps the focus. -->

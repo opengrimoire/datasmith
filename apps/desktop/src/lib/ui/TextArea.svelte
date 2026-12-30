@@ -63,7 +63,7 @@
     aria-invalid={problem === undefined ? undefined : "true"}
     aria-describedby={below === undefined ? undefined : `${id}-below`}
     class={[
-      "w-full min-w-0 resize-none rounded border bg-raised px-2 py-[0.3125rem] leading-5 text-text transition-colors duration-120 focus:border-accent disabled:text-text-3",
+      "w-full min-w-0 resize-none rounded-md border bg-raised px-2 py-[0.3125rem] leading-5 text-text transition-colors duration-120 focus:border-accent disabled:text-text-3",
       prose ? "" : "font-mono text-[0.8125rem]",
       problem === undefined ? "border-rule-strong" : "border-problem",
     ]}></textarea>

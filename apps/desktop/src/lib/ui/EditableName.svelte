@@ -66,7 +66,7 @@
     onclick={edit}
     {@attach takeFocus}
     class={[
-      "block max-w-full min-w-0 truncate rounded text-left hover:underline hover:decoration-dotted hover:underline-offset-4",
+      "block max-w-full min-w-0 truncate rounded-md text-left hover:underline hover:decoration-dotted hover:underline-offset-4",
       look,
     ]}
   >

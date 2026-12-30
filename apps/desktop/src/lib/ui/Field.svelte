@@ -45,7 +45,7 @@
     aria-invalid={problem === undefined ? undefined : "true"}
     aria-describedby={below === undefined ? undefined : `${id}-below`}
     class={[
-      "h-8 w-full min-w-0 rounded border bg-raised px-2 text-text transition-colors duration-120 placeholder:text-text-3 focus:border-accent disabled:text-text-3",
+      "h-8 w-full min-w-0 rounded-md border bg-raised px-2 text-text transition-colors duration-120 placeholder:text-text-3 focus:border-accent disabled:text-text-3",
       data && "font-mono text-[0.8125rem]",
       problem === undefined ? "border-rule-strong" : "border-problem",
     ]}

@@ -117,7 +117,7 @@
   <!-- The text below the field has the same letters at the same places. It gives the field its height and the mark. -->
   <div
     class={[
-      "relative rounded border bg-raised font-mono text-[0.8125rem] leading-5 transition-colors duration-120 focus-within:border-accent",
+      "relative rounded-md border bg-raised font-mono text-[0.8125rem] leading-5 transition-colors duration-120 focus-within:border-accent",
       mark === null ? "border-rule-strong" : "border-problem",
     ]}
   >
@@ -184,7 +184,7 @@
         tabindex="-1"
         aria-selected={index === active}
         onclick={() => void put(piece)}
-        class={["cursor-default rounded px-1 py-1 hover:bg-hover", index === active && "bg-hover"]}
+        class={["cursor-default rounded-md px-1 py-1 hover:bg-hover", index === active && "bg-hover"]}
       >
         {#if piece.type === "column"}
           <span class="flex items-baseline justify-between gap-2">

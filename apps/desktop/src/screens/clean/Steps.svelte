@@ -216,7 +216,7 @@
     title={isAside ? t.steps.setAside : undefined}
     onclick={() => (place.view = { type: "taken", by })}
     class={[
-      "shrink-0 rounded text-right underline decoration-dotted underline-offset-4 hover:decoration-solid",
+      "shrink-0 rounded-md text-right underline decoration-dotted underline-offset-4 hover:decoration-solid",
       isShown(by) && "font-semibold",
       isAside ? "text-problem" : "text-text-2",
     ]}
@@ -245,7 +245,7 @@
     {/each}
     {#each steps as step (step.id)}
       {const text = $derived(stepText(t, step, writing))}
-      <li class="group -mx-2 flex min-h-8 flex-wrap items-center gap-x-1 rounded px-2 hover:bg-hover">
+      <li class="group -mx-2 flex min-h-8 flex-wrap items-center gap-x-1 rounded-md px-2 hover:bg-hover">
         <button
           type="button"
           title={text}
@@ -254,7 +254,7 @@
           onclick={() => look(step)}
           onkeydown={(event) => pressed(event, step)}
           class={[
-            "my-1 line-clamp-2 min-w-0 flex-1 rounded text-left wrap-break-word",
+            "my-1 line-clamp-2 min-w-0 flex-1 rounded-md text-left wrap-break-word",
             place.form?.step === step.id && "font-semibold",
             step.off && "text-text-3 line-through",
           ]}
@@ -291,7 +291,7 @@
               aria-pressed={isShown}
               onclick={() => (place.view = { type: "alone", step: step.id })}
               class={[
-                "rounded text-left text-text-2 underline decoration-dotted underline-offset-4 hover:decoration-solid",
+                "rounded-md text-left text-text-2 underline decoration-dotted underline-offset-4 hover:decoration-solid",
                 isShown && "font-semibold",
               ]}
             >
@@ -313,7 +313,7 @@
           type="button"
           aria-expanded={showsQuiet}
           onclick={() => (showsQuiet = !showsQuiet)}
-          class="min-h-8 rounded text-left text-text-2 underline decoration-dotted underline-offset-4 hover:decoration-solid"
+          class="min-h-8 rounded-md text-left text-text-2 underline decoration-dotted underline-offset-4 hover:decoration-solid"
         >
           {showsQuiet ? t.steps.hideQuiet : t.steps.quiet(quiet.length)}
         </button>
@@ -373,12 +373,12 @@
   {#if proposed !== null}
     {const next = $derived(proposed.steps[proposed.at])}
     {#if next !== undefined}
-      <div class="-mx-2 mt-2 flex min-h-8 items-center gap-x-1 rounded pl-2 hover:bg-hover">
+      <div class="-mx-2 mt-2 flex min-h-8 items-center gap-x-1 rounded-md pl-2 hover:bg-hover">
         <button
           type="button"
           disabled={opening.busy}
           onclick={openProposed}
-          class="my-1 min-w-0 flex-1 rounded text-left wrap-break-word text-accent"
+          class="my-1 min-w-0 flex-1 rounded-md text-left wrap-break-word text-accent"
         >
           {t.helper.next(t.forms.names[next.seen.type], proposed.at + 1, proposed.steps.length)}
         </button>
@@ -398,11 +398,11 @@
     <ul class="mt-4 flex flex-col text-text-2" aria-label={t.suggestions.label}>
       {#each table.suggestions as suggestion (JSON.stringify(suggestion))}
         {const text = $derived(suggestionText(t, suggestion, table.columns))}
-        <li class="-mx-2 flex min-h-8 items-center gap-x-1 rounded pl-2 hover:bg-hover">
+        <li class="-mx-2 flex min-h-8 items-center gap-x-1 rounded-md pl-2 hover:bg-hover">
           <button
             type="button"
             onclick={() => openSuggestion(t, place, table, suggestion)}
-            class="my-1 min-w-0 flex-1 rounded text-left wrap-break-word"
+            class="my-1 min-w-0 flex-1 rounded-md text-left wrap-break-word"
           >
             {text}
           </button>
